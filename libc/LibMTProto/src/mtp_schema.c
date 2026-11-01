@@ -6319,7 +6319,7 @@ mtp_schema_lookup(uint32_t id)
 			hi = mid;
 		}
 	}
-	return (NULL);
+	return (mtp_schema_extra_lookup(id));
 }
 
 int

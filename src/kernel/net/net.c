@@ -1,28 +1,3 @@
-/*
- * Copyright (c) 2026, otsos team
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this
- *    list of conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice,
- *    this list of conditions and the following disclaimer in the documentation
- *    and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
- * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
- * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
- * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
- * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
- * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
- * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
-
 /* !DEFINES!
 
 $define %type u8 as 8 bit unsigned
@@ -35,8 +10,10 @@ $define %type net_stack_config_t as struct with global network policy
 $define %type net_iface_config_t as struct with interface network policy
 
 $define %func net_read_stack_config as function with args net_stack_config_t *
-$define %func net_read_iface_config as function with args net_iface_t *, net_iface_config_t *
-$define %func net_apply_iface_config as procedure with args net_iface_t *, const net_iface_config_t *, int
+$define %func net_read_iface_config as function with args net_iface_t *,
+	net_iface_config_t *
+$define %func net_apply_iface_config as procedure with args net_iface_t *,
+	const net_iface_config_t *, int
 $define %func net_init as function with args void
 $define %func net_is_initialized as function with args void
 $define %func net_iface_register as function with args net_iface_t *, netdev_t *
@@ -53,6 +30,8 @@ $define %func net_cm_update as function with args u32
 $define %func net_iface_set_ip as procedure with args net_iface_t *, u32
 $define %func net_iface_set_netmask as procedure with args net_iface_t *, u32
 $define %func net_iface_set_gw as procedure with args net_iface_t *, u32
+$define %func net_iface_set_mtu as function with args net_iface_t *, u32
+$define %func net_iface_mtu_valid as function with args net_iface_t *, u32
 
 */
 
@@ -67,8 +46,36 @@ $space %export net_iface_find_by_ndev
 $space %export net_poll_all, net_tick, net_request_poll, net_dump_ifaces
 $space %export net_cm_update
 $space %export net_iface_set_ip, net_iface_set_netmask, net_iface_set_gw
+$space %export net_iface_set_mtu
+$space %internal net_iface_mtu_valid
 
 */
+
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
 
 #include <kernel/net/net.h>
 #include <kernel/net/ethernet.h>
@@ -96,7 +103,6 @@ static int		g_poll_requested;
 static int		g_stack_enabled = 1;
 static u32		g_poll_hz = NET_POLL_HZ_DEFAULT;
 static u8		g_default_ttl = IPV4_TTL_DEFAULT;
-static volatile int	g_cm_apply_pending;
 static u64		g_rx_snapshot;
 
 #define	NET_POLL_HZ_MIN	1
@@ -128,20 +134,30 @@ net_read_stack_config(net_stack_config_t *config)
 	if (!config) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	poll_hz = cm_get_u32_default("NETWORK", "Stack", "PollHz",
+	poll_hz = cm_get_u32_default(0, "NETWORK", "Stack", "PollHz",
 	    NET_POLL_HZ_DEFAULT);
-	default_ttl = cm_get_u32_default("NETWORK", "Stack", "DefaultTtl",
+	default_ttl = cm_get_u32_default(0, "NETWORK", "Stack", "DefaultTtl",
 	    IPV4_TTL_DEFAULT);
 	if (poll_hz < NET_POLL_HZ_MIN || poll_hz > NET_POLL_HZ_MAX ||
 	    default_ttl < NET_IPV4_TTL_MIN ||
 	    default_ttl > NET_IPV4_TTL_MAX) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	config->enabled = cm_get_bool_default("NETWORK", "Stack",
+	config->enabled = cm_get_bool_default(0, "NETWORK", "Stack",
 	    "Enabled", 1);
 	config->poll_hz = poll_hz;
 	config->default_ttl = (u8)default_ttl;
 	return (0);
+}
+
+static int
+net_iface_mtu_valid(net_iface_t *iface, u32 mtu)
+{
+	if (iface == NULL || iface->ndev == NULL || mtu < NET_IPV4_MTU_MIN ||
+	    mtu > iface->ndev->mtu_max || mtu > 0xffff) {
+		return (0);
+	}
+	return ((iface->flags & NET_IFF_LOOPBACK) || mtu <= ETHERNET_MTU);
 }
 
 static int
@@ -161,19 +177,19 @@ net_read_iface_config(net_iface_t *iface, net_iface_config_t *config)
 	strcpy(key, "Interfaces.");
 	strcat(key, iface->name);
 
-	config->enabled = cm_get_bool_default("NETWORK", key, "Enabled", 1);
-	config->ip = cm_get_ipv4_default("NETWORK", key, "Address",
+	config->enabled = cm_get_bool_default(0, "NETWORK", key, "Enabled", 1);
+	config->ip = cm_get_ipv4_default(0, "NETWORK", key, "Address",
 	    iface->ip_addr);
-	config->mask = cm_get_ipv4_default("NETWORK", key, "Netmask",
+	config->mask = cm_get_ipv4_default(0, "NETWORK", key, "Netmask",
 	    iface->netmask);
-	config->gw = cm_get_ipv4_default("NETWORK", key, "Gateway",
+	config->gw = cm_get_ipv4_default(0, "NETWORK", key, "Gateway",
 	    iface->gw_addr);
 	mtu_max = iface->ndev->mtu_max;
 	if (!(iface->flags & NET_IFF_LOOPBACK) && mtu_max > ETHERNET_MTU) {
 		mtu_max = ETHERNET_MTU;
 	}
-	mtu = cm_get_u32_default("NETWORK", key, "Mtu", mtu_max);
-	if (mtu < NET_IPV4_MTU_MIN || mtu > mtu_max || mtu > 0xFFFF) {
+	mtu = cm_get_u32_default(0, "NETWORK", key, "Mtu", mtu_max);
+	if (!net_iface_mtu_valid(iface, mtu)) {
 		return (-API_ERR_BAD_VALUE);
 	}
 	config->mtu = (u16)mtu;
@@ -187,7 +203,9 @@ net_apply_iface_config(net_iface_t *iface, const net_iface_config_t *config,
 	if (!iface || !iface->ndev || !config) {
 		return;
 	}
-	iface->ndev->mtu = config->mtu;
+	if (net_iface_set_mtu(iface, config->mtu) != 0) {
+		return;
+	}
 	if (!stack_enabled || !config->enabled) {
 		iface->flags &= ~NET_IFF_UP;
 		return;
@@ -256,6 +274,7 @@ net_is_initialized(void)
 int
 net_iface_register(net_iface_t *iface, netdev_t *ndev)
 {
+	static u32 next_identity = 1;
 	if (!iface || !ndev) {
 		return (-1);
 	}
@@ -275,10 +294,14 @@ net_iface_register(net_iface_t *iface, netdev_t *ndev)
 
 	g_ifaces[g_iface_count] = iface;
 	iface->index = g_iface_count;
+	iface->id = next_identity++;
 	g_iface_count++;
 
 	if (cm_is_initialized()) {
-		__atomic_store_n(&g_cm_apply_pending, 1, __ATOMIC_RELEASE);
+		/*
+		 * Registry reads can sleep; apply policy in the attach context.
+		 */
+		(void)net_cm_update(0);
 	}
 
 	drivers_log("[NET] iface %s on %s "
@@ -286,6 +309,16 @@ net_iface_register(net_iface_t *iface, netdev_t *ndev)
 	    iface->name, ndev->name,
 	    ndev->mac[0], ndev->mac[1], ndev->mac[2],
 	    ndev->mac[3], ndev->mac[4], ndev->mac[5]);
+	return (0);
+}
+
+int
+net_iface_set_mtu(net_iface_t *iface, u32 mtu)
+{
+	if (!net_iface_mtu_valid(iface, mtu)) {
+		return (-1);
+	}
+	iface->ndev->mtu = (u16)mtu;
 	return (0);
 }
 
@@ -442,11 +475,6 @@ net_tick(void)
 
 	if (!g_initialized || !g_stack_enabled) {
 		return;
-	}
-
-	if (__atomic_exchange_n(&g_cm_apply_pending, 0,
-	    __ATOMIC_ACQ_REL) != 0) {
-		(void)net_cm_update(0);
 	}
 
 	if (!timer_is_initialized()) {

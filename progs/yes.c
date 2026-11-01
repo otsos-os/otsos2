@@ -1,119 +1,112 @@
 /*
- * yes - output a string repeatedly until killed (Otsos userspace)
+ * yes - output a string repeatedly until killed (Otsos userspace).
  *
- * Minimal freestanding port for Otsos (no libc).
+ * BSD 2-Clause License
+ *
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
  */
 
-#define CALL_TERM_WRITE 0x101
-#define CALL_PROC_EXIT 0x403
-#define CALL_PERSONALITY 0xFFFF
+#include <native.h>
+#include <string.h>
 
-typedef unsigned long usize;
+static int
+write_all(int output, const char *buffer, size_t length)
+{
+	ssize_t written;
 
-static long syscall1(long num, long arg1) {
-  long ret;
-  __asm__ volatile("syscall"
-                   : "=a"(ret)
-                   : "a"(num), "D"(arg1)
-                   : "rcx", "r11", "memory");
-  return ret;
+	while (length != 0) {
+		written = entityWrite(output, buffer, length);
+		if (written <= 0) {
+			return (-1);
+		}
+		buffer += written;
+		length -= (size_t)written;
+	}
+	return (0);
 }
 
-static long syscall3(long num, long arg1, long arg2, long arg3) {
-  long ret;
-  __asm__ volatile("syscall"
-                   : "=a"(ret)
-                   : "a"(num), "D"(arg1), "S"(arg2), "d"(arg3)
-                   : "rcx", "r11", "memory");
-  return ret;
+static void
+yes_write_pieces(int output, long argc, char **argv)
+{
+	long index;
+
+	for (;;) {
+		for (index = 1; index < argc; index++) {
+			if (write_all(output, argv[index],
+				    strlen(argv[index])) < 0) {
+				procExit(1);
+			}
+			if (index + 1 < argc && write_all(output, " ", 1) < 0) {
+				procExit(1);
+			}
+		}
+		if (write_all(output, "\n", 1) < 0) {
+			procExit(1);
+		}
+	}
 }
 
-static long termWrite(const void *buf, usize count) {
-  return syscall3(CALL_TERM_WRITE, (long)buf, count, 0);
-}
+int
+main(int argc, char **argv, char **envp)
+{
+	char buffer[4096];
+	size_t used, length;
+	long index;
+	int output, fits;
 
-static void procExit(int code) {
-  syscall1(CALL_PROC_EXIT, code);
-  while (1) {
-  }
-}
-
-static usize strlen_sys(const char *s) {
-  usize len = 0;
-  while (s[len])
-    len++;
-  return len;
-}
-
-static int write_all(const char *buf, usize len) {
-  while (len) {
-    long n = termWrite(buf, len);
-    if (n <= 0)
-      return -1;
-    buf += (usize)n;
-    len -= (usize)n;
-  }
-  return 0;
-}
-
-static void yes_write_pieces(int argc, char **argv) {
-  for (;;) {
-    for (int i = 1; i < argc; i++) {
-      if (write_all(argv[i], strlen_sys(argv[i])) != 0)
-        procExit(1);
-      if (i + 1 < argc) {
-        if (write_all(" ", 1) != 0)
-          procExit(1);
-      }
-    }
-    if (write_all("\n", 1) != 0)
-      procExit(1);
-  }
-}
-
-static void yes_write_buffered(int argc, char **argv) {
-  /* Build a single line once and write it repeatedly. */
-  char buf[4096];
-  usize used = 0;
-  for (int i = 1; i < argc; i++) {
-    const char *s = argv[i];
-    usize len = strlen_sys(s);
-    for (usize j = 0; j < len; j++)
-      buf[used++] = s[j];
-    if (i + 1 < argc)
-      buf[used++] = ' ';
-  }
-  buf[used++] = '\n';
-
-  for (;;) {
-    if (write_all(buf, used) != 0)
-      procExit(1);
-  }
-}
-
-void _start(long argc, char **argv, char **envp) {
-  (void)envp;
-  syscall1(CALL_PERSONALITY, 0);
-
-  if (argc <= 1 || !argv) {
-    const char *msg = "y\n";
-    for (;;) {
-      if (write_all(msg, 2) != 0)
-        procExit(1);
-    }
-  }
-
-  /* Decide if arguments fit in a small buffer. */
-  usize need = 1; /* newline */
-  for (int i = 1; i < argc; i++) {
-    need += strlen_sys(argv[i]);
-    if (i + 1 < argc)
-      need += 1; /* space */
-  }
-  
-
-  if (need <= 4096)
-    yes_write_buffered(argc, argv);
-  else
-    yes_write_pieces(argc, argv);
+	(void)envp;
+	(void)personality(API_PERSONALITY_NATIVE);
+	output = ioGetStandard(IO_STANDARD_OUTPUT);
+	if (argc <= 1 || argv == NULL) {
+		for (;;) {
+			if (write_all(output, "y\n", 2) < 0) {
+				procExit(1);
+			}
+		}
+	}
+	used = 0;
+	fits = 1;
+	for (index = 1; index < argc; index++) {
+		length = strlen(argv[index]);
+		if (length >= sizeof(buffer) - used) {
+			fits = 0;
+			break;
+		}
+		memcpy(buffer + used, argv[index], length);
+		used += length;
+		if (index + 1 < argc) {
+			buffer[used++] = ' ';
+		}
+	}
+	if (!fits || used == sizeof(buffer)) {
+		yes_write_pieces(output, argc, argv);
+	}
+	buffer[used++] = '\n';
+	for (;;) {
+		if (write_all(output, buffer, used) < 0) {
+			procExit(1);
+		}
+	}
 }

@@ -59,6 +59,7 @@ $define %func vm_phys_paddr_to_page as function with args u64
 $define %func vm_phys_page_to_paddr as function with args vm_page_t *
 $define %func vm_phys_managed as function with args u64
 $define %func vm_phys_stats as procedure with args vm_phys_stat_t *
+$define %func vm_phys_segment_get as function with args u32, vm_phys_seg_t *
 $define %func vm_phys_dump as procedure with args void
 
 */
@@ -76,6 +77,7 @@ $space %export vm_phys_alloc, vm_phys_free
 $space %export vm_phys_alloc_contig, vm_phys_free_contig
 $space %export vm_phys_paddr_to_page, vm_phys_page_to_paddr
 $space %export vm_phys_managed, vm_phys_stats, vm_phys_dump
+$space %export vm_phys_segment_get
 
 */
 
@@ -759,6 +761,17 @@ int
 vm_phys_managed(u64 pa)
 {
 	return (vm_phys_paddr_to_page(pa) != NULL);
+}
+
+int
+vm_phys_segment_get(u32 index, vm_phys_seg_t *out)
+{
+	if (out == NULL || index >= vm_phys_seg_count) {
+		return (-1);
+	}
+	/* Segment geometry is immutable once boot memory discovery finishes. */
+	memcpy(out, &vm_phys_segs[index], sizeof(*out));
+	return (0);
 }
 
 void

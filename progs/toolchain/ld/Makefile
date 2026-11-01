@@ -17,7 +17,7 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 	-I$(NATIVE_DIR)/include -I$(LIBELF_DIR)/include \
 	-I$(LIBEMIT_DIR)/include
 LDFLAGS ?= -m elf_x86_64 -pie --oformat=elf64-x86-64 \
-	-nostdlib -dynamic-linker /lib/drld --export-dynamic
+	-nostdlib -dynamic-linker /usr/lib/drld --export-dynamic
 
 BIN = ld
 OBJ = ld.o

@@ -44,6 +44,9 @@ $define %func re_path_pop as function with args re_path *
 $define %func re_path_text as function with args re_path *, char *, size_t
 $define %func re_path_parse as function with args re_path *, const char *
 $define %func re_path_leaf as function with args const char *
+$define %func re_store_select as procedure with args uint32_t
+$define %func re_store_which as function with args void
+$define %func re_store_decided as function with args void
 $define %func re_hives_load as function with args re_hives *
 $define %func re_keys_load as function with args re_path *, re_keys *
 $define %func re_values_load as function with args re_path *, re_values *
@@ -70,6 +73,7 @@ $space %export re_hive_t, re_hives_t, re_key_t, re_keys_t
 $space %export re_value_t, re_values_t, re_path_t
 $space %export re_path_reset, re_path_set_hive, re_path_push, re_path_pop
 $space %export re_path_text, re_path_parse, re_path_leaf
+$space %export re_store_select, re_store_which, re_store_decided
 $space %export re_hives_load, re_keys_load, re_values_load
 $space %export re_value_read, re_value_write
 $space %export re_key_create, re_key_delete, re_value_delete
@@ -137,6 +141,11 @@ typedef struct re_path {
 	char	hive[RE_NAME_MAX];
 	char	key[RE_KEY_MAX];
 } re_path_t;
+
+
+void		re_store_select(uint32_t which);
+uint32_t	re_store_which(void);
+int		re_store_decided(void);
 
 void		re_path_reset(re_path_t *path);
 int		re_path_set_hive(re_path_t *path, const char *hive);

@@ -30,84 +30,117 @@ $define %type process_t as process control block
 
 $define %func api_session_setsid as function with args void
 $define %func api_session_getsid as function with args void
-$define %func api_session_init as procedure with args process_t *
-$define %func api_session_fork as procedure with args process_t *, process_t *
+$define %func api_session_init as procedure with args process_t *process
+$define %func api_session_fork as function with args process_t *parent,
+	process_t *child
 
 */
 
 /* !SPACE!
 
-$space %export api_session_setsid, api_session_getsid
-$space %export api_session_init, api_session_fork
+$space %export api_session_setsid
+$space %export api_session_getsid
+$space %export api_session_init
+$space %export api_session_fork
 
 */
 
 #include <kernel/api/api.h>
 #include <kernel/api/errno.h>
 #include <kernel/api/session.h>
-#include <kernel/console/terminal.h>
+#include <kernel/entity/entity.h>
+#include <kernel/event/event.h>
 #include <kernel/process.h>
-#include <mlibc/mlibc.h>
 
 int
 api_session_setsid(void)
 {
-	process_t	*proc;
-	u32		old_pgid;
+	process_t	*process;
+	entity_id_t	old;
+	int		error;
 
-	proc = process_current();
-	if (!proc) {
-		return (-API_ERR_BAD_VALUE);
+	process = process_current();
+	if (process == NULL) {
+		return (-API_ERR_NO_PROC);
 	}
-	if (proc->is_session_leader) {
-		return (-API_ERR_PERM);
+	event_lock();
+	error = 0;
+	old = 0;
+	if (__atomic_load_n(&process->resources_closing, __ATOMIC_ACQUIRE)) {
+		error = -API_ERR_NO_PROC;
+	} else if (process->posix_session.is_leader ||
+	    process->posix_session.pgid == process->pid) {
+		error = -API_ERR_PERM;
+	} else {
+		old = __atomic_exchange_n(
+		    &process->posix_session.controlling_con, 0,
+		    __ATOMIC_ACQ_REL);
+		process->posix_session.sid = process->pid;
+		process->posix_session.pgid = process->pid;
+		process->posix_session.is_leader = 1;
 	}
-	old_pgid = proc->pgid;
-	proc->sid = proc->pid;
-	proc->pgid = proc->pid;
-	proc->is_session_leader = 1;
-	if (proc->controlling_tty >= 0) {
-		terminal_drop_pgrp(old_pgid);
-		proc->controlling_tty = -1;
+	event_unlock();
+	if (old != 0) {
+		entity_release(old);
 	}
-
-	return ((int)proc->sid);
+	return (error != 0 ? error : (int)process->pid);
 }
 
 int
 api_session_getsid(void)
 {
-	process_t	*proc;
+	process_t	*process;
+	int		sid;
 
-	proc = process_current();
-	if (!proc) {
-		return (-API_ERR_BAD_VALUE);
+	process = process_current();
+	if (process == NULL) {
+		return (-API_ERR_NO_PROC);
 	}
-
-	return ((int)proc->sid);
+	event_lock();
+	sid = (int)process->posix_session.sid;
+	event_unlock();
+	return (sid);
 }
 
 void
-api_session_init(process_t *proc)
+api_session_init(process_t *process)
 {
-	if (!proc) {
-		return;
-	}
-
-	proc->sid = 0;
-	proc->pgid = 0;
-	proc->is_session_leader = 0;
-	proc->controlling_tty = -1;
+	memset(&process->posix_session, 0, sizeof(process->posix_session));
+	process->posix_session.sid = process->pid;
+	process->posix_session.pgid = process->pid;
+	process->posix_session.is_leader = 1;
 }
 
-void
+int
 api_session_fork(process_t *parent, process_t *child)
 {
-	if (!parent || !child) {
-		return;
+	entity_id_t	controlling, old;
+	int		error;
+
+	if (parent == NULL || child == NULL) {
+		return (-API_ERR_NO_PROC);
 	}
-	child->sid = parent->sid;
-	child->pgid = parent->pgid;
-	child->is_session_leader = 0;
-	child->controlling_tty = parent->controlling_tty;
+	error = 0;
+	old = 0;
+	event_lock();
+	if (__atomic_load_n(&parent->resources_closing, __ATOMIC_ACQUIRE) ||
+	    __atomic_load_n(&child->resources_closing, __ATOMIC_ACQUIRE)) {
+		error = -API_ERR_NO_PROC;
+	}
+	controlling = parent->posix_session.controlling_con;
+	if (error == 0 && controlling != 0) {
+		error = entity_retain_checked(controlling);
+	}
+	if (error == 0) {
+		child->posix_session.sid = parent->posix_session.sid;
+		child->posix_session.pgid = parent->posix_session.pgid;
+		child->posix_session.is_leader = 0;
+		old = __atomic_exchange_n(&child->posix_session.controlling_con,
+		    controlling, __ATOMIC_ACQ_REL);
+	}
+	event_unlock();
+	if (old != 0) {
+		entity_release(old);
+	}
+	return (error);
 }

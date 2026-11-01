@@ -1,3 +1,36 @@
+/* !DEFINES!
+$define %func message_type_flags as function with args uint16_t
+$define %func sprot_send_message_to as function with args int, uint64_t, const
+	sprot_header_t *, const void *, size_t, int
+$define %func sprot_send_message as function with args int, const sprot_header_t
+	*, const void *, size_t, int
+$define %func sprot_call_message as function with args int, const sprot_header_t
+	*, const void *, size_t, int
+$define %func sprot_call_surface_create as function with args int, const
+	sprot_header_t *, const sprot_body_surface_create_t *, uint32_t *
+$define %func sprot_recv_request as function with args int, uint64_t *, uint64_t
+	*, struct api_ipc_cred *, sprot_header_t *, void *, size_t, int *, uint32_t
+$define %func sprot_recv_message_from_cred as function with args int, uint64_t
+	*, struct api_ipc_cred *, sprot_header_t *, void *, size_t, int *, uint32_t
+$define %func sprot_recv_message_from as function with args int, uint64_t *,
+	sprot_header_t *, void *, size_t, int *, uint32_t
+$define %func sprot_recv_message as function with args int, sprot_header_t *,
+	void *, size_t, int *
+$define %func sprot_msg_type_name as function with args uint16_t
+*/
+/* !SPACE!
+$space %internal message_type_flags
+$space %export sprot_send_message_to
+$space %export sprot_send_message
+$space %export sprot_call_message
+$space %export sprot_call_surface_create
+$space %export sprot_recv_request
+$space %export sprot_recv_message_from_cred
+$space %export sprot_recv_message_from
+$space %export sprot_recv_message
+$space %export sprot_msg_type_name
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -34,22 +67,22 @@
 static int
 message_type_flags(uint16_t type)
 {
-	return (type >= 0x4000 ? (IPC_MSG_EVENT | IPC_MSG_NONBLOCK) :
-	    IPC_MSG_REQUEST);
+	return (type >= 0x4000 ? (IPC_MSG_EVENT | IPC_MSG_NONBLOCK)
+			       : IPC_MSG_REQUEST);
 }
 
 int
-sprot_send_message_to(int endpoint, uint64_t peer,
-    const sprot_header_t *header, const void *body, size_t body_len,
-    int attach_handle)
+sprot_send_message_to(int endpoint, uint64_t peer, const sprot_header_t *header,
+    const void *body, size_t body_len, int attach_handle)
 {
 	struct api_ipc_message message;
 	uint8_t payload[SPROT_MAX_MESSAGE];
 	sprot_header_t hdr;
 	size_t total;
 
-	if (endpoint < 0 || header == NULL || body_len > SPROT_MAX_MESSAGE -
-	    sizeof(hdr) || (body_len != 0 && body == NULL)) {
+	if (endpoint < 0 || header == NULL ||
+	    body_len > SPROT_MAX_MESSAGE - sizeof(hdr) ||
+	    (body_len != 0 && body == NULL)) {
 		errno = EINVAL;
 		return (-1);
 	}
@@ -82,15 +115,113 @@ sprot_send_message_to(int endpoint, uint64_t peer,
 }
 
 int
-sprot_send_message(int endpoint, const sprot_header_t *header,
-    const void *body, size_t body_len, int attach_handle)
+sprot_send_message(int endpoint, const sprot_header_t *header, const void *body,
+    size_t body_len, int attach_handle)
 {
-	return (sprot_send_message_to(endpoint, 0, header, body, body_len,
-	    attach_handle));
+	return (sprot_send_message_to(
+	    endpoint, 0, header, body, body_len, attach_handle));
 }
 
 int
-sprot_recv_message_from_cred(int endpoint, uint64_t *peer,
+sprot_call_message(int endpoint, const sprot_header_t *header, const void *body,
+    size_t body_len, int attach_handle)
+{
+	struct api_ipc_call call;
+	uint8_t payload[SPROT_MAX_MESSAGE];
+	sprot_header_t hdr;
+	int32_t status;
+	ssize_t ret;
+
+	if (endpoint < 0 || header == NULL ||
+	    body_len > sizeof(payload) - sizeof(hdr) ||
+	    (body_len != 0 && body == NULL)) {
+		errno = EINVAL;
+		return (-1);
+	}
+	hdr = *header;
+	hdr.length = (uint32_t)(sizeof(hdr) + body_len);
+	hdr.flags = attach_handle >= 0 ? SPROT_FLAG_HAS_HANDLE : 0;
+	memcpy(payload, &hdr, sizeof(hdr));
+	if (body_len != 0) {
+		memcpy(payload + sizeof(hdr), body, body_len);
+	}
+	memset(&call, 0, sizeof(call));
+	call.request.opcode = hdr.type;
+	call.request.flags = IPC_MSG_REQUEST;
+	call.request.data = payload;
+	call.request.length = hdr.length;
+	if (attach_handle >= 0) {
+		call.request.handle_count = 1;
+		call.request.handles[0] = attach_handle;
+	}
+	status = EPROTO;
+	call.reply.data = &status;
+	call.reply.capacity = sizeof(status);
+	call.timeout_ms = header->type == SPROT_REQ_SURFACE_COMMIT ||
+		header->type == SPROT_REQ_SET_CURSOR_IMAGE
+	    ? -1
+	    : 5000;
+	ret = ipcCall(endpoint, &call);
+	if (ret < 0) {
+		return (-1);
+	}
+	if (ret != sizeof(status) || status != 0) {
+		errno = ret == sizeof(status) && status > 0 ? status : EPROTO;
+		return (-1);
+	}
+	return (0);
+}
+
+int
+sprot_call_surface_create(int endpoint, const sprot_header_t *header,
+    const sprot_body_surface_create_t *body, uint32_t *surface_id)
+{
+	struct api_ipc_call call;
+	struct {
+		sprot_header_t header;
+		sprot_body_surface_create_t body;
+	} request;
+	struct {
+		int32_t status;
+		uint32_t surface_id;
+	} response;
+	ssize_t ret;
+
+	if (header == NULL || body == NULL || surface_id == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	memset(&call, 0, sizeof(call));
+	request.header = *header;
+	request.header.length = sizeof(request);
+	request.header.flags = 0;
+	request.body = *body;
+	response.status = EPROTO;
+	response.surface_id = 0;
+	call.request.opcode = header->type;
+	call.request.flags = IPC_MSG_REQUEST;
+	call.request.data = &request;
+	call.request.length = sizeof(request);
+	call.reply.data = &response;
+	call.reply.capacity = sizeof(response);
+	call.timeout_ms = 5000;
+	ret = ipcCall(endpoint, &call);
+	if (ret < 0) {
+		return (-1);
+	}
+	if (ret != sizeof(response) || response.status != 0 ||
+	    response.surface_id == 0) {
+		errno = ret == sizeof(response) && response.status > 0
+		    ? response.status
+		    : EPROTO;
+		return (-1);
+	}
+	*surface_id = response.surface_id;
+	return (0);
+}
+
+int
+sprot_recv_request(int endpoint, uint64_t *peer, uint64_t *request_id,
     struct api_ipc_cred *cred, sprot_header_t *header_out, void *body_out,
     size_t body_cap, int *received_handle, uint32_t flags)
 {
@@ -101,7 +232,8 @@ sprot_recv_message_from_cred(int endpoint, uint64_t *peer,
 	int i, handle;
 	ssize_t ret;
 
-	if (endpoint < 0 || header_out == NULL || body_cap > SPROT_MAX_MESSAGE ||
+	if (endpoint < 0 || header_out == NULL ||
+	    body_cap > SPROT_MAX_MESSAGE ||
 	    (body_cap != 0 && body_out == NULL)) {
 		errno = EINVAL;
 		return (-1);
@@ -116,6 +248,12 @@ sprot_recv_message_from_cred(int endpoint, uint64_t *peer,
 	ret = ipcRecv(endpoint, &message, flags);
 	if (ret < 0) {
 		return (-1);
+	}
+	if (peer != NULL) {
+		*peer = message.peer;
+	}
+	if (request_id != NULL) {
+		*request_id = message.id;
 	}
 	if ((size_t)ret < sizeof(hdr) || (size_t)ret != message.length) {
 		errno = EBADMSG;
@@ -165,6 +303,15 @@ fail_handles:
 }
 
 int
+sprot_recv_message_from_cred(int endpoint, uint64_t *peer,
+    struct api_ipc_cred *cred, sprot_header_t *header_out, void *body_out,
+    size_t body_cap, int *received_handle, uint32_t flags)
+{
+	return (sprot_recv_request(endpoint, peer, NULL, cred, header_out,
+	    body_out, body_cap, received_handle, flags));
+}
+
+int
 sprot_recv_message_from(int endpoint, uint64_t *peer,
     sprot_header_t *header_out, void *body_out, size_t body_cap,
     int *received_handle, uint32_t flags)
@@ -203,12 +350,22 @@ sprot_msg_type_name(uint16_t type)
 		return ("REQ_SURFACE_SET_TITLE");
 	case SPROT_REQ_SURFACE_SET_ROLE:
 		return ("REQ_SURFACE_SET_ROLE");
+	case SPROT_REQ_SURFACE_SET_WINDOW:
+		return ("REQ_SURFACE_SET_WINDOW");
+	case SPROT_REQ_SURFACE_ACTIVATE:
+		return ("REQ_SURFACE_ACTIVATE");
+	case SPROT_REQ_SURFACE_CANCEL:
+		return ("REQ_SURFACE_CANCEL");
+	case SPROT_REQ_SURFACE_CREATE_SYNC:
+		return ("REQ_SURFACE_CREATE_SYNC");
 	case SPROT_REQ_SET_CURSOR:
 		return ("REQ_SET_CURSOR");
 	case SPROT_REQ_SET_CURSOR_IMAGE:
 		return ("REQ_SET_CURSOR_IMAGE");
 	case SPROT_REQ_SURFACE_SET_VISIBLE:
 		return ("REQ_SURFACE_SET_VISIBLE");
+	case SPROT_REQ_SURFACE_INHIBIT_SHORTCUTS:
+		return ("REQ_SURFACE_INHIBIT_SHORTCUTS");
 	case SPROT_REQ_SURFACE_SET_FULLSCREEN:
 		return ("REQ_SURFACE_SET_FULLSCREEN");
 	case SPROT_REQ_SHELL_SUBSCRIBE:
@@ -227,6 +384,10 @@ sprot_msg_type_name(uint16_t type)
 		return ("EVT_SURFACE_CLOSE");
 	case SPROT_EVT_SURFACE_FRAME:
 		return ("EVT_SURFACE_FRAME");
+	case SPROT_EVT_SURFACE_FOCUS:
+		return ("EVT_SURFACE_FOCUS");
+	case SPROT_EVT_SURFACE_DESTROYED:
+		return ("EVT_SURFACE_DESTROYED");
 	case SPROT_EVT_POINTER_MOTION:
 		return ("EVT_POINTER_MOTION");
 	case SPROT_EVT_POINTER_BUTTON:
@@ -243,8 +404,12 @@ sprot_msg_type_name(uint16_t type)
 		return ("EVT_SHELL_REMOVE");
 	case SPROT_EVT_SHELL_WORKAREA:
 		return ("EVT_SHELL_WORKAREA");
+	case SPROT_EVT_SHELL_SYNC:
+		return ("EVT_SHELL_SYNC");
 	case SPROT_EVT_KEY:
 		return ("EVT_KEY");
+	case SPROT_EVT_TEXT:
+		return ("EVT_TEXT");
 	case SPROT_EVT_PONG:
 		return ("EVT_PONG");
 	case SPROT_EVT_ERROR:

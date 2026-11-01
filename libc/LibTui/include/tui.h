@@ -69,79 +69,149 @@ $define %func tui_rows as function with args void
 $define %func tui_cols as function with args void
 $define %func tui_resize as function with args void
 $define %func tui_theme as function with args void
-$define %func tui_theme_set as procedure with args const tui_theme_t *
+$define %func tui_theme_set as procedure with args const tui_theme_t *theme
 $define %func tui_flush as procedure with args void
-$define %func tui_backdrop as procedure with args const char *
-$define %func tui_move as procedure with args int, int
-$define %func tui_attr as procedure with args int, int
+$define %func tui_backdrop as procedure with args const char *title
+$define %func tui_move as procedure with args int row, int col
+$define %func tui_attr as procedure with args int fg, int bg
+$define %func tui_attr_bold as procedure with args int fg, int bg
 $define %func tui_attr_reset as procedure with args void
-$define %func tui_put as procedure with args const char *
-$define %func tui_put_n as procedure with args const char *, int
-$define %func tui_putf as procedure with args const char *, args
-$define %func tui_pad as procedure with args char, int
-$define %func tui_field as procedure with args const char *, int
-$define %func tui_field_right as procedure with args const char *, int
-$define %func tui_cursor as procedure with args int
-$define %func tui_fill as procedure with args const tui_rect_t *, int
-$define %func tui_hline as procedure with args int, int, int
-$define %func tui_border as procedure with args const tui_rect_t *, const char *, int
-$define %func tui_text_rows as function with args const char *, int
-$define %func tui_text_draw as function with args const tui_rect_t *, const char *, int
-$define %func tui_center as procedure with args tui_rect_t *, int, int
-$define %func tui_win_open as procedure with args tui_win_t *, const char *, int, int
-$define %func tui_win_at as procedure with args tui_win_t *, const char *, const tui_rect_t *
-$define %func tui_win_draw as procedure with args tui_win_t *
-$define %func tui_win_body as procedure with args const tui_win_t *, tui_rect_t *
-$define %func tui_buttons_init as procedure with args tui_buttons_t *, const char *const *, int, int
-$define %func tui_buttons_draw as procedure with args const tui_buttons_t *, const tui_win_t *, int
-$define %func tui_buttons_key as function with args tui_buttons_t *, const tui_key_t *
-$define %func tui_list_init as procedure with args tui_list_t *, const tui_rect_t *, int
-$define %func tui_list_draw as procedure with args tui_list_t *, tui_row_fn, void *, int
-$define %func tui_list_key as function with args tui_list_t *, const tui_key_t *
-$define %func tui_list_select as procedure with args tui_list_t *, int
-$define %func tui_list_count_set as procedure with args tui_list_t *, int
-$define %func tui_edit_init as procedure with args tui_edit_t *, char *, size_t
-$define %func tui_edit_draw as procedure with args const tui_edit_t *, int, int, int
-$define %func tui_edit_key as function with args tui_edit_t *, const tui_key_t *
-$define %func tui_key_read as procedure with args tui_key_t *
-$define %func tui_key_poll as function with args tui_key_t *
-$define %func tui_msgbox as procedure with args const char *, const char *
-$define %func tui_yesno as function with args const char *, const char *, int
-$define %func tui_buttonbox as function with args const char *, const char *, const char *const *, int, int
-$define %func tui_inputbox as function with args const char *, const char *, char *, size_t
-$define %func tui_menu as function with args const char *, const char *, const tui_item_t *, int, int *
-$define %func tui_checklist as function with args const char *, const char *, tui_item_t *, int
-$define %func tui_textbox as procedure with args const char *, const char *
-$define %func tui_gauge_open as procedure with args tui_gauge_t *, const char *, unsigned long
-$define %func tui_gauge_step as procedure with args tui_gauge_t *, unsigned long, const char *
-$define %func tui_gauge_close as procedure with args tui_gauge_t *
-$define %func tui_screen_begin as procedure with args const char *, const char *
-$define %func tui_screen_body as procedure with args tui_rect_t *
+$define %func tui_put as procedure with args const char *text
+$define %func tui_put_n as procedure with args const char *text, int len
+$define %func tui_putf as procedure with args const char *fmt, ...
+$define %func tui_pad as procedure with args char fill, int count
+$define %func tui_field as procedure with args const char *text, int width
+$define %func tui_field_right as procedure with args const char *text, int width
+$define %func tui_cursor as procedure with args int visible
+$define %func tui_fill as procedure with args const tui_rect_t *rect, int fg,
+	int bg
+$define %func tui_hline as procedure with args int row, int col, int width
+$define %func tui_border as procedure with args const tui_rect_t *rect, const
+	char *title, int focused
+$define %func tui_text_rows as function with args const char *text, int width
+$define %func tui_text_draw as function with args const tui_rect_t *rect, const
+	char *text, int skip
+$define %func tui_center as procedure with args tui_rect_t *rect, int width, int
+	height
+$define %func tui_win_open as procedure with args tui_win_t *win, const char
+	*title, int width, int height
+$define %func tui_win_at as procedure with args tui_win_t *win, const char
+	*title, const tui_rect_t *frame
+$define %func tui_win_draw as procedure with args tui_win_t *win
+$define %func tui_buttons_init as procedure with args tui_buttons_t *row, const
+	char *const *labels, int count, int focus
+$define %func tui_buttons_draw as procedure with args const tui_buttons_t *row,
+	const tui_win_t *win, int focused
+$define %func tui_buttons_key as function with args tui_buttons_t *row, const
+	tui_key_t *key
+$define %func tui_list_init as procedure with args tui_list_t *list, const
+	tui_rect_t *rect, int count
+$define %func tui_list_draw as procedure with args tui_list_t *list, tui_row_fn
+	row, void *ctx, int focused
+$define %func tui_list_key as function with args tui_list_t *list, const
+	tui_key_t *key
+$define %func tui_list_select as procedure with args tui_list_t *list, int index
+$define %func tui_list_count_set as procedure with args tui_list_t *list, int
+	count
+$define %func tui_edit_init as procedure with args tui_edit_t *ed, char *buf,
+	size_t size
+$define %func tui_edit_draw as procedure with args const tui_edit_t *ed, int
+	row, int col, int width
+$define %func tui_edit_key as function with args tui_edit_t *ed, const tui_key_t
+	*key
+$define %func tui_key_read as function with args tui_key_t *key
+$define %func tui_key_poll as function with args tui_key_t *key
+$define %func tui_msgbox as procedure with args const char *title, const char
+	*text
+$define %func tui_yesno as function with args const char *title, const char
+	*text, int def_yes
+$define %func tui_buttonbox as function with args const char *title, const char
+	*text, const char *const *labels, int count, int initial
+$define %func tui_inputbox as function with args const char *title, const char
+	*label, char *out, size_t size
+$define %func tui_menu as function with args const char *title, const char
+	*prompt, const tui_item_t *items, int count, int *sel
+$define %func tui_checklist as function with args const char *title, const char
+	*prompt, tui_item_t *items, int count
+$define %func tui_textbox as procedure with args const char *title, const char
+	*text
+$define %func tui_gauge_open as procedure with args tui_gauge_t *g, const char
+	*title, unsigned long total
+$define %func tui_gauge_step as procedure with args tui_gauge_t *g, unsigned
+	long done, const char *label
+$define %func tui_gauge_close as procedure with args tui_gauge_t *g
+$define %func tui_screen_begin as procedure with args const char *title, const
+	char *status
+$define %func tui_screen_body as procedure with args tui_rect_t *rect
 
 */
 
 /* !SPACE!
 
-$space %export tui_rect_t, tui_key_t, tui_theme_t, tui_win_t
-$space %export tui_buttons_t, tui_list_t, tui_row_fn, tui_edit_t
-$space %export tui_item_t, tui_gauge_t
-$space %export tui_init, tui_fini, tui_rows, tui_cols, tui_resize
-$space %export tui_theme, tui_theme_set, tui_flush, tui_backdrop
-$space %export tui_move, tui_attr, tui_attr_reset
-$space %export tui_put, tui_put_n, tui_putf, tui_pad
-$space %export tui_field, tui_field_right, tui_cursor
-$space %export tui_fill, tui_hline, tui_border
-$space %export tui_text_rows, tui_text_draw, tui_center
-$space %export tui_win_open, tui_win_at, tui_win_draw, tui_win_body
-$space %export tui_buttons_init, tui_buttons_draw, tui_buttons_key
-$space %export tui_list_init, tui_list_draw, tui_list_key
-$space %export tui_list_select, tui_list_count_set
-$space %export tui_edit_init, tui_edit_draw, tui_edit_key
-$space %export tui_key_read, tui_key_poll
-$space %export tui_msgbox, tui_yesno, tui_buttonbox, tui_inputbox
-$space %export tui_menu, tui_checklist, tui_textbox
-$space %export tui_gauge_open, tui_gauge_step, tui_gauge_close
-$space %export tui_screen_begin, tui_screen_body
+$space %export tui_init
+$space %export tui_fini
+$space %export tui_rows
+$space %export tui_cols
+$space %export tui_resize
+$space %export tui_theme
+$space %export tui_theme_set
+$space %export tui_flush
+$space %export tui_backdrop
+$space %export tui_move
+$space %export tui_attr
+$space %export tui_attr_bold
+$space %export tui_attr_reset
+$space %export tui_put
+$space %export tui_put_n
+$space %export tui_putf
+$space %export tui_pad
+$space %export tui_field
+$space %export tui_field_right
+$space %export tui_cursor
+$space %export tui_fill
+$space %export tui_hline
+$space %export tui_border
+$space %export tui_text_rows
+$space %export tui_text_draw
+$space %export tui_center
+$space %export tui_win_open
+$space %export tui_win_at
+$space %export tui_win_draw
+$space %export tui_buttons_init
+$space %export tui_buttons_draw
+$space %export tui_buttons_key
+$space %export tui_list_init
+$space %export tui_list_draw
+$space %export tui_list_key
+$space %export tui_list_select
+$space %export tui_list_count_set
+$space %export tui_edit_init
+$space %export tui_edit_draw
+$space %export tui_edit_key
+$space %export tui_key_read
+$space %export tui_key_poll
+$space %export tui_msgbox
+$space %export tui_yesno
+$space %export tui_buttonbox
+$space %export tui_inputbox
+$space %export tui_menu
+$space %export tui_checklist
+$space %export tui_textbox
+$space %export tui_gauge_open
+$space %export tui_gauge_step
+$space %export tui_gauge_close
+$space %export tui_screen_begin
+$space %export tui_screen_body
+$space %export tui_rect_t
+$space %export tui_key_t
+$space %export tui_theme_t
+$space %export tui_win_t
+$space %export tui_buttons_t
+$space %export tui_list_t
+$space %export tui_row_fn
+$space %export tui_edit_t
+$space %export tui_item_t
+$space %export tui_gauge_t
 
 */
 
@@ -248,7 +318,6 @@ typedef struct tui_key {
 	int		code;
 } tui_key_t;
 
-
 typedef struct tui_theme {
 	int	backdrop_fg;
 	int	backdrop_bg;
@@ -288,7 +357,6 @@ typedef struct tui_buttons {
 	int			focus;
 } tui_buttons_t;
 
-
 typedef void	(*tui_row_fn)(int index, int width, int selected, void *ctx);
 
 typedef struct tui_list {
@@ -318,76 +386,128 @@ typedef struct tui_gauge {
 	char		label[TUI_LABEL_MAX];
 } tui_gauge_t;
 
-int	tui_init(void);
-void	tui_fini(void);
-int	tui_rows(void);
-int	tui_cols(void);
-int	tui_resize(void);
+int
+tui_init(void);
+void
+tui_fini(void);
+int
+tui_rows(void);
+int
+tui_cols(void);
+int
+tui_resize(void);
 
-const tui_theme_t	*tui_theme(void);
-void			tui_theme_set(const tui_theme_t *theme);
+const tui_theme_t *
+tui_theme(void);
+void
+tui_theme_set(const tui_theme_t *theme);
 
-void	tui_flush(void);
-void	tui_backdrop(const char *title);
-void	tui_move(int row, int col);
-void	tui_attr(int fg, int bg);
-void	tui_attr_bold(int fg, int bg);
-void	tui_attr_reset(void);
-void	tui_put(const char *text);
-void	tui_put_n(const char *text, int len);
-void	tui_putf(const char *fmt, ...);
-void	tui_pad(char fill, int count);
-void	tui_field(const char *text, int width);
-void	tui_field_right(const char *text, int width);
-void	tui_cursor(int visible);
+void
+tui_flush(void);
+void
+tui_backdrop(const char *title);
+void
+tui_move(int row, int col);
+void
+tui_attr(int fg, int bg);
+void
+tui_attr_bold(int fg, int bg);
+void
+tui_attr_reset(void);
+void
+tui_put(const char *text);
+void
+tui_put_n(const char *text, int len);
+void
+tui_putf(const char *fmt, ...);
+void
+tui_pad(char fill, int count);
+void
+tui_field(const char *text, int width);
+void
+tui_field_right(const char *text, int width);
+void
+tui_cursor(int visible);
 
-void	tui_fill(const tui_rect_t *rect, int fg, int bg);
-void	tui_hline(int row, int col, int width);
-void	tui_border(const tui_rect_t *rect, const char *title, int focused);
-int	tui_text_rows(const char *text, int width);
-int	tui_text_draw(const tui_rect_t *rect, const char *text, int skip);
-void	tui_center(tui_rect_t *rect, int width, int height);
+void
+tui_fill(const tui_rect_t *rect, int fg, int bg);
+void
+tui_hline(int row, int col, int width);
+void
+tui_border(const tui_rect_t *rect, const char *title, int focused);
+int
+tui_text_rows(const char *text, int width);
+int
+tui_text_draw(const tui_rect_t *rect, const char *text, int skip);
+void
+tui_center(tui_rect_t *rect, int width, int height);
 
-void	tui_win_open(tui_win_t *win, const char *title, int width, int height);
-void	tui_win_at(tui_win_t *win, const char *title, const tui_rect_t *frame);
-void	tui_win_draw(tui_win_t *win);
+void
+tui_win_open(tui_win_t *win, const char *title, int width, int height);
+void
+tui_win_at(tui_win_t *win, const char *title, const tui_rect_t *frame);
+void
+tui_win_draw(tui_win_t *win);
 
-void	tui_buttons_init(tui_buttons_t *row, const char *const *labels,
-	    int count, int focus);
-void	tui_buttons_draw(const tui_buttons_t *row, const tui_win_t *win,
-	    int focused);
-int	tui_buttons_key(tui_buttons_t *row, const tui_key_t *key);
+void
+tui_buttons_init(tui_buttons_t *row, const char *const *labels, int count,
+	int focus);
+void
+tui_buttons_draw(const tui_buttons_t *row, const tui_win_t *win, int focused);
+int
+tui_buttons_key(tui_buttons_t *row, const tui_key_t *key);
 
-void	tui_list_init(tui_list_t *list, const tui_rect_t *rect, int count);
-void	tui_list_draw(tui_list_t *list, tui_row_fn row, void *ctx, int focused);
-int	tui_list_key(tui_list_t *list, const tui_key_t *key);
-void	tui_list_select(tui_list_t *list, int index);
-void	tui_list_count_set(tui_list_t *list, int count);
+void
+tui_list_init(tui_list_t *list, const tui_rect_t *rect, int count);
+void
+tui_list_draw(tui_list_t *list, tui_row_fn row, void *ctx, int focused);
+int
+tui_list_key(tui_list_t *list, const tui_key_t *key);
+void
+tui_list_select(tui_list_t *list, int index);
+void
+tui_list_count_set(tui_list_t *list, int count);
 
-void	tui_edit_init(tui_edit_t *ed, char *buf, size_t size);
-void	tui_edit_draw(const tui_edit_t *ed, int row, int col, int width);
-int	tui_edit_key(tui_edit_t *ed, const tui_key_t *key);
+void
+tui_edit_init(tui_edit_t *ed, char *buf, size_t size);
+void
+tui_edit_draw(const tui_edit_t *ed, int row, int col, int width);
+int
+tui_edit_key(tui_edit_t *ed, const tui_key_t *key);
 
-void	tui_key_read(tui_key_t *key);
-int	tui_key_poll(tui_key_t *key);
+int
+tui_key_read(tui_key_t *key);
+int
+tui_key_poll(tui_key_t *key);
 
-void	tui_msgbox(const char *title, const char *text);
-int	tui_yesno(const char *title, const char *text, int def_yes);
-int	tui_buttonbox(const char *title, const char *text,
-	    const char *const *labels, int count, int initial);
-int	tui_inputbox(const char *title, const char *label, char *out,
-	    size_t size);
-int	tui_menu(const char *title, const char *prompt, const tui_item_t *items,
-	    int count, int *sel);
-int	tui_checklist(const char *title, const char *prompt, tui_item_t *items,
-	    int count);
-void	tui_textbox(const char *title, const char *text);
+void
+tui_msgbox(const char *title, const char *text);
+int
+tui_yesno(const char *title, const char *text, int def_yes);
+int
+tui_buttonbox(const char *title, const char *text, const char *const *labels,
+	int count, int initial);
+int
+tui_inputbox(const char *title, const char *label, char *out, size_t size);
+int
+tui_menu(const char *title, const char *prompt, const tui_item_t *items,
+	int count, int *sel);
+int
+tui_checklist(const char *title, const char *prompt, tui_item_t *items,
+	int count);
+void
+tui_textbox(const char *title, const char *text);
 
-void	tui_gauge_open(tui_gauge_t *g, const char *title, unsigned long total);
-void	tui_gauge_step(tui_gauge_t *g, unsigned long done, const char *label);
-void	tui_gauge_close(tui_gauge_t *g);
+void
+tui_gauge_open(tui_gauge_t *g, const char *title, unsigned long total);
+void
+tui_gauge_step(tui_gauge_t *g, unsigned long done, const char *label);
+void
+tui_gauge_close(tui_gauge_t *g);
 
-void	tui_screen_begin(const char *title, const char *status);
-void	tui_screen_body(tui_rect_t *rect);
+void
+tui_screen_begin(const char *title, const char *status);
+void
+tui_screen_body(tui_rect_t *rect);
 
 #endif

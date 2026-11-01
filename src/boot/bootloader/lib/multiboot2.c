@@ -31,29 +31,40 @@ $define %type u32 as 32 bit unsigned
 $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
 $define %type mb2_builder_t as mutable multiboot2 info builder
-$define %type mb2_framebuffer_t as framebuffer boot info
+$define %type mb2_framebuffer_t as RGB framebuffer geometry and channel bit
+	ranges
 $define %type mb2_tag_t as multiboot2 tag header
 $define %type mb2_mmap_entry_t as multiboot2 memory map entry
 
 $define %func align8 as function with args u32
 $define %func tag_alloc as function with args mb2_builder_t *, u32, u32
-$define %func mb2_builder_init as procedure with args mb2_builder_t *, void *, u32
-$define %func mb2_add_bootloader_name as function with args mb2_builder_t *, const char *
-$define %func mb2_add_basic_meminfo as function with args mb2_builder_t *, u32, u32
-$define %func mb2_add_simple_mmap as function with args mb2_builder_t *, u32, u32
-$define %func mb2_add_mmap_entries as function with args mb2_builder_t *, const mb2_mmap_entry_t *, u32
-$define %func mb2_add_framebuffer as function with args mb2_builder_t *, const mb2_framebuffer_t *
-$define %func mb2_add_module as function with args mb2_builder_t *, u32, u32, const char *
-$define %func mb2_add_acpi as function with args mb2_builder_t *, const void *, u32, int
+$define %func framebuffer_valid as function with args const mb2_framebuffer_t *
+$define %func mb2_builder_init as procedure with args mb2_builder_t *, void *,
+	u32
+$define %func mb2_add_bootloader_name as function with args mb2_builder_t *,
+	const char *
+$define %func mb2_add_basic_meminfo as function with args mb2_builder_t *, u32,
+	u32
+$define %func mb2_add_simple_mmap as function with args mb2_builder_t *, u32,
+	u32
+$define %func mb2_add_mmap_entries as function with args mb2_builder_t *, const
+	mb2_mmap_entry_t *, u32
+$define %func mb2_add_framebuffer as function with args mb2_builder_t *, const
+	mb2_framebuffer_t *
+$define %func mb2_add_module as function with args mb2_builder_t *, u32, u32,
+	const char *
+$define %func mb2_add_acpi as function with args mb2_builder_t *, const void *,
+	u32, int
 $define %func mb2_add_efi64 as function with args mb2_builder_t *, u64
-$define %func mb2_add_smbios as function with args mb2_builder_t *, const void *, u32, u8, u8
+$define %func mb2_add_smbios as function with args mb2_builder_t *, const void
+	*, u32, u8, u8
 $define %func mb2_builder_finish as function with args mb2_builder_t *
 
 */
 
 /* !SPACE!
 
-$space %internal align8, tag_alloc
+$space %internal align8, tag_alloc, framebuffer_valid
 $space %export mb2_builder_init, mb2_add_bootloader_name
 $space %export mb2_add_basic_meminfo, mb2_add_simple_mmap
 $space %export mb2_add_mmap_entries
@@ -155,8 +166,8 @@ mb2_add_simple_mmap(mb2_builder_t *b, u32 lower, u32 upper)
 {
 	mb2_mmap_entry_t	*entry;
 	mb2_tag_t		*tag;
-	u32			size;
 	u32			*p;
+	u32			size;
 
 	size = 16 + 2 * sizeof(*entry);
 	tag = (mb2_tag_t *)tag_alloc(b, MB2_TAG_MMAP, size);
@@ -183,8 +194,8 @@ mb2_add_mmap_entries(mb2_builder_t *b, const mb2_mmap_entry_t *entries,
     u32 count)
 {
 	mb2_tag_t	*tag;
-	u32		size;
 	u32		*p;
+	u32		size;
 
 	if (!entries || count == 0) {
 		return (-1);
@@ -204,6 +215,39 @@ mb2_add_mmap_entries(mb2_builder_t *b, const mb2_mmap_entry_t *entries,
 	return (0);
 }
 
+static int
+framebuffer_valid(const mb2_framebuffer_t *fb)
+{
+	u64 row, size;
+	u32 channels, mask, index, position, bits;
+
+	if (fb->type != MB2_FB_RGB || fb->width == 0 || fb->height == 0 ||
+	    (fb->bpp != 16 && fb->bpp != 24 && fb->bpp != 32)) {
+		return (0);
+	}
+	row = (u64)fb->width * (fb->bpp / 8);
+	size = (u64)fb->pitch * fb->height;
+	if (fb->pitch < row || size > ~0ULL - fb->addr) {
+		return (0);
+	}
+	channels = 0;
+	for (index = 0; index < sizeof(fb->color_info); index += 2) {
+		position = fb->color_info[index];
+		bits = fb->color_info[index + 1];
+		if (bits == 0 || bits > fb->bpp || position >= fb->bpp ||
+		    position + bits > fb->bpp) {
+			return (0);
+		}
+		mask = (bits == 32 ? 0xFFFFFFFFU : (1U << bits) - 1U)
+		    << position;
+		if ((mask & channels) != 0) {
+			return (0);
+		}
+		channels |= mask;
+	}
+	return (1);
+}
+
 int
 mb2_add_framebuffer(mb2_builder_t *b, const mb2_framebuffer_t *fb)
 {
@@ -213,7 +257,11 @@ mb2_add_framebuffer(mb2_builder_t *b, const mb2_framebuffer_t *fb)
 	if (!fb || fb->addr == 0 || fb->bpp == 0) {
 		return (0);
 	}
-	tag = (mb2_tag_t *)tag_alloc(b, MB2_TAG_FRAMEBUFFER, 32);
+	if (!framebuffer_valid(fb)) {
+		return (-1);
+	}
+	tag = (mb2_tag_t *)tag_alloc(b, MB2_TAG_FRAMEBUFFER,
+	    32 + sizeof(fb->color_info));
 	if (!tag) {
 		return (-1);
 	}
@@ -223,8 +271,9 @@ mb2_add_framebuffer(mb2_builder_t *b, const mb2_framebuffer_t *fb)
 	*(u32 *)(p + 12) = fb->width;
 	*(u32 *)(p + 16) = fb->height;
 	*(u8 *)(p + 20) = (u8)fb->bpp;
-	*(u8 *)(p + 21) = MB2_FB_RGB;
+	*(u8 *)(p + 21) = (u8)fb->type;
 	*(u16 *)(p + 22) = 0;
+	bl_memcpy(p + 24, fb->color_info, sizeof(fb->color_info));
 	return (0);
 }
 
@@ -232,8 +281,8 @@ int
 mb2_add_module(mb2_builder_t *b, u32 start, u32 end, const char *name)
 {
 	mb2_tag_t	*tag;
-	u32		size;
 	u32		*p;
+	u32		size;
 
 	size = 16 + bl_strlen(name) + 1;
 	tag = (mb2_tag_t *)tag_alloc(b, MB2_TAG_MODULE, size);

@@ -11,7 +11,7 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 	-Iinclude -I$(NATIVE_DIR)/include -I$(LIBARCHIVE_DIR)/include
 
 LIB = lib/libimage.a
-SRC = src/png.c
+SRC = src/png.c src/jpeg.c
 OBJ = $(SRC:src/%.c=build/%.o)
 HDR = include/libimage.h $(LIBARCHIVE_DIR)/include/libarchive.h
 

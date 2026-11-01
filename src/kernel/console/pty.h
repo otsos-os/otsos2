@@ -26,30 +26,18 @@
 #ifndef KERNEL_CONSOLE_PTY_H
 #define KERNEL_CONSOLE_PTY_H
 
-#include <kernel/console/terminal.h>
+#include <kernel/entity/entity.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
-#include <mlibc/mlibc.h>
 
-int	pty_init(void);
-int	pty_open_master(vnode_t **out);
-int	pty_name(int id, char *buf, int len);
-int	pty_master_read(vnode_t *vn, void *buf, u32 count, int nonblock);
-int	pty_master_write(vnode_t *vn, const void *buf, u32 count, int nonblock);
-int	pty_master_ioctl(vnode_t *vn, u64 cmd, void *arg);
-int	pty_slave_read(vnode_t *vn, void *buf, u32 count, int nonblock);
-int	pty_slave_write(vnode_t *vn, const void *buf, u32 count, int nonblock);
-int	pty_slave_ioctl(vnode_t *vn, u64 cmd, void *arg);
-int	pty_read_available(vnode_t *vn);
-int	pty_write_available(vnode_t *vn);
-vnode_t	*pty_create_slave_vnode(int id);
-void	pty_slave_release(vnode_t *vn);
-void	pty_set_session_pgrp(int id, u32 sid, u32 pgid);
-void	pty_hangup(int id);
-void	pty_get_winsize(int id, struct winsize *ws);
-void	pty_set_winsize(int id, const struct winsize *ws);
-void	pty_get_termios(int id, struct termios *t);
-void	pty_set_termios(int id, const struct termios *t);
-int	pty_slave_read_idx(int id, void *buf, u32 count, int nonblock);
-int	pty_slave_write_idx(int id, const void *buf, u32 count, int nonblock);
+int
+pty_init(void);
+int
+pty_open_master(vnode_t **out);
+int
+pty_name(u32 number, char *buffer, int length);
+vnode_t *
+pty_create_slave_vnode(u32 number);
+int
+pty_publish_session(entity_id_t endpoint);
 
 #endif

@@ -210,7 +210,7 @@ ybx_is_dir(const char *path)
 {
 	struct api_fs_stat	st;
 
-	if (!path || fsStat(path, &st) < 0) {
+	if (!path || fsStat(path, &st, 0) < 0) {
 		return (0);
 	}
 	return (st.type == API_FS_TYPE_DIR);

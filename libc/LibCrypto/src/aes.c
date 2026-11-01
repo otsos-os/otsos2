@@ -13,6 +13,8 @@ $define %func lc_aes_init as function with args lc_aes_ctx *, const void *, uint
 $define %func lc_aes_wipe as procedure with args lc_aes_ctx *
 $define %func lc_aes_ige_encrypt as function with args ctx, iv, in, out, len
 $define %func lc_aes_ige_decrypt as function with args ctx, iv, in, out, len
+$define %func lc_aes_encrypt_block as procedure with args const lc_aes_ctx *, const void *, void *
+$define %func lc_aes_decrypt_block as procedure with args const lc_aes_ctx *, const void *, void *
 
 */
 
@@ -22,6 +24,7 @@ $space %internal xtime, gmul, aes_expand, aes_encrypt_block
 $space %internal aes_decrypt_block, xor_block
 $space %export lc_aes_init, lc_aes_wipe
 $space %export lc_aes_ige_encrypt, lc_aes_ige_decrypt
+$space %export lc_aes_encrypt_block, lc_aes_decrypt_block
 
 */
 
@@ -328,6 +331,30 @@ lc_aes_wipe(lc_aes_ctx *ctx)
 	if (ctx != NULL) {
 		lc_wipe(ctx, sizeof(*ctx));
 	}
+}
+
+/*
+ * Single block entry points.  AES-GCM needs raw encryption for its counter
+ * mode and GHASH keys, and callers that build other modes need both
+ * directions, so the internal primitives are exposed instead of being
+ * reachable only through the IGE mode that ssh uses.
+ */
+void
+lc_aes_encrypt_block(const lc_aes_ctx *ctx, const void *in, void *out)
+{
+	if (ctx == NULL || in == NULL || out == NULL) {
+		return;
+	}
+	aes_encrypt_block(ctx, (const uint8_t *)in, (uint8_t *)out);
+}
+
+void
+lc_aes_decrypt_block(const lc_aes_ctx *ctx, const void *in, void *out)
+{
+	if (ctx == NULL || in == NULL || out == NULL) {
+		return;
+	}
+	aes_decrypt_block(ctx, (const uint8_t *)in, (uint8_t *)out);
 }
 
 

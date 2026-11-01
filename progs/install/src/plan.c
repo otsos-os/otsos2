@@ -123,7 +123,7 @@ inst_module_read(const char *name, inst_module_t *mod)
 	if (len < 0 || (size_t)len + 1 > sizeof(key)) {
 		return (1);
 	}
-	reg = regOpen(INST_REG_HIVE, key, API_REG_OPEN_READ);
+	reg = regOpen(INST_REG_HIVE, key, API_REG_OPEN_READ, 0);
 	if (reg < 0) {
 		return (1);
 	}
@@ -180,7 +180,7 @@ inst_plan_load(inst_ctx_t *ctx)
 	memset(&ctx->plan, 0, sizeof(ctx->plan));
 
 
-	reg = regOpen(INST_REG_HIVE, INST_REG_MODULES, API_REG_OPEN_READ);
+	reg = regOpen(INST_REG_HIVE, INST_REG_MODULES, API_REG_OPEN_READ, 0);
 	if (reg < 0) {
 		inst_fail(ctx, "cannot read %s.%s: %s", INST_REG_HIVE,
 		    INST_REG_MODULES, strerror(errno));

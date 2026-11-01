@@ -1,48 +1,87 @@
 /* !DEFINES!
 
+$define %type api_con_mode as console settings saved around SSH input
 $define %type ssh_options as parsed SSH command line options
 $define %type ssh_run_state as channel loop exit state
+
+$define %func ssh_build_command as function with args int argc, char **argv, int
+	start, char *out, size_t out_size
 $define %func ssh_usage as procedure with args void
-$define %func ssh_error_name as function with args int
-$define %func ssh_log_level_name as function with args int
-$define %func ssh_log_callback as procedure with args void *, int, const char *
-$define %func ssh_write_all as function with args const void *, size_t
-$define %func ssh_copy_range as function with args char *, size_t, const char *, size_t
-$define %func ssh_parse_port as function with args const char *, uint32_t *
-$define %func ssh_parse_ipv4 as function with args const char *, uint32_t *
-$define %func ssh_parse_target as function with args ssh_options *, const char *
-$define %func ssh_parse_args as function with args int, char **, ssh_options *
-$define %func ssh_build_command as function with args int, char **, int, char *, size_t
-$define %func ssh_read_line as function with args char *, size_t, uint32_t
-$define %func ssh_read_password as function with args const char *, char *, size_t
-$define %func ssh_confirm_new_host as function with args const char *, const char *
-$define %func ssh_check_known_host as function with args const ssh_options *, result
-$define %func ssh_auth_password as function with args lssh_transport *, options
-$define %func ssh_term_size as procedure with args uint32_t *, uint32_t *, uint32_t *, uint32_t *
-$define %func ssh_channel_replenish as function with args transport, channel
-$define %func ssh_handle_channel_event as function with args transport, channel, event, state
-$define %func ssh_recv_channel_event as function with args transport, channel, buffer, state
-$define %func ssh_send_channel_data as function with args transport, channel, data, len
-$define %func ssh_register_events as function with args int, int
-$define %func ssh_run_interactive as function with args transport, channel
-$define %func ssh_run_exec_wait as function with args transport, channel
-$define %func ssh_open_and_run as function with args transport, options
-$define %func main as start with args int, char **, char **
+$define %func ssh_error_name as function with args int err
+$define %func ssh_log_level_name as function with args int level
+$define %func ssh_log_callback as procedure with args void *ctx, int level,
+	const char *message
+$define %func ssh_write_all as function with args const void *data, size_t len
+$define %func ssh_copy_range as function with args char *dst, size_t dst_size,
+	const char *src, size_t len
+$define %func ssh_parse_port as function with args const char *text, uint32_t
+	*out
+$define %func ssh_parse_ipv4 as function with args const char *text, uint32_t
+	*out
+$define %func ssh_parse_target as function with args ssh_options *opts, const
+	char *arg
+$define %func ssh_parse_args as function with args int argc, char **argv,
+	ssh_options *opts
+$define %func ssh_read_line as function with args char *buf, size_t size, int
+	echo
+$define %func ssh_read_password as function with args const char *prompt, char
+	*buf, size_t size
+$define %func ssh_confirm_new_host as function with args const char *host, const
+	char *fingerprint
+$define %func ssh_check_known_host as function with args const ssh_options
+	*opts, const lssh_client_handshake_result *result
+$define %func ssh_auth_password as function with args lssh_transport *transport,
+	const ssh_options *opts
+$define %func ssh_term_size as procedure with args uint32_t *cols, uint32_t
+	*rows, uint32_t *xpixel, uint32_t *ypixel
+$define %func ssh_channel_replenish as function with args lssh_transport
+	*transport, lssh_channel *channel
+$define %func ssh_handle_channel_event as function with args lssh_transport
+	*transport, lssh_channel *channel, const lssh_channel_event *event,
+	ssh_run_state *state
+$define %func ssh_recv_channel_event as function with args lssh_transport
+	*transport, lssh_channel *channel, lssh_buf *buf, ssh_run_state *state
+$define %func ssh_send_channel_data as function with args lssh_transport
+	*transport, lssh_channel *channel, const void *data, size_t len
+$define %func ssh_register_events as function with args int kq, int net_handle,
+	int input_handle
+$define %func ssh_run_interactive as function with args lssh_transport
+	*transport, lssh_channel *channel
+$define %func ssh_run_exec_wait as function with args lssh_transport *transport,
+	lssh_channel *channel
+$define %func ssh_open_and_run as function with args lssh_transport *transport,
+	const ssh_options *opts
+$define %func main as start with args int argc, char **argv, char **envp
 
 */
 
 /* !SPACE!
 
-$space %internal ssh_usage, ssh_error_name, ssh_log_level_name
-$space %internal ssh_log_callback, ssh_write_all
-$space %internal ssh_copy_range, ssh_parse_port, ssh_parse_ipv4
-$space %internal ssh_parse_target, ssh_parse_args, ssh_build_command
-$space %internal ssh_read_line, ssh_read_password, ssh_confirm_new_host
-$space %internal ssh_check_known_host, ssh_auth_password, ssh_term_size
-$space %internal ssh_channel_replenish, ssh_handle_channel_event
-$space %internal ssh_recv_channel_event, ssh_send_channel_data
-$space %internal ssh_register_events, ssh_run_interactive
-$space %internal ssh_run_exec_wait, ssh_open_and_run
+$space %internal ssh_build_command
+$space %internal ssh_usage
+$space %internal ssh_error_name
+$space %internal ssh_log_level_name
+$space %internal ssh_log_callback
+$space %internal ssh_write_all
+$space %internal ssh_copy_range
+$space %internal ssh_parse_port
+$space %internal ssh_parse_ipv4
+$space %internal ssh_parse_target
+$space %internal ssh_parse_args
+$space %internal ssh_read_line
+$space %internal ssh_read_password
+$space %internal ssh_confirm_new_host
+$space %internal ssh_check_known_host
+$space %internal ssh_auth_password
+$space %internal ssh_term_size
+$space %internal ssh_channel_replenish
+$space %internal ssh_handle_channel_event
+$space %internal ssh_recv_channel_event
+$space %internal ssh_send_channel_data
+$space %internal ssh_register_events
+$space %internal ssh_run_interactive
+$space %internal ssh_run_exec_wait
+$space %internal ssh_open_and_run
 $space %export main
 
 */
@@ -91,7 +130,6 @@ $space %export main
 #define SSH_PASSWORD_MAX	256
 #define SSH_PROMPT_MAX		192
 #define SSH_AUTH_TRIES		3
-#define SSH_STDIN_IDENT		0
 #define SSH_STDIN_BUF		1024
 
 typedef struct ssh_options {
@@ -113,8 +151,8 @@ typedef struct ssh_run_state {
 	int	exit_status;
 } ssh_run_state;
 
-static int	ssh_build_command(int argc, char **argv, int start,
-		    char *out, size_t out_size);
+static int
+ssh_build_command(int argc, char **argv, int start, char *out, size_t out_size);
 
 static void
 ssh_usage(void)
@@ -179,8 +217,8 @@ static void
 ssh_log_callback(void *ctx, int level, const char *message)
 {
 	(void)ctx;
-	fprintf(stderr, "ssh: libssh %s: %s\n",
-	    ssh_log_level_name(level), message ? message : "");
+	fprintf(stderr, "ssh: libssh %s: %s\n", ssh_log_level_name(level),
+		message ? message : "");
 	fflush(stderr);
 }
 
@@ -197,7 +235,8 @@ ssh_write_all(const void *data, size_t len)
 	p = (const uint8_t *)data;
 	off = 0;
 	while (off < len) {
-		n = termWrite(p + off, len - off);
+		n = entityWrite(ioGetStandard(IO_STANDARD_OUTPUT), p + off,
+			len - off);
 		if (n <= 0) {
 			return (-1);
 		}
@@ -291,8 +330,8 @@ ssh_parse_target(ssh_options *opts, const char *arg)
 	if (at) {
 		user_len = (size_t)(at - arg);
 		if (user_len == 0 ||
-		    ssh_copy_range(opts->user, sizeof(opts->user),
-		    arg, user_len) != 0) {
+			ssh_copy_range(opts->user, sizeof(opts->user), arg,
+				user_len) != 0) {
 			return (-1);
 		}
 		opts->has_user = 1;
@@ -303,14 +342,14 @@ ssh_parse_target(ssh_options *opts, const char *arg)
 	if (colon) {
 		host_len = (size_t)(colon - host_start);
 		if (host_len == 0 ||
-		    ssh_parse_port(colon + 1, &opts->port) != 0) {
+			ssh_parse_port(colon + 1, &opts->port) != 0) {
 			return (-1);
 		}
 	} else {
 		host_len = strlen(host_start);
 	}
-	if (ssh_copy_range(opts->host, sizeof(opts->host),
-	    host_start, host_len) != 0) {
+	if (ssh_copy_range(opts->host, sizeof(opts->host), host_start,
+		    host_len) != 0) {
 		return (-1);
 	}
 	if (ssh_parse_ipv4(opts->host, &opts->ip) != 0) {
@@ -338,7 +377,7 @@ ssh_parse_args(int argc, char **argv, ssh_options *opts)
 			break;
 		}
 		if (strcmp(argv[i], "-h") == 0 ||
-		    strcmp(argv[i], "--help") == 0) {
+			strcmp(argv[i], "--help") == 0) {
 			return (1);
 		}
 		if (argv[i][0] == '-' && argv[i][1] == 'v') {
@@ -355,7 +394,7 @@ ssh_parse_args(int argc, char **argv, ssh_options *opts)
 		if (strcmp(argv[i], "-p") == 0) {
 			i++;
 			if (i >= argc ||
-			    ssh_parse_port(argv[i], &opts->port) != 0) {
+				ssh_parse_port(argv[i], &opts->port) != 0) {
 				return (-1);
 			}
 			i++;
@@ -371,8 +410,8 @@ ssh_parse_args(int argc, char **argv, ssh_options *opts)
 		if (strcmp(argv[i], "-l") == 0) {
 			i++;
 			if (i >= argc ||
-			    ssh_copy_range(opts->user, sizeof(opts->user),
-			    argv[i], strlen(argv[i])) != 0) {
+				ssh_copy_range(opts->user, sizeof(opts->user),
+					argv[i], strlen(argv[i])) != 0) {
 				return (-1);
 			}
 			opts->has_user = 1;
@@ -381,7 +420,7 @@ ssh_parse_args(int argc, char **argv, ssh_options *opts)
 		}
 		if (strncmp(argv[i], "-l", 2) == 0 && argv[i][2] != '\0') {
 			if (ssh_copy_range(opts->user, sizeof(opts->user),
-			    argv[i] + 2, strlen(argv[i] + 2)) != 0) {
+				    argv[i] + 2, strlen(argv[i] + 2)) != 0) {
 				return (-1);
 			}
 			opts->has_user = 1;
@@ -413,8 +452,8 @@ ssh_parse_args(int argc, char **argv, ssh_options *opts)
 		if (!env_user || env_user[0] == '\0') {
 			env_user = "user";
 		}
-		if (ssh_copy_range(opts->user, sizeof(opts->user),
-		    env_user, strlen(env_user)) != 0) {
+		if (ssh_copy_range(opts->user, sizeof(opts->user), env_user,
+			    strlen(env_user)) != 0) {
 			return (-1);
 		}
 		opts->has_user = 1;
@@ -422,18 +461,17 @@ ssh_parse_args(int argc, char **argv, ssh_options *opts)
 	if (i < argc) {
 		opts->has_command = 1;
 		if (ssh_build_command(argc, argv, i, opts->command,
-		    sizeof(opts->command)) != 0) {
+			    sizeof(opts->command)) != 0) {
 			return (-1);
 		}
 	}
 	opts->use_pty = (!opts->has_command && !opts->no_tty) ||
-	    (opts->has_command && opts->force_tty && !opts->no_tty);
+			(opts->has_command && opts->force_tty && !opts->no_tty);
 	return (0);
 }
 
 static int
-ssh_build_command(int argc, char **argv, int start, char *out,
-    size_t out_size)
+ssh_build_command(int argc, char **argv, int start, char *out, size_t out_size)
 {
 	size_t	pos, len;
 	int	i;
@@ -458,40 +496,75 @@ ssh_build_command(int argc, char **argv, int start, char *out,
 }
 
 static int
-ssh_read_line(char *buf, size_t size, uint32_t flags)
+ssh_read_line(char *buf, size_t size, int echo)
 {
+	struct api_con_mode saved;
 	size_t	pos;
-	ssize_t	n;
+	ssize_t count;
+	int standard_io[IO_STANDARD_COUNT];
+	int input, result, saved_errno, raw;
 	char	c;
 
 	if (!buf || size == 0) {
 		return (-1);
 	}
+	if (ioGetStandards(standard_io) < 0) {
+		return (-1);
+	}
+	input = standard_io[IO_STANDARD_INPUT];
+	if (input < 0) {
+		errno = EBADF;
+		return (-1);
+	}
+	raw = 0;
+	if (conEnterRaw(input, &saved) == 0) {
+		raw = 1;
+	} else if (errno != ENOTSUP && errno != ENOTTY) {
+		return (-1);
+	}
 	pos = 0;
+	result = -1;
 	for (;;) {
-		n = termReadFlags(&c, 1, flags | TERM_READ_IGNORE_SIGINT);
-		if (n < 0) {
-			return (-1);
+		count = entityRead(input, &c, 1);
+		if (count < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			break;
 		}
-		if (n == 0) {
-			continue;
+		if (count == 0) {
+			break;
 		}
 		if (c == '\r' || c == '\n') {
-			buf[pos] = '\0';
-			return ((int)pos);
+			result = (int)pos;
+			break;
 		}
 		if (c == 0x03) {
-			buf[0] = '\0';
-			return (-2);
+			pos = 0;
+			result = -2;
+			break;
 		}
 		if ((c == '\b' || c == 0x7f) && pos > 0) {
 			pos--;
+			if (echo) {
+				(void)ssh_write_all("\b \b", 3);
+			}
 			continue;
 		}
 		if ((uint8_t)c >= 32 && pos + 1 < size) {
 			buf[pos++] = c;
+			if (echo) {
+				(void)ssh_write_all(&c, 1);
+			}
 		}
 	}
+	buf[pos] = '\0';
+	saved_errno = errno;
+	if (raw && conRestoreMode(input, &saved) < 0 && result >= 0) {
+		return (-1);
+	}
+	errno = saved_errno;
+	return (result);
 }
 
 static int
@@ -503,7 +576,7 @@ ssh_read_password(const char *prompt, char *buf, size_t size)
 		return (-1);
 	}
 	ssh_write_all(prompt, strlen(prompt));
-	ret = ssh_read_line(buf, size, TERM_READ_NO_ECHO);
+	ret = ssh_read_line(buf, size, 0);
 	ssh_write_all("\n", 1);
 	return (ret);
 }
@@ -518,7 +591,7 @@ ssh_confirm_new_host(const char *host, const char *fingerprint)
 	printf("ED25519 key fingerprint is SHA256-hex:%s.\n", fingerprint);
 	printf("Are you sure you want to continue connecting (yes/no)? ");
 	fflush(stdout);
-	ret = ssh_read_line(answer, sizeof(answer), 0);
+	ret = ssh_read_line(answer, sizeof(answer), 1);
 	if (ret < 0) {
 		printf("\n");
 		return (-1);
@@ -532,7 +605,7 @@ ssh_confirm_new_host(const char *host, const char *fingerprint)
 
 static int
 ssh_check_known_host(const ssh_options *opts,
-    const lssh_client_handshake_result *result)
+	const lssh_client_handshake_result *result)
 {
 	lssh_knownhost_result	kh;
 	lssh_slice		host_key;
@@ -544,14 +617,14 @@ ssh_check_known_host(const ssh_options *opts,
 	ret = lssh_knownhost_fingerprint_hex(host_key, fp, sizeof(fp));
 	if (ret != LSSH_OK) {
 		printf("ssh: host key fingerprint failed: %s\n",
-		    ssh_error_name(ret));
+			ssh_error_name(ret));
 		return (-1);
 	}
-	ret = lssh_knownhosts_check(SSH_KNOWN_HOSTS, opts->host,
-	    opts->port, host_key, &kh);
+	ret = lssh_knownhosts_check(SSH_KNOWN_HOSTS, opts->host, opts->port,
+		host_key, &kh);
 	if (ret != LSSH_OK) {
 		printf("ssh: known_hosts check failed: %s\n",
-		    ssh_error_name(ret));
+			ssh_error_name(ret));
 		return (-1);
 	}
 	if (kh.status == LSSH_KNOWNHOST_TRUSTED) {
@@ -559,21 +632,21 @@ ssh_check_known_host(const ssh_options *opts,
 	}
 	if (kh.status == LSSH_KNOWNHOST_CHANGED) {
 		printf("ssh: WARNING: REMOTE HOST IDENTIFICATION CHANGED!\n");
-		printf("ssh: offending key for %s at %s:%u\n",
-		    kh.host, SSH_KNOWN_HOSTS, (unsigned int)kh.line);
+		printf("ssh: offending key for %s at %s:%u\n", kh.host,
+			SSH_KNOWN_HOSTS, (unsigned int)kh.line);
 		printf("ssh: presented ED25519 fingerprint SHA256-hex:%s\n",
-		    fp);
+			fp);
 		return (-1);
 	}
 	if (ssh_confirm_new_host(kh.host, fp) != 0) {
 		printf("ssh: host key not accepted\n");
 		return (-1);
 	}
-	ret = lssh_knownhosts_add(SSH_KNOWN_HOSTS, opts->host,
-	    opts->port, host_key);
+	ret = lssh_knownhosts_add(SSH_KNOWN_HOSTS, opts->host, opts->port,
+		host_key);
 	if (ret != LSSH_OK) {
 		printf("ssh: failed to write %s: %s\n", SSH_KNOWN_HOSTS,
-		    ssh_error_name(ret));
+			ssh_error_name(ret));
 		return (-1);
 	}
 	printf("Warning: Permanently added '%s' to known hosts.\n", kh.host);
@@ -589,8 +662,8 @@ ssh_auth_password(lssh_transport *transport, const ssh_options *opts)
 
 	ret = LSSH_ERR_AUTH;
 	for (attempt = 0; attempt < SSH_AUTH_TRIES; attempt++) {
-		n = snprintf(prompt, sizeof(prompt), "%s@%s's password: ",
-		    opts->user, opts->host);
+		n = snprintf(prompt, sizeof(prompt),
+			"%s@%s's password: ", opts->user, opts->host);
 		if (n < 0 || (size_t)n >= sizeof(prompt)) {
 			return (LSSH_ERR_RANGE);
 		}
@@ -600,7 +673,7 @@ ssh_auth_password(lssh_transport *transport, const ssh_options *opts)
 			return (LSSH_ERR_IO);
 		}
 		ret = lssh_client_auth_password(transport, opts->user,
-		    password);
+			password);
 		lc_wipe(password, sizeof(password));
 		if (ret == LSSH_OK) {
 			return (LSSH_OK);
@@ -615,15 +688,15 @@ ssh_auth_password(lssh_transport *transport, const ssh_options *opts)
 
 static void
 ssh_term_size(uint32_t *cols, uint32_t *rows, uint32_t *xpixel,
-    uint32_t *ypixel)
+	uint32_t *ypixel)
 {
-	struct api_term_info	info;
+	struct api_con_size info;
 
 	*cols = 80;
 	*rows = 25;
 	*xpixel = 0;
 	*ypixel = 0;
-	if (termInfo(&info) != 0) {
+	if (conGetSize(ioGetStandard(IO_STANDARD_INPUT), &info) != 0) {
 		return;
 	}
 	if (info.cols != 0) {
@@ -642,17 +715,16 @@ ssh_channel_replenish(lssh_transport *transport, lssh_channel *channel)
 	uint32_t	adjust;
 
 	if (!channel->open ||
-	    channel->local_window >= LSSH_CHANNEL_DEFAULT_WINDOW / 2) {
+		channel->local_window >= LSSH_CHANNEL_DEFAULT_WINDOW / 2) {
 		return (LSSH_OK);
 	}
 	adjust = LSSH_CHANNEL_DEFAULT_WINDOW - channel->local_window;
-	return (lssh_client_channel_adjust_window(transport, channel,
-	    adjust));
+	return (lssh_client_channel_adjust_window(transport, channel, adjust));
 }
 
 static int
 ssh_handle_channel_event(lssh_transport *transport, lssh_channel *channel,
-    const lssh_channel_event *event, ssh_run_state *state)
+	const lssh_channel_event *event, ssh_run_state *state)
 {
 	int	ret;
 
@@ -668,7 +740,7 @@ ssh_handle_channel_event(lssh_transport *transport, lssh_channel *channel,
 		}
 		ret = ssh_channel_replenish(transport, channel);
 	} else if (event->type == LSSH_MSG_CHANNEL_REQUEST &&
-	    event->has_exit_status) {
+		   event->has_exit_status) {
 		state->exit_status = (int)event->exit_status;
 	} else if (event->type == LSSH_MSG_CHANNEL_CLOSE) {
 		state->done = 1;
@@ -683,23 +755,21 @@ ssh_handle_channel_event(lssh_transport *transport, lssh_channel *channel,
 
 static int
 ssh_recv_channel_event(lssh_transport *transport, lssh_channel *channel,
-    lssh_buf *buf, ssh_run_state *state)
+	lssh_buf *buf, ssh_run_state *state)
 {
 	lssh_channel_event	event;
 	int			ret;
 
-	ret = lssh_client_channel_recv_event(transport, channel, buf,
-	    &event);
+	ret = lssh_client_channel_recv_event(transport, channel, buf, &event);
 	if (ret != LSSH_OK) {
 		return (ret);
 	}
-	return (ssh_handle_channel_event(transport, channel, &event,
-	    state));
+	return (ssh_handle_channel_event(transport, channel, &event, state));
 }
 
 static int
 ssh_send_channel_data(lssh_transport *transport, lssh_channel *channel,
-    const void *data, size_t len)
+	const void *data, size_t len)
 {
 	const uint8_t	*p;
 	size_t		off, chunk, max_chunk;
@@ -722,8 +792,8 @@ ssh_send_channel_data(lssh_transport *transport, lssh_channel *channel,
 		if (chunk > max_chunk) {
 			chunk = max_chunk;
 		}
-		ret = lssh_client_channel_send_data(transport, channel,
-		    p + off, chunk);
+		ret = lssh_client_channel_send_data(transport, channel, p + off,
+			chunk);
 		if (ret != LSSH_OK) {
 			return (ret);
 		}
@@ -733,58 +803,75 @@ ssh_send_channel_data(lssh_transport *transport, lssh_channel *channel,
 }
 
 static int
-ssh_register_events(int kq, int net_handle)
+ssh_register_events(int kq, int net_handle, int input_handle)
 {
 	struct kevent	changes[2];
-	int		ret;
+	int count, ret;
 
 	memset(changes, 0, sizeof(changes));
-	changes[0].ident = SSH_STDIN_IDENT;
-	changes[0].filter = EVFILT_READ;
-	changes[0].flags = EV_ADD | EV_CLEAR;
-	changes[1].ident = (uint64_t)net_handle;
-	changes[1].filter = EVFILT_READ;
-	changes[1].flags = EV_ADD | EV_CLEAR;
-	ret = eventWait(kq, changes, 2, NULL, 0, -1);
-	if (ret < 0) {
-		return (-1);
+	count = 0;
+	if (input_handle >= 0) {
+		changes[count].ident = (uint64_t)input_handle;
+		changes[count].filter = EVFILT_READ;
+		changes[count].flags = EV_ADD | EV_CLEAR;
+		count++;
 	}
-	return (0);
+	changes[count].ident = (uint64_t)net_handle;
+	changes[count].filter = EVFILT_READ;
+	changes[count].flags = EV_ADD | EV_CLEAR;
+	count++;
+	ret = eventWait(kq, changes, count, NULL, 0, -1);
+	return (ret < 0 ? -1 : 0);
 }
 
 static int
 ssh_run_interactive(lssh_transport *transport, lssh_channel *channel)
 {
-	struct api_term_mode	saved_mode;
+	struct api_con_mode saved_mode;
 	struct kevent		event;
+	struct kevent input_change;
 	lssh_buf		buf;
 	ssh_run_state		state;
 	char			input[SSH_STDIN_BUF];
 	size_t			want;
 	ssize_t			n;
-	int			kq, pending, ret, raw;
+	int standard_io[IO_STANDARD_COUNT];
+	int kq, pending, ret, raw, input_handle;
 
 	memset(&state, 0, sizeof(state));
 	state.exit_status = 0;
 	raw = 0;
 	kq = -1;
+	if (ioGetStandards(standard_io) < 0) {
+		return (LSSH_ERR_IO);
+	}
+	input_handle = standard_io[IO_STANDARD_INPUT];
 	ret = lssh_buf_init(&buf, 4096);
 	if (ret != LSSH_OK) {
 		return (ret);
 	}
-	if (termEnterRaw(&saved_mode) != 0) {
-		lssh_buf_free(&buf);
-		return (LSSH_ERR_IO);
+	if (input_handle >= 0) {
+		if (conEnterRaw(input_handle, &saved_mode) == 0) {
+			raw = 1;
+		} else if (errno != ENOTSUP && errno != ENOTTY) {
+			ret = LSSH_ERR_IO;
+			goto out;
+		}
 	}
-	raw = 1;
 	kq = eventKqueue();
 	if (kq < 0) {
 		ret = LSSH_ERR_IO;
 		goto out;
 	}
-	if (ssh_register_events(kq, transport->handle) != 0) {
+	if (ssh_register_events(kq, transport->handle, input_handle) != 0) {
 		ret = LSSH_ERR_IO;
 		goto out;
+	}
+	if (input_handle < 0) {
+		ret = lssh_client_channel_send_eof(transport, channel);
+		if (ret != LSSH_OK) {
+			goto out;
+		}
 	}
 
 	while (!state.done) {
@@ -794,8 +881,8 @@ ssh_run_interactive(lssh_transport *transport, lssh_channel *channel)
 			break;
 		}
 		if (pending > 0) {
-			ret = ssh_recv_channel_event(transport, channel,
-			    &buf, &state);
+			ret = ssh_recv_channel_event(transport, channel, &buf,
+				&state);
 			if (ret != LSSH_OK) {
 				break;
 			}
@@ -810,34 +897,46 @@ ssh_run_interactive(lssh_transport *transport, lssh_channel *channel)
 		if (ret == 0 || event.filter != EVFILT_READ) {
 			continue;
 		}
-		if (event.ident == SSH_STDIN_IDENT) {
+		if (event.ident == (uint64_t)input_handle) {
 			want = sizeof(input);
 			if (event.data > 0 &&
-			    (uint64_t)event.data < (uint64_t)want) {
+				(uint64_t)event.data < (uint64_t)want) {
 				want = (size_t)event.data;
 			}
-			n = termReadFlags(input, want,
-			    TERM_READ_IGNORE_SIGINT);
+			n = ioReadFlags(input_handle, input, want,
+				IO_F_NONBLOCK);
 			if (n < 0) {
+				if (errno == EAGAIN || errno == EINTR) {
+					continue;
+				}
 				ret = LSSH_ERR_IO;
 				break;
 			}
 			if (n == 0) {
+				memset(&input_change, 0, sizeof(input_change));
+				input_change.ident = (uint64_t)input_handle;
+				input_change.filter = EVFILT_READ;
+				input_change.flags = EV_DELETE;
+				if (eventWait(kq, &input_change, 1, NULL, 0,
+					    0) < 0) {
+					ret = LSSH_ERR_IO;
+					break;
+				}
 				ret = lssh_client_channel_send_eof(transport,
-				    channel);
+					channel);
 				if (ret != LSSH_OK) {
 					break;
 				}
 				continue;
 			}
-			ret = ssh_send_channel_data(transport, channel,
-			    input, (size_t)n);
+			ret = ssh_send_channel_data(transport, channel, input,
+				(size_t)n);
 			if (ret != LSSH_OK) {
 				break;
 			}
 		} else if (event.ident == (uint64_t)transport->handle) {
-			ret = ssh_recv_channel_event(transport, channel,
-			    &buf, &state);
+			ret = ssh_recv_channel_event(transport, channel, &buf,
+				&state);
 			if (ret != LSSH_OK) {
 				break;
 			}
@@ -848,8 +947,9 @@ out:
 	if (kq >= 0) {
 		eventClose(kq);
 	}
-	if (raw) {
-		termRestoreMode(&saved_mode);
+	if (raw && conRestoreMode(input_handle, &saved_mode) < 0 &&
+		ret == LSSH_OK) {
+		ret = LSSH_ERR_IO;
 	}
 	lssh_buf_free(&buf);
 	if (ret == LSSH_OK) {
@@ -872,8 +972,7 @@ ssh_run_exec_wait(lssh_transport *transport, lssh_channel *channel)
 		return (ret);
 	}
 	while (!state.done) {
-		ret = ssh_recv_channel_event(transport, channel, &buf,
-		    &state);
+		ret = ssh_recv_channel_event(transport, channel, &buf, &state);
 		if (ret != LSSH_OK) {
 			break;
 		}
@@ -899,15 +998,15 @@ ssh_open_and_run(lssh_transport *transport, const ssh_options *opts)
 	if (opts->use_pty) {
 		ssh_term_size(&cols, &rows, &xpixel, &ypixel);
 		ret = lssh_client_channel_request_pty(transport, &channel,
-		    "xterm", cols, rows, xpixel, ypixel);
+			"xterm", cols, rows, xpixel, ypixel);
 		if (ret != LSSH_OK) {
 			printf("ssh: warning: pty request failed: %s\n",
-			    ssh_error_name(ret));
+				ssh_error_name(ret));
 		}
 	}
 	if (opts->has_command) {
 		ret = lssh_client_channel_request_exec(transport, &channel,
-		    opts->command);
+			opts->command);
 		if (ret != LSSH_OK) {
 			return (ret);
 		}
@@ -940,18 +1039,17 @@ main(int argc, char **argv, char **envp)
 		return (parse_ret > 0 ? 0 : 1);
 	}
 	if (opts.verbose > 0) {
-		lssh_log_set(opts.verbose > 1 ? LSSH_LOG_DEBUG :
-		    LSSH_LOG_INFO, ssh_log_callback, NULL);
+		lssh_log_set(opts.verbose > 1 ? LSSH_LOG_DEBUG : LSSH_LOG_INFO,
+			ssh_log_callback, NULL);
 	}
 
 	ret = lssh_transport_init(&transport);
 	if (ret != LSSH_OK) {
-		printf("ssh: transport init failed: %s\n",
-		    ssh_error_name(ret));
+		printf("ssh: transport init failed: %s\n", ssh_error_name(ret));
 		return (1);
 	}
 	printf("ssh: connecting to %s:%u\n", opts.host,
-	    (unsigned int)opts.port);
+		(unsigned int)opts.port);
 	ret = lssh_transport_connect_ipv4(&transport, opts.ip, opts.port);
 	if (ret != LSSH_OK) {
 		printf("ssh: connect failed: %s\n", ssh_error_name(ret));
@@ -970,8 +1068,7 @@ main(int argc, char **argv, char **envp)
 	}
 	ret = ssh_auth_password(&transport, &opts);
 	if (ret != LSSH_OK) {
-		printf("ssh: authentication failed: %s\n",
-		    ssh_error_name(ret));
+		printf("ssh: authentication failed: %s\n", ssh_error_name(ret));
 		lssh_transport_free(&transport);
 		return (1);
 	}

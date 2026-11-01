@@ -155,7 +155,7 @@ inst_walk(inst_ctx_t *ctx, const char *root, inst_walk_fn fn, void *arg)
 	}
 
 	memset(&st, 0, sizeof(st));
-	if (fsStat(root, &st) != 0) {
+	if (fsStat(root, &st, 0) != 0) {
 		inst_fail(ctx, "cannot stat %s: %s", root, strerror(errno));
 		return (-1);
 	}
@@ -206,7 +206,7 @@ inst_walk(inst_ctx_t *ctx, const char *root, inst_walk_fn fn, void *arg)
 		}
 
 		memset(&st, 0, sizeof(st));
-		if (fsStat(path, &st) != 0) {
+		if (fsStat(path, &st, 0) != 0) {
 			inst_fail(ctx, "cannot stat %s: %s", path,
 			    strerror(errno));
 			free(stack);

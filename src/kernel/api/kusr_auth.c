@@ -32,7 +32,7 @@ $define %type int as 32 bit signed
 $define %type char as 8 bit signed
 $define %type process_t as process control block
 
-$define %func api_kusr_auth as function with args const char *
+$define %func api_kusr_auth as function with args const char *password
 
 */
 
@@ -60,12 +60,12 @@ $space %export api_kusr_auth
 int
 api_kusr_auth(const char *password)
 {
-	process_t	*proc;
 	char		kpass[128];
 	char		stored_hash[KUSR_AUTH_HASH_HEX_LEN];
 	char		stored_salt[KUSR_AUTH_SALT_HEX_LEN];
-	u8		salt[KUSR_AUTH_SALT_LEN];
 	u8		expected_hash[KUSR_AUTH_HASH_LEN];
+	u8		salt[KUSR_AUTH_SALT_LEN];
+	process_t	*proc;
 	u32		iterations, salt_decoded, hash_decoded;
 	int		configured, pass_len, max_pass;
 	int		ret, match;
@@ -83,6 +83,7 @@ api_kusr_auth(const char *password)
 	pass_len = 0;
 	while (pass_len < max_pass) {
 		if (!is_user_address(password + pass_len, 1)) {
+			crypto_secure_wipe(kpass, sizeof(kpass));
 			return (-API_ERR_BAD_ADDR);
 		}
 		if (password[pass_len] == '\0') {
@@ -103,20 +104,20 @@ api_kusr_auth(const char *password)
 	}
 
 	configured = 0;
-	ret = cm_get_bool(KUSR_AUTH_REG_HIVE, KUSR_AUTH_REG_KEY,
+	ret = cm_get_bool(0, KUSR_AUTH_REG_HIVE, KUSR_AUTH_REG_KEY,
 	    "Configured", &configured);
 	if (ret != 0 || !configured) {
 		crypto_secure_wipe(kpass, sizeof(kpass));
 		return (-API_ERR_NOT_FOUND);
 	}
 
-	ret = cm_get_string(KUSR_AUTH_REG_HIVE, KUSR_AUTH_REG_KEY,
+	ret = cm_get_string(0, KUSR_AUTH_REG_HIVE, KUSR_AUTH_REG_KEY,
 	    "PasswordHash", stored_hash, sizeof(stored_hash));
 	if (ret != 0) {
 		crypto_secure_wipe(kpass, sizeof(kpass));
 		return (ret);
 	}
-	ret = cm_get_string(KUSR_AUTH_REG_HIVE, KUSR_AUTH_REG_KEY,
+	ret = cm_get_string(0, KUSR_AUTH_REG_HIVE, KUSR_AUTH_REG_KEY,
 	    "PasswordSalt", stored_salt, sizeof(stored_salt));
 	if (ret != 0) {
 		crypto_secure_wipe(kpass, sizeof(kpass));
@@ -124,7 +125,7 @@ api_kusr_auth(const char *password)
 		return (ret);
 	}
 
-	iterations = cm_get_u32_default(KUSR_AUTH_REG_HIVE,
+	iterations = cm_get_u32_default(0, KUSR_AUTH_REG_HIVE,
 	    KUSR_AUTH_REG_KEY, "Iterations", KUSR_AUTH_DEFAULT_ITERS);
 	memset(salt, 0, sizeof(salt));
 	memset(expected_hash, 0, sizeof(expected_hash));

@@ -773,7 +773,7 @@ net_endpoint_tcp_ack_tx(net_endpoint_t *ep, u32 ack)
 
 	net_endpoint_tcp_flush(ep);
 	proc_wakeup((void *)ep);
-	event_notify_net_change(ep);
+	net_endpoint_notify_readiness(ep, EVENT_WRITE | EVENT_ALWAYS | EVENT_READ_HUP);
 }
 
 static int
@@ -807,7 +807,7 @@ net_endpoint_tcp_rx_push(net_endpoint_t *ep, const u8 *data, u16 len)
 	ep->tcp_rx_tail = (ep->tcp_rx_tail + to_copy) % ep->tcp_rx_size;
 	ep->tcp_rx_count += to_copy;
 	proc_wakeup((void *)ep);
-	event_notify_net_change(ep);
+	net_endpoint_notify_readiness(ep, EVENT_READ);
 	return ((int)to_copy);
 }
 
@@ -842,7 +842,6 @@ net_endpoint_tcp_rx_pop(net_endpoint_t *ep, u8 *buf, u32 len)
 	 * never learns the window reopened and the transfer stalls.
 	 */
 	net_endpoint_tcp_window_update(ep);
-	event_notify_net_change(ep);
 	return ((int)to_copy);
 }
 
@@ -1122,7 +1121,7 @@ net_endpoint_tcp_queue_accept(net_endpoint_t *ep)
 	ep->tcp_parent = -1;
 
 	proc_wakeup((void *)parent);
-	event_notify_net_change(parent);
+	net_endpoint_notify_readiness(parent, EVENT_READ);
 	return (0);
 }
 
@@ -1379,7 +1378,6 @@ net_endpoint_tcp_accept(net_endpoint_t *ep, net_endpoint_t **out_ep,
 		addr->ifindex = child->ifindex;
 	}
 	*out_ep = child;
-	event_notify_net_change(ep);
 	return (0);
 }
 
@@ -1707,7 +1705,7 @@ net_endpoint_tcp_input(net_iface_t *iface, u32 src_ip, u32 dst_ip,
 			return (1);
 		}
 		proc_wakeup((void *)ep);
-		event_notify_net_change(ep);
+		net_endpoint_notify_readiness(ep, EVENT_ALL);
 		return (1);
 	}
 
@@ -1739,7 +1737,7 @@ net_endpoint_tcp_input(net_iface_t *iface, u32 src_ip, u32 dst_ip,
 			}
 			net_endpoint_tcp_send_ack(ep);
 			proc_wakeup((void *)ep);
-			event_notify_net_change(ep);
+			net_endpoint_notify_readiness(ep, EVENT_ALL);
 			return (1);
 		}
 		return (1);
@@ -1759,7 +1757,7 @@ net_endpoint_tcp_input(net_iface_t *iface, u32 src_ip, u32 dst_ip,
 				net_endpoint_tcp_drop(ep);
 			} else {
 				proc_wakeup((void *)ep);
-				event_notify_net_change(ep);
+				net_endpoint_notify_readiness(ep, EVENT_ALL);
 			}
 		} else if (flags & TCP_FLAG_SYN) {
 			(void)net_endpoint_tcp_flush(ep);
@@ -1842,7 +1840,7 @@ net_endpoint_tcp_input(net_iface_t *iface, u32 src_ip, u32 dst_ip,
 		}
 		net_endpoint_tcp_send_ack(ep);
 		proc_wakeup((void *)ep);
-		event_notify_net_change(ep);
+		net_endpoint_notify_readiness(ep, EVENT_READ | EVENT_ALWAYS | EVENT_READ_HUP);
 	}
 
 	return (1);
@@ -1894,7 +1892,7 @@ net_endpoint_tcp_tick(void)
 			ep->tcp_error = API_ERR_IO;
 			net_endpoint_tcp_set_state(ep, TCP_STATE_CLOSED);
 			proc_wakeup((void *)ep);
-			event_notify_net_change(ep);
+			net_endpoint_notify_readiness(ep, EVENT_ALL);
 			if (ep->tcp_parent >= 0 || ep->tcp_orphan) {
 				net_endpoint_tcp_drop(ep);
 			}

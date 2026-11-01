@@ -1,0 +1,1 @@
+LibKeyMap parses and loads `.kmap` files, validates their tables and translates physical keys to Unicode using those tables. Settings owns registry writes and shortcut recording; SWM owns registry reads, active layouts, switching and the recovery layout.

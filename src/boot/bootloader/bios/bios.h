@@ -29,7 +29,7 @@
 $define %type u8 as 8 bit unsigned
 $define %type u16 as 16 bit unsigned
 $define %type u32 as 32 bit unsigned
-$define %type bios_boot_info_t as BIOS data collected before protected mode
+$define %type bios_boot_info_t as BIOS memory and RGB framebuffer data
 $define %type bios_mmap_entry_t as BIOS E820 memory map entry
 $define %type bios_layout_t as boot image payload layout sector
 
@@ -79,7 +79,12 @@ typedef struct {
 	u32	fb_height;
 	u32	fb_bpp;
 	u32	fb_type;
+	u8	fb_color_info[6];
 } bios_boot_info_t;
+
+_Static_assert(__builtin_offsetof(bios_boot_info_t, fb_color_info) == 36,
+    "real mode framebuffer channel offset");
+_Static_assert(sizeof(bios_boot_info_t) == 44, "real mode boot info size");
 
 typedef struct {
 	u64	base_addr;
@@ -99,15 +104,25 @@ extern bios_boot_info_t	bios_boot_info;
 extern u32		bios_mmap_count;
 extern bios_mmap_entry_t	bios_mmap_entries[BIOS_E820_MAX];
 
-void	bios_console_init(void);
-void	bios_console_putc(char c);
-void	bios_console_puts(const char *str);
-void	bios_console_puthex(u32 value);
-int	bios_disk_read(u32 lba, u32 sectors, void *dst);
-void	bios_disk_select(u32 drive);
-u32	bios_disk_current(void);
-int	bios_disk_present(u32 drive);
-void	bios_halt(void);
-void	bios_jump_kernel(u32 entry, u32 magic, u32 info);
+void
+bios_console_init(void);
+void
+bios_console_putc(char c);
+void
+bios_console_puts(const char *str);
+void
+bios_console_puthex(u32 value);
+int
+bios_disk_read(u32 lba, u32 sectors, void *dst);
+void
+bios_disk_select(u32 drive);
+u32
+bios_disk_current(void);
+int
+bios_disk_present(u32 drive);
+void
+bios_halt(void);
+void
+bios_jump_kernel(u32 entry, u32 magic, u32 info);
 
 #endif

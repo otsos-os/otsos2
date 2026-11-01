@@ -33,8 +33,10 @@ $define %type api_reg_value as native registry value IO descriptor
 $define %type re_path as hive name plus dot separated key path
 $define %type re_consumer_map as consumer name to identifier row
 
-$define %func re_value_read as function with args re_path *, name, out
-$define %func re_value_write as function with args re_path *, name, type, text
+$define %func re_value_read as function with args const re_path_t *,
+	const char *, uint32_t *, void *, size_t, uint32_t *
+$define %func re_value_write as function with args const re_path_t *,
+	const char *, uint32_t, const char *
 $define %func re_consumer_update as function with args uint32_t
 $define %func re_consumer_name as function with args uint32_t
 $define %func re_consumer_id as function with args const char *
@@ -66,13 +68,12 @@ static const re_consumer_map_t	re_consumers[] = {
 	{ "net", API_REG_CONSUMER_NET },
 	{ "scheduler", API_REG_CONSUMER_SCHEDULER },
 	{ "kusr", API_REG_CONSUMER_KUSR },
-	{ "console", API_REG_CONSUMER_CONSOLE },
 	{ "input", API_REG_CONSUMER_INPUT }
 };
 
 int
 re_value_read(const re_path_t *path, const char *name, uint32_t *type,
-    void *data, size_t size, uint32_t *bytes)
+	void *data, size_t size, uint32_t *bytes)
 {
 	struct api_reg_value	value;
 	ssize_t			ret;
@@ -85,7 +86,8 @@ re_value_read(const re_path_t *path, const char *name, uint32_t *type,
 	}
 	*type = 0;
 	*bytes = 0;
-	reg = regOpen(path->hive, path->key, API_REG_OPEN_READ);
+	reg = regOpen(path->hive, path->key, API_REG_OPEN_READ,
+	    re_store_which());
 	if (reg < 0) {
 		return (-1);
 	}
@@ -105,7 +107,7 @@ re_value_read(const re_path_t *path, const char *name, uint32_t *type,
 
 int
 re_value_write(const re_path_t *path, const char *name, uint32_t type,
-    const char *text)
+	const char *text)
 {
 	struct api_reg_value	value;
 	uint8_t			data[RE_DATA_MAX];
@@ -121,7 +123,8 @@ re_value_write(const re_path_t *path, const char *name, uint32_t type,
 	if (re_parse(type, text, data, sizeof(data), &bytes) != 0) {
 		return (-1);
 	}
-	reg = regOpen(path->hive, path->key, API_REG_OPEN_WRITE);
+	reg = regOpen(path->hive, path->key, API_REG_OPEN_WRITE,
+	    re_store_which());
 	if (reg < 0) {
 		return (-1);
 	}

@@ -66,13 +66,24 @@ syscall_entry:
     pop rcx
     pop rbx
     pop rax
-    add rsp, 16
-    pop rcx
-    add rsp, 8
-    pop r11
+
+    cmp qword [rsp + 16], rcx
+    jne .slow
+    cmp qword [rsp + 32], r11
+    jne .slow
+    cmp qword [rsp + 24], USER_CS
+    jne .slow
+    cmp qword [rsp + 48], USER_DS
+    jne .slow
+
+    add rsp, 40
     pop rsp
     swapgs
     o64 sysret
+.slow:
+    add rsp, 16
+    swapgs
+    o64 iret
 
 .no_stack:
     cli

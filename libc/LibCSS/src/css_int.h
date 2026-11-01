@@ -17,6 +17,7 @@ $space %internal css_attr_sel_t, css_combinator_t, css_attr_op_t
 $space %internal CSS_MAX_RULES, CSS_MAX_SELECTORS, CSS_MAX_COMPOUNDS
 $space %internal CSS_MAX_DECLS, CSS_MAX_DEPTH, CSS_MATCH_STEPS_MAX
 $space %internal CSS_MAX_ATTRS, CSS_MAX_AT_DEPTH, CSS_BASE_EM_PX
+$space %internal CSS_FONT_MIN_PX, CSS_FONT_MAX_PX
 $space %internal CSS_DEFAULT_VIEWPORT_W, CSS_DEFAULT_VIEWPORT_H
 $space %internal CSS_MARGIN_MAX_PX, CSS_PAD_MAX_PX, CSS_BORDER_MAX_PX
 $space %internal CSS_SIZE_MAX_PX
@@ -26,6 +27,28 @@ $space %internal css_color_parse
 
 /*
  * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
  */
 
 #ifndef _CSS_INT_H
@@ -46,10 +69,12 @@ $space %internal css_color_parse
 #define CSS_MAX_AT_DEPTH	4
 
 #define CSS_BASE_EM_PX		16
+#define CSS_FONT_MIN_PX		1
+#define CSS_FONT_MAX_PX		200
 #define CSS_DEFAULT_VIEWPORT_W	1024
 #define CSS_DEFAULT_VIEWPORT_H	768
-#define CSS_MARGIN_MAX_PX	500
-#define CSS_PAD_MAX_PX		200
+#define CSS_MARGIN_MAX_PX 8192
+#define CSS_PAD_MAX_PX 8192
 #define CSS_BORDER_MAX_PX	32
 #define CSS_SIZE_MAX_PX		8192
 
@@ -90,8 +115,14 @@ typedef struct css_compound {
 	int			nattrs;
 	/* :first-child, answerable from the prev-sibling callback alone. */
 	int			first_child;
+	unsigned state;
 	css_combinator_t	comb;
 } css_compound_t;
+
+#define CSS_STATE_LINK 1u
+#define CSS_STATE_ENABLED 2u
+#define CSS_STATE_DISABLED 4u
+#define CSS_STATE_CHECKED 8u
 
 typedef struct css_selector {
 	css_compound_t	parts[CSS_MAX_COMPOUNDS];
@@ -114,7 +145,17 @@ typedef struct css_rule {
 	int		order;
 } css_rule_t;
 
+typedef struct css_cache_entry {
+	const void *node;
+	const css_node_iface_t *iface;
+	css_computed_t computed;
+} css_cache_entry_t;
+
+#define CSS_CACHE_SLOTS 4096
+
 struct css_sheet {
+	css_cache_entry_t *cache;
+	int32_t viewport_w, viewport_h;
 	css_rule_t	*rules;
 	int		nrules;
 	int		rules_cap;

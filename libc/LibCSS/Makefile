@@ -12,7 +12,7 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 LIB = lib/libcss.a
 SRC = src/css_parser.c src/css_match.c
 OBJ = $(SRC:src/%.c=build/%.o)
-HDR = include/css.h
+HDR = include/css.h src/css_int.h
 
 .PHONY: all clean
 

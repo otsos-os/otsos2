@@ -49,8 +49,10 @@ $define %type acpi_mcfg_t as packed struct with MCFG header
 
 $define %func acpi_init_from_rsdp as function with args void *
 $define %func acpi_init_from_firmware as function with args void
-$define %func acpi_find_table as function with args const char *
-$define %func acpi_table_foreach as function with args const char *, int (*)(acpi_sdt_header_t *, void *), void *
+$define %func acpi_table_count as function with args void
+$define %func acpi_table_get as function with args u32
+$define %func acpi_table_next as function with args const char *, u32 *
+$define %func acpi_fadt_table as function with args const char *, u32 *
 $define %func acpi_get_fadt as function with args void
 $define %func acpi_get_madt as function with args void
 $define %func acpi_is_initialized as function with args void
@@ -69,7 +71,8 @@ $define %func acpi_dump_tables as procedure with args void
 /* !SPACE!
 
 $space %export acpi_init_from_rsdp, acpi_init_from_firmware
-$space %export acpi_find_table, acpi_table_foreach
+$space %export acpi_table_count, acpi_table_get, acpi_table_next
+$space %export acpi_fadt_table
 $space %export acpi_get_fadt, acpi_get_madt
 $space %export acpi_is_initialized, acpi_get_revision
 $space %export acpi_validate_checksum
@@ -274,12 +277,13 @@ typedef struct {
 	u64			reserved;
 } __attribute__((packed)) acpi_mcfg_t;
 
+/* rsdp and all returned table pointers are kernel virtual addresses. */
 int			acpi_init_from_rsdp(void *rsdp);
 int			acpi_init_from_firmware(void);
-acpi_sdt_header_t	*acpi_find_table(const char *signature);
-int			acpi_table_foreach(const char *signature,
-			    int (*callback)(acpi_sdt_header_t *, void *),
-			    void *ctx);
+u32			acpi_table_count(void);
+acpi_sdt_header_t	*acpi_table_get(u32 index);
+acpi_sdt_header_t	*acpi_table_next(const char *signature, u32 *cursor);
+const void		*acpi_fadt_table(const char *signature, u32 *length);
 acpi_fadt_t		*acpi_get_fadt(void);
 acpi_madt_t		*acpi_get_madt(void);
 int			acpi_is_initialized(void);

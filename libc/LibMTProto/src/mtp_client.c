@@ -4,6 +4,7 @@ $define %type mtp_client as public nonblocking MTProto client lifecycle
 $define %func mtpCreate as function with args config, kqueue, out client
 $define %func mtpDestroy as procedure with args client
 $define %func mtpStep as function with args client
+$define %func client_recover_session as function with args client
 $define %func mtpTimeout as function with args client
 $define %func mtp_set_state as procedure with args client, state, reason
 $define %func mtpIsReady as function with args client
@@ -17,6 +18,8 @@ $define %func mtpPasswordHint as function with args client
 $define %func mtpPasswordBusy as function with args client
 $define %func mtpSendTopicMessage as function with args client, peer, topic id, text
 $define %func mtpPeerCanWrite as function with args client, peer, topic id
+$define %func mtpPeerById as function with args client, kind, id, out peer
+$define %func mtpPeerCanPin as function with args client, peer
 $define %func mtpWriteRestrictionText as function with args reason
 
 */
@@ -24,6 +27,7 @@ $define %func mtpWriteRestrictionText as function with args reason
 /* !SPACE!
 
 $space %internal client_copy, client_queue, client_send, client_expire
+$space %internal client_recover_session
 $space %internal client_send_message, client_peer_rights
 $space %export mtp_set_state
 $space %export mtpCreate, mtpDestroy, mtpStep, mtpTimeout
@@ -33,7 +37,9 @@ $space %export mtpIsReady, mtpDcId, mtpFloodWait, mtpFloodRequest, mtpResetCode
 $space %export mtpSendCode, mtpSignIn, mtpLogOut
 $space %export mtpGetDialogs, mtpGetHistory, mtpSendMessage, mtpReadHistory
 $space %export mtpSendTopicMessage, mtpPeerCanWrite, mtpWriteRestrictionText
+$space %export mtpPeerById, mtpPeerCanPin
 $space %export mtpDialogCount, mtpDialogAt, mtpHistoryCount, mtpHistoryAt
+$space %export mtpDialogVersion, mtpRefreshVersion
 $space %export mtpHistoryPeer, mtpStrerror, mtpStateName
 
 */
@@ -76,6 +82,7 @@ $space %export mtpHistoryPeer, mtpStrerror, mtpStateName
 #define CLIENT_DEFAULT_LANG		"en"
 
 #define CLIENT_SIGNIN_F_PHONE_CODE	(1 << 0)
+#define CLIENT_SESSION_RECOVERY_MS	60000
 
 void
 mtp_set_state(mtp_client_t *c, int state, const char *why)
@@ -198,6 +205,36 @@ client_auth_gate(mtp_client_t *c, uint32_t kind)
 }
 
 static int
+client_recover_session(mtp_client_t *c)
+{
+	uint64_t	now;
+	int		i, reason, ret;
+
+	now = mtp_now_ms();
+	reason = c->session_recover;
+	if (now < c->session_recovery_until) {
+		return (mtp_fail(c, MTP_ERR_PROTO, "bad_msg_notification %d "
+		    "repeated after session renewal", reason));
+	}
+	c->session_recovery_until = now + CLIENT_SESSION_RECOVERY_MS;
+	mtp_logf(MTP_LOG_INFO, "session: recovering after error %d, "
+	    "canceling %d pending request(s)", reason, mtpPendingCount(c));
+	/* Notify actions before reset frees their pending bodies. */
+	for (i = 0; i < MTP_MAX_PENDING; i++) {
+		if (c->pending[i].in_use) {
+			mtp_features_error(c, &c->pending[i],
+			    "Connection interrupted; retry the request");
+		}
+	}
+	ret = mtpReconnect(c);
+	if (ret == MTP_OK) {
+		/* The UI will refresh dialogs, topics and the selected history. */
+		c->refresh_version++;
+	}
+	return (ret);
+}
+
+static int
 client_expire(mtp_client_t *c)
 {
 	uint64_t	now;
@@ -210,14 +247,25 @@ client_expire(mtp_client_t *c)
 		    "connection setup timed out in state %s",
 		    mtpStateName(c->state)));
 	}
-	for (i = 0; i < MTP_MAX_PENDING; i++) {
-		if (c->pending[i].in_use && now >= c->pending[i].deadline) {
-			return (mtp_fail(c, MTP_ERR_TIMEOUT,
-			    "%s timed out after %ums",
-			    mtp_log_req_name(c->pending[i].kind),
-			    (unsigned int)MTP_RPC_TIMEOUT_MS));
+		for (i = 0; i < MTP_MAX_PENDING; i++) {
+		mtp_pending_t *pending;
+		int64_t id;
+
+		pending = &c->pending[i];
+		if (!pending->in_use || now < pending->deadline) {
+			continue;
 		}
+		if (pending->kind == MTP_REQ_INIT || pending->kind == MTP_REQ_PING) {
+			return (mtp_fail(c, MTP_ERR_TIMEOUT,
+			    "%s timed out", mtp_log_req_name(pending->kind)));
+		}
+		id = pending->msg_id;
+		mtp_features_error(c, pending, "Request timed out; retry");
+		(void)mtp_soft_fail(c, MTP_ERR_TIMEOUT, "%s timed out; retry",
+		    mtp_log_req_name(pending->kind));
+		mtp_pending_clear(c, id);
 	}
+
 	if (c->state == MTP_STATE_READY && now >= c->next_ping &&
 	    c->out_len == 0) {
 		mtp_logf(MTP_LOG_DEBUG, "keepalive: ping due");
@@ -267,6 +315,7 @@ mtpCreate(const mtp_config_t *cfg, int kq, mtp_client_t **out)
 	c->kq = kq;
 	c->sock = -1;
 	c->wait_fd = -1;
+	c->upload.handle = -1;
 	c->dc_index = cfg->dc_index;
 	c->migrate_to = -1;
 	c->state = MTP_STATE_IDLE;
@@ -290,6 +339,16 @@ mtpCreate(const mtp_config_t *cfg, int kq, mtp_client_t **out)
 	if (ret != MTP_OK) {
 		mtpDestroy(c);
 		return (ret);
+	}
+	if (c->auth_key_valid) {
+		/* The stored session has no persisted seq_no; start a new one. */
+		mtp_session_reset(c);
+		if (c->session_id == 0) {
+			ret = mtp_fail(c, MTP_ERR_CRYPTO,
+			    "no entropy for a new MTProto session id");
+			mtpDestroy(c);
+			return (ret);
+		}
 	}
 	ret = mtp_transport_open(c);
 	if (ret != MTP_OK) {
@@ -318,6 +377,9 @@ mtpDestroy(mtp_client_t *c)
 		free(c->in_buf);
 		c->in_buf = NULL;
 	}
+	mtp_pending_reset(c);
+	mtp_features_destroy(c);
+	mtp_upload_destroy(c);
 	lc_wipe(c, sizeof(*c));
 	free(c);
 }
@@ -332,6 +394,7 @@ mtpStep(mtp_client_t *c)
 	if (c == NULL) {
 		return (MTP_ERR_INVAL);
 	}
+	(void)mtp_features_step(c);
 	if (c->state == MTP_STATE_FAILED) {
 		return (c->last_error);
 	}
@@ -381,8 +444,14 @@ mtpStep(mtp_client_t *c)
 		if (ret != MTP_OK) {
 			return (c->last_error);
 		}
+		if (c->session_recover != 0) {
+			return (client_recover_session(c));
+		}
 	}
 	if (ret < 0) {
+		return (c->last_error);
+	}
+	if (mtp_resend_pending(c) != MTP_OK) {
 		return (c->last_error);
 	}
 	if (c->state == MTP_STATE_INIT && c->auth_key_valid && c->out_len == 0 &&
@@ -405,7 +474,8 @@ mtpStep(mtp_client_t *c)
 			return (c->last_error);
 		}
 	}
-	if (c->state == MTP_STATE_READY && c->authorized && c->out_len == 0 &&
+	if (c->media_owner == NULL && c->state == MTP_STATE_READY &&
+	    c->authorized && c->out_len == 0 &&
 	    mtp_flood_left(c) == 0) {
 		if (!c->upd_have_state) {
 			if (mtp_send_get_state(c) != MTP_OK &&
@@ -425,6 +495,18 @@ mtpStep(mtp_client_t *c)
 			return (c->last_error);
 		}
 	}
+	if ((c->state == MTP_STATE_INIT || c->state == MTP_STATE_READY) &&
+	    mtp_flush_acks(c) != MTP_OK) {
+		return (c->last_error);
+	}
+	if (c->out_len != 0 && mtp_transport_flush(c) < 0) {
+		return (c->last_error);
+	}
+	/* At most one file part is prepared per step; updates stay serviceable. */
+	(void)mtp_upload_step(c);
+	if (c->state == MTP_STATE_FAILED) {
+		return (c->last_error);
+	}
 	if (c->out_len != 0 && mtp_transport_flush(c) < 0) {
 		return (c->last_error);
 	}
@@ -439,7 +521,7 @@ mtpStep(mtp_client_t *c)
 int
 mtpTimeout(mtp_client_t *c)
 {
-	uint64_t	deadline, now;
+	uint64_t	deadline, now, upload_due;
 	int		i;
 
 	if (c == NULL || c->state == MTP_STATE_FAILED) {
@@ -449,6 +531,7 @@ mtpTimeout(mtp_client_t *c)
 		return (0);
 	}
 	deadline = 0;
+	now = mtp_now_ms();
 	if (c->state == MTP_STATE_CONNECT || c->state == MTP_STATE_HANDSHAKE) {
 		deadline = c->deadline;
 	}
@@ -456,6 +539,25 @@ mtpTimeout(mtp_client_t *c)
 		if (c->pending[i].in_use && (deadline == 0 ||
 		    c->pending[i].deadline < deadline)) {
 			deadline = c->pending[i].deadline;
+		}
+		if (c->pending[i].in_use && c->pending[i].resend &&
+		    c->out_len == 0) {
+			return (0);
+		}
+	}
+	if (c->upload.status.state == MTP_UPLOAD_PARTS &&
+	    c->state == MTP_STATE_READY && c->out_len == 0 &&
+	    !mtp_pending_active(c, MTP_REQ_UPLOAD_PART) &&
+	    !mtp_pending_active(c, MTP_REQ_SEND_MEDIA)) {
+		upload_due = c->upload.retry_at;
+		if (c->flood_until > upload_due) {
+			upload_due = c->flood_until;
+		}
+		if (upload_due <= now) {
+			return (0);
+		}
+		if (deadline == 0 || upload_due < deadline) {
+			deadline = upload_due;
 		}
 	}
 
@@ -466,7 +568,6 @@ mtpTimeout(mtp_client_t *c)
 	if (deadline == 0) {
 		return (-1);
 	}
-	now = mtp_now_ms();
 	if (now >= deadline) {
 		return (0);
 	}
@@ -588,6 +689,10 @@ mtpReconnect(mtp_client_t *c)
 	c->soft_error = MTP_OK;
 	c->error[0] = '\0';
 	mtp_session_reset(c);
+	if (c->session_id == 0) {
+		return (mtp_fail(c, MTP_ERR_CRYPTO,
+		    "no entropy for a new MTProto session id"));
+	}
 	return (mtp_transport_open(c));
 }
 
@@ -790,6 +895,9 @@ mtpGetDialogs(mtp_client_t *c, int limit)
 		    limit, MTP_MAX_DIALOGS);
 		return (MTP_ERR_INVAL);
 	}
+	if (mtp_pending_kind(c, MTP_REQ_DIALOGS) != NULL) {
+		return (MTP_ERR_BUSY);
+	}
 	mtp_logf(MTP_LOG_DEBUG, "getDialogs: limit=%d", limit);
 	if (c->state != MTP_STATE_READY) {
 		return (client_queue(c, MTP_REQ_DIALOGS, NULL, limit, 0, NULL));
@@ -818,43 +926,7 @@ int
 mtpGetHistory(mtp_client_t *c, const mtp_peer_t *peer, int limit,
     int32_t offset_id)
 {
-	mtp_writer_t	w;
-	uint8_t		body[64];
-
-	if (c == NULL || peer == NULL || peer->kind == MTP_PEER_EMPTY ||
-	    limit < 1 || limit > MTP_MAX_HISTORY) {
-		mtp_logf(MTP_LOG_ERROR, "getHistory: invalid argument "
-		    "(peer_kind=%d limit=%d)",
-		    peer != NULL ? (int)peer->kind : -1, limit);
-		return (MTP_ERR_INVAL);
-	}
-	mtp_logf(MTP_LOG_DEBUG, "getHistory: peer kind=%d id=%lld limit=%d "
-	    "offset_id=%d", (int)peer->kind, (long long)peer->id, limit,
-	    offset_id);
-	if (c->state != MTP_STATE_READY) {
-		return (client_queue(c, MTP_REQ_HISTORY, peer, limit, offset_id, NULL));
-	}
-	c->history_peer = *peer;
-	mtp_writer_init(&w, body, sizeof(body));
-	mtp_write_u32(&w, MTP_FN_messages_getHistory);
-	mtp_write_peer(&w, peer);
-	mtp_write_i32(&w, offset_id);
-	mtp_write_i32(&w, 0);
-	mtp_write_i32(&w, 0);
-	mtp_write_i32(&w, limit);
-	mtp_write_i32(&w, 0);
-	mtp_write_i32(&w, 0);
-	mtp_write_i64(&w, 0);
-	{
-		struct client_defer	defer;
-
-		defer.peer = peer;
-		defer.text = NULL;
-		defer.a = limit;
-		defer.b = offset_id;
-		return (w.overflow ? MTP_ERR_INVAL : client_send(c, body, w.len,
-		    MTP_REQ_HISTORY, peer->id, &defer));
-	}
+	return (mtp_load_history(c, peer, 0, offset_id, limit, ""));
 }
 
 int
@@ -903,86 +975,13 @@ int
 mtpGetTopicHistory(mtp_client_t *c, const mtp_peer_t *peer, int32_t topic_id,
     int limit)
 {
-	mtp_writer_t w;
-	uint8_t body[80];
-
-	if (c == NULL || peer == NULL || peer->kind != MTP_PEER_CHANNEL ||
-	    topic_id <= 0 || limit < 1 || limit > MTP_MAX_HISTORY) return (MTP_ERR_INVAL);
-	if (c->state != MTP_STATE_READY) return (MTP_ERR_NOTREADY);
-	c->history_peer = *peer;
-	mtp_writer_init(&w, body, sizeof(body));
-	mtp_write_u32(&w, MTP_FN_messages_getReplies);
-	mtp_write_peer(&w, peer);
-	mtp_write_i32(&w, topic_id);
-	mtp_write_i32(&w, 0);
-	mtp_write_i32(&w, 0);
-	mtp_write_i32(&w, 0);
-	mtp_write_i32(&w, limit);
-	mtp_write_i32(&w, 0);
-	mtp_write_i32(&w, 0);
-	mtp_write_i64(&w, 0);
-	return (w.overflow ? MTP_ERR_INVAL : client_send(c, body, w.len,
-	    MTP_REQ_TOPIC_HISTORY, peer->id, NULL));
-}
-
-
-#define CLIENT_SEND_F_REPLY_TO		(1u << 0)
-#define CLIENT_REPLY_F_TOP_MSG_ID	(1u << 0)
-
-static int
-client_send_message(mtp_client_t *c, const mtp_peer_t *peer, int32_t topic_id,
-    const char *text)
-{
-	mtp_writer_t	w;
-	uint8_t		body[MTP_MAX_TEXT + 128];
-	int64_t		random_id;
-
-	if (c == NULL || peer == NULL || peer->kind == MTP_PEER_EMPTY ||
-	    text == NULL || text[0] == '\0' || strlen(text) >= MTP_MAX_TEXT ||
-	    topic_id < 0) {
-		mtp_logf(MTP_LOG_ERROR, "sendMessage: invalid argument "
-		    "(peer_kind=%d topic=%d text_len=%u max=%u)",
-		    peer != NULL ? (int)peer->kind : -1, (int)topic_id,
-		    text != NULL ? (unsigned int)strlen(text) : 0,
-		    (unsigned int)MTP_MAX_TEXT - 1);
-		return (MTP_ERR_INVAL);
-	}
-	mtp_logf(MTP_LOG_DEBUG, "sendMessage: peer kind=%d id=%lld topic=%d "
-	    "text_len=%u", (int)peer->kind, (long long)peer->id, (int)topic_id,
-	    (unsigned int)strlen(text));
-	if (c->state != MTP_STATE_READY) {
-		return (client_queue(c, MTP_REQ_SEND_MSG, peer, topic_id, 0,
-		    text));
-	}
-	random_id = mtp_next_msg_id(c);
-	mtp_writer_init(&w, body, sizeof(body));
-	mtp_write_u32(&w, MTP_FN_messages_sendMessage);
-	mtp_write_i32(&w, topic_id != 0 ? (int32_t)CLIENT_SEND_F_REPLY_TO : 0);
-	mtp_write_peer(&w, peer);
-	if (topic_id != 0) {
-		mtp_write_u32(&w, MTP_ID_inputReplyToMessage);
-		mtp_write_i32(&w, (int32_t)CLIENT_REPLY_F_TOP_MSG_ID);
-		mtp_write_i32(&w, topic_id);
-		mtp_write_i32(&w, topic_id);
-	}
-	mtp_write_string(&w, text);
-	mtp_write_i64(&w, random_id);
-	{
-		struct client_defer	defer;
-
-		defer.peer = peer;
-		defer.text = text;
-		defer.a = topic_id;
-		defer.b = 0;
-		return (w.overflow ? MTP_ERR_INVAL : client_send(c, body, w.len,
-		    MTP_REQ_SEND_MSG, peer->id, &defer));
-	}
+	return (mtp_load_history(c, peer, topic_id, 0, limit, ""));
 }
 
 int
 mtpSendMessage(mtp_client_t *c, const mtp_peer_t *peer, const char *text)
 {
-	return (client_send_message(c, peer, 0, text));
+	return (mtpSendReply(c, peer, 0, 0, text));
 }
 
 int
@@ -995,40 +994,13 @@ mtpSendTopicMessage(mtp_client_t *c, const mtp_peer_t *peer, int32_t topic_id,
 		    peer != NULL ? (int)peer->kind : -1, (int)topic_id);
 		return (MTP_ERR_INVAL);
 	}
-	return (client_send_message(c, peer, topic_id, text));
+	return (mtpSendReply(c, peer, topic_id, 0, text));
 }
 
 int
 mtpReadHistory(mtp_client_t *c, const mtp_peer_t *peer, int32_t max_id)
 {
-	mtp_writer_t	w;
-	uint8_t		body[32];
-
-	if (c == NULL || peer == NULL || peer->kind == MTP_PEER_EMPTY || max_id < 0) {
-		mtp_logf(MTP_LOG_ERROR, "readHistory: invalid argument "
-		    "(peer_kind=%d max_id=%d)",
-		    peer != NULL ? (int)peer->kind : -1, max_id);
-		return (MTP_ERR_INVAL);
-	}
-	mtp_logf(MTP_LOG_DEBUG, "readHistory: peer kind=%d id=%lld max_id=%d",
-	    (int)peer->kind, (long long)peer->id, max_id);
-	if (c->state != MTP_STATE_READY) {
-		return (client_queue(c, MTP_REQ_READ_HISTORY, peer, max_id, 0, NULL));
-	}
-	mtp_writer_init(&w, body, sizeof(body));
-	mtp_write_u32(&w, MTP_FN_messages_readHistory);
-	mtp_write_peer(&w, peer);
-	mtp_write_i32(&w, max_id);
-	{
-		struct client_defer	defer;
-
-		defer.peer = peer;
-		defer.text = NULL;
-		defer.a = max_id;
-		defer.b = 0;
-		return (w.overflow ? MTP_ERR_INVAL : client_send(c, body, w.len,
-		    MTP_REQ_READ_HISTORY, peer->id, &defer));
-	}
+	return (mtpReadTopic(c, peer, 0, max_id));
 }
 
 static const mtp_peer_name_t *
@@ -1042,6 +1014,51 @@ client_find_name(const mtp_client_t *c, const mtp_peer_t *peer)
 			return (&c->names[i]);
 	}
 	return (NULL);
+}
+
+int
+mtpPeerById(const mtp_client_t *c, int kind, int64_t id, mtp_peer_t *out)
+{
+	mtp_peer_t	peer;
+	const mtp_peer_name_t	*n;
+
+	if (c == NULL || out == NULL || id <= 0 || kind < MTP_PEER_USER ||
+	    kind > MTP_PEER_CHANNEL) {
+		return (MTP_ERR_INVAL);
+	}
+	memset(&peer, 0, sizeof(peer));
+	peer.kind = kind;
+	peer.id = id;
+	n = client_find_name(c, &peer);
+	if (n == NULL && kind != MTP_PEER_CHAT && id != c->self_id) {
+		return (MTP_ERR_NOTREADY);
+	}
+	peer.access_hash = n != NULL ? n->access_hash : 0;
+	*out = peer;
+	return (MTP_OK);
+}
+
+int
+mtpPeerCanPin(const mtp_client_t *c, const mtp_peer_t *peer)
+{
+	const mtp_peer_name_t	*n;
+	const mtp_peer_rights_t	*p;
+
+	if (c == NULL || peer == NULL || peer->kind == MTP_PEER_EMPTY) {
+		return (0);
+	}
+	if (peer->kind == MTP_PEER_USER) {
+		return (peer->id == c->self_id || (c->profile.loaded &&
+		    c->profile.peer.kind == peer->kind &&
+		    c->profile.peer.id == peer->id && c->profile.can_pin));
+	}
+	n = client_find_name(c, peer);
+	if (n == NULL || !n->rights.known) {
+		return (0);
+	}
+	p = &n->rights;
+	return (!p->forbidden && !p->left && !p->deactivated &&
+	    (p->creator || p->can_pin));
 }
 
 int
@@ -1178,6 +1195,18 @@ uint32_t
 mtpUpdateVersion(const mtp_client_t *c)
 {
 	return (c == NULL ? 0 : c->update_version);
+}
+
+uint32_t
+mtpDialogVersion(const mtp_client_t *c)
+{
+	return (c != NULL ? c->dialog_version : 0);
+}
+
+uint32_t
+mtpRefreshVersion(const mtp_client_t *c)
+{
+	return (c != NULL ? c->refresh_version : 0);
 }
 
 int

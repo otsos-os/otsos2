@@ -43,12 +43,13 @@ $define %func validate_checksum as function with args const void *, u32
 $define %func acpi_validate_checksum as function with args acpi_sdt_header_t *
 $define %func sig_match as function with args const char *, const char *
 $define %func validate_rsdp as function with args acpi_rsdp_v1_t *
-$define %func parse_rsdt as procedure with args acpi_rsdt_t *
-$define %func parse_xsdt as procedure with args acpi_xsdt_t *
+$define %func parse_root as function with args acpi_sdt_header_t *, u32
 $define %func acpi_init_from_rsdp as function with args void *
 $define %func acpi_init_from_firmware as function with args void
-$define %func acpi_find_table as function with args const char *
-$define %func acpi_table_foreach as function with args const char *, int (*)(acpi_sdt_header_t *, void *), void *
+$define %func acpi_table_count as function with args void
+$define %func acpi_table_get as function with args u32
+$define %func acpi_table_next as function with args const char *, u32 *
+$define %func acpi_fadt_table as function with args const char *, u32 *
 $define %func acpi_get_fadt as function with args void
 $define %func acpi_get_madt as function with args void
 $define %func acpi_is_initialized as function with args void
@@ -59,10 +60,11 @@ $define %func acpi_get_revision as function with args void
 /* !SPACE!
 
 $space %internal validate_checksum, sig_match, validate_rsdp
-$space %internal parse_rsdt, parse_xsdt
+$space %internal parse_root
 $space %export acpi_validate_checksum, acpi_init_from_rsdp
-$space %export acpi_init_from_firmware, acpi_find_table
-$space %export acpi_table_foreach
+$space %export acpi_init_from_firmware
+$space %export acpi_table_count, acpi_table_get, acpi_table_next
+$space %export acpi_fadt_table
 $space %export acpi_get_fadt, acpi_get_madt
 $space %export acpi_is_initialized, acpi_get_revision
 
@@ -71,6 +73,7 @@ $space %export acpi_is_initialized, acpi_get_revision
 #include <kernel/drivers/acpi/acpi.h>
 #include <kernel/drivers/firmware/firmware.h>
 #include <kernel/panic.h>
+#include <mm/vm/pmap.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
@@ -144,27 +147,33 @@ validate_rsdp(acpi_rsdp_v1_t *rsdp)
 	return (0);
 }
 
-static void
-parse_rsdt(acpi_rsdt_t *rsdt)
+static int
+parse_root(acpi_sdt_header_t *root, u32 entry_size)
 {
-	u32			num_entries, i;
 	acpi_sdt_header_t	*sdt;
+	u32			num_entries, i;
 
-	if (!rsdt) {
-		return;
+	if (root == NULL || root->length < sizeof(*root) ||
+	    pmap_direct_map((u64)root - DMAP_BASE, root->length) == NULL) {
+		return (-1);
 	}
 
-	if (acpi_validate_checksum(&rsdt->header) != 0) {
-		panic("[ACPI] RSDT checksum failed\n");
-		return;
+	if (acpi_validate_checksum(root) != 0) {
+		panic("[ACPI] %.4s checksum failed\n", root->signature);
+		return (-1);
 	}
 
-	num_entries = (rsdt->header.length -
-	    sizeof(acpi_sdt_header_t)) / 4;
-	drivers_log("[ACPI] RSDT has %u entries\n", num_entries);
+	if (entry_size == 8) {
+		g_xsdt = (acpi_xsdt_t *)root;
+	} else {
+		g_rsdt = (acpi_rsdt_t *)root;
+	}
+	num_entries = acpi_table_count();
+	drivers_log("[ACPI] %.4s has %u entries\n", root->signature,
+	    num_entries);
 
 	for (i = 0; i < num_entries; i++) {
-		sdt = (acpi_sdt_header_t *)(u64)rsdt->entries[i];
+		sdt = acpi_table_get(i);
 		if (!sdt) {
 			continue;
 		}
@@ -180,52 +189,20 @@ parse_rsdt(acpi_rsdt_t *rsdt)
 			g_madt = (acpi_madt_t *)sdt;
 		}
 	}
-}
-
-static void
-parse_xsdt(acpi_xsdt_t *xsdt)
-{
-	u32			num_entries, i;
-	acpi_sdt_header_t	*sdt;
-
-	if (!xsdt) {
-		return;
-	}
-
-	if (acpi_validate_checksum(&xsdt->header) != 0) {
-		panic("[ACPI] XSDT checksum failed\n");
-		return;
-	}
-
-	num_entries = (xsdt->header.length -
-	    sizeof(acpi_sdt_header_t)) / 8;
-	drivers_log("[ACPI] XSDT has %u entries\n", num_entries);
-
-	for (i = 0; i < num_entries; i++) {
-		sdt = (acpi_sdt_header_t *)xsdt->entries[i];
-		if (!sdt) {
-			continue;
-		}
-
-		drivers_log("[ACPI]   table: %c%c%c%c  len=%u\n",
-		    sdt->signature[0], sdt->signature[1],
-		    sdt->signature[2], sdt->signature[3],
-		    sdt->length);
-
-		if (sig_match(sdt->signature, "FACP")) {
-			g_fadt = (acpi_fadt_t *)sdt;
-		} else if (sig_match(sdt->signature, "APIC")) {
-			g_madt = (acpi_madt_t *)sdt;
-		}
-	}
+	return (0);
 }
 
 int
 acpi_init_from_rsdp(void *rsdp_ptr)
 {
+	acpi_sdt_header_t *root;
 	acpi_rsdp_v1_t	*rsdp;
+	u32		entry_size;
 
 	rsdp = (acpi_rsdp_v1_t *)rsdp_ptr;
+	if (rsdp == NULL) {
+		return (-1);
+	}
 
 	if (validate_rsdp(rsdp) != 0) {
 		panic("[ACPI] invalid RSDP at %p\n", rsdp_ptr);
@@ -233,6 +210,11 @@ acpi_init_from_rsdp(void *rsdp_ptr)
 	}
 
 	g_acpi_revision = rsdp->revision;
+	g_acpi_initialized = 0;
+	g_rsdt = NULL;
+	g_xsdt = NULL;
+	g_fadt = NULL;
+	g_madt = NULL;
 
 	drivers_log("[ACPI] RSDP found at %p, revision %u, "
 	    "OEM: %.6s\n", rsdp_ptr, rsdp->revision, rsdp->oem_id);
@@ -242,23 +224,28 @@ acpi_init_from_rsdp(void *rsdp_ptr)
 
 		rsdp2 = (acpi_rsdp_v2_t *)rsdp;
 		if (rsdp2->xsdt_address) {
-			g_xsdt = (acpi_xsdt_t *)rsdp2->xsdt_address;
+			root = pmap_direct_map(
+			    rsdp2->xsdt_address, sizeof(*root));
+			entry_size = 8;
 			drivers_log("[ACPI] using XSDT at %p\n",
 			    (void *)rsdp2->xsdt_address);
-			parse_xsdt(g_xsdt);
 		} else {
-			g_rsdt = (acpi_rsdt_t *)
-			    (u64)rsdp->rsdt_address;
+			root = pmap_direct_map(
+			    rsdp->rsdt_address, sizeof(*root));
+			entry_size = 4;
 			drivers_log("[ACPI] XSDT null, using RSDT "
 			    "at %p\n",
 			    (void *)(u64)rsdp->rsdt_address);
-			parse_rsdt(g_rsdt);
 		}
 	} else {
-		g_rsdt = (acpi_rsdt_t *)(u64)rsdp->rsdt_address;
+		root = pmap_direct_map(
+		    rsdp->rsdt_address, sizeof(*root));
+		entry_size = 4;
 		drivers_log("[ACPI] using RSDT at %p\n",
 		    (void *)(u64)rsdp->rsdt_address);
-		parse_rsdt(g_rsdt);
+	}
+	if (parse_root(root, entry_size) != 0) {
+		return (-1);
 	}
 
 	if (g_fadt) {
@@ -289,85 +276,111 @@ acpi_init_from_firmware(void)
 		panic("[ACPI] no RSDP from firmware\n");
 		return (-1);
 	}
-	return (acpi_init_from_rsdp((void *)fw->acpi_rsdp));
+	return (acpi_init_from_rsdp(pmap_direct_map(fw->acpi_rsdp,
+	    sizeof(acpi_rsdp_v2_t))));
+}
+
+u32
+acpi_table_count(void)
+{
+	if (g_xsdt != NULL) {
+		return ((g_xsdt->header.length -
+		    sizeof(acpi_sdt_header_t)) / 8);
+	}
+	if (g_rsdt != NULL) {
+		return ((g_rsdt->header.length -
+		    sizeof(acpi_sdt_header_t)) / 4);
+	}
+	return (0);
 }
 
 acpi_sdt_header_t *
-acpi_find_table(const char *signature)
+acpi_table_get(u32 index)
 {
-	u32			n, i;
-	acpi_sdt_header_t	*sdt;
+	acpi_sdt_header_t *table;
+	u64 address;
 
-	if (!g_acpi_initialized) {
+	if (index >= acpi_table_count()) {
 		return (NULL);
 	}
-
-	if (g_xsdt) {
-		n = (g_xsdt->header.length -
-		    sizeof(acpi_sdt_header_t)) / 8;
-		for (i = 0; i < n; i++) {
-			sdt = (acpi_sdt_header_t *)g_xsdt->entries[i];
-			if (sdt && sig_match(sdt->signature,
-			    signature)) {
-				return (sdt);
-			}
-		}
-	} else if (g_rsdt) {
-		n = (g_rsdt->header.length -
-		    sizeof(acpi_sdt_header_t)) / 4;
-		for (i = 0; i < n; i++) {
-			sdt = (acpi_sdt_header_t *)
-			    (u64)g_rsdt->entries[i];
-			if (sdt && sig_match(sdt->signature,
-			    signature)) {
-				return (sdt);
-			}
-		}
+	if (g_xsdt != NULL) {
+		address = g_xsdt->entries[index];
+	} else {
+		address = g_rsdt->entries[index];
 	}
-
-	return (NULL);
+	table = pmap_direct_map(address, sizeof(*table));
+	if (table == NULL || table->length < sizeof(*table)) {
+		return (NULL);
+	}
+	return (pmap_direct_map(address, table->length));
 }
 
-int
-acpi_table_foreach(const char *signature,
-    int (*callback)(acpi_sdt_header_t *, void *), void *ctx)
+const void *
+acpi_fadt_table(const char *signature, u32 *length)
 {
-	u32			n, i;
-	int			count;
+	acpi_fadt_t *fadt;
+	const u8 *table;
+	u64 address;
+	size_t extended;
+	u32 legacy, table_length;
+
+	fadt = acpi_get_fadt();
+	if (fadt == NULL || signature == NULL || length == NULL) {
+		return (NULL);
+	}
+	if (memcmp(signature, "DSDT", 4) == 0) {
+		extended = __builtin_offsetof(acpi_fadt_t, x_dsdt);
+		legacy = __builtin_offsetof(acpi_fadt_t, dsdt);
+	} else if (memcmp(signature, "FACS", 4) == 0) {
+		extended = __builtin_offsetof(acpi_fadt_t, x_firmware_ctrl);
+		legacy = __builtin_offsetof(acpi_fadt_t, firmware_ctrl);
+	} else {
+		return (NULL);
+	}
+	address = 0;
+	if (fadt->header.length >= extended + sizeof(address)) {
+		memcpy(&address, (const u8 *)fadt + extended, sizeof(address));
+	}
+	if (address == 0 && fadt->header.length >= legacy + sizeof(u32)) {
+		u32 address32;
+
+		memcpy(&address32, (const u8 *)fadt + legacy, sizeof(address32));
+		address = address32;
+	}
+	if (address == 0) {
+		return (NULL);
+	}
+	table = pmap_direct_map(address, 8);
+	if (table == NULL) {
+		return (NULL);
+	}
+	if (memcmp(table, signature, 4) != 0) {
+		return (NULL);
+	}
+	memcpy(&table_length, table + 4, sizeof(table_length));
+	if (table_length < 8 ||
+	    pmap_direct_map(address, table_length) == NULL) {
+		return (NULL);
+	}
+	*length = table_length;
+	return (table);
+}
+
+acpi_sdt_header_t *
+acpi_table_next(const char *signature, u32 *cursor)
+{
 	acpi_sdt_header_t	*sdt;
 
-	if (!g_acpi_initialized || !signature || !callback) {
-		return (-1);
+	if (signature == NULL || cursor == NULL) {
+		return (NULL);
 	}
-
-	count = 0;
-	if (g_xsdt) {
-		n = (g_xsdt->header.length -
-		    sizeof(acpi_sdt_header_t)) / 8;
-	} else if (g_rsdt) {
-		n = (g_rsdt->header.length -
-		    sizeof(acpi_sdt_header_t)) / 4;
-	} else {
-		return (-1);
-	}
-
-	for (i = 0; i < n; i++) {
-		if (g_xsdt) {
-			sdt = (acpi_sdt_header_t *)g_xsdt->entries[i];
-		} else {
-			sdt = (acpi_sdt_header_t *)
-			    (u64)g_rsdt->entries[i];
-		}
-		if (!sdt || !sig_match(sdt->signature, signature)) {
-			continue;
-		}
-		count++;
-		if (callback(sdt, ctx) != 0) {
-			break;
+	while (*cursor < acpi_table_count()) {
+		sdt = acpi_table_get((*cursor)++);
+		if (sdt != NULL && sig_match(sdt->signature, signature)) {
+			return (sdt);
 		}
 	}
-
-	return (count);
+	return (NULL);
 }
 
 acpi_fadt_t *

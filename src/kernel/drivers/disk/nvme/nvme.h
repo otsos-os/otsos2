@@ -36,6 +36,8 @@ $define %type nvme_ctrl_t as one NVMe controller and the tags, queues and
     namespaces it owns
 $define %type nvme_done_t as one completion extracted from a CQ to be
     finished outside the queue lock
+$define %type nvme_info_t as controller and namespace identity metadata
+$define %func nvme_get_info as function with args const disk_t *, nvme_info_t *
 
 $const NVME_MAX_CONTROLLERS as controllers this driver will attach
 $const NVME_MAX_NAMESPACES as namespaces one controller may register
@@ -77,6 +79,7 @@ $space %internal nvme_identify, nvme_ns_attach, nvme_ns_detach
 $space %internal nvme_ioq_create, nvme_ioq_delete, nvme_queue_for_bio
 $space %internal nvme_pci_probe, nvme_pci_remove
 $space %none
+$space %export nvme_get_info
 
 */
 
@@ -120,6 +123,17 @@ _Static_assert(NVME_MAX_VECTORS <= NEWBUS_MAX_MSI_ENTRIES,
 
 struct nvme_ctrl;
 struct nvme_queue;
+
+typedef struct nvme_info {
+	char	model[NVME_MODEL_LEN + 1];
+	char	serial[NVME_SERIAL_LEN + 1];
+	u32	namespace_id;
+	u16	controller_id;
+	u8	unit;
+	u8	state;
+} nvme_info_t;
+
+int	nvme_get_info(const disk_t *disk, nvme_info_t *info);
 
 typedef struct nvme_tracker {
 	dma_map_t		map;

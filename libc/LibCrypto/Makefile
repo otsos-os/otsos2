@@ -12,8 +12,9 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 LIB = lib/libcrypto.a
 SRC = src/chacha20.c src/chacha20_poly1305.c src/curve25519.c \
 	src/hmac_sha256.c src/hmac_sha512.c src/pbkdf2.c src/poly1305.c \
-	src/random.c src/sha256.c \
+	src/random.c src/sha256.c src/md5.c \
 	src/sha512.c src/ed25519.c src/util.c src/sha1.c src/aes.c \
+	src/aes_gcm.c src/hkdf.c \
 	src/bignum.c src/rsa.c
 OBJ = $(SRC:src/%.c=build/%.o)
 HDR = include/libcrypto.h src/private.h

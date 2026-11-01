@@ -1,35 +1,52 @@
 /* !DEFINES!
 
+$define %type FILE as standard output backed by an entity handle
 $define %type demo_vertex as fixed point colored 2D vertex
-$define %type demo_terminal_guard as saved terminal power state
-$define %func sleep_ms as procedure with args int
+
+$define %func sleep_ms as procedure with args int ms
 $define %func now_ms as function with args void
-$define %func demo_terminal_suspend as procedure with args guard
-$define %func demo_terminal_restore as procedure with args guard
-$define %func color_cycle as function with args frame, phase
-$define %func input_color as function with args old color, input event
-$define %func update_input_color as function with args device, old color
-$define %func write_vertices as procedure with args vertex array, frame
-$define %func create_demo_pipeline as function with args device, outputs
-$define %func add_clear_rect as function with args cmd, bounds, rect
-$define %func clear_demo_regions as function with args cmd, frame, bounds
-$define %func render_frame as function with args command state, frame
-$define %func read_demo_mode as function with args void
+$define %func color_cycle as function with args uint32_t frame, uint32_t phase
+$define %func input_color as function with args uint32_t old_color, const struct
+	srapi_input_event *event
+$define %func update_input_color as function with args srapi_device_t *device,
+	uint32_t old_color
+$define %func write_vertices as procedure with args struct demo_vertex *v,
+	uint32_t frame, uint32_t square_color
+$define %func create_demo_pipeline as function with args srapi_device_t *device,
+	srapi_shader_t **vs, srapi_shader_t **fs, srapi_pipeline_t **pipeline
+$define %func add_clear_rect as function with args srapi_cmd_buffer_t *cmd,
+	uint32_t screen_w, uint32_t screen_h, uint32_t x, uint32_t y, uint32_t
+	width, uint32_t height, uint32_t color
+$define %func clear_demo_regions as function with args srapi_cmd_buffer_t *cmd,
+	uint32_t frame, uint32_t screen_w, uint32_t screen_h
+$define %func render_frame as function with args srapi_cmd_buffer_t *cmd,
+	srapi_pipeline_t *pipeline, srapi_buffer_t *vertices, uint32_t frame,
+	uint32_t screen_w, uint32_t screen_h
 $define %func run_srapi_demo as function with args void
-$define %func draw_libg_cursor as procedure with args libg context
-$define %func draw_libg_demo as function with args libg context, state
+$define %func read_demo_mode as function with args void
+$define %func draw_libg_cursor as procedure with args libg_context_t *ui
+$define %func draw_libg_demo as function with args libg_context_t *ui, struct
+	libg_demo_state *state
 $define %func run_libg_demo as function with args void
-$define %func main as start with args int, char **, char **
+$define %func main as start with args int argc, char **argv, char **envp
 
 */
 
 /* !SPACE!
 
-$space %internal sleep_ms, now_ms, color_cycle, input_color
-$space %internal demo_terminal_suspend, demo_terminal_restore
-$space %internal update_input_color, write_vertices, create_demo_pipeline
-$space %internal add_clear_rect, clear_demo_regions, render_frame
-$space %internal read_demo_mode, run_srapi_demo, draw_libg_cursor
+$space %internal sleep_ms
+$space %internal now_ms
+$space %internal color_cycle
+$space %internal input_color
+$space %internal update_input_color
+$space %internal write_vertices
+$space %internal create_demo_pipeline
+$space %internal add_clear_rect
+$space %internal clear_demo_regions
+$space %internal render_frame
+$space %internal run_srapi_demo
+$space %internal read_demo_mode
+$space %internal draw_libg_cursor
 $space %internal draw_libg_demo
 $space %internal run_libg_demo
 $space %export main
@@ -37,7 +54,30 @@ $space %export main
 */
 
 /*
+ * BSD 2-Clause License
+ *
  * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 #include <native.h>
@@ -62,12 +102,6 @@ struct demo_vertex {
 	uint32_t	color;
 };
 
-struct demo_terminal_guard {
-	int	tty;
-	int	state;
-	int	suspended;
-};
-
 struct libg_demo_state {
 	char		text[64];
 	int32_t		slider;
@@ -88,8 +122,7 @@ static const struct srapi_vm_inst demo_vs[] = {
 	SRAPI_VM_INST(SRAPI_VM_STORE_OUT, SRAPI_IO_B, 0, 0, 0),
 	SRAPI_VM_INST(SRAPI_VM_LOAD_IN, 0, SRAPI_IO_A, 0, 0),
 	SRAPI_VM_INST(SRAPI_VM_STORE_OUT, SRAPI_IO_A, 0, 0, 0),
-	SRAPI_VM_INST(SRAPI_VM_END, 0, 0, 0, 0)
-};
+	SRAPI_VM_INST(SRAPI_VM_END, 0, 0, 0, 0)};
 
 static const struct srapi_vm_inst demo_fs[] = {
 	SRAPI_VM_INST(SRAPI_VM_LOAD_IN, 0, SRAPI_IO_R, 0, 0),
@@ -100,8 +133,7 @@ static const struct srapi_vm_inst demo_fs[] = {
 	SRAPI_VM_INST(SRAPI_VM_STORE_OUT, SRAPI_IO_B, 0, 0, 0),
 	SRAPI_VM_INST(SRAPI_VM_LOAD_IN, 0, SRAPI_IO_A, 0, 0),
 	SRAPI_VM_INST(SRAPI_VM_STORE_OUT, SRAPI_IO_A, 0, 0, 0),
-	SRAPI_VM_INST(SRAPI_VM_END, 0, 0, 0, 0)
-};
+	SRAPI_VM_INST(SRAPI_VM_END, 0, 0, 0, 0)};
 
 static void
 sleep_ms(int ms)
@@ -132,54 +164,6 @@ now_ms(void)
 		return (0);
 	}
 	return (ti.uptime_sec * 1000ULL + ti.uptime_nsec / 1000000ULL);
-}
-
-static void
-demo_terminal_suspend(struct demo_terminal_guard *guard)
-{
-	struct api_term_info	info;
-	struct api_term_power	power;
-
-	if (!guard) {
-		return;
-	}
-
-	memset(guard, 0, sizeof(*guard));
-	guard->tty = -1;
-	if (termInfo(&info) != 0) {
-		return;
-	}
-
-	guard->tty = info.tty;
-	guard->state = info.state;
-	if (info.state != TERM_STATE_ACTIVE) {
-		return;
-	}
-
-	memset(&power, 0, sizeof(power));
-	power.op = API_TERM_POWER_CHANGE;
-	power.tty = info.tty;
-	power.state = TERM_STATE_SUSPENDED;
-	if (termPower(&power) == 0) {
-		guard->suspended = 1;
-	}
-}
-
-static void
-demo_terminal_restore(struct demo_terminal_guard *guard)
-{
-	struct api_term_power	power;
-
-	if (!guard || !guard->suspended) {
-		return;
-	}
-
-	memset(&power, 0, sizeof(power));
-	power.op = API_TERM_POWER_CHANGE;
-	power.tty = guard->tty;
-	power.state = guard->state;
-	(void)termPower(&power);
-	guard->suspended = 0;
 }
 
 static uint32_t
@@ -290,7 +274,7 @@ write_vertices(struct demo_vertex *v, uint32_t frame, uint32_t square_color)
 
 static int
 create_demo_pipeline(srapi_device_t *device, srapi_shader_t **vs,
-    srapi_shader_t **fs, srapi_pipeline_t **pipeline)
+	srapi_shader_t **fs, srapi_pipeline_t **pipeline)
 {
 	struct srapi_pipeline_desc	pdesc;
 	struct srapi_shader_desc	sdesc;
@@ -332,13 +316,13 @@ create_demo_pipeline(srapi_device_t *device, srapi_shader_t **vs,
 	pdesc.vertex_layout.attrs[1].location = SRAPI_VERTEX_LOCATION_COLOR;
 	pdesc.vertex_layout.attrs[1].format = SRAPI_VERTEX_FORMAT_UNORM8_4;
 	pdesc.vertex_layout.attrs[1].offset =
-	    offsetof(struct demo_vertex, color);
+		offsetof(struct demo_vertex, color);
 	return (srapiCreatePipeline(device, &pdesc, pipeline));
 }
 
 static int
 add_clear_rect(srapi_cmd_buffer_t *cmd, uint32_t screen_w, uint32_t screen_h,
-    uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color)
+	uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color)
 {
 	if (x >= screen_w || y >= screen_h || width == 0 || height == 0) {
 		return (SRAPI_OK);
@@ -353,8 +337,8 @@ add_clear_rect(srapi_cmd_buffer_t *cmd, uint32_t screen_w, uint32_t screen_h,
 }
 
 static int
-clear_demo_regions(srapi_cmd_buffer_t *cmd, uint32_t frame,
-    uint32_t screen_w, uint32_t screen_h)
+clear_demo_regions(srapi_cmd_buffer_t *cmd, uint32_t frame, uint32_t screen_w,
+	uint32_t screen_h)
 {
 	uint32_t	bg;
 	uint32_t	x, y, w, h;
@@ -393,8 +377,8 @@ clear_demo_regions(srapi_cmd_buffer_t *cmd, uint32_t frame,
 
 static int
 render_frame(srapi_cmd_buffer_t *cmd, srapi_pipeline_t *pipeline,
-    srapi_buffer_t *vertices, uint32_t frame, uint32_t screen_w,
-    uint32_t screen_h)
+	srapi_buffer_t *vertices, uint32_t frame, uint32_t screen_w,
+	uint32_t screen_h)
 {
 	int	ret;
 
@@ -437,7 +421,6 @@ run_srapi_demo(void)
 	struct srapi_device_desc		ddesc;
 	struct srapi_device_info		info;
 	struct srapi_buffer_desc		bdesc;
-	struct demo_terminal_guard	term_guard;
 	struct demo_vertex		verts[DEMO_VERTEX_COUNT];
 	srapi_instance_t		*instance;
 	srapi_device_t			*device;
@@ -454,8 +437,6 @@ run_srapi_demo(void)
 	memset(&ddesc, 0, sizeof(ddesc));
 	memset(&bdesc, 0, sizeof(bdesc));
 	memset(&info, 0, sizeof(info));
-	memset(&term_guard, 0, sizeof(term_guard));
-	term_guard.tty = -1;
 	instance = NULL;
 	device = NULL;
 	vs = NULL;
@@ -478,7 +459,7 @@ run_srapi_demo(void)
 	ret = srapiDeviceInfo(device, &info);
 	if (ret == SRAPI_OK) {
 		printf("srapi_demo: %ux%u %ubpp driver=%s\n", info.width,
-		    info.height, info.bpp, info.driver_name);
+			info.height, info.bpp, info.driver_name);
 	}
 	ret = create_demo_pipeline(device, &vs, &fs, &pipeline);
 	if (ret != SRAPI_OK) {
@@ -498,7 +479,6 @@ run_srapi_demo(void)
 		return (1);
 	}
 
-	demo_terminal_suspend(&term_guard);
 	start = now_ms();
 	frame = 0;
 	square_color = 0xff3880ffU;
@@ -511,7 +491,7 @@ run_srapi_demo(void)
 			break;
 		}
 		ret = render_frame(cmd, pipeline, vertex_buffer, frame,
-		    info.width, info.height);
+			info.width, info.height);
 		if (ret != SRAPI_OK) {
 			failure = "render";
 			break;
@@ -520,12 +500,12 @@ run_srapi_demo(void)
 		frame++;
 		now = now_ms();
 		if ((start != 0 && now >= start + DEMO_DURATION_MS) ||
-		    (start == 0 && frame >= DEMO_DURATION_MS / DEMO_FRAME_MS)) {
+			(start == 0 &&
+				frame >= DEMO_DURATION_MS / DEMO_FRAME_MS)) {
 			break;
 		}
 	}
 
-	demo_terminal_restore(&term_guard);
 	srapiDestroyCommandBuffer(cmd);
 	srapiDestroyBuffer(vertex_buffer);
 	srapiDestroyPipeline(pipeline);
@@ -547,22 +527,22 @@ read_demo_mode(void)
 	ssize_t	n;
 	char	ch;
 
-	termPrint("srapi_demo\n");
-	termPrint("  1 - SRAPI render test\n");
-	termPrint("  2 - LibG widget test\n");
-	termPrint("select: ");
+	fputs("srapi_demo\n", stdout);
+	fputs("  1 - SRAPI render test\n", stdout);
+	fputs("  2 - LibG widget test\n", stdout);
+	fputs("select: ", stdout);
 	for (;;) {
-		n = termReadFlags(&ch, 1, TERM_READ_IGNORE_SIGINT);
+		n = entityRead(ioGetStandard(IO_STANDARD_INPUT), &ch, 1);
 		if (n <= 0) {
-			termPrint("\n");
+			fputs("\n", stdout);
 			return (DEMO_MODE_SRAPI);
 		}
 		if (ch == '1') {
-			termPrint("1\n");
+			fputs("1\n", stdout);
 			return (DEMO_MODE_SRAPI);
 		}
 		if (ch == '2') {
-			termPrint("2\n");
+			fputs("2\n", stdout);
 			return (DEMO_MODE_LIBG);
 		}
 	}
@@ -576,8 +556,7 @@ draw_libg_cursor(libg_context_t *ui)
 
 	libgMousePosition(ui, &x, &y, &buttons);
 	shadow = 0xff050607U;
-	color = (buttons & SRAPI_MOUSE_LEFT) != 0 ? 0xff23a6d5U :
-	    0xfff2f5f8U;
+	color = (buttons & SRAPI_MOUSE_LEFT) != 0 ? 0xff23a6d5U : 0xfff2f5f8U;
 
 	libgLine(ui, x - 8, y + 1, x - 2, y + 1, shadow);
 	libgLine(ui, x + 2, y + 1, x + 8, y + 1, shadow);
@@ -630,9 +609,14 @@ draw_libg_demo(libg_context_t *ui, struct libg_demo_state *state)
 
 	x = panel.x + 20;
 	y = panel.y + 18;
-	libgTextScale(ui, x, y, "TEST", 0xfff2f5f8U, 2);
-	y += 34;
-	libgText(ui, x, y, "GUI ", 0xffa7b0bbU);
+	/*
+	 * Advance by the height LibG reports for this text rather than a fixed
+	 * 34 pixels, which was smaller than the title's line box and let it
+	 * overlap the line beneath it.
+	 */
+	libgTextPx(ui, x, y, "WinUI LibG", 0xffffffffU, 32);
+	y += libgLineBoxHeight(ui, 32, 0) + 6;
+	libgText(ui, x, y, "Fluent widgets", 0xffc5c5c5U);
 	y += 28;
 
 	rect.x = x;
@@ -644,7 +628,7 @@ draw_libg_demo(libg_context_t *ui, struct libg_demo_state *state)
 		state->clicks++;
 	}
 	snprintf(line, sizeof(line), "CLICKS %u", state->clicks);
-	libgTextScale(ui, x + 170, y + 12, line, 0xfff2f5f8U, 2);
+	libgTextPx(ui, x + 170, y + 12, line, 0xfff2f5f8U, 32);
 	y += 60;
 
 	libgText(ui, x, y, "TEXT FIELD", 0xffa7b0bbU);
@@ -653,8 +637,8 @@ draw_libg_demo(libg_context_t *ui, struct libg_demo_state *state)
 	rect.y = y;
 	rect.width = panel.width > 390 ? 320 : panel.width - 40;
 	rect.height = 36;
-	field_state = libgTextField(ui, 2, rect, state->text,
-	    sizeof(state->text));
+	field_state =
+		libgTextField(ui, 2, rect, state->text, sizeof(state->text));
 	y += 52;
 
 	snprintf(line, sizeof(line), "SLIDER %d", state->slider);
@@ -695,9 +679,9 @@ draw_libg_demo(libg_context_t *ui, struct libg_demo_state *state)
 	libgFillCircle(ui, right_x + 130, shape_y + 37, 38, 0xff75d97cU);
 	libgStrokeCircle(ui, right_x + 130, shape_y + 37, 38, 0xff2a3038U);
 	libgLine(ui, right_x, shape_y + 100, right_x + 168, shape_y + 132,
-	    0xff23a6d5U);
+		0xff23a6d5U);
 	libgLine(ui, right_x, shape_y + 132, right_x + 168, shape_y + 100,
-	    0xffe66a5cU);
+		0xffe66a5cU);
 
 	draw_libg_cursor(ui);
 	state->frame++;
@@ -710,7 +694,6 @@ run_libg_demo(void)
 	struct srapi_instance_desc	idesc;
 	struct srapi_device_desc		ddesc;
 	struct srapi_device_info		info;
-	struct demo_terminal_guard	term_guard;
 	struct libg_demo_state		state;
 	srapi_instance_t		*instance;
 	srapi_device_t			*device;
@@ -722,9 +705,7 @@ run_libg_demo(void)
 	memset(&idesc, 0, sizeof(idesc));
 	memset(&ddesc, 0, sizeof(ddesc));
 	memset(&info, 0, sizeof(info));
-	memset(&term_guard, 0, sizeof(term_guard));
 	memset(&state, 0, sizeof(state));
-	term_guard.tty = -1;
 	instance = NULL;
 	device = NULL;
 	ui = NULL;
@@ -744,8 +725,8 @@ run_libg_demo(void)
 	}
 	ret = srapiDeviceInfo(device, &info);
 	if (ret == SRAPI_OK) {
-		printf("srapi_demo: libg %ux%u %ubpp driver=%s\n",
-		    info.width, info.height, info.bpp, info.driver_name);
+		printf("srapi_demo: libg %ux%u %ubpp driver=%s\n", info.width,
+			info.height, info.bpp, info.driver_name);
 	}
 
 	libgDefaultStyle(&style);
@@ -761,7 +742,6 @@ run_libg_demo(void)
 	state.slider = 50;
 	(void)srapiFlushInput(device);
 
-	demo_terminal_suspend(&term_guard);
 	close_requested = 0;
 	for (;;) {
 		rc = libgBegin(ui, style.background);
@@ -784,7 +764,6 @@ run_libg_demo(void)
 	libgDestroy(ui);
 	srapiDestroyDevice(device);
 	srapiDestroyInstance(instance);
-	demo_terminal_restore(&term_guard);
 	if (failure) {
 		printf("srapi_demo: %s failed %d\n", failure, rc);
 		return (1);

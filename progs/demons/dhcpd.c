@@ -569,7 +569,7 @@ dhcp_read_config(dhcp_config_t *cfg)
 	cfg->timeout_ms = DHCP_DEFAULT_TIMEOUT;
 	cfg->retries = DHCP_DEFAULT_RETRIES;
 
-	reg = regOpen("NETWORK", "Dhcp.Client", API_REG_OPEN_READ);
+	reg = regOpen("NETWORK", "Dhcp.Client", API_REG_OPEN_READ, 0);
 	if (reg < 0) {
 		return;
 	}
@@ -760,7 +760,7 @@ dhcp_set_dns(const dhcp_lease_t *lease)
 	int			reg;
 
 	reg = regOpen("NETWORK", "DNS", API_REG_OPEN_RW |
-	    API_REG_OPEN_CREATE);
+	    API_REG_OPEN_CREATE, 0);
 	if (reg < 0) {
 		return (-1);
 	}
@@ -809,7 +809,7 @@ dhcp_write_registry(const struct api_net_iface *iface,
 	    iface->name);
 
 	reg = regOpen("NETWORK", key, API_REG_OPEN_RW |
-	    API_REG_OPEN_CREATE);
+	    API_REG_OPEN_CREATE, 0);
 	if (reg < 0) {
 		return (-1);
 	}
@@ -831,7 +831,7 @@ dhcp_write_registry(const struct api_net_iface *iface,
 	regClose(reg);
 
 	lease_reg = regOpen("NETWORK", lease_key, API_REG_OPEN_RW |
-	    API_REG_OPEN_CREATE);
+	    API_REG_OPEN_CREATE, 0);
 	if (lease_reg < 0 && err == 0) {
 		err = errno;
 	}
@@ -1068,7 +1068,7 @@ dhcpd_clear_registry(const struct api_net_iface *iface)
 	err = 0;
 	snprintf(key, sizeof(key), "Interfaces.%s", iface->name);
 	reg = regOpen("NETWORK", key, API_REG_OPEN_RW |
-	    API_REG_OPEN_CREATE);
+	    API_REG_OPEN_CREATE, 0);
 	if (reg < 0) {
 		return (-1);
 	}

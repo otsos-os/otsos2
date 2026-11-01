@@ -33,12 +33,17 @@ $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
 
 $define %func lapic_init as function with args void
+$define %func lapic_enable as procedure with args void
 $define %func lapic_eoi as procedure with args void
-$define %func lapic_timer_set as procedure with args u32, int
+$define %func lapic_icr_send as procedure with args u32 vector, u8 apic_id
+$define %func lapic_panic_nmi as function with args u8 apic_id
+$define %func lapic_timer_set as procedure with args u32 vector, int periodic
 $define %func lapic_timer_stop as procedure with args void
-$define %func lapic_timer_set_count as procedure with args u32
+$define %func lapic_timer_set_count as procedure with args u32 count
 $define %func lapic_timer_get_count as function with args void
 $define %func lapic_timer_calibrate as function with args void
+$define %func lapic_timer_get_freq as function with args void
+$define %func lapic_timer_init_ap as procedure with args void
 $define %func lapic_get_id as function with args void
 $define %func lapic_is_enabled as function with args void
 
@@ -46,12 +51,20 @@ $define %func lapic_is_enabled as function with args void
 
 /* !SPACE!
 
-$space %internal lapic_read, lapic_write
-$space %export lapic_init, lapic_eoi
-$space %export lapic_timer_set, lapic_timer_stop
-$space %export lapic_timer_set_count, lapic_timer_get_count
+$space %export lapic_init
+$space %export lapic_enable
+$space %export lapic_eoi
+$space %export lapic_icr_send
+$space %export lapic_panic_nmi
+$space %export lapic_timer_set
+$space %export lapic_timer_stop
+$space %export lapic_timer_set_count
+$space %export lapic_timer_get_count
 $space %export lapic_timer_calibrate
-$space %export lapic_get_id, lapic_is_enabled
+$space %export lapic_timer_get_freq
+$space %export lapic_timer_init_ap
+$space %export lapic_get_id
+$space %export lapic_is_enabled
 
 */
 
@@ -100,6 +113,7 @@ $space %export lapic_get_id, lapic_is_enabled
 #define	LAPIC_TIMER_DIV64		0x09
 #define	LAPIC_TIMER_DIV128		0x0A
 #define	LAPIC_ICR_FIXED			(0U << 8)
+#define	LAPIC_ICR_NMI			(4U << 8)
 #define	LAPIC_ICR_INIT			(5U << 8)
 #define	LAPIC_ICR_STARTUP		(6U << 8)
 #define	LAPIC_ICR_ASSERT		(1U << 14)
@@ -114,6 +128,8 @@ int	lapic_init(void);
 void	lapic_enable(void);
 void	lapic_eoi(void);
 void	lapic_icr_send(u32 vector, u8 apic_id);
+/* Bounded panic delivery; no allocation, lock, timer or IRQ dependency. */
+int	lapic_panic_nmi(u8 apic_id);
 void	lapic_timer_set(u32 vector, int periodic);
 void	lapic_timer_stop(void);
 void	lapic_timer_set_count(u32 count);

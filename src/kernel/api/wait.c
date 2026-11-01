@@ -33,30 +33,32 @@ $define %type s32 as 32 bit signed
 $define %type process_t as struct with process state
 $define %type entity_id_t as 64 bit generation tagged object id
 
-$define %func proc_wait_reclaim_tty as procedure with args process_t *
-$define %func proc_wait_take as function with args entity id, int *
-$define %func api_proc_wait as function with args int *
-$define %func api_proc_trywait as function with args int *
-$define %func api_proc_open as function with args u32
-$define %func api_proc_close as function with args int
-$define %func api_proc_exitcode as function with args int, int *
-$define %func api_proc_waith as function with args int, int *
-$define %func api_proc_notify as function with args int, int
-$define %func api_proc_upcall as function with args u64, int
+$define %func proc_wait_take as function with args entity_id_t id, int *status
+$define %func api_proc_wait as function with args int *status
+$define %func api_proc_trywait as function with args int *status
+$define %func api_proc_open as function with args u32 pid
+$define %func api_proc_close as function with args int handle
+$define %func api_proc_exitcode as function with args int handle, int *code
+$define %func api_proc_waith as function with args int handle, int *code
+$define %func api_proc_notify as function with args int handle, int mode
+$define %func api_proc_upcall as function with args u64 handler, int special
 
 */
 
 /* !SPACE!
 
-$space %internal proc_wait_reclaim_tty, proc_wait_take
-$space %export api_proc_wait, api_proc_trywait
-$space %export api_proc_open, api_proc_close, api_proc_exitcode
-$space %export api_proc_waith, api_proc_notify, api_proc_upcall
+$space %internal proc_wait_take
+$space %export api_proc_wait
+$space %export api_proc_trywait
+$space %export api_proc_open
+$space %export api_proc_close
+$space %export api_proc_exitcode
+$space %export api_proc_waith
+$space %export api_proc_notify
+$space %export api_proc_upcall
 
 */
 
-#include <kernel/console/pty.h>
-#include <kernel/console/terminal.h>
 #include <kernel/entity/entity.h>
 #include <kernel/process.h>
 #include <kernel/thread.h>
@@ -64,19 +66,6 @@ $space %export api_proc_waith, api_proc_notify, api_proc_upcall
 #include <mlibc/stdio.h>
 
 #define	PROC_WAIT_PASSES	4096
-
-static void
-proc_wait_reclaim_tty(process_t *current)
-{
-	int	pty_num;
-
-	if (current->controlling_tty >= 0) {
-		terminal_set_pgrp(current->controlling_tty, current->pgid);
-	} else if (current->controlling_tty < -1) {
-		pty_num = -current->controlling_tty - 2;
-		pty_set_session_pgrp(pty_num, current->sid, current->pgid);
-	}
-}
 
 static int
 proc_wait_take(entity_id_t id, int *status)
@@ -112,9 +101,6 @@ api_proc_wait(int *status)
 		id = process_record_find_child(current->entity, 0);
 		if (id != 0) {
 			ret = proc_wait_take(id, status);
-			if (ret >= 0) {
-				proc_wait_reclaim_tty(current);
-			}
 			return (ret);
 		}
 
@@ -236,8 +222,7 @@ api_proc_waith(int handle, int *code)
 	}
 
 	for (pass = 0; pass < PROC_WAIT_PASSES; pass++) {
-		if (process_record_read(id, &value, &flags, &pid,
-		    &ppid) != 0) {
+		if (process_record_read(id, &value, &flags, &pid, &ppid) != 0) {
 			return (-API_ERR_BAD_HANDLE);
 		}
 		if (flags & PROC_EXIT_EXITED) {

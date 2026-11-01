@@ -41,18 +41,33 @@
 #include <drm/drm.h>
 
 /* Allocate a buffer of `size` bytes. Returns a handle or 0 on failure. */
-drm_handle_t drm_gem_create(u64 size);
+drm_handle_t
+drm_gem_create(u64 size);
 
-/* Look up a buffer by handle. Returns NULL if invalid. */
-drm_gem_buffer_t *drm_gem_lookup(drm_handle_t handle);
+/* Borrowed view; serialize close or already hold a framebuffer/GEM pin. */
+drm_gem_buffer_t *
+drm_gem_lookup(drm_handle_t handle);
+
+/* A counted backing reference; pair with drm_gem_unref(), even after close. */
+drm_gem_buffer_t *
+drm_gem_lookup_ref(drm_handle_t handle);
 
 /* Kernel virtual address of the buffer (NULL if invalid). */
-void *drm_gem_vaddr(drm_handle_t handle);
+void *
+drm_gem_vaddr(drm_handle_t handle);
 
 /* Size in bytes of the buffer (0 if invalid). */
-u64 drm_gem_size(drm_handle_t handle);
+u64
+drm_gem_size(drm_handle_t handle);
 
 /* Release a handle (decrements refcount, frees when last). */
-int drm_gem_close(drm_handle_t handle);
+int
+drm_gem_close(drm_handle_t handle);
+
+/* Retain an already owned backing; references outlive a closed handle. */
+int
+drm_gem_ref(drm_gem_buffer_t *buffer);
+void
+drm_gem_unref(drm_gem_buffer_t *buffer);
 
 #endif

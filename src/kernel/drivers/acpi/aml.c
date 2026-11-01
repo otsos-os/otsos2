@@ -34,6 +34,7 @@ $define %type acpi_fadt_t as packed struct with FADT fields
 
 $define %func aml_init as function with args void
 $define %func aml_is_initialized as function with args void
+$define %func aml_load_sdt as procedure with args acpi_sdt_header_t *
 
 */
 
@@ -50,8 +51,6 @@ $space %export aml_init, aml_is_initialized
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
-#define	AML_FADT_MIN_LENGTH_X_DSDT	(__builtin_offsetof(acpi_fadt_t, \
-					    x_dsdt) + sizeof(u64))
 #define	AML_SDT_HEADER_SIZE		sizeof(acpi_sdt_header_t)
 
 static int	aml_initialized;
@@ -68,56 +67,39 @@ aml_table_body(acpi_sdt_header_t *header, const u8 **aml, u32 *length)
 	return (AML_OK);
 }
 
-static int
-aml_load_sdt(acpi_sdt_header_t *header, void *ctx)
+static void
+aml_load_sdt(acpi_sdt_header_t *header)
 {
 	const u8	*aml;
 	u32		length;
 	int		status;
 
-	(void)ctx;
 	if (aml_table_body(header, &aml, &length) != AML_OK) {
 		drivers_log("aml: table %c%c%c%c has no body\n",
 		    header->signature[0], header->signature[1],
 		    header->signature[2], header->signature[3]);
-		return (0);
+		return;
 	}
 	status = aml_load_table(aml, length);
 	if (status != AML_OK) {
 		drivers_log("aml: %c%c%c%c load failed (%d)\n",
 		    header->signature[0], header->signature[1],
 		    header->signature[2], header->signature[3], status);
-		return (0);
+		return;
 	}
 	aml_tables_loaded++;
-	return (0);
 }
 
 static acpi_sdt_header_t *
 aml_locate_dsdt(void)
 {
-	acpi_fadt_t		*fadt;
 	acpi_sdt_header_t	*dsdt;
+	u32			length, cursor;
 
-	dsdt = NULL;
-	fadt = acpi_get_fadt();
-	if (fadt != NULL) {
-		if (fadt->header.length >= AML_FADT_MIN_LENGTH_X_DSDT &&
-		    fadt->x_dsdt != 0) {
-			dsdt = (acpi_sdt_header_t *)fadt->x_dsdt;
-		} else if (fadt->dsdt != 0) {
-			dsdt = (acpi_sdt_header_t *)(u64)fadt->dsdt;
-		}
-	}
+	dsdt = (acpi_sdt_header_t *)acpi_fadt_table("DSDT", &length);
 	if (dsdt == NULL) {
-		dsdt = acpi_find_table("DSDT");
-	}
-	if (dsdt == NULL) {
-		return (NULL);
-	}
-	if (dsdt->signature[0] != 'D' || dsdt->signature[1] != 'S' ||
-	    dsdt->signature[2] != 'D' || dsdt->signature[3] != 'T') {
-		return (NULL);
+		cursor = 0;
+		dsdt = acpi_table_next("DSDT", &cursor);
 	}
 	return (dsdt);
 }
@@ -157,9 +139,9 @@ aml_run_ini(aml_node_t *node, void *ctx)
 int
 aml_init(void)
 {
-	acpi_sdt_header_t	*dsdt;
+	acpi_sdt_header_t	*dsdt, *table;
 	const u8		*aml;
-	u32			length;
+	u32			length, cursor;
 	u32			initialized;
 	int			status;
 
@@ -191,8 +173,14 @@ aml_init(void)
 		return (status);
 	}
 	aml_tables_loaded = 1;
-	(void)acpi_table_foreach("SSDT", aml_load_sdt, NULL);
-	(void)acpi_table_foreach("PSDT", aml_load_sdt, NULL);
+	cursor = 0;
+	while ((table = acpi_table_next("SSDT", &cursor)) != NULL) {
+		aml_load_sdt(table);
+	}
+	cursor = 0;
+	while ((table = acpi_table_next("PSDT", &cursor)) != NULL) {
+		aml_load_sdt(table);
+	}
 	aml_initialized = 1;
 	initialized = 0;
 	(void)aml_walk(NULL, aml_run_ini, &initialized);

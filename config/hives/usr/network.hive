@@ -1,0 +1,7 @@
+# User resolver policy. Automatic uses the system configuration/DHCP lease.
+hive network @access(read=user, add=user, edit=user) {
+	key DNS {
+		bool Automatic = true
+		multi_string Servers = []
+	}
+}

@@ -31,15 +31,18 @@ $define %type pid_t as process ID type
 
 $define %func api_session_setsid as function with args void
 $define %func api_session_getsid as function with args void
-$define %func api_session_init as procedure with args process_t *
-$define %func api_session_fork as procedure with args process_t *, process_t *
+$define %func api_session_init as procedure with args struct process *proc
+$define %func api_session_fork as function with args struct process *parent,
+	struct process *child
 
 */
 
 /* !SPACE!
 
-$space %export api_session_setsid, api_session_getsid
-$space %export api_session_init, api_session_fork
+$space %export api_session_setsid
+$space %export api_session_getsid
+$space %export api_session_init
+$space %export api_session_fork
 
 */
 
@@ -47,8 +50,12 @@ $space %export api_session_init, api_session_fork
 #define SESSION_H
 #include <mlibc/mlibc.h>
 struct process;
-int api_session_setsid(void);
-int api_session_getsid(void);
-void api_session_init(struct process *proc);
-void api_session_fork(struct process *parent, struct process *child);
+int
+api_session_setsid(void);
+int
+api_session_getsid(void);
+void
+api_session_init(struct process *proc);
+int
+api_session_fork(struct process *parent, struct process *child);
 #endif

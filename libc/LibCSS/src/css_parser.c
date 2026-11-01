@@ -18,6 +18,32 @@ $space %internal css_skip_balanced, css_media_px, css_media_feature
 
 */
 
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
+
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,13 +160,29 @@ css_skip_balanced(const char *p, const char *end)
  * separate rules, and in "a,a:hover{...}" the plain "a" half must survive.
  */
 static int
-css_pseudo_static(const char *name, int *force_html, int *first_child)
+css_pseudo_static(const char *name, int *force_html, int *first_child,
+		  unsigned *state)
 {
-	static const char *const ok[] = {
-		"link", "any-link", "enabled", "read-write", NULL
-	};
+	static const char *const ok[] = {"read-write", NULL};
 	int	i;
 
+	if (strcasecmp(name, "link") == 0 ||
+	    strcasecmp(name, "any-link") == 0) {
+		*state |= CSS_STATE_LINK;
+		return (1);
+	}
+	if (strcasecmp(name, "enabled") == 0) {
+		*state |= CSS_STATE_ENABLED;
+		return (1);
+	}
+	if (strcasecmp(name, "disabled") == 0) {
+		*state |= CSS_STATE_DISABLED;
+		return (1);
+	}
+	if (strcasecmp(name, "checked") == 0) {
+		*state |= CSS_STATE_CHECKED;
+		return (1);
+	}
 	if (strcasecmp(name, "root") == 0) {
 		*force_html = 1;
 		return (1);
@@ -155,7 +197,7 @@ css_pseudo_static(const char *name, int *force_html, int *first_child)
 		}
 	}
 	/*
-	 * Everything else is a dynamic state (:hover, :focus, :checked), needs
+	 * Everything else is a dynamic state (:hover, :focus), needs
 	 * sibling counting (:nth-child, :last-child), or generates content
 	 * (::before).  None of those can be resolved from a static tree walk.
 	 */
@@ -380,8 +422,8 @@ css_compound_parse(const char **pp, const char *end, css_compound_t *out,
 			}
 			force_html = 0;
 			first_child = 0;
-			if (css_pseudo_static(name, &force_html,
-			    &first_child) == 0) {
+			if (css_pseudo_static(name, &force_html, &first_child,
+					      &out->state) == 0) {
 				free(name);
 				goto fail;
 			}
@@ -646,6 +688,7 @@ css_free(css_sheet_t *sheet)
 		css_rule_free(&sheet->rules[i]);
 	}
 	free(sheet->rules);
+	free(sheet->cache);
 	free(sheet);
 }
 
@@ -1098,6 +1141,10 @@ css_parse_ex(const char *text, int32_t viewport_w, int32_t viewport_h,
 		return (-1);
 	}
 	memset(sheet, 0, sizeof(*sheet));
+	sheet->viewport_w =
+	    viewport_w > 0 ? viewport_w : CSS_DEFAULT_VIEWPORT_W;
+	sheet->viewport_h =
+	    viewport_h > 0 ? viewport_h : CSS_DEFAULT_VIEWPORT_H;
 
 	order = 0;
 	if (css_parse_range(sheet, text, text + strlen(text), viewport_w,

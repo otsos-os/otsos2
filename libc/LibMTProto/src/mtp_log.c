@@ -188,6 +188,23 @@ mtp_log_req_name(uint32_t kind)
 	case MTP_REQ_TOPIC_HISTORY: return ("messages.getReplies");
 	case MTP_REQ_GET_STATE: return ("updates.getState");
 	case MTP_REQ_GET_DIFFERENCE: return ("updates.getDifference");
+	case MTP_REQ_SEARCH_MESSAGES: return ("messages.search");
+	case MTP_REQ_EDIT_MESSAGE: return ("messages.editMessage");
+	case MTP_REQ_DELETE_MESSAGE: return ("deleteMessage");
+	case MTP_REQ_PROFILE: return ("getProfile");
+	case MTP_REQ_MEMBERS: return ("channels.getParticipants");
+	case MTP_REQ_CHAT_TITLE: return ("editChatTitle");
+	case MTP_REQ_MUTE: return ("account.updateNotifySettings");
+	case MTP_REQ_PIN_CHAT: return ("messages.toggleDialogPin");
+	case MTP_REQ_PIN_MESSAGE: return ("messages.updatePinnedMessage");
+	case MTP_REQ_JOIN: return ("joinChat");
+	case MTP_REQ_LEAVE: return ("leaveChat");
+	case MTP_REQ_SEARCH_PEERS: return ("contacts.search");
+	case MTP_REQ_EXPORT_AUTH: return ("auth.exportAuthorization");
+	case MTP_REQ_IMPORT_AUTH: return ("auth.importAuthorization");
+	case MTP_REQ_PHOTO_FILE: return ("upload.getFile");
+	case MTP_REQ_UPLOAD_PART: return ("upload.saveFilePart");
+	case MTP_REQ_SEND_MEDIA: return ("messages.sendMedia");
 	default: return ("unknown");
 	}
 }

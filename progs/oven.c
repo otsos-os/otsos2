@@ -1,21 +1,5 @@
-#define CALL_TERM_WRITE		0x101
-#define CALL_TERM_INFO		0x102
-#define CALL_INPUT_READ		0x120
-#define CALL_INPUT_FLUSH	0x122
-#define CALL_DATA_OPEN		0x200
-#define CALL_DATA_CLOSE		0x201
-#define CALL_DATA_READ		0x202
-#define CALL_DATA_WRITE		0x203
-#define CALL_FS_STAT		0x209
-#define CALL_PROC_EXIT		0x403
-#define CALL_PERSONALITY	0xFFFF
-#define API_OPEN_READ		0x0001
-#define API_OPEN_WRITE		0x0002
-#define API_OPEN_CREATE		0x0040
-#define API_OPEN_TRUNC		0x0200
-#define API_INPUT_NONBLOCK	0x00000001
-#define API_FS_TYPE_REG		1
-#define API_FS_TYPE_DIR		2
+#include <native.h>
+
 #define OTS_KEY_A		0x0004
 #define OTS_KEY_F		0x0009
 #define OTS_KEY_G		0x000a
@@ -50,37 +34,9 @@ typedef unsigned short	u16;
 typedef unsigned char	u8;
 typedef long		s64;
 
-struct api_key_event {
-	u64	timestamp;
-	u16	key;
-	u16	raw;
-	u32	flags;
-	u32	mods;
-	u32	ch;
-};
-
-struct api_term_info {
-	int	tty;
-	int	state;
-	u16	rows;
-	u16	cols;
-	u16	xpixel;
-	u16	ypixel;
-};
-
-struct api_fs_stat {
-	u32	type;
-	u32	mode;
-	u32	uid;
-	u32	gid;
-	u64	size;
-	u64	blocks;
-	s64	atime;
-	s64	mtime;
-	s64	ctime;
-	char	name[32];
-};
-
+static struct con_key_reader key_reader;
+static struct api_con_mode saved_mode;
+static int input_handle, mode_saved;
 static char	lines[MAX_LINES][LINE_CAP];
 static char	undo_lines[MAX_LINES][LINE_CAP];
 static char	current_path[MAX_PATH];
@@ -99,9 +55,9 @@ syscall1(long num, long a1)
 	long	ret;
 
 	__asm__ volatile("syscall"
-	    : "=a"(ret)
-	    : "a"(num), "D"(a1)
-	    : "rcx", "r11", "memory");
+		: "=a"(ret)
+		: "a"(num), "D"(a1)
+		: "rcx", "r11", "memory");
 	return (ret);
 }
 
@@ -111,9 +67,9 @@ syscall3(long num, long a1, long a2, long a3)
 	long	ret;
 
 	__asm__ volatile("syscall"
-	    : "=a"(ret)
-	    : "a"(num), "D"(a1), "S"(a2), "d"(a3)
-	    : "rcx", "r11", "memory");
+		: "=a"(ret)
+		: "a"(num), "D"(a1), "S"(a2), "d"(a3)
+		: "rcx", "r11", "memory");
 	return (ret);
 }
 
@@ -221,20 +177,23 @@ append_int(char *dst, int cap, int value)
 }
 
 static long
-term_write(const void *buf, u32 len)
+stream_write(const void *buf, u32 len)
 {
-	return (syscall3(CALL_TERM_WRITE, (long)buf, (long)len, 0));
+	return (entityWrite(ioGetStandard(IO_STANDARD_OUTPUT), buf, len));
 }
 
 static void
 print(const char *s)
 {
-	term_write(s, strlen_s(s));
+	stream_write(s, strlen_s(s));
 }
 
 static void
 proc_exit(int code)
 {
+	if (mode_saved) {
+		(void)conRestoreMode(input_handle, &saved_mode);
+	}
 	syscall1(CALL_PROC_EXIT, code);
 	for (;;) {
 	}
@@ -243,20 +202,23 @@ proc_exit(int code)
 static long
 input_read(struct api_key_event *ev, u32 count, u32 flags)
 {
-	return (syscall3(CALL_INPUT_READ, (long)ev, (long)count,
-	    (long)flags));
+	if (count == 0) {
+		return (0);
+	}
+	return (conReadKey(&key_reader, ev, flags & IO_F_NONBLOCK));
 }
 
 static void
 input_flush(void)
 {
-	syscall1(CALL_INPUT_FLUSH, 0);
+	(void)conFlush(input_handle, CON_FLUSH_INPUT);
+	conKeyInit(&key_reader, input_handle);
 }
 
 static long
-term_info(struct api_term_info *info)
+console_size(struct api_con_size *info)
 {
-	return (syscall1(CALL_TERM_INFO, (long)info));
+	return (conGetSize(input_handle, info));
 }
 
 static long
@@ -419,9 +381,9 @@ ensure_cursor(void)
 static void
 refresh_size(void)
 {
-	struct api_term_info	info;
+	struct api_con_size info;
 
-	if (term_info(&info) == 0 && info.rows > 3 && info.cols > 10) {
+	if (console_size(&info) == 0 && info.rows > 3 && info.cols > 10) {
 		screen_rows = info.rows;
 		screen_cols = info.cols;
 		return;
@@ -780,7 +742,7 @@ save_file(void)
 		return (-1);
 	}
 	fd = data_open(current_path,
-	    API_OPEN_WRITE | API_OPEN_CREATE | API_OPEN_TRUNC);
+		API_OPEN_WRITE | API_OPEN_CREATE | API_OPEN_TRUNC);
 	if (fd < 0) {
 		set_status("Save failed: open");
 		return (-1);
@@ -886,7 +848,7 @@ write_repeat(char c, int count)
 		for (i = 0; i < n; i++) {
 			buf[i] = c;
 		}
-		term_write(buf, (u32)n);
+		stream_write(buf, (u32)n);
 		count -= n;
 	}
 }
@@ -917,7 +879,8 @@ draw_status(void)
 	print("\033[36m");
 	buf[0] = '\0';
 	append_text(buf, sizeof(buf), " oven | ");
-	append_text(buf, sizeof(buf), current_path[0] ? current_path : "[no file]");
+	append_text(buf, sizeof(buf),
+		current_path[0] ? current_path : "[no file]");
 	append_text(buf, sizeof(buf), dirty ? " [+] " : " ");
 	append_text(buf, sizeof(buf), "| ");
 	append_int(buf, sizeof(buf), cy + 1);
@@ -928,7 +891,7 @@ draw_status(void)
 	if (len > cols) {
 		len = cols;
 	}
-	term_write(buf, (u32)len);
+	stream_write(buf, (u32)len);
 	if (len < cols) {
 		write_repeat(' ', cols - len);
 	}
@@ -940,7 +903,7 @@ draw_status(void)
 	if (len > cols) {
 		len = cols;
 	}
-	term_write(status_msg, (u32)len);
+	stream_write(status_msg, (u32)len);
 	if (len < cols) {
 		write_repeat(' ', cols - len);
 	}
@@ -975,22 +938,21 @@ draw_rows(void)
 		}
 		len = line_len(file_y);
 		n = 0;
-		for (x = coloff; x < len && n < cols &&
-		    n < (int)sizeof(buf); x++) {
+		for (x = coloff; x < len && n < cols && n < (int)sizeof(buf);
+			x++) {
 			buf[n++] = lines[file_y][x];
 		}
 		if (n > 0) {
-			term_write(buf, (u32)n);
+			stream_write(buf, (u32)n);
 		}
 		if (select_all) {
 			print("\033[0m");
 		}
-		if (file_y == cy && cx >= coloff &&
-		    cx < coloff + cols) {
+		if (file_y == cy && cx >= coloff && cx < coloff + cols) {
 			move_to(y + 1, cx - coloff + 1);
 			print("\033[92m");
 			c = cx < len ? lines[file_y][cx] : '_';
-			term_write(&c, 1);
+			stream_write(&c, 1);
 			print("\033[0m");
 		}
 	}
@@ -1014,6 +976,9 @@ read_key(struct api_key_event *ev)
 
 	for (;;) {
 		n = input_read(ev, 1, 0);
+		if (n <= 0) {
+			proc_exit(0);
+		}
 		if (n == 1 && (ev->flags & OTS_KEY_EVENT_PRESS)) {
 			return (1);
 		}
@@ -1181,9 +1146,9 @@ process_key(struct api_key_event *ev)
 	if (ev->key == OTS_KEY_F1) {
 		help_screen();
 	} else if (ev->key == OTS_KEY_LEFT || ev->key == OTS_KEY_RIGHT ||
-	    ev->key == OTS_KEY_UP || ev->key == OTS_KEY_DOWN ||
-	    ev->key == OTS_KEY_HOME || ev->key == OTS_KEY_END ||
-	    ev->key == OTS_KEY_PAGEUP || ev->key == OTS_KEY_PAGEDOWN) {
+		   ev->key == OTS_KEY_UP || ev->key == OTS_KEY_DOWN ||
+		   ev->key == OTS_KEY_HOME || ev->key == OTS_KEY_END ||
+		   ev->key == OTS_KEY_PAGEUP || ev->key == OTS_KEY_PAGEDOWN) {
 		move_cursor(ev->key);
 	} else if (ev->key == OTS_KEY_BACKSPACE) {
 		backspace_char();
@@ -1197,13 +1162,18 @@ process_key(struct api_key_event *ev)
 	ensure_cursor();
 }
 
-void
-_start(long argc, char **argv, char **envp)
+int
+main(int argc, char **argv, char **envp)
 {
 	struct api_key_event	ev;
 
 	(void)envp;
 	syscall1(CALL_PERSONALITY, 0);
+	input_handle = ioGetStandard(IO_STANDARD_INPUT);
+	mode_saved = conEnterRaw(input_handle, &saved_mode) == 0;
+	if (!mode_saved) {
+		proc_exit(1);
+	}
 	editor_reset();
 	input_flush();
 	if (argc > 1 && argv && argv[1]) {

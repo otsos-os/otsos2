@@ -248,6 +248,10 @@ static int state_is_modeset(const drm_kms_state_t *st,
         &idx) == DRM_OK) {
       plane = drm_plane_get_by_index(idx);
     }
+    if (plane && p < DRM_KMS_MAX_PROPS &&
+        plane->props[p] == reqs[i].value) {
+      continue;
+    }
     if (p == DRM_PROP_PLANE_FB_ID ||
         p == DRM_PROP_PLANE_SRC_X || p == DRM_PROP_PLANE_SRC_Y ||
         p == DRM_PROP_PLANE_SRC_W || p == DRM_PROP_PLANE_SRC_H ||
@@ -256,7 +260,8 @@ static int state_is_modeset(const drm_kms_state_t *st,
       continue;
     }
     if (plane && plane->type == DRM_PLANE_CURSOR &&
-        (p == DRM_PROP_PLANE_CRTC_X || p == DRM_PROP_PLANE_CRTC_Y ||
+        (p == DRM_PROP_PLANE_CRTC_ID ||
+        p == DRM_PROP_PLANE_CRTC_X || p == DRM_PROP_PLANE_CRTC_Y ||
         p == DRM_PROP_PLANE_CRTC_W || p == DRM_PROP_PLANE_CRTC_H)) {
       continue;
     }
@@ -303,6 +308,7 @@ static void state_sync_to_objects(const drm_kms_state_t *st) {
 
 int drm_kms_state_commit(const drm_kms_state_t *st, u32 flags) {
   const drm_driver_t *drv;
+  u32 i;
   int rc;
 
   if (!st) {
@@ -324,12 +330,14 @@ int drm_kms_state_commit(const drm_kms_state_t *st, u32 flags) {
     return (DRM_ERR_NODEV);
   }
   state_sync_to_objects(st);
-  drm_plane_t *p = drm_plane_get_primary();
-  if (p && p->id != DRM_ID_NONE) {
-    p->props[DRM_PROP_PLANE_DIRTY_X] = 0;
-    p->props[DRM_PROP_PLANE_DIRTY_Y] = 0;
-    p->props[DRM_PROP_PLANE_DIRTY_W] = 0;
-    p->props[DRM_PROP_PLANE_DIRTY_H] = 0;
+  for (i = 0; i < st->plane_count; i++) {
+    drm_plane_t *p = drm_plane_get_by_index(i);
+    if (p && p->id != DRM_ID_NONE) {
+      p->props[DRM_PROP_PLANE_DIRTY_X] = 0;
+      p->props[DRM_PROP_PLANE_DIRTY_Y] = 0;
+      p->props[DRM_PROP_PLANE_DIRTY_W] = 0;
+      p->props[DRM_PROP_PLANE_DIRTY_H] = 0;
+    }
   }
   return (DRM_OK);
 }

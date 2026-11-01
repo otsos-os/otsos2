@@ -6,6 +6,7 @@ $define %func svg_sqrt as function with args double
 $define %func svg_atan2 as function with args double, double
 $define %func svg_acos as function with args double
 $define %func svg_strtod as function with args const char *, char **
+$define %func svg_isfinite as function with args double
 
 */
 
@@ -13,6 +14,7 @@ $define %func svg_strtod as function with args const char *, char **
 
 $space %internal svg_sin, svg_cos, svg_sqrt, svg_atan2, svg_acos
 $space %internal svg_strtod
+$space %internal svg_isfinite
 
 */
 
@@ -46,5 +48,6 @@ double	svg_sqrt(double x);
 double	svg_atan2(double y, double x);
 double	svg_acos(double x);
 double	svg_strtod(const char *str, char **endptr);
+int	svg_isfinite(double value);
 
 #endif

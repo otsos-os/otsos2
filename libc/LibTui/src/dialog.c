@@ -26,20 +26,33 @@
 
 /* !DEFINES!
 
-$define %func tui_dialog_width as function with args const char *, const char *
-$define %func tui_run_modal as function with args tui_win_t *, const char *, tui_buttons_t *
-$define %func tui_msgbox as procedure with args const char *, const char *
-$define %func tui_yesno as function with args const char *, const char *, int
-$define %func tui_buttonbox as function with args const char *, const char *, const char *const *, int, int
-$define %func tui_inputbox as function with args const char *, const char *, char *, size_t
-$define %func tui_textbox as procedure with args const char *, const char *
+$define %type int as console read status and dialog result
+
+$define %func tui_dialog_width as function with args const char *title, const
+	char *text
+$define %func tui_run_modal as function with args tui_win_t *win, const char
+	*text, tui_buttons_t *row
+$define %func tui_msgbox as procedure with args const char *title, const char
+	*text
+$define %func tui_yesno as function with args const char *title, const char
+	*text, int def_yes
+$define %func tui_buttonbox as function with args const char *title, const char
+	*text, const char *const *labels, int count, int initial
+$define %func tui_inputbox as function with args const char *title, const char
+	*label, char *out, size_t size
+$define %func tui_textbox as procedure with args const char *title, const char
+	*text
 
 */
 
 /* !SPACE!
 
-$space %internal tui_dialog_width, tui_run_modal
-$space %export tui_msgbox, tui_yesno, tui_buttonbox, tui_inputbox
+$space %export tui_dialog_width
+$space %export tui_run_modal
+$space %export tui_msgbox
+$space %export tui_yesno
+$space %export tui_buttonbox
+$space %export tui_inputbox
 $space %export tui_textbox
 
 */
@@ -47,7 +60,6 @@ $space %export tui_textbox
 #include <stddef.h>
 #include <string.h>
 #include "tui_int.h"
-
 
 int
 tui_dialog_width(const char *title, const char *text)
@@ -83,7 +95,6 @@ tui_dialog_width(const char *title, const char *text)
 	return (want);
 }
 
-
 int
 tui_run_modal(tui_win_t *win, const char *text, tui_buttons_t *row)
 {
@@ -96,7 +107,9 @@ tui_run_modal(tui_win_t *win, const char *text, tui_buttons_t *row)
 		tui_buttons_draw(row, win, 1);
 		tui_flush();
 
-		tui_key_read(&key);
+		if (tui_key_read(&key) <= 0) {
+			return (TUI_ESC);
+		}
 		pick = tui_buttons_key(row, &key);
 		if (pick == -2) {
 			continue;
@@ -108,7 +121,7 @@ tui_run_modal(tui_win_t *win, const char *text, tui_buttons_t *row)
 void
 tui_msgbox(const char *title, const char *text)
 {
-	static const char *const	labels[] = { "OK" };
+	static const char *const	labels[] = {"OK"};
 	tui_buttons_t			row;
 	tui_win_t			win;
 	int				width;
@@ -130,7 +143,7 @@ tui_msgbox(const char *title, const char *text)
 int
 tui_yesno(const char *title, const char *text, int def_yes)
 {
-	static const char *const	labels[] = { "Yes", "No" };
+	static const char *const	labels[] = {"Yes", "No"};
 	tui_buttons_t			row;
 	tui_win_t			win;
 	int				width;
@@ -153,7 +166,7 @@ tui_yesno(const char *title, const char *text, int def_yes)
 
 int
 tui_buttonbox(const char *title, const char *text, const char *const *labels,
-    int count, int initial)
+	int count, int initial)
 {
 	tui_buttons_t	row;
 	tui_win_t	win;
@@ -176,11 +189,10 @@ tui_buttonbox(const char *title, const char *text, const char *const *labels,
 	return (tui_run_modal(&win, text, &row));
 }
 
-
 int
 tui_inputbox(const char *title, const char *label, char *out, size_t size)
 {
-	static const char *const	labels[] = { "OK", "Cancel" };
+	static const char *const	labels[] = {"OK", "Cancel"};
 	char				work[TUI_TEXT_MAX];
 	tui_buttons_t			row;
 	tui_edit_t			ed;
@@ -224,14 +236,17 @@ tui_inputbox(const char *title, const char *label, char *out, size_t size)
 		tui_win_draw(&win);
 		(void)tui_text_draw(&text, label, 0);
 		tui_edit_draw(&ed, win.body.row + rows + 1, win.body.col + 1,
-		    field);
+			field);
 		tui_buttons_draw(&row, &win, 1);
 		tui_edit_draw(&ed, win.body.row + rows + 1, win.body.col + 1,
-		    field);
+			field);
 		tui_cursor(1);
 		tui_flush();
 
-		tui_key_read(&key);
+		if (tui_key_read(&key) <= 0) {
+			tui_cursor(0);
+			return (TUI_ESC);
+		}
 		tui_cursor(0);
 
 		if (key.code == TUI_KEY_ENTER || key.code == TUI_KEY_KP_ENTER) {
@@ -265,11 +280,10 @@ tui_inputbox(const char *title, const char *label, char *out, size_t size)
 	}
 }
 
-
 void
 tui_textbox(const char *title, const char *text)
 {
-	static const char *const	labels[] = { "OK" };
+	static const char *const	labels[] = {"OK"};
 	tui_buttons_t			row;
 	tui_win_t			win;
 	tui_key_t			key;
@@ -298,7 +312,9 @@ tui_textbox(const char *title, const char *text)
 		tui_buttons_draw(&row, &win, 1);
 		tui_flush();
 
-		tui_key_read(&key);
+		if (tui_key_read(&key) <= 0) {
+			return;
+		}
 		switch (key.code) {
 		case TUI_KEY_UP:
 			if (top > 0) {

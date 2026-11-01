@@ -767,10 +767,13 @@ li_png_load(const void *data, size_t len, li_image_t **out)
 int
 li_probe(const void *data, size_t len)
 {
-	if (data == NULL || len < PNG_SIG_LEN) {
+	if (data == NULL) {
 		return (LI_FORMAT_UNKNOWN);
 	}
-	if (memcmp(data, png_signature, PNG_SIG_LEN) == 0) {
+	if (len >= 3 && memcmp(data, "\xff\xd8\xff", 3) == 0) {
+		return (LI_FORMAT_JPEG);
+	}
+	if (len >= PNG_SIG_LEN && memcmp(data, png_signature, PNG_SIG_LEN) == 0) {
 		return (LI_FORMAT_PNG);
 	}
 	return (LI_FORMAT_UNKNOWN);
@@ -787,6 +790,8 @@ li_load_memory(const void *data, size_t len, li_image_t **out)
 	switch (li_probe(data, len)) {
 	case LI_FORMAT_PNG:
 		return (li_png_load(data, len, out));
+	case LI_FORMAT_JPEG:
+		return (li_jpeg_load(data, len, out));
 	default:
 		return (LI_ERR_FORMAT);
 	}

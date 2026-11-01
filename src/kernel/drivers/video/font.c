@@ -29,6 +29,7 @@
  * Font Name: -misc-spleen-medium-r-normal--16-160-72-72-C-80-ISO10646-1
  */
 
+#include <kernel/drivers/video/font.h>
 #include <stdint.h>
 
 // Glyph: SPACE (ASCII: 32)
@@ -4842,4 +4843,29 @@ const uint8_t *get_font_data(char c) {
   default:
     return 0;
   }
+}
+
+const u8 *
+video_font_glyph(u32 codepoint)
+{
+	const font_glyph_t	*glyph;
+	u32			 low, high, middle;
+
+	low = 0;
+	high = _misc_spleen_medium_r_normal__16_160_72_72_c_80_iso10646_1_count;
+	while (low < high) {
+		middle = low + (high - low) / 2;
+		glyph =
+		    &_misc_spleen_medium_r_normal__16_160_72_72_c_80_iso10646_1_map[
+		    middle];
+		if (glyph->encoding == codepoint) {
+			return (glyph->data);
+		}
+		if (glyph->encoding < codepoint) {
+			low = middle + 1;
+		} else {
+			high = middle;
+		}
+	}
+	return (NULL);
 }

@@ -579,13 +579,42 @@ srapi_raster_blit_surface(srapi_image_t *image, srapi_surface_t *surface,
 	if (bytes_pp != 2 && bytes_pp != 3 && bytes_pp != 4) {
 		return (SRAPI_ERR_UNSUPPORTED);
 	}
+	base = (uint8_t *)image->pixels;
+
+	/*
+	 * A one-to-one blit - a window's surface onto the frame it belongs to -
+	 * is the common case by far, and there is nothing to interpolate in it:
+	 * whole rows of pixels move at once instead of one pixel per iteration.
+	 * The surface's own pitch is what makes this a row copy and not one
+	 * memcpy: the source rows are not necessarily contiguous.
+	 */
+	if (orig_dst.width == src.width && orig_dst.height == src.height &&
+	    orig_dst.width == dst.width && orig_dst.height == dst.height &&
+	    bytes_pp == 4 &&
+	    surface->format == SRAPI_SURFACE_FORMAT_ARGB8888) {
+		for (y = 0; y < dst.height; y++) {
+			const uint32_t	*src_row;
+			uint32_t	*dst_row32;
+
+			src_row = (const uint32_t *)(const void *)
+			    ((const uint8_t *)surface->pixels +
+			    (size_t)(src.y + y) * surface->pitch) + src.x;
+			dst_row32 = (uint32_t *)(void *)(base +
+			    (size_t)(dst.y + y) * image->pitch +
+			    (size_t)dst.x * bytes_pp);
+			memcpy(dst_row32, src_row, (size_t)dst.width * bytes_pp);
+		}
+		srapi_image_mark_dirty(image, dst.x, dst.y, dst.width,
+		    dst.height);
+		return (SRAPI_OK);
+	}
+
 	x_start = (((uint64_t)(dst.x - orig_dst.x) * src.width) << 16) /
 	    orig_dst.width;
 	x_step = ((uint64_t)src.width << 16) / orig_dst.width;
 	y_fp = (((uint64_t)(dst.y - orig_dst.y) * src.height) << 16) /
 	    orig_dst.height;
 	y_step = ((uint64_t)src.height << 16) / orig_dst.height;
-	base = (uint8_t *)image->pixels;
 	for (y = 0; y < dst.height; y++) {
 		sy = src.y + (uint32_t)(y_fp >> 16);
 		x_fp = x_start;

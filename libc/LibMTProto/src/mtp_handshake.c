@@ -866,14 +866,17 @@ hs_handle_dh_params(mtp_client_t *c, const mtp_object_t *o)
 		why = "server_DH_inner_data is missing g or server_time";
 		goto done;
 	}
+	/* Sample the clock before the potentially slow primality test. */
+	if (mtp_sync_time(c, server_time) != MTP_OK) {
+		ret = c->last_error;
+		why = NULL;
+		goto done;
+	}
 	if (hs_validate_dh(c, (uint32_t)g, prime, prime_len, g_a,
 	    g_a_len) != 0) {
 		why = "server DH group rejected (see the DH: lines above)";
 		goto done;
 	}
-	c->time_offset = server_time - (int32_t)mtp_unix_time(c);
-	mtp_logf(MTP_LOG_INFO, "clock: server_time=%d, offset applied %+d s",
-	    (int)server_time, (int)c->time_offset);
 	ret = hs_send_client_dh(c);
 	why = NULL;
 done:

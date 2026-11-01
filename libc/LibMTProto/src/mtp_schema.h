@@ -44,6 +44,7 @@ $space %export mtp_field, mtp_ctor, mtp_schema_lookup, mtp_schema_layer
 #define LIBMTPROTO_SCHEMA_H
 
 #include <stdint.h>
+#include "mtp_schema_extra.h"
 
 #define MTP_LAYER		229
 

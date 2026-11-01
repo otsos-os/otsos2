@@ -23,119 +23,116 @@
  * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
  * POSSIBILITY OF SUCH DAMAGE.
  */
+
 #include <drm/drm.h>
 #include <drm/auth.h>
 #include <drm/object.h>
-#include <drm/gem.h>
 #include <drm/init.h>
 #include <drm/kms/atomic.h>
 #include <drm/kms/connector.h>
 #include <drm/kms/crtc.h>
 #include <drm/kms/framebuffer.h>
 #include <drm/kms/plane.h>
-#include <evr/evr.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
+#define DRM_REGISTERED_DRIVERS 8U
+
 static const drm_driver_t *g_selected_driver;
+static const drm_driver_t *g_known_drivers[DRM_REGISTERED_DRIVERS];
+static const void *(*g_boot_info_provider)(void);
+static u32 g_known_count;
 static int g_ready;
 
-static const drm_driver_t *g_known_drivers[8];
-static u32 g_known_count;
-static const void *(*g_boot_info_provider)(void);
+int
+drm_register_driver(const drm_driver_t *driver)
+{
+	u32 i;
 
-static void build_driver_list(void) {
-  return;
+	if (driver == NULL || driver->name == NULL || driver->init == NULL) {
+		return (DRM_ERR_INVAL);
+	}
+	for (i = 0; i < g_known_count; i++) {
+		if (g_known_drivers[i] == driver ||
+			strcmp(g_known_drivers[i]->name, driver->name) == 0) {
+			return (DRM_OK);
+		}
+	}
+	if (g_known_count == DRM_REGISTERED_DRIVERS) {
+		return (DRM_ERR_NOMEM);
+	}
+	g_known_drivers[g_known_count++] = driver;
+	drivers_log("[DRM] registered driver '%s'\n", driver->name);
+	return (DRM_OK);
 }
 
-int drm_register_driver(const drm_driver_t *driver) {
-  if (!driver || !driver->name) {
-    return DRM_ERR_INVAL;
-  }
-  for (u32 i = 0; i < g_known_count; i++) {
-    if (g_known_drivers[i] == driver ||
-        strcmp(g_known_drivers[i]->name, driver->name) == 0) {
-      return DRM_OK;
-    }
-  }
-  if (g_known_count >= 8) {
-    return DRM_ERR_NOMEM;
-  }
-  g_known_drivers[g_known_count++] = driver;
-  drivers_log("[DRM] registered driver '%s'\n", driver->name);
-  return DRM_OK;
+int
+drm_register_boot_info_provider(const void *(*provider)(void))
+{
+	if (provider == NULL) {
+		return (DRM_ERR_INVAL);
+	}
+	g_boot_info_provider = provider;
+	return (DRM_OK);
 }
 
-int drm_register_boot_info_provider(const void *(*provider)(void)) {
-  if (!provider) {
-    return DRM_ERR_INVAL;
-  }
-  g_boot_info_provider = provider;
-  return DRM_OK;
+static const void *
+drm_get_default_boot_info(void)
+{
+	return (g_boot_info_provider != NULL ? g_boot_info_provider() : NULL);
 }
 
-static const void *drm_get_default_boot_info(void) {
-  if (!g_boot_info_provider) {
-    return NULL;
-  }
-  return g_boot_info_provider();
+const drm_driver_t *
+drm_driver_get_fbdev(void)
+{
+	u32 i;
+
+	for (i = 0; i < g_known_count; i++) {
+		if ((g_known_drivers[i]->flags & DRM_DRIVER_F_BOOT_FB) != 0) {
+			return (g_known_drivers[i]);
+		}
+	}
+	return (NULL);
 }
 
-const drm_driver_t *drm_driver_get_fbdev(void) {
-  build_driver_list();
-  for (u32 i = 0; i < g_known_count; i++) {
-    const drm_driver_t *d = g_known_drivers[i];
-    if (d && (d->flags & DRM_DRIVER_F_BOOT_FB) != 0) {
-      return d;
-    }
-  }
-  return NULL;
+u32
+drm_driver_count(void)
+{
+	return (g_known_count);
 }
 
-u32 drm_driver_count(void) {
-  build_driver_list();
-  return g_known_count;
+const drm_driver_t *
+drm_driver_get_by_index(u32 index)
+{
+	return (index < g_known_count ? g_known_drivers[index] : NULL);
 }
 
-const drm_driver_t *drm_driver_get_by_index(u32 index) {
-  build_driver_list();
-  if (index >= g_known_count) {
-    return NULL;
-  }
-  return g_known_drivers[index];
-}
+int
+drm_driver_get_selected_index(void)
+{
+	u32 i;
 
-int drm_driver_get_selected_index(void) {
-  build_driver_list();
-  for (u32 i = 0; i < g_known_count; i++) {
-    if (g_known_drivers[i] == g_selected_driver) {
-      return (int)i;
-    }
-  }
-  return -1;
+	for (i = 0; i < g_known_count; i++) {
+		if (g_known_drivers[i] == g_selected_driver) {
+			return ((int)i);
+		}
+	}
+	return (-1);
 }
 
 u32
 drm_driver_available_count(void)
 {
+	const drm_driver_t *driver;
 	const void	*boot;
 	u32		count, i;
 
-	build_driver_list();
 	boot = drm_get_default_boot_info();
 	count = 0;
 	for (i = 0; i < g_known_count; i++) {
-		const drm_driver_t	*d;
-
-		d = g_known_drivers[i];
-		if (!d) {
-			continue;
-		}
-		if (d == g_selected_driver) {
-			count++;
-			continue;
-		}
-		if (!d->probe || d->probe(boot) == 0) {
+		driver = g_known_drivers[i];
+		if (driver == g_selected_driver || driver->probe == NULL ||
+			driver->probe(boot) == 0) {
 			count++;
 		}
 	}
@@ -145,183 +142,157 @@ drm_driver_available_count(void)
 const drm_driver_t *
 drm_driver_available_get(u32 index)
 {
+	const drm_driver_t *driver;
 	const void	*boot;
 	u32		count, i;
 
-	build_driver_list();
 	boot = drm_get_default_boot_info();
 	count = 0;
 	for (i = 0; i < g_known_count; i++) {
-		const drm_driver_t	*d;
-
-		d = g_known_drivers[i];
-		if (!d) {
+		driver = g_known_drivers[i];
+		if (driver != g_selected_driver && driver->probe != NULL &&
+			driver->probe(boot) != 0) {
 			continue;
 		}
-		if (d == g_selected_driver) {
-			if (count == index) {
-				return (d);
-			}
-			count++;
-			continue;
-		}
-		if (!d->probe || d->probe(boot) == 0) {
-			if (count == index) {
-				return (d);
-			}
-			count++;
+		if (count++ == index) {
+			return (driver);
 		}
 	}
 	return (NULL);
 }
 
-const drm_driver_t *drm_driver_get_selected(void) { return g_selected_driver; }
-
-const char *drm_driver_get_selected_name(void) {
-  return g_selected_driver && g_selected_driver->name ? g_selected_driver->name
-                                                      : "none";
+const drm_driver_t *
+drm_driver_get_selected(void)
+{
+	return (g_selected_driver);
 }
 
-const drm_driver_t *drm_driver_select(const void *boot_info,
-                                      const char *preferred) {
-  build_driver_list();
-  if (!boot_info) {
-    return NULL;
-  }
-
-  if (preferred && preferred[0]) {
-    for (u32 i = 0; i < g_known_count; i++) {
-      const drm_driver_t *d = g_known_drivers[i];
-      if (!d || !d->name) {
-        continue;
-      }
-      if (strcmp(d->name, preferred) == 0) {
-        if (!d->probe || d->probe(boot_info) == 0) {
-          g_selected_driver = d;
-          return d;
-        }
-        drivers_log("[DRM] preferred '%s' probe failed\n", preferred);
-        return NULL;
-      }
-    }
-    drivers_log("[DRM] preferred '%s' not found\n", preferred);
-    return NULL;
-  }
-
-  const drm_driver_t *best = NULL;
-  for (u32 i = 0; i < g_known_count; i++) {
-    const drm_driver_t *d = g_known_drivers[i];
-    if (!d) {
-      continue;
-    }
-    if (d->probe && d->probe(boot_info) != 0) {
-      continue;
-    }
-    if (!best || d->priority > best->priority) {
-      best = d;
-    }
-  }
-  g_selected_driver = best;
-  return best;
+const char *
+drm_driver_get_selected_name(void)
+{
+	return (g_selected_driver != NULL ? g_selected_driver->name : "none");
 }
 
-int drm_driver_switch_by_id(int id) {
-  build_driver_list();
-  if (id < 0 || (u32)id >= g_known_count) {
-    return DRM_ERR_NOENT;
-  }
-  const drm_driver_t *d = g_known_drivers[id];
-  if (!d) {
-    return DRM_ERR_NOENT;
-  }
-  g_selected_driver = d;
-  return DRM_OK;
+const drm_driver_t *
+drm_driver_select(const void *boot, const char *preferred)
+{
+	const drm_driver_t *driver, *best;
+	u32 i;
+
+	best = NULL;
+	for (i = 0; i < g_known_count; i++) {
+		driver = g_known_drivers[i];
+		if (preferred != NULL && preferred[0] != '\0' &&
+			strcmp(driver->name, preferred) != 0) {
+			continue;
+		}
+		if (driver->probe != NULL && driver->probe(boot) != 0) {
+			continue;
+		}
+		if (best == NULL || driver->priority > best->priority) {
+			best = driver;
+		}
+	}
+	return (best);
 }
 
-int drm_is_ready(void) { return g_ready; }
+int
+drm_driver_switch_by_id(int id)
+{
+	const drm_driver_t *driver;
+	const void *boot;
 
-const char *drm_get_driver_name(void) {
-  return drm_driver_get_selected_name();
+	if (id < 0 || (u32)id >= g_known_count) {
+		return (DRM_ERR_NOENT);
+	}
+	driver = g_known_drivers[id];
+	if (g_ready && driver == g_selected_driver) {
+		return (DRM_OK);
+	}
+	boot = drm_get_default_boot_info();
+	return (g_ready ? drm_reinit(driver, boot) : drm_init(driver, boot));
 }
 
-int drm_init(const drm_driver_t *driver, const void *boot_info) {
-  if (!driver || !driver->init) {
-    return DRM_ERR_INVAL;
-  }
-
-  if (driver->init(boot_info) != 0) {
-    drivers_log("[DRM] driver init failed\n");
-    return DRM_ERR_NODEV;
-  }
-
-  g_selected_driver = driver;
-  drm_auth_init();
-  /* The kernel holds DRM master from boot. This allows kms_console_init to
-   * perform the initial modeset. Userspace can acquire master via kusr. */
-  drm_auth_acquire();
-
-  /* Bring up the KMS topology. */
-  drm_kms_init();
-
-  g_ready = 1;
-  evr_handoff();
-  drivers_log("[DRM] ready, driver '%s'\n", driver->name ? driver->name : "?");
-  return DRM_OK;
+int
+drm_is_ready(void)
+{
+	return (g_ready);
 }
 
-extern void drm_object_reset_all(void);
-extern void kms_kernel_console_reset(void);
-extern void drm_plane_reset_all(void);
-extern void drm_crtc_reset_all(void);
-extern void drm_connector_reset_all(void);
-extern void drm_framebuffer_reset_all(void);
+int
+drm_display_is_visible(void)
+{
+	const drm_driver_t *driver;
 
-int drm_reinit(const drm_driver_t *new_driver, const void *boot_info) {
-  const drm_driver_t *old_driver = g_selected_driver;
-  const void *boot;
+	driver = g_selected_driver;
+	return (g_ready && driver != NULL &&
+		(driver->is_visible == NULL || driver->is_visible()));
+}
 
-  if (!new_driver || !new_driver->init) {
-    return DRM_ERR_INVAL;
-  }
+const char *
+drm_get_driver_name(void)
+{
+	return (drm_driver_get_selected_name());
+}
 
-  boot = boot_info ? boot_info : drm_get_default_boot_info();
+int
+drm_init(const drm_driver_t *driver, const void *boot)
+{
+	if (driver == NULL || driver->init == NULL) {
+		return (DRM_ERR_INVAL);
+	}
+	if (g_ready) {
+		return (DRM_ERR_BUSY);
+	}
+	if (driver->init(boot) != 0) {
+		return (DRM_ERR_NODEV);
+	}
+	g_selected_driver = driver;
+	drm_auth_init();
+	(void)drm_kms_init();
+	drm_modes_reset();
+	g_ready = 1;
+	(void)drm_modes_probe();
+	drm_config_init();
+	(void)drm_config_update(0);
+	drivers_log("[DRM] ready, driver '%s'\n", driver->name);
+	return (DRM_OK);
+}
 
-  drivers_log("[DRM] reinit: trying new driver '");
-  drivers_log(new_driver->name ? new_driver->name : "?");
-  drivers_log("'\n");
+int
+drm_reinit(const drm_driver_t *driver, const void *boot_info)
+{
+	const drm_driver_t *old_driver;
+	const void *boot;
 
-  /* Try the new driver's init FIRST, before tearing anything down.
-   * This way if it fails, the old display is still active. */
-  if (new_driver->init(boot) != 0) {
-    drivers_log("[DRM] reinit: new driver init failed, keeping old\n");
-    return DRM_ERR_NODEV;
-  }
-
-  drivers_log("[DRM] reinit: new driver init OK, switching\n");
-
-  /* New driver initialised successfully — now safe to tear down old state. */
-  kms_kernel_console_reset();
-  drm_object_reset_all();
-  drm_plane_reset_all();
-  drm_crtc_reset_all();
-  drm_connector_reset_all();
-  drm_framebuffer_reset_all();
-  g_ready = 0;
-
-  /* Shut down the old driver if it has a shutdown callback. */
-  if (old_driver && old_driver->shutdown) {
-    old_driver->shutdown();
-  }
-
-  /* Install the new driver and rebuild KMS topology. */
-  g_selected_driver = new_driver;
-  drm_auth_init();
-  drm_auth_acquire();
-  drm_kms_init();
-
-  g_ready = 1;
-  evr_handoff();
-  drivers_log("[DRM] reinit complete, driver '%s'\n",
-              new_driver->name ? new_driver->name : "?");
-  return DRM_OK;
+	if (driver == NULL || driver->init == NULL) {
+		return (DRM_ERR_INVAL);
+	}
+	if (driver == g_selected_driver && g_ready) {
+		return (DRM_OK);
+	}
+	old_driver = g_selected_driver;
+	boot = boot_info != NULL ? boot_info : drm_get_default_boot_info();
+	if (driver->init(boot) != 0) {
+		return (DRM_ERR_NODEV);
+	}
+	g_ready = 0;
+	drm_plane_reset_all();
+	drm_crtc_reset_all();
+	drm_connector_reset_all();
+	drm_framebuffer_reset_all();
+	drm_object_reset_all();
+	if (old_driver != NULL && old_driver->shutdown != NULL) {
+		old_driver->shutdown();
+	}
+	g_selected_driver = driver;
+	/* Active kernel owner identities and retained FB pins survive replacement. */
+	(void)drm_kms_init();
+	drm_modes_reset();
+	g_ready = 1;
+	(void)drm_modes_probe();
+	drm_config_init();
+	(void)drm_config_update(0);
+	drivers_log("[DRM] reinit complete, driver '%s'\n", driver->name);
+	return (DRM_OK);
 }

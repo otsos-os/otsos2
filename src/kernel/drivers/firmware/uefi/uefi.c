@@ -49,12 +49,12 @@ $space %internal uefi_identify, uefi_probe, uefi_attach
 
 #include <kernel/drivers/firmware/firmware.h>
 #include <kernel/drivers/newbus/newbus.h>
+#include <mm/vm/pmap.h>
 #include <mlibc/mlibc.h>
 
 #define	UEFI_SYSTAB_SIGNATURE	0x5453595320494249ULL
 #define	UEFI_SYSTAB_REV_OFF	8
 #define	UEFI_SYSTAB_VENDOR_OFF	16
-#define	UEFI_IDENTITY_LIMIT	0x100000000ULL
 #define	UEFI_VENDOR_DEFAULT	"UEFI"
 
 static int
@@ -68,33 +68,37 @@ uefi_revision(u64 systab)
 {
 	const u64	*hdr;
 
-	if (systab == 0 || systab >= UEFI_IDENTITY_LIMIT) {
+	hdr = pmap_direct_map(systab, UEFI_SYSTAB_REV_OFF + sizeof(u32));
+	if (hdr == NULL) {
 		return (0);
 	}
-	hdr = (const u64 *)systab;
 	if (*hdr != UEFI_SYSTAB_SIGNATURE) {
 		return (0);
 	}
-	return (*(const u32 *)((const u8 *)systab + UEFI_SYSTAB_REV_OFF));
+	return (*(const u32 *)((const u8 *)hdr + UEFI_SYSTAB_REV_OFF));
 }
 
 static int
 uefi_systab_vendor(u64 systab, char *out_vendor, u32 max_len)
 {
+	const u8	*table;
 	const u16	*wstr;
 	u64		vendor_ptr;
 	u32		i;
 
-	if (systab == 0 || systab >= UEFI_IDENTITY_LIMIT ||
-	    out_vendor == NULL || max_len == 0) {
+	if (out_vendor == NULL || max_len == 0) {
 		return (-1);
 	}
-	vendor_ptr = *(const u64 *)((const u8 *)systab +
+	table = pmap_direct_map(systab, UEFI_SYSTAB_VENDOR_OFF + sizeof(u64));
+	if (table == NULL) {
+		return (-1);
+	}
+	vendor_ptr = *(const u64 *)(table +
 	    UEFI_SYSTAB_VENDOR_OFF);
-	if (vendor_ptr == 0 || vendor_ptr >= UEFI_IDENTITY_LIMIT) {
+	wstr = pmap_direct_map(vendor_ptr, (u64)max_len * sizeof(*wstr));
+	if (wstr == NULL) {
 		return (-1);
 	}
-	wstr = (const u16 *)(unsigned long)vendor_ptr;
 	i = 0;
 	while (i + 1 < max_len && wstr[i] != 0) {
 		out_vendor[i] = (char)(wstr[i] & 0x7f);
@@ -116,7 +120,7 @@ uefi_detect(const fw_handoff_t *h, fw_desc_t *out)
 	out->efi.revision = uefi_revision(h->efi_system_table);
 
 	if (h->acpi_rsdp != 0 &&
-	    fw_rsdp_checksum_ok((const void *)h->acpi_rsdp)) {
+	    fw_rsdp_checksum_ok(pmap_direct_map(h->acpi_rsdp, 20))) {
 		out->acpi_rsdp = h->acpi_rsdp;
 	}
 	if (h->smbios_entry != NULL) {
@@ -124,8 +128,8 @@ uefi_detect(const fw_handoff_t *h, fw_desc_t *out)
 		    &out->smbios);
 	}
 
-	if (fw_smbios_bios_vendor(&out->smbios, out->vendor,
-	    sizeof(out->vendor)) != 0) {
+	if (fw_smbios_read_string(&out->smbios, 0, 0, 4, out->vendor,
+	    sizeof(out->vendor)) < 0) {
 		if (uefi_systab_vendor(h->efi_system_table, out->vendor,
 		    sizeof(out->vendor)) != 0) {
 			strncpy(out->vendor, UEFI_VENDOR_DEFAULT,

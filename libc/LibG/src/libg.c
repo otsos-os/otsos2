@@ -1,78 +1,307 @@
 /* !DEFINES!
 
-$define %type libg_context as LibG immediate UI context
-$define %type libg_present_state as target damage callback state
-$define %type libg_rect_t as integer rectangle
-$define %type libg_style_t as UI color palette
-$define %type uint32_t as 32 bit unsigned
-$define %type int32_t as 32 bit signed
-$define %func libgDefaultStyle as procedure with args libg_style_t *
-$define %func libgCreate as function with args srapi_device_t *, style, out
-$define %func libgCreateForTarget as function with args pixels, width, height, pitch, callback, userdata, style, out
-$define %func libgHandleInput as function with args context, input event
+$define %type struct libg_svg_point as fields x, y
+$define %type libg_svg_point_t as struct libg_svg_point
+$define %type struct libg_svg_cross as fields x, dir
+$define %type libg_svg_cross_t as struct libg_svg_cross
+$define %type struct libg_font_resource as font, path, revision and references
+$define %func libg_font_lock as procedure with args void
+$define %func libg_font_unlock as procedure with args void
+$define %func libg_font_revision_equal as function with args metadata, metadata
+$define %func libg_font_acquire as function with args path, previous, out
+$define %func libg_font_release as procedure with args resource
+$define %func libg_cache_clear as procedure with args cache
+$define %func libg_cache_destroy as procedure with args cache
+$define %func libg_measure as procedure with args libg_context_t *, const char
+	*, int32_t, int32_t *, int32_t *
+$define %func libg_mark_dirty as procedure with args libg_context_t *, int32_t,
+	int32_t, int32_t, int32_t
+$define %func libg_control_key as function with args uint32_t, libg_rect_t,
+	uint32_t
+$define %func libg_control_changed as function with args libg_context_t *,
+	uint32_t, uint32_t
+$define %func libg_image_present as function with args void *, const struct
+	srapi_region *
+$define %func libg_invalid_include as procedure with args libg_context_t *,
+	int32_t, int32_t, int32_t, int32_t
+$define %func libgInvalidateAll as procedure with args libg_context_t *
+$define %func libgValidate as procedure with args libg_context_t *
+$define %func libgHostProcessInput as procedure with args libg_context_t *
+$define %func libgInvalidateRect as procedure with args libg_context_t *,
+	libg_rect_t
+$define %func libgInvalidRect as function with args const libg_context_t *
+$define %func libgRectIntersects as function with args libg_rect_t, libg_rect_t
+$define %func libgRectContains as function with args libg_rect_t, int32_t,
+	int32_t
+$define %func libgNeedsPaint as function with args const libg_context_t *,
+	libg_rect_t
+$define %func libgClearInvalid as procedure with args libg_context_t *, uint32_t
+$define %func libg_frame_reset as procedure with args libg_context_t *
+$define %func libg_from_srapi as function with args int
+$define %func libg_abs_i32 as function with args int32_t
+$define %func libg_clamp_i32 as function with args int32_t, int32_t, int32_t
+$define %func libg_rect_contains as function with args libg_rect_t, int32_t,
+	int32_t
+$define %func libg_blend as function with args uint32_t, uint32_t
+$define %func libgSetClip as procedure with args libg_context_t *, libg_rect_t
+$define %func libgGetClip as function with args const libg_context_t *,
+	libg_rect_t *
+$define %func libgClearClip as procedure with args libg_context_t *
+$define %func libg_put_pixel as procedure with args libg_context_t *, int32_t,
+	int32_t, uint32_t
+$define %func libg_update_mouse as function with args libg_context_t *, const
+	struct srapi_input_event *
+$define %func libgHandleInput as function with args libg_context_t *, const
+	struct srapi_input_event *
+$define %func libgHandleText as function with args libg_context_t *, const
+	char *, size_t
+$define %func libg_poll_input as function with args libg_context_t *
+$define %func libg_font_watch as procedure with args libg_context_t *
+$define %func libgSetFont as function with args libg_context_t *, const char *,
+	int32_t
+$define %func libgFontDefault as procedure with args const libg_context_t *,
+	char *, size_t
+$define %func libgFontSize as function with args const libg_context_t *
+$define %func libgSetFontSize as procedure with args libg_context_t *, int32_t
+$define %func libg_text_px as function with args const libg_context_t *, int32_t
+$define %func libg_bitmap_cells as function with args int32_t
+$define %func libg_cache_glyph as function with args libg_context_t *, uint32_t,
+	uint32_t
+$define %func libg_draw_text_cell as procedure with args libg_context_t *,
+	int32_t, int32_t, int32_t, uint32_t
+$define %func libg_circle_points as procedure with args libg_context_t *,
+	int32_t, int32_t, int32_t, int32_t, uint32_t
+$define %func libg_draw_centered_text as procedure with args libg_context_t *,
+	libg_rect_t, const char *, uint32_t, int32_t
+$define %func libg_finish_button_state as function with args libg_context_t *,
+	uint32_t, libg_rect_t
+$define %func libg_apply_text_input as function with args libg_context_t *, char
+	*, size_t
+$define %func libgCreate as function with args srapi_device_t *, const
+	libg_style_t *, libg_context_t **
+$define %func libgCreateForImage as function with args srapi_image_t *, const
+	libg_style_t *, libg_context_t **
+$define %func libgCreateForTarget as function with args void *, uint32_t,
+	uint32_t, uint32_t, libg_present_fn, void *, const libg_style_t *,
+	libg_context_t **
+$define %func libgResizeTarget as function with args libg_context_t *, void *,
+	uint32_t, uint32_t, uint32_t
 $define %func libgDestroy as procedure with args libg_context_t *
-$define %func libg_update_mouse as procedure with args context, event
-$define %func libgBegin as function with args context, color
-$define %func libgPresent as function with args context
-$define %func libgWidth as function with args context
-$define %func libgHeight as function with args context
-$define %func libgMousePosition as procedure with args context, outputs
-$define %func libgFillRect as procedure with args context, rect, color
-$define %func libgStrokeRect as procedure with args context, rect, color
-$define %func libgLine as procedure with args context, endpoints, color
-$define %func libgFillCircle as procedure with args context, center, radius
-$define %func libgStrokeCircle as procedure with args context, center, radius
-$define %func libgSvgShape as procedure with args context, svg_shape *, affine map
-$define %func libgSvgDoc as procedure with args context, svg_doc *, rect
-$define %func libgSetClip as procedure with args context, rect
-$define %func libgClearClip as procedure with args context
-$define %func libgText as procedure with args context, position, text, color
-$define %func libgTextScale as procedure with args context, position, text
-$define %func libgMeasureText as procedure with args text, scale, out size
-$define %func libgPanel as procedure with args context, rect
-$define %func libgButton as function with args context, id, rect, label
-$define %func libgTextField as function with args context, id, rect, buffer
-$define %func libgPasswordField as function with args context, id, rect, buffer
-$define %func libgSlider as function with args context, id, rect, value
-$define %func libgAnimStart as procedure with args anim, from, to, duration, easing, now
-$define %func libgAnimUpdate as function with args anim, now, out_value
-$define %func libgLerp as function with args a, b, progress
-$define %func libgBlendColor as function with args color1, color2, alpha
+$define %func libgBegin as function with args libg_context_t *, uint32_t
+$define %func libgBeginOverlay as function with args libg_context_t *
+$define %func libg_invalid_advance as procedure with args libg_context_t *,
+	const struct srapi_region *
+$define %func libgPresent as function with args libg_context_t *
+$define %func libgWidth as function with args const libg_context_t *
+$define %func libgHeight as function with args const libg_context_t *
+$define %func libgSetStyle as procedure with args libg_context_t *, const
+	libg_style_t *
+$define %func libgGetStyle as procedure with args const libg_context_t *,
+	libg_style_t *
+$define %func libgMousePosition as procedure with args const libg_context_t *,
+	int32_t *, int32_t *, uint32_t *
+$define %func libgFillRect as procedure with args libg_context_t *, libg_rect_t,
+	uint32_t
+$define %func libgStrokeRect as procedure with args libg_context_t *,
+	libg_rect_t, uint32_t
+$define %func libgLine as procedure with args libg_context_t *, int32_t,
+	int32_t, int32_t, int32_t, uint32_t
+$define %func libgFillCircle as procedure with args libg_context_t *, int32_t,
+	int32_t, int32_t, uint32_t
+$define %func libgStrokeCircle as procedure with args libg_context_t *, int32_t,
+	int32_t, int32_t, uint32_t
+$define %func libg_svg_sqrt as function with args float
+$define %func libg_svg_cross_cmp as function with args const void *, const void
+	*
+$define %func libg_svg_span as procedure with args libg_context_t *, float,
+	float, int, uint32_t
+$define %func libg_svg_fill_rule as procedure with args libg_context_t *, const
+	libg_svg_point_t *, int, const int *, int, int, uint32_t
+$define %func libg_svg_fill_edges as procedure with args libg_context_t *, const
+	libg_svg_point_t *, int, const int *, int, uint32_t
+$define %func libg_svg_thick_segment as procedure with args libg_context_t *,
+	const libg_svg_point_t *, const libg_svg_point_t *, float, uint32_t
+$define %func libg_svg_stroke_subpath as procedure with args libg_context_t *,
+	const libg_svg_point_t *, int, int, int, float, uint32_t
+$define %func libgSvgShape as procedure with args libg_context_t *, const
+	svg_shape_t *, const double *
+$define %func libgSvgDoc as procedure with args libg_context_t *, const
+	svg_doc_t *, libg_rect_t
+$define %func libgText as procedure with args libg_context_t *, int32_t,
+	int32_t, const char *, uint32_t
+$define %func libg_blit_glyph as function with args libg_context_t *,
+	libg_cache_entry_t *, int32_t, int32_t, uint32_t
+$define %func libgTextMetrics as procedure with args libg_context_t *, int32_t,
+	libg_text_metrics_t *
+$define %func libgRowHeight as function with args libg_context_t *, int32_t
+$define %func libgLineBoxHeight as function with args libg_context_t *, int32_t,
+	int32_t
+$define %func libgTextInRect as procedure with args libg_context_t *,
+	libg_rect_t, const char *, uint32_t, int32_t
+$define %func libgTextPair as procedure with args libg_context_t *, libg_rect_t,
+	const char *, const char *, uint32_t, uint32_t, int32_t
+$define %func libgUtf8Decode as function with args const char *, uint32_t *
+$define %func libgUtf8Encode as function with args uint32_t, char *
+$define %func libgUtf8Prev as function with args const char *, size_t
+$define %func libgTextPx as procedure with args libg_context_t *, int32_t,
+	int32_t, const char *, uint32_t, int32_t
+$define %func libgMeasureText as procedure with args libg_context_t *, const
+	char *, int32_t, int32_t *, int32_t *
+$define %func libgPanel as procedure with args libg_context_t *, libg_rect_t
+$define %func libgButton as function with args libg_context_t *, uint32_t,
+	libg_rect_t, const char *
+$define %func libg_field as function with args libg_context_t *, uint32_t,
+	libg_rect_t, char *, size_t, int
+$define %func libgTextField as function with args libg_context_t *, uint32_t,
+	libg_rect_t, char *, size_t
+$define %func libgPasswordField as function with args libg_context_t *,
+	uint32_t, libg_rect_t, char *, size_t
+$define %func libgSlider as function with args libg_context_t *, uint32_t,
+	libg_rect_t, int32_t, int32_t, int32_t *
+$define %func libgLerp as function with args int32_t, int32_t, int32_t
+$define %func libgBlendColor as function with args uint32_t, uint32_t, int32_t
+$define %func libgAnimStart as procedure with args libg_anim_t *, int32_t,
+	int32_t, uint32_t, uint32_t, uint64_t
+$define %func libgAnimUpdate as function with args libg_anim_t *, uint64_t,
+	int32_t *
+
+$define %func libgSetWindowState as procedure with args libg_context_t *,
+	int, int
 
 */
 
 /* !SPACE!
 
-$space %internal libg_from_srapi, libg_image_present, libg_abs_i32
-$space %internal libg_put_pixel
-$space %internal libg_update_mouse, libg_poll_input, libg_draw_text_cell
-$space %internal libg_circle_points, libg_draw_centered_text
-$space %internal libg_svg_point_t, libg_svg_cross_t
-$space %internal libg_svg_fill_poly, libg_svg_fill_edges, libg_svg_cross_cmp
-$space %internal libg_svg_thick_segment, libg_svg_stroke_subpath
-$space %internal libg_finish_button_state, libg_apply_text_input
-$space %export libgDefaultStyle, libgCreate, libgDestroy
+$space %internal libg_measure
+$space %export libg_mark_dirty
+$space %export libg_control_key
+$space %export libg_control_changed
+$space %internal libg_image_present
+$space %internal libg_invalid_include
+$space %export libgInvalidateAll
+$space %export libgInvalidateRect
+$space %export libgValidate, libgHostProcessInput
+$space %export libgInvalidRect
+$space %export libgRectIntersects
+$space %export libgRectContains
+$space %export libgNeedsPaint
+$space %export libgClearInvalid
+$space %internal libg_frame_reset
+$space %internal libg_from_srapi
+$space %internal libg_abs_i32
+$space %export libg_clamp_i32
+$space %export libg_rect_contains
+$space %export libg_blend
+$space %export libgSetClip
+$space %export libgGetClip
+$space %export libgClearClip
+$space %export libg_put_pixel
+$space %internal libg_update_mouse
+$space %export libgHandleInput
+$space %export libgHandleText
+$space %internal libg_poll_input
+$space %internal libg_font_lock, libg_font_unlock, libg_font_revision_equal
+$space %internal libg_font_acquire, libg_font_release
+$space %internal libg_cache_clear, libg_cache_destroy
+$space %internal libg_font_watch
+$space %export libgSetFont
+$space %export libgFontDefault
+$space %export libgFontSize
+$space %export libgSetFontSize
+$space %internal libg_text_px
+$space %internal libg_bitmap_cells
+$space %export libg_cache_glyph
+$space %internal libg_draw_text_cell
+$space %internal libg_circle_points
+$space %internal libg_draw_centered_text
+$space %internal libg_finish_button_state
+$space %internal libg_apply_text_input
+$space %export libgCreate
+$space %export libgCreateForImage
 $space %export libgCreateForTarget
-$space %export libgBegin, libgPresent, libgHandleInput, libgWidth, libgHeight
-$space %export libgSetStyle, libgGetStyle, libgMousePosition
-$space %export libgFillRect, libgStrokeRect, libgLine
-$space %export libgFillCircle, libgStrokeCircle
-$space %export libgSvgShape, libgSvgDoc
-$space %export libgSetClip, libgClearClip
-$space %export libgText, libgTextScale, libgMeasureText
+$space %export libgResizeTarget
+$space %export libgDestroy
+$space %export libgBegin
+$space %export libgBeginOverlay
+$space %internal libg_invalid_advance
+$space %export libgPresent
+$space %export libgWidth
+$space %export libgHeight
+$space %export libgSetStyle
+$space %export libgGetStyle
+$space %export libgMousePosition
+$space %export libgFillRect
+$space %export libgStrokeRect
+$space %export libgLine
+$space %export libgFillCircle
+$space %export libgStrokeCircle
+$space %internal libg_svg_sqrt
+$space %internal libg_svg_cross_cmp
+$space %internal libg_svg_span
+$space %internal libg_svg_fill_rule
+$space %internal libg_svg_fill_edges
+$space %internal libg_svg_thick_segment
+$space %internal libg_svg_stroke_subpath
+$space %export libgSvgShape
+$space %export libgSvgDoc
+$space %export libgText
+$space %internal libg_blit_glyph
+$space %export libgTextMetrics
+$space %export libgRowHeight
+$space %export libgLineBoxHeight
+$space %export libgTextInRect
+$space %export libgTextPair
+$space %export libgUtf8Decode
+$space %export libgUtf8Encode
+$space %export libgUtf8Prev
+$space %export libgTextPx
+$space %export libgMeasureText
+$space %export libgPanel
+$space %export libgButton
 $space %internal libg_field
-$space %export libgPanel, libgButton, libgTextField, libgSlider
+$space %export libgTextField
 $space %export libgPasswordField
-$space %export libgAnimStart, libgAnimUpdate, libgLerp, libgBlendColor
-$space %export libg_mark_dirty, libg_blend
-$space %export libg_clamp_i32, libg_rect_contains
+$space %export libgSlider
+$space %export libgLerp
+$space %export libgBlendColor
+$space %export libgAnimStart
+$space %export libgAnimUpdate
+
+$space %export libgSetWindowState
 
 */
 
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
 
 #include <font.h>
 #include <libg.h>
+#include <libttf.h>
 #include <srapi.h>
+#include <native.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -81,21 +310,50 @@ $space %export libg_clamp_i32, libg_rect_contains
 
 #include "libg_int.h"
 
-#define LIBG_INPUT_BATCH		32
-#define LIBG_KEY_ENTER		0x0028
-#define LIBG_KEY_BACKSPACE		0x002a
+static void
+libg_measure(libg_context_t *ctx, const char *text, int32_t size_px,
+	     int32_t *out_w, int32_t *out_h);
+
+#define LIBG_INPUT_BATCH 32
+#define LIBG_KEY_ENTER 0x0028
+#define LIBG_KEY_BACKSPACE 0x002a
+
+struct libg_font_resource {
+	struct api_fs_stat revision;
+	struct libg_font_resource *next;
+	ttf_font_t *font;
+	char *path;
+	size_t references;
+	int revision_valid, current;
+};
+
+static struct libg_font_resource *libg_fonts;
+static uint32_t libg_font_mutex;
 
 void
-libg_mark_dirty(libg_context_t *ctx, int32_t x, int32_t y,
-    int32_t w, int32_t h)
+libg_mark_dirty(libg_context_t *ctx, int32_t x, int32_t y, int32_t w, int32_t h)
 {
-	int32_t	x2, y2;
+	int32_t x2, y2;
 
 	if (ctx == NULL || w <= 0 || h <= 0) {
 		return;
 	}
 	x2 = x + w;
 	y2 = y + h;
+	if (ctx->clip_valid) {
+		if (x < ctx->clip_x0) {
+			x = ctx->clip_x0;
+		}
+		if (y < ctx->clip_y0) {
+			y = ctx->clip_y0;
+		}
+		if (x2 > ctx->clip_x1) {
+			x2 = ctx->clip_x1;
+		}
+		if (y2 > ctx->clip_y1) {
+			y2 = ctx->clip_y1;
+		}
+	}
 	if (x < 0) {
 		x = 0;
 	}
@@ -133,10 +391,200 @@ libg_mark_dirty(libg_context_t *ctx, int32_t x, int32_t y,
 	}
 }
 
+/*
+ * A key that stands for how a control looks: its id, where it is and whatever
+ * the caller says decides its colours.  Together with whether the control was
+ * painted at all, it is what tells an immediate mode control that it has
+ * nothing to draw.
+ */
+uint32_t
+libg_control_key(uint32_t id, libg_rect_t rect, uint32_t material)
+{
+	uint32_t key;
+
+	key = 2166136261u;
+	key = (key ^ id) * 16777619u;
+	key = (key ^ (uint32_t)rect.x) * 16777619u;
+	key = (key ^ (uint32_t)rect.y) * 16777619u;
+	key = (key ^ (uint32_t)rect.width) * 16777619u;
+	key = (key ^ (uint32_t)rect.height) * 16777619u;
+	key = (key ^ material) * 16777619u;
+	return (key);
+}
+
+int
+libg_control_changed(libg_context_t *ctx, uint32_t id, uint32_t key)
+{
+	libg_control_memo_t *memo;
+
+	if (ctx == NULL || id == 0) {
+		/* Anonymous controls are never remembered. */
+		return (1);
+	}
+	memo = &ctx->control_memo[id % LIBG_CONTROL_MEMO];
+	if (memo->valid && memo->id == id && memo->key == key) {
+		return (0);
+	}
+	memo->valid = 1;
+	memo->id = id;
+	memo->key = key;
+	return (1);
+}
+
 static int
 libg_image_present(void *userdata, const struct srapi_region *region)
 {
+	if (region == NULL) {
+		/* Nothing was drawn, so there is nothing to present. */
+		return (SRAPI_OK);
+	}
 	return (srapiImageDamage((srapi_image_t *)userdata, region));
+}
+
+static void
+libg_invalid_include(libg_context_t *ctx, int32_t x, int32_t y, int32_t w,
+		     int32_t h)
+{
+	int32_t x2, y2;
+
+	if (ctx == NULL || w <= 0 || h <= 0) {
+		return;
+	}
+	x2 = x + w;
+	y2 = y + h;
+	if (x < 0) {
+		x = 0;
+	}
+	if (y < 0) {
+		y = 0;
+	}
+	if (x2 > (int32_t)ctx->width) {
+		x2 = (int32_t)ctx->width;
+	}
+	if (y2 > (int32_t)ctx->height) {
+		y2 = (int32_t)ctx->height;
+	}
+	if (x >= x2 || y >= y2) {
+		return;
+	}
+	if (!ctx->invalid_valid) {
+		ctx->invalid_x1 = x;
+		ctx->invalid_y1 = y;
+		ctx->invalid_x2 = x2;
+		ctx->invalid_y2 = y2;
+		ctx->invalid_valid = 1;
+		return;
+	}
+	if (x < ctx->invalid_x1) {
+		ctx->invalid_x1 = x;
+	}
+	if (y < ctx->invalid_y1) {
+		ctx->invalid_y1 = y;
+	}
+	if (x2 > ctx->invalid_x2) {
+		ctx->invalid_x2 = x2;
+	}
+	if (y2 > ctx->invalid_y2) {
+		ctx->invalid_y2 = y2;
+	}
+}
+
+void
+libgInvalidateAll(libg_context_t *ctx)
+{
+	if (ctx == NULL) {
+		return;
+	}
+	ctx->invalid_x1 = 0;
+	ctx->invalid_y1 = 0;
+	ctx->invalid_x2 = (int32_t)ctx->width;
+	ctx->invalid_y2 = (int32_t)ctx->height;
+	ctx->invalid_valid = 1;
+}
+
+void
+libgInvalidateRect(libg_context_t *ctx, libg_rect_t rect)
+{
+	libg_invalid_include(ctx, rect.x, rect.y, rect.width, rect.height);
+}
+
+void
+libgValidate(libg_context_t *ctx)
+{
+	if (ctx != NULL) {
+		ctx->invalid_valid = 0;
+	}
+}
+
+libg_rect_t
+libgInvalidRect(const libg_context_t *ctx)
+{
+	libg_rect_t rect;
+
+	rect.x = 0;
+	rect.y = 0;
+	rect.width = 0;
+	rect.height = 0;
+	if (ctx == NULL || !ctx->invalid_valid) {
+		return (rect);
+	}
+	rect.x = ctx->invalid_x1;
+	rect.y = ctx->invalid_y1;
+	rect.width = ctx->invalid_x2 - ctx->invalid_x1;
+	rect.height = ctx->invalid_y2 - ctx->invalid_y1;
+	return (rect);
+}
+
+int
+libgRectIntersects(libg_rect_t a, libg_rect_t b)
+{
+	if (a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) {
+		return (0);
+	}
+	return (a.x < b.x + b.width && b.x < a.x + a.width &&
+		a.y < b.y + b.height && b.y < a.y + a.height);
+}
+
+int
+libgRectContains(libg_rect_t rect, int32_t x, int32_t y)
+{
+	return (libg_rect_contains(rect, x, y));
+}
+
+int
+libgNeedsPaint(const libg_context_t *ctx, libg_rect_t rect)
+{
+	if (ctx == NULL || !ctx->invalid_valid) {
+		/*
+		 * Nothing changed since the last present, so every pixel on
+		 * screen is already the right one.
+		 */
+		return (0);
+	}
+	return (libgRectIntersects(rect, libgInvalidRect(ctx)));
+}
+
+/*
+ * Erases the region that has to be repainted with the background colour.
+ *
+ * This is what replaces painting the whole surface every frame: the region is
+ * exactly what the previous present changed plus whatever the application
+ * invalidated, so the work and the damage both shrink to the part of the
+ * window that is actually going to look different.
+ */
+void
+libgClearInvalid(libg_context_t *ctx, uint32_t color)
+{
+	libg_rect_t rect;
+
+	if (ctx == NULL) {
+		return;
+	}
+	rect = libgInvalidRect(ctx);
+	if (rect.width <= 0 || rect.height <= 0) {
+		return;
+	}
+	libgFillRect(ctx, rect, color);
 }
 
 static void
@@ -148,6 +596,57 @@ libg_frame_reset(libg_context_t *ctx)
 	ctx->text_count = 0;
 	ctx->backspace_count = 0;
 	ctx->submit_pressed = 0;
+	ctx->key_pressed = 0;
+	ctx->wheel_y = 0;
+}
+
+void
+libgSetWindowState(libg_context_t *ctx, int active, int enabled)
+{
+	if (ctx == NULL ||
+	    (ctx->window_active == (active != 0) &&
+		ctx->input_enabled == (enabled != 0))) {
+		return;
+	}
+	ctx->window_active = active != 0;
+	ctx->input_enabled = enabled != 0;
+	libgResetInput(ctx);
+	ctx->mouse_buttons = 0;
+	ctx->active_id = ctx->hot_id = 0;
+	ctx->host_active = ctx->host_hot = NULL;
+	ctx->drag_grab = LIBG_DRAG_NONE;
+	libgInvalidateAll(ctx);
+}
+
+void
+libgHostProcessInput(libg_context_t *ctx)
+{
+	struct api_timeinfo time;
+	uint64_t now;
+
+	if (ctx == NULL || ctx->host_root == NULL) {
+		return;
+	}
+	(void)libgXmlRefresh(ctx->host_root);
+	libgHostLayout(ctx);
+	libg_elem_clear_state(ctx->host_root);
+	if (ctx->input_enabled) {
+		libg_elem_input(ctx);
+	}
+	libg_frame_reset(ctx);
+	/* A click handler can detach or replace the retained tree. */
+	if (ctx->host_root == NULL) {
+		return;
+	}
+	(void)libgXmlRefresh(ctx->host_root);
+	libgHostLayout(ctx);
+	memset(&time, 0, sizeof(time));
+	if (sysTimeInfo(&time) == 0) {
+		now = time.uptime_sec * 1000 + time.uptime_nsec / 1000000;
+		ctx->animation_pending =
+		    libg_list_animate_tree(ctx->host_root, now);
+	}
+	libg_elem_scan(ctx->host_root);
 }
 
 static int
@@ -189,17 +688,14 @@ libg_rect_contains(libg_rect_t rect, int32_t x, int32_t y)
 	if (rect.width <= 0 || rect.height <= 0) {
 		return (0);
 	}
-	return (x >= rect.x && y >= rect.y &&
-	    x < rect.x + rect.width && y < rect.y + rect.height);
+	return (x >= rect.x && y >= rect.y && x < rect.x + rect.width &&
+		y < rect.y + rect.height);
 }
 
 uint32_t
 libg_blend(uint32_t dst, uint32_t src)
 {
-	uint32_t	a, inv;
-	uint32_t	sr, sg, sb;
-	uint32_t	dr, dg, db;
-	uint32_t	r, g, b;
+	uint32_t a, inv, sr, sg, sb, dr, dg, db, r, g, b;
 
 	a = (src >> 24) & 0xff;
 	if (a == 0xff) {
@@ -226,14 +722,37 @@ libg_blend(uint32_t dst, uint32_t src)
 void
 libgSetClip(libg_context_t *ctx, libg_rect_t rect)
 {
-	if (ctx == NULL || rect.width <= 0 || rect.height <= 0) {
+	int64_t right, bottom;
+
+	if (ctx == NULL) {
 		return;
 	}
-	ctx->clip_x0 = rect.x;
-	ctx->clip_y0 = rect.y;
-	ctx->clip_x1 = rect.x + rect.width;
-	ctx->clip_y1 = rect.y + rect.height;
+	/* An empty viewport clips everything, including after a shrink. */
+	right = (int64_t)rect.x + (rect.width > 0 ? rect.width : 0);
+	bottom = (int64_t)rect.y + (rect.height > 0 ? rect.height : 0);
+	ctx->clip_x0 = libg_clamp_i32(rect.x, 0, (int32_t)ctx->width);
+	ctx->clip_y0 = libg_clamp_i32(rect.y, 0, (int32_t)ctx->height);
+	ctx->clip_x1 = right < ctx->clip_x0 ? ctx->clip_x0 :
+	    right > ctx->width ? (int32_t)ctx->width : (int32_t)right;
+	ctx->clip_y1 = bottom < ctx->clip_y0 ? ctx->clip_y0 :
+	    bottom > ctx->height ? (int32_t)ctx->height : (int32_t)bottom;
 	ctx->clip_valid = 1;
+}
+
+int
+libgGetClip(const libg_context_t *ctx, libg_rect_t *rect)
+{
+	if (ctx == NULL || rect == NULL) {
+		return (0);
+	}
+	if (!ctx->clip_valid) {
+		*rect = (libg_rect_t){0, 0, (int32_t)ctx->width,
+		    (int32_t)ctx->height};
+		return (0);
+	}
+	*rect = (libg_rect_t){ctx->clip_x0, ctx->clip_y0,
+	    ctx->clip_x1 - ctx->clip_x0, ctx->clip_y1 - ctx->clip_y0};
+	return (1);
 }
 
 void
@@ -245,22 +764,21 @@ libgClearClip(libg_context_t *ctx)
 	ctx->clip_valid = 0;
 }
 
-static void
+void
 libg_put_pixel(libg_context_t *ctx, int32_t x, int32_t y, uint32_t color)
 {
-	uint32_t	*pixel;
+	uint32_t *pixel;
 
 	if (!ctx || !ctx->pixels || x < 0 || y < 0 ||
 	    x >= (int32_t)ctx->width || y >= (int32_t)ctx->height) {
 		return;
 	}
-	if (ctx->clip_valid != 0 &&
-	    (x < ctx->clip_x0 || y < ctx->clip_y0 ||
-	    x >= ctx->clip_x1 || y >= ctx->clip_y1)) {
+	if (ctx->clip_valid != 0 && (x < ctx->clip_x0 || y < ctx->clip_y0 ||
+				     x >= ctx->clip_x1 || y >= ctx->clip_y1)) {
 		return;
 	}
 	pixel = (uint32_t *)(void *)(ctx->pixels + (uint32_t)y * ctx->pitch +
-	    (uint32_t)x * sizeof(uint32_t));
+				     (uint32_t)x * sizeof(uint32_t));
 
 	switch ((color >> 24) & 0xff) {
 	case 0xff:
@@ -272,22 +790,22 @@ libg_put_pixel(libg_context_t *ctx, int32_t x, int32_t y, uint32_t color)
 		*pixel = libg_blend(*pixel, color);
 		break;
 	}
-	libg_mark_dirty(ctx, x, y, 1, 1);
 }
 
 static int
 libg_update_mouse(libg_context_t *ctx, const struct srapi_input_event *event)
 {
-	int32_t	dx, dy;
+	int32_t dx, dy;
 
 	if (!ctx || !event) {
 		return (LIBG_ERR_INVAL);
 	}
 
 	if ((event->flags & SRAPI_MOUSE_ABSOLUTE) != 0) {
-		ctx->mouse_x = libg_clamp_i32(event->x, 0,
-		    ctx->width > 0 ? (int32_t)ctx->width - 1 : 0);
-		ctx->mouse_y = libg_clamp_i32(event->y, 0,
+		ctx->mouse_x = libg_clamp_i32(
+		    event->x, 0, ctx->width > 0 ? (int32_t)ctx->width - 1 : 0);
+		ctx->mouse_y = libg_clamp_i32(
+		    event->y, 0,
 		    ctx->height > 0 ? (int32_t)ctx->height - 1 : 0);
 		ctx->raw_mouse_x = event->x;
 		ctx->raw_mouse_y = event->y;
@@ -306,10 +824,11 @@ libg_update_mouse(libg_context_t *ctx, const struct srapi_input_event *event)
 	ctx->raw_mouse_x = event->x;
 	ctx->raw_mouse_y = event->y;
 
-	ctx->mouse_x = libg_clamp_i32(ctx->mouse_x + dx, 0,
-	    ctx->width > 0 ? (int32_t)ctx->width - 1 : 0);
-	ctx->mouse_y = libg_clamp_i32(ctx->mouse_y + dy, 0,
-	    ctx->height > 0 ? (int32_t)ctx->height - 1 : 0);
+	ctx->mouse_x = libg_clamp_i32(
+	    ctx->mouse_x + dx, 0, ctx->width > 0 ? (int32_t)ctx->width - 1 : 0);
+	ctx->mouse_y =
+	    libg_clamp_i32(ctx->mouse_y + dy, 0,
+			   ctx->height > 0 ? (int32_t)ctx->height - 1 : 0);
 	return (LIBG_OK);
 }
 
@@ -322,7 +841,13 @@ libgHandleInput(libg_context_t *ctx, const struct srapi_input_event *event)
 	if (ctx == NULL || event == NULL) {
 		return (LIBG_ERR_INVAL);
 	}
+	if (!ctx->input_enabled) {
+		return (LIBG_OK);
+	}
 	if (event->type == SRAPI_INPUT_MOUSE) {
+		if ((event->flags & SRAPI_MOUSE_WHEEL) != 0) {
+			ctx->wheel_y += event->dz;
+		}
 		old_buttons = ctx->mouse_buttons;
 		ret = libg_update_mouse(ctx, event);
 		if (ret != LIBG_OK) {
@@ -334,25 +859,71 @@ libgHandleInput(libg_context_t *ctx, const struct srapi_input_event *event)
 		if ((ctx->mouse_buttons & LIBG_MOUSE_LEFT) != 0 &&
 		    (old_buttons & LIBG_MOUSE_LEFT) == 0) {
 			ctx->mouse_pressed = 1;
+			ctx->mouse_press_x = ctx->mouse_x;
+			ctx->mouse_press_y = ctx->mouse_y;
 		}
 		if ((ctx->mouse_buttons & LIBG_MOUSE_LEFT) == 0 &&
 		    (old_buttons & LIBG_MOUSE_LEFT) != 0) {
 			ctx->mouse_released = 1;
 		}
 	} else if (event->type == SRAPI_INPUT_KEYBOARD &&
-	    (event->flags & (SRAPI_KEY_PRESS | SRAPI_KEY_REPEAT)) != 0) {
+		   (event->flags & (SRAPI_KEY_PRESS | SRAPI_KEY_REPEAT)) != 0) {
+		ctx->key_pressed = event->key;
+		ctx->key_mods = event->mods;
 		if (event->key == LIBG_KEY_ENTER || event->ch == '\n' ||
 		    event->ch == '\r') {
 			ctx->submit_pressed = 1;
 		} else if (event->key == LIBG_KEY_BACKSPACE ||
-		    event->ch == '\b') {
+			   event->ch == '\b') {
 			ctx->backspace_count++;
-		} else if (event->ch >= 32 && event->ch < 127 &&
-		    ctx->text_count < LIBG_TEXT_INPUT_MAX - 1) {
-			ctx->text_input[ctx->text_count] = (char)event->ch;
-			ctx->text_count++;
+		} else if (event->ch >= 32 && event->ch != 127 &&
+			   (event->mods & (SRAPI_MOD_CTRL | SRAPI_MOD_SUPER)) ==
+			       0 &&
+			   ctx->text_count + LIBG_UTF8_MAX <
+			       LIBG_TEXT_INPUT_MAX) {
+			ctx->text_count += (uint32_t)libgUtf8Encode(
+			    event->ch, ctx->text_input + ctx->text_count);
 			ctx->text_input[ctx->text_count] = '\0';
 		}
+	}
+	return (LIBG_OK);
+}
+
+int
+libgHandleText(libg_context_t *ctx, const char *utf8, size_t length)
+{
+	char glyph[LIBG_UTF8_MAX + 1];
+	size_t pos, available, step, accepted;
+	uint32_t codepoint;
+
+	if (ctx == NULL || (utf8 == NULL && length != 0)) {
+		return (LIBG_ERR_INVAL);
+	}
+	if (!ctx->input_enabled) {
+		return (LIBG_OK);
+	}
+	pos = accepted = 0;
+	while (pos < length) {
+		available = length - pos;
+		if (available > LIBG_UTF8_MAX) {
+			available = LIBG_UTF8_MAX;
+		}
+		memcpy(glyph, utf8 + pos, available);
+		glyph[available] = '\0';
+		step = libgUtf8Decode(glyph, &codepoint);
+		if (step == 0 || codepoint < 0x20 ||
+		    (codepoint >= 0x7f && codepoint <= 0x9f)) {
+			return (LIBG_ERR_INVAL);
+		}
+		pos += step;
+		if (ctx->text_count + pos < LIBG_TEXT_INPUT_MAX) {
+			accepted = pos;
+		}
+	}
+	if (accepted != 0) {
+		memcpy(ctx->text_input + ctx->text_count, utf8, accepted);
+		ctx->text_count += (uint32_t)accepted;
+		ctx->text_input[ctx->text_count] = '\0';
 	}
 	return (LIBG_OK);
 }
@@ -360,15 +931,11 @@ libgHandleInput(libg_context_t *ctx, const struct srapi_input_event *event)
 static int
 libg_poll_input(libg_context_t *ctx)
 {
-	struct srapi_input_event	events[LIBG_INPUT_BATCH];
-	uint32_t		i;
-	int			ret;
+	struct srapi_input_event events[32];
+	uint32_t i;
+	int ret;
 
-	ctx->mouse_pressed = 0;
-	ctx->mouse_released = 0;
-	ctx->text_count = 0;
-	ctx->backspace_count = 0;
-	ctx->submit_pressed = 0;
+	libgResetInput(ctx);
 
 	ret = srapiPollInput(ctx->device, events, LIBG_INPUT_BATCH);
 	if (ret < 0) {
@@ -383,22 +950,415 @@ libg_poll_input(libg_context_t *ctx)
 }
 
 static void
-libg_draw_text_cell(libg_context_t *ctx, int32_t x, int32_t y,
-    uint32_t scale, uint32_t color)
+libg_font_lock(void)
 {
-	uint32_t	ix, iy;
-
-	for (iy = 0; iy < scale; iy++) {
-		for (ix = 0; ix < scale; ix++) {
-			libg_put_pixel(ctx, x + (int32_t)ix, y + (int32_t)iy,
-			    color);
-		}
+	while (__atomic_exchange_n(&libg_font_mutex, 1, __ATOMIC_ACQUIRE)) {
+		(void)futexWait((uint64_t)(uintptr_t)&libg_font_mutex, 1);
 	}
 }
 
 static void
-libg_circle_points(libg_context_t *ctx, int32_t cx, int32_t cy,
-    int32_t x, int32_t y, uint32_t color)
+libg_font_unlock(void)
+{
+	__atomic_store_n(&libg_font_mutex, 0, __ATOMIC_RELEASE);
+	(void)futexWake((uint64_t)(uintptr_t)&libg_font_mutex, 1);
+}
+
+static int
+libg_font_revision_equal(const struct api_fs_stat *a,
+    const struct api_fs_stat *b)
+{
+	return (a->type == b->type && a->size == b->size &&
+	    a->mtime == b->mtime && a->ctime == b->ctime);
+}
+
+static int
+libg_font_acquire(const char *path, struct libg_font_resource *previous,
+    struct libg_font_resource **out)
+{
+	struct api_fs_stat before, after;
+	struct libg_font_resource *resource, *other;
+	size_t length;
+	int result, valid;
+
+	*out = NULL;
+	length = strlen(path);
+	libg_font_lock();
+	valid = fsStat(path, &before, 0) == 0;
+	for (resource = libg_fonts; resource != NULL;
+	    resource = resource->next) {
+		if (resource != previous && resource->current && valid &&
+		    resource->revision_valid &&
+		    strcmp(resource->path, path) == 0 &&
+		    libg_font_revision_equal(&resource->revision, &before)) {
+			if (resource->references == SIZE_MAX) {
+				libg_font_unlock();
+				return (LIBG_ERR_NOMEM);
+			}
+			resource->references++;
+			*out = resource;
+			libg_font_unlock();
+			return (LIBG_OK);
+		}
+	}
+	resource = calloc(1, sizeof(*resource));
+	if (resource == NULL) {
+		libg_font_unlock();
+		return (LIBG_ERR_NOMEM);
+	}
+	resource->path = malloc(length + 1);
+	if (resource->path == NULL) {
+		free(resource);
+		libg_font_unlock();
+		return (LIBG_ERR_NOMEM);
+	}
+	memcpy(resource->path, path, length + 1);
+	/* Serialize file loads to avoid duplicate font data. */
+	result = ttfLoadFile(path, &resource->font);
+	if (result != TTF_OK) {
+		free(resource->path);
+		free(resource);
+		libg_font_unlock();
+		return (result == TTF_ERR_NOMEM ? LIBG_ERR_NOMEM
+		    : result == TTF_ERR_IO ? LIBG_ERR_DRIVER : LIBG_ERR_PARSE);
+	}
+	if (valid && fsStat(path, &after, 0) == 0 &&
+	    libg_font_revision_equal(&before, &after)) {
+		resource->revision = after;
+		resource->revision_valid = 1;
+	}
+	/* Old contexts retain the font until they change or are destroyed. */
+	for (other = libg_fonts; other != NULL; other = other->next) {
+		if (strcmp(other->path, path) == 0) {
+			other->current = 0;
+		}
+	}
+	resource->references = 1;
+	resource->current = 1;
+	resource->next = libg_fonts;
+	libg_fonts = resource;
+	*out = resource;
+	libg_font_unlock();
+	return (LIBG_OK);
+}
+
+static void
+libg_font_release(struct libg_font_resource *resource)
+{
+	struct libg_font_resource **link;
+
+	if (resource == NULL) {
+		return;
+	}
+	libg_font_lock();
+	if (--resource->references != 0) {
+		libg_font_unlock();
+		return;
+	}
+	for (link = &libg_fonts; *link != resource; link = &(*link)->next) {
+	}
+	*link = resource->next;
+	libg_font_unlock();
+	ttfFree(resource->font);
+	free(resource->path);
+	free(resource);
+}
+
+static void
+libg_cache_clear(libg_glyph_cache_t *cache)
+{
+	uint32_t i;
+
+	for (i = 0; i < LIBG_GLYPH_CACHE_SIZE; i++) {
+		ttfGlyphFree(cache->entries[i].glyph);
+	}
+	memset(cache->entries, 0, sizeof(cache->entries));
+	cache->generation = 0;
+}
+
+static void
+libg_cache_destroy(libg_glyph_cache_t *cache)
+{
+	if (cache != NULL) {
+		libg_cache_clear(cache);
+		libg_font_release(cache->resource);
+		free(cache);
+	}
+}
+
+static void
+libg_font_watch(libg_context_t *ctx)
+{
+	char path[512];
+	struct api_timeinfo time;
+	uint64_t now, generation, after;
+	uint32_t size;
+	int attempt, result;
+
+	if (sysTimeInfo(&time) != 0) {
+		return;
+	}
+	now = time.uptime_sec * 1000 + time.uptime_nsec / 1000000;
+	if (now < ctx->font_poll_ms) {
+		return;
+	}
+	ctx->font_poll_ms = now + 500;
+	if (ctx->font_reg < 0) {
+		ctx->font_reg = regOpen("libg", "Font", API_REG_OPEN_READ, 1);
+	}
+	if (ctx->font_reg < 0) {
+		if (ctx->cache == NULL) {
+			(void)libgSetFont(ctx, LIBG_DEFAULT_FONT,
+					  LIBG_DEFAULT_FONT_SIZE_EM);
+		}
+		return;
+	}
+	for (attempt = 0; attempt < 3; attempt++) {
+		if (regGeneration(ctx->font_reg, &generation) != 0 ||
+		    generation == ctx->font_generation) {
+			return;
+		}
+		if (regGetString(ctx->font_reg, "Path", path, sizeof(path)) !=
+			0 ||
+		    path[0] == '\0' ||
+		    regGetU32(ctx->font_reg, "Size", &size) != 0 || size == 0 ||
+		    size > 512) {
+			return;
+		}
+		if (regGeneration(ctx->font_reg, &after) != 0) {
+			return;
+		}
+		if (generation != after) {
+			continue;
+		}
+		result = libgSetFont(ctx, path, (int32_t)size);
+		if (result != LIBG_OK) {
+			return;
+		}
+		ctx->font_generation = after;
+		return;
+	}
+}
+
+int
+libgSetFont(libg_context_t *ctx, const char *path, int32_t size_px)
+{
+	struct libg_font_resource *resource, *previous;
+	libg_glyph_cache_t *cache;
+	int ret;
+
+	if (!ctx) {
+		return (LIBG_ERR_INVAL);
+	}
+	if (!path || path[0] == '\0') {
+		if (ctx->cache == NULL) {
+			return (LIBG_OK);
+		}
+		libg_cache_destroy(ctx->cache);
+		ctx->cache = NULL;
+		ctx->font_path[0] = '\0';
+		ctx->theme_generation++;
+		ctx->host_layout_dirty = 1;
+		libgInvalidateAll(ctx);
+		return (LIBG_OK);
+	}
+	if (strlen(path) >= sizeof(ctx->font_path)) {
+		return (LIBG_ERR_INVAL);
+	}
+	cache = ctx->cache;
+	previous = cache != NULL ? cache->resource : NULL;
+	if (cache == NULL) {
+		cache = calloc(1, sizeof(*cache));
+		if (cache == NULL) {
+			return (LIBG_ERR_NOMEM);
+		}
+	}
+	ret = libg_font_acquire(path, previous, &resource);
+	if (ret != LIBG_OK) {
+		if (cache != ctx->cache) {
+			free(cache);
+		}
+		return (ret);
+	}
+	libg_cache_clear(cache);
+	cache->resource = resource;
+	cache->font = resource->font;
+	cache->default_size =
+	    size_px > 0 ? size_px : LIBG_DEFAULT_FONT_SIZE_EM;
+	ctx->cache = cache;
+	snprintf(ctx->font_path, sizeof(ctx->font_path), "%s", resource->path);
+	libg_font_release(previous);
+	/* A different font measures and draws differently everywhere. */
+	ctx->theme_generation++;
+	ctx->host_layout_dirty = 1;
+	libgInvalidateAll(ctx);
+	return (LIBG_OK);
+}
+
+void
+libgFontDefault(const libg_context_t *ctx, char *path, size_t cap)
+{
+	if (path != NULL && cap != 0) {
+		snprintf(path, cap, "%s",
+			 ctx != NULL && ctx->font_path[0] != '\0'
+			     ? ctx->font_path
+			     : LIBG_DEFAULT_FONT);
+	}
+}
+
+int32_t
+libgFontSize(const libg_context_t *ctx)
+{
+	if (ctx && ctx->cache) {
+		return (ctx->cache->default_size);
+	}
+	return (LIBG_DEFAULT_FONT_SIZE_EM);
+}
+
+void
+libgSetFontSize(libg_context_t *ctx, int32_t size_px)
+{
+	if (ctx == NULL || ctx->cache == NULL || size_px <= 0) {
+		return;
+	}
+	if (ctx->cache->default_size == size_px) {
+		return;
+	}
+	ctx->cache->default_size = size_px;
+	/* Text is measured with this size, so the layout and every glyph move. */
+	ctx->theme_generation++;
+	ctx->host_layout_dirty = 1;
+	libgInvalidateAll(ctx);
+}
+
+/*
+ * Resolve a requested text size.  A caller that has no opinion about size
+ * asks for it with a non-positive request and gets the context's own
+ * default em, which is the size libgText draws at; everything else is
+ * taken at face value, in pixels.
+ */
+static int32_t
+libg_text_px(const libg_context_t *ctx, int32_t size_px)
+{
+	if (size_px > 0) {
+		return (size_px);
+	}
+	return (libgFontSize(ctx));
+}
+
+/*
+ * The embedded bitmap font is one fixed 5x7 cell, so a pixel size is
+ * realised by drawing that cell as a square block of whole cells.  This is
+ * the fallback used only when no TrueType face is loaded.
+ */
+static int32_t
+libg_bitmap_cells(int32_t size_px)
+{
+	int32_t cells;
+
+	cells = (size_px + LIBG_FONT_HEIGHT / 2) / LIBG_FONT_HEIGHT;
+	if (cells < 1) {
+		cells = 1;
+	}
+	return (cells);
+}
+
+libg_cache_entry_t *
+libg_cache_glyph(libg_context_t *ctx, uint32_t cp, uint32_t size_ff)
+{
+	libg_glyph_cache_t *cache;
+	libg_cache_entry_t *entry;
+	uint32_t i, lru;
+	int found;
+	float px;
+	ttf_glyph_id gid;
+
+	if (!ctx || !ctx->cache || !ctx->cache->font) {
+		return (NULL);
+	}
+	cache = ctx->cache;
+
+	found = -1;
+	lru = 0;
+	for (i = 0; i < LIBG_GLYPH_CACHE_SIZE; i++) {
+		entry = &cache->entries[i];
+		if (entry->used == 0) {
+			if (found < 0) {
+				found = (int)i;
+			}
+			continue;
+		}
+		if (entry->cp == cp && entry->size_ff == size_ff) {
+			entry->gen = ++cache->generation;
+			return (entry);
+		}
+		if (entry->gen < cache->entries[lru].gen &&
+		    cache->entries[lru].used != 0) {
+			lru = i;
+		}
+	}
+	if (found < 0) {
+		lru = 0;
+		for (i = 0; i < LIBG_GLYPH_CACHE_SIZE; i++) {
+			if (cache->entries[i].used == 0 ||
+			    cache->entries[i].gen < cache->entries[lru].gen) {
+				lru = i;
+			}
+		}
+		found = (int)lru;
+	}
+
+	entry = &cache->entries[found];
+	if (entry->glyph) {
+		ttfGlyphFree(entry->glyph);
+		entry->glyph = NULL;
+	}
+
+	px = (float)(size_ff / 65536.0);
+	if (px <= 0.0f) {
+		px = 1.0f;
+	}
+
+	gid = ttfGlyphIndex(cache->font, cp);
+	if (gid == TTF_GLYPH_MISSING) {
+		if (cp != 0)
+			gid = 0;
+	}
+
+	{
+		ttf_glyph_t *g;
+		float s;
+
+		g = NULL;
+		s = ttfScaleForSize(cache->font, px);
+		if (ttfRenderGlyph(cache->font, gid, s, &g) == TTF_OK) {
+			entry->glyph = g;
+		}
+	}
+	entry->cp = cp;
+	entry->size_ff = size_ff;
+	entry->used = 1;
+	entry->gen = ++cache->generation;
+	return (entry);
+}
+
+static void
+libg_draw_text_cell(libg_context_t *ctx, int32_t x, int32_t y, int32_t cells,
+		    uint32_t color)
+{
+	int32_t ix, iy;
+
+	for (iy = 0; iy < cells; iy++) {
+		for (ix = 0; ix < cells; ix++) {
+			libg_put_pixel(ctx, x + ix, y + iy, color);
+		}
+	}
+	libg_mark_dirty(ctx, x, y, cells, cells);
+}
+
+static void
+libg_circle_points(libg_context_t *ctx, int32_t cx, int32_t cy, int32_t x,
+		   int32_t y, uint32_t color)
 {
 	libg_put_pixel(ctx, cx + x, cy + y, color);
 	libg_put_pixel(ctx, cx + y, cy + x, color);
@@ -411,22 +1371,25 @@ libg_circle_points(libg_context_t *ctx, int32_t cx, int32_t cy,
 }
 
 static void
-libg_draw_centered_text(libg_context_t *ctx, libg_rect_t rect,
-    const char *text, uint32_t color, uint32_t scale)
+libg_draw_centered_text(libg_context_t *ctx, libg_rect_t rect, const char *text,
+			uint32_t color, int32_t size_px)
 {
-	int32_t	tw, th, x, y;
+	libg_text_metrics_t tm;
+	int32_t tw, th, x, y;
 
-	libgMeasureText(text, scale, &tw, &th);
+	size_px = libg_text_px(ctx, size_px);
+	libgTextMetrics(ctx, size_px, &tm);
+	libg_measure(ctx, text, size_px, &tw, &th);
 	x = rect.x + (rect.width - tw) / 2;
-	y = rect.y + (rect.height - th) / 2;
-	libgTextScale(ctx, x, y, text, color, scale);
+	y = rect.y + (rect.height - tm.cap_height) / 2;
+	libgTextPx(ctx, x, y, text, color, size_px);
 }
 
 static uint32_t
 libg_finish_button_state(libg_context_t *ctx, uint32_t id, libg_rect_t rect)
 {
-	uint32_t	state;
-	int		inside;
+	uint32_t state;
+	int inside;
 
 	state = LIBG_WIDGET_NONE;
 	inside = libg_rect_contains(rect, ctx->mouse_x, ctx->mouse_y);
@@ -454,9 +1417,8 @@ libg_finish_button_state(libg_context_t *ctx, uint32_t id, libg_rect_t rect)
 static uint32_t
 libg_apply_text_input(libg_context_t *ctx, char *buf, size_t cap)
 {
-	size_t		len;
-	uint32_t	i;
-	uint32_t	state;
+	size_t len, pos, step;
+	uint32_t i, state;
 
 	state = LIBG_WIDGET_NONE;
 	if (!buf || cap == 0) {
@@ -467,16 +1429,17 @@ libg_apply_text_input(libg_context_t *ctx, char *buf, size_t cap)
 		if (len == 0) {
 			break;
 		}
-		len--;
+		len = libgUtf8Prev(buf, len);
 		buf[len] = '\0';
 		state |= LIBG_WIDGET_CHANGED;
 	}
-	for (i = 0; i < ctx->text_count; i++) {
-		if (len + 1 >= cap) {
+	for (pos = 0; pos < ctx->text_count; pos += step) {
+		step = libgUtf8Decode(ctx->text_input + pos, NULL);
+		if (step == 0 || len + step >= cap) {
 			break;
 		}
-		buf[len] = ctx->text_input[i];
-		len++;
+		memcpy(buf + len, ctx->text_input + pos, step);
+		len += step;
 		buf[len] = '\0';
 		state |= LIBG_WIDGET_CHANGED;
 	}
@@ -486,37 +1449,16 @@ libg_apply_text_input(libg_context_t *ctx, char *buf, size_t cap)
 	return (state);
 }
 
-void
-libgDefaultStyle(libg_style_t *out)
-{
-	if (!out) {
-		return;
-	}
-	out->background = 0xff15171aU;
-	out->panel = 0xff20242aU;
-	out->panel_border = 0xff3a424dU;
-	out->text = 0xfff2f5f8U;
-	out->text_muted = 0xffa7b0bbU;
-	out->control = 0xff2a3038U;
-	out->control_hot = 0xff343d48U;
-	out->control_active = 0xff1f5f74U;
-	out->field = 0xff111418U;
-	out->field_focus = 0xff0d2f3cU;
-	out->accent = 0xff23a6d5U;
-	out->accent_hot = 0xff4ac4e8U;
-	out->danger = 0xffe66a5cU;
-}
-
 int
 libgCreate(srapi_device_t *device, const libg_style_t *style,
-    libg_context_t **out)
+	   libg_context_t **out)
 {
-	struct srapi_surface_desc	sdesc;
-	struct srapi_device_info		info;
-	libg_context_t			*ctx;
-	void				*pixels;
-	uint32_t			pitch;
-	int				ret;
+	struct srapi_device_info info;
+	struct srapi_surface_desc sdesc;
+	libg_context_t *ctx;
+	void *pixels;
+	uint32_t pitch;
+	int ret;
 
 	if (!device || !out) {
 		return (LIBG_ERR_INVAL);
@@ -532,15 +1474,20 @@ libgCreate(srapi_device_t *device, const libg_style_t *style,
 	if (!ctx) {
 		return (LIBG_ERR_NOMEM);
 	}
+	ctx->font_reg = -1;
+	ctx->window_active = ctx->input_enabled = 1;
+	ctx->font_generation = UINT64_MAX;
 	ctx->device = device;
 	ctx->width = info.width;
 	ctx->height = info.height;
 	ctx->mouse_x = (int32_t)(info.width / 2);
 	ctx->mouse_y = (int32_t)(info.height / 2);
 	ctx->drag_grab = LIBG_DRAG_NONE;
-	libgDefaultStyle(&ctx->style);
+	libgThemeDark(&ctx->theme);
+	libg_style_from_theme(&ctx->theme, &ctx->style);
 	if (style) {
 		ctx->style = *style;
+		libg_theme_from_style(style, &ctx->theme);
 	}
 
 	memset(&sdesc, 0, sizeof(sdesc));
@@ -569,34 +1516,40 @@ libgCreate(srapi_device_t *device, const libg_style_t *style,
 	}
 	ctx->pixels = pixels;
 	ctx->pitch = pitch;
+	libgInvalidateAll(ctx);
 	*out = ctx;
+
+	libg_font_watch(ctx);
 	return (LIBG_OK);
 }
 
 int
 libgCreateForImage(srapi_image_t *image, const libg_style_t *style,
-    libg_context_t **out)
+		   libg_context_t **out)
 {
 	if (image == NULL || out == NULL || srapiImagePixels(image) == NULL ||
 	    srapiImageWidth(image) == 0 || srapiImageHeight(image) == 0 ||
-	    srapiImagePitch(image) < srapiImageWidth(image) * sizeof(uint32_t) ||
+	    srapiImagePitch(image) <
+		srapiImageWidth(image) * sizeof(uint32_t) ||
 	    srapiImageBpp(image) != 32) {
 		return (LIBG_ERR_INVAL);
 	}
-	return (libgCreateForTarget(srapiImagePixels(image),
-	    srapiImageWidth(image), srapiImageHeight(image),
-	    srapiImagePitch(image), libg_image_present, image, style, out));
+	return (
+	    libgCreateForTarget(srapiImagePixels(image), srapiImageWidth(image),
+				srapiImageHeight(image), srapiImagePitch(image),
+				libg_image_present, image, style, out));
 }
 
 int
 libgCreateForTarget(void *pixels, uint32_t width, uint32_t height,
-    uint32_t pitch, libg_present_fn present, void *userdata,
-    const libg_style_t *style, libg_context_t **out)
+		    uint32_t pitch, libg_present_fn present, void *userdata,
+		    const libg_style_t *style, libg_context_t **out)
 {
 	libg_context_t *ctx;
 
-	if (pixels == NULL || width == 0 || height == 0 ||
-	    pitch < width * sizeof(uint32_t) || present == NULL || out == NULL) {
+	if (pixels == NULL || width == 0 || height == 0 || width > INT32_MAX ||
+	    height > INT32_MAX || (uint64_t)width * sizeof(uint32_t) > pitch ||
+	    present == NULL || out == NULL) {
 		return (LIBG_ERR_INVAL);
 	}
 	*out = NULL;
@@ -604,6 +1557,9 @@ libgCreateForTarget(void *pixels, uint32_t width, uint32_t height,
 	if (ctx == NULL) {
 		return (LIBG_ERR_NOMEM);
 	}
+	ctx->font_reg = -1;
+	ctx->window_active = ctx->input_enabled = 1;
+	ctx->font_generation = UINT64_MAX;
 	ctx->pixels = pixels;
 	ctx->width = width;
 	ctx->height = height;
@@ -613,11 +1569,53 @@ libgCreateForTarget(void *pixels, uint32_t width, uint32_t height,
 	ctx->mouse_x = (int32_t)(width / 2);
 	ctx->mouse_y = (int32_t)(height / 2);
 	ctx->drag_grab = LIBG_DRAG_NONE;
-	libgDefaultStyle(&ctx->style);
+	libgThemeDark(&ctx->theme);
+	libg_style_from_theme(&ctx->theme, &ctx->style);
 	if (style != NULL) {
 		ctx->style = *style;
+		libg_theme_from_style(style, &ctx->theme);
 	}
+	libgInvalidateAll(ctx);
 	*out = ctx;
+	libg_font_watch(ctx);
+	return (LIBG_OK);
+}
+
+int
+libgResizeTarget(libg_context_t *ctx, void *pixels, uint32_t width,
+		 uint32_t height, uint32_t pitch)
+{
+	if (ctx == NULL || ctx->device != NULL || pixels == NULL ||
+	    width == 0 || height == 0 || width > INT32_MAX ||
+	    height > INT32_MAX || (uint64_t)width * sizeof(uint32_t) > pitch) {
+		return (LIBG_ERR_INVAL);
+	}
+	if (ctx->width == width && ctx->height == height &&
+	    ctx->pitch == pitch) {
+		if (ctx->pixels != pixels) {
+			ctx->pixels = pixels;
+			libgInvalidateAll(ctx);
+		}
+		return (LIBG_OK);
+	}
+	ctx->pixels = pixels;
+	ctx->width = width;
+	ctx->height = height;
+	ctx->pitch = pitch;
+	ctx->host_layout_dirty = 1;
+	ctx->host_active = ctx->host_hot = NULL;
+	ctx->active_id = ctx->hot_id = 0;
+	ctx->drag_grab = LIBG_DRAG_NONE;
+	/* Geometry invalidates pointer grabs; keep queued text and focus. */
+	ctx->mouse_buttons = 0;
+	ctx->mouse_pressed = ctx->mouse_released = 0;
+	ctx->wheel_y = ctx->have_raw_mouse = 0;
+	ctx->mouse_x = libg_clamp_i32(ctx->mouse_x, -1, (int32_t)width - 1);
+	ctx->mouse_y = libg_clamp_i32(ctx->mouse_y, -1, (int32_t)height - 1);
+	ctx->clip_valid = 0;
+	ctx->dirty_valid = 0;
+	memset(ctx->control_memo, 0, sizeof(ctx->control_memo));
+	libgInvalidateAll(ctx);
 	return (LIBG_OK);
 }
 
@@ -627,6 +1625,14 @@ libgDestroy(libg_context_t *ctx)
 	if (!ctx) {
 		return;
 	}
+	if (ctx->font_reg >= 0) {
+		(void)regClose(ctx->font_reg);
+	}
+	if (ctx->host_root != NULL) {
+		libgElemDestroy(ctx->host_root);
+		ctx->host_root = NULL;
+	}
+	libg_cache_destroy(ctx->cache);
 	if (ctx->surface) {
 		srapiUnmapSurface(ctx->surface);
 	}
@@ -642,12 +1648,12 @@ libgDestroy(libg_context_t *ctx)
 int
 libgBegin(libg_context_t *ctx, uint32_t clear_color)
 {
-	libg_rect_t	rect;
-	int		ret;
+	int ret;
 
 	if (!ctx) {
 		return (LIBG_ERR_INVAL);
 	}
+	libg_font_watch(ctx);
 	ctx->hot_id = 0;
 	if (ctx->device != NULL) {
 		ret = libg_poll_input(ctx);
@@ -656,11 +1662,14 @@ libgBegin(libg_context_t *ctx, uint32_t clear_color)
 		}
 	}
 
-	rect.x = 0;
-	rect.y = 0;
-	rect.width = (int32_t)ctx->width;
-	rect.height = (int32_t)ctx->height;
-	libgFillRect(ctx, rect, clear_color);
+	/*
+	 * Only the region that has to change is erased.  The rest of the surface
+	 * still holds exactly what the target is showing, so writing the clear
+	 * colour over it would be work with no visible effect - and would report
+	 * the whole window as damaged, which is what made every frame of every
+	 * program a full-screen repaint.
+	 */
+	libgClearInvalid(ctx, clear_color);
 	return (LIBG_OK);
 }
 
@@ -670,19 +1679,44 @@ libgBeginOverlay(libg_context_t *ctx)
 	if (ctx == NULL || ctx->pixels == NULL) {
 		return (LIBG_ERR_INVAL);
 	}
+	libg_font_watch(ctx);
 	ctx->hot_id = 0;
 	return (LIBG_OK);
+}
+
+/*
+ * The frame has been presented, so whatever it changed is exactly what has to
+ * be repainted next time: the target now shows these pixels and nothing else
+ * has to move.  An empty frame leaves nothing to repaint until the program
+ * asks for something.
+ */
+static void
+libg_invalid_advance(libg_context_t *ctx, const struct srapi_region *region)
+{
+	if (region == NULL || region->width == 0 || region->height == 0) {
+		ctx->invalid_valid = 0;
+		return;
+	}
+	ctx->invalid_x1 = (int32_t)region->x;
+	ctx->invalid_y1 = (int32_t)region->y;
+	ctx->invalid_x2 = (int32_t)(region->x + region->width);
+	ctx->invalid_y2 = (int32_t)(region->y + region->height);
+	ctx->invalid_valid = 1;
 }
 
 int
 libgPresent(libg_context_t *ctx)
 {
-	struct srapi_region	region;
+	struct srapi_region src, dst, region;
 	const struct srapi_region *region_ptr;
-	int			ret;
+	int ret;
 
 	if (ctx == NULL) {
 		return (LIBG_ERR_INVAL);
+	}
+
+	if (ctx->host_root != NULL) {
+		libgHostTick(ctx);
 	}
 
 	region_ptr = NULL;
@@ -694,22 +1728,34 @@ libgPresent(libg_context_t *ctx)
 		region_ptr = &region;
 	}
 	ctx->dirty_valid = 0;
+	libg_invalid_advance(ctx, region_ptr);
 
 	/* Reset one-shot input impulses after widgets have processed the frame */
 	libg_frame_reset(ctx);
 
 	if (ctx->present != NULL) {
-		return (libg_from_srapi(ctx->present(ctx->present_userdata,
-		    region_ptr)));
+		return (libg_from_srapi(
+		    ctx->present(ctx->present_userdata, region_ptr)));
 	}
 	if (ctx->cmd == NULL || ctx->surface == NULL) {
 		return (LIBG_ERR_INVAL);
 	}
+	if (region_ptr == NULL) {
+		/* Nothing was drawn, so the target is already up to date. */
+		return (LIBG_OK);
+	}
+	/*
+	 * The surface is copied to the target one to one and only where it
+	 * changed.  Copying the whole surface every frame made the driver blit
+	 * the whole screen even when a single glyph had moved.
+	 */
+	src = *region_ptr;
+	dst = *region_ptr;
 	ret = srapiCmdBegin(ctx->cmd);
 	if (ret != SRAPI_OK) {
 		return (libg_from_srapi(ret));
 	}
-	ret = srapiCmdBlitSurface(ctx->cmd, ctx->surface, NULL, NULL, 0);
+	ret = srapiCmdBlitSurface(ctx->cmd, ctx->surface, &src, &dst, 0);
 	if (ret != SRAPI_OK) {
 		return (libg_from_srapi(ret));
 	}
@@ -743,6 +1789,10 @@ libgSetStyle(libg_context_t *ctx, const libg_style_t *style)
 		return;
 	}
 	ctx->style = *style;
+	libg_theme_from_style(style, &ctx->theme);
+	ctx->theme_generation++;
+	ctx->host_layout_dirty = 1;
+	libgInvalidateAll(ctx);
 }
 
 void
@@ -755,8 +1805,8 @@ libgGetStyle(const libg_context_t *ctx, libg_style_t *out)
 }
 
 void
-libgMousePosition(const libg_context_t *ctx, int32_t *out_x,
-    int32_t *out_y, uint32_t *out_buttons)
+libgMousePosition(const libg_context_t *ctx, int32_t *out_x, int32_t *out_y,
+		  uint32_t *out_buttons)
 {
 	if (out_x) {
 		*out_x = ctx ? ctx->mouse_x : 0;
@@ -772,9 +1822,9 @@ libgMousePosition(const libg_context_t *ctx, int32_t *out_x,
 void
 libgFillRect(libg_context_t *ctx, libg_rect_t rect, uint32_t color)
 {
-	uint32_t	*p;
-	uint32_t	alpha;
-	int32_t		x0, y0, x1, y1, x, y;
+	uint32_t *p;
+	uint32_t alpha;
+	int32_t x0, y0, x1, y1, x, y;
 
 	if (!ctx || !ctx->pixels || rect.width <= 0 || rect.height <= 0) {
 		return;
@@ -822,8 +1872,9 @@ libgFillRect(libg_context_t *ctx, libg_rect_t rect, uint32_t color)
 	libg_mark_dirty(ctx, x0, y0, x1 - x0, y1 - y0);
 
 	for (y = y0; y < y1; y++) {
-		p = (uint32_t *)(void *)(ctx->pixels + (uint32_t)y *
-		    ctx->pitch + (uint32_t)x0 * sizeof(uint32_t));
+		p = (uint32_t *)(void *)(ctx->pixels +
+					 (uint32_t)y * ctx->pitch +
+					 (uint32_t)x0 * sizeof(uint32_t));
 		if (alpha == 0xff) {
 			for (x = x0; x < x1; x++) {
 				p[x - x0] = color;
@@ -840,7 +1891,7 @@ libgFillRect(libg_context_t *ctx, libg_rect_t rect, uint32_t color)
 void
 libgStrokeRect(libg_context_t *ctx, libg_rect_t rect, uint32_t color)
 {
-	libg_rect_t	part;
+	libg_rect_t part;
 
 	if (!ctx || rect.width <= 0 || rect.height <= 0) {
 		return;
@@ -862,10 +1913,10 @@ libgStrokeRect(libg_context_t *ctx, libg_rect_t rect, uint32_t color)
 }
 
 void
-libgLine(libg_context_t *ctx, int32_t x0, int32_t y0,
-    int32_t x1, int32_t y1, uint32_t color)
+libgLine(libg_context_t *ctx, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+	 uint32_t color)
 {
-	int32_t	dx, dy, sx, sy, err, e2;
+	int32_t dx, dy, sx, sy, err, e2;
 
 	if (!ctx) {
 		return;
@@ -877,6 +1928,8 @@ libgLine(libg_context_t *ctx, int32_t x0, int32_t y0,
 	sy = y0 < y1 ? 1 : -1;
 	err = dx + dy;
 
+	libg_mark_dirty(ctx, x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1,
+			libg_abs_i32(x1 - x0) + 1, libg_abs_i32(y1 - y0) + 1);
 	for (;;) {
 		libg_put_pixel(ctx, x0, y0, color);
 		if (x0 == x1 && y0 == y1) {
@@ -895,14 +1948,16 @@ libgLine(libg_context_t *ctx, int32_t x0, int32_t y0,
 }
 
 void
-libgFillCircle(libg_context_t *ctx, int32_t cx, int32_t cy,
-    int32_t radius, uint32_t color)
+libgFillCircle(libg_context_t *ctx, int32_t cx, int32_t cy, int32_t radius,
+	       uint32_t color)
 {
-	int32_t	x, y, r2;
+	int32_t x, y, r2;
 
 	if (!ctx || radius <= 0) {
 		return;
 	}
+	libg_mark_dirty(ctx, cx - radius, cy - radius, 2 * radius + 1,
+			2 * radius + 1);
 	r2 = radius * radius;
 	for (y = -radius; y <= radius; y++) {
 		for (x = -radius; x <= radius; x++) {
@@ -914,14 +1969,16 @@ libgFillCircle(libg_context_t *ctx, int32_t cx, int32_t cy,
 }
 
 void
-libgStrokeCircle(libg_context_t *ctx, int32_t cx, int32_t cy,
-    int32_t radius, uint32_t color)
+libgStrokeCircle(libg_context_t *ctx, int32_t cx, int32_t cy, int32_t radius,
+		 uint32_t color)
 {
-	int32_t	x, y, err;
+	int32_t x, y, err;
 
 	if (!ctx || radius <= 0) {
 		return;
 	}
+	libg_mark_dirty(ctx, cx - radius, cy - radius, 2 * radius + 1,
+			2 * radius + 1);
 	x = radius;
 	y = 0;
 	err = 0;
@@ -939,20 +1996,20 @@ libgStrokeCircle(libg_context_t *ctx, int32_t cx, int32_t cy,
 }
 
 typedef struct libg_svg_point {
-	float	x;
-	float	y;
+	float x;
+	float y;
 } libg_svg_point_t;
 
 typedef struct libg_svg_cross {
-	float	x;
-	int	dir;
+	float x;
+	int dir;
 } libg_svg_cross_t;
 
 static float
 libg_svg_sqrt(float v)
 {
-	float	guess;
-	int	i, k;
+	float guess;
+	int i, k;
 
 	if (v <= 0.0f) {
 		return (0.0f);
@@ -984,8 +2041,10 @@ libg_svg_sqrt(float v)
 static int
 libg_svg_cross_cmp(const void *pa, const void *pb)
 {
-	const libg_svg_cross_t	*a = pa;
-	const libg_svg_cross_t	*b = pb;
+	const libg_svg_cross_t *a, *b;
+
+	a = pa;
+	b = pb;
 
 	if (a->x < b->x) {
 		return (-1);
@@ -999,7 +2058,7 @@ libg_svg_cross_cmp(const void *pa, const void *pb)
 static void
 libg_svg_span(libg_context_t *ctx, float x0, float x1, int y, uint32_t color)
 {
-	int32_t	xa, xb, x;
+	int32_t xa, xb, x;
 
 	if (color < 0xff000000u) {
 		return;
@@ -1015,37 +2074,41 @@ libg_svg_span(libg_context_t *ctx, float x0, float x1, int y, uint32_t color)
 	if (xb > (int32_t)ctx->width) {
 		xb = (int32_t)ctx->width;
 	}
+	if (xb <= xa || y < 0 || y >= (int32_t)ctx->height) {
+		return;
+	}
+	libg_mark_dirty(ctx, xa, y, xb - xa, 1);
 	for (x = xa; x < xb; x++) {
 		libg_put_pixel(ctx, x, y, color);
 	}
 }
 
-static void	libg_svg_fill_rule(libg_context_t *ctx,
-		    const libg_svg_point_t *pts, int npts, const int *subs,
-		    int nsubs, int parity, uint32_t color);
+static void
+libg_svg_fill_rule(libg_context_t *ctx, const libg_svg_point_t *pts, int npts,
+		   const int *subs, int nsubs, int parity, uint32_t color);
 
 static void
-libg_svg_fill_edges(libg_context_t *ctx, const libg_svg_point_t *pts,
-    int npts, const int *subs, int nsubs, uint32_t color)
+libg_svg_fill_edges(libg_context_t *ctx, const libg_svg_point_t *pts, int npts,
+		    const int *subs, int nsubs, uint32_t color)
 {
 	return (libg_svg_fill_rule(ctx, pts, npts, subs, nsubs, 0, color));
 }
 
 static void
-libg_svg_fill_rule(libg_context_t *ctx, const libg_svg_point_t *pts,
-    int npts, const int *subs, int nsubs, int parity, uint32_t color)
+libg_svg_fill_rule(libg_context_t *ctx, const libg_svg_point_t *pts, int npts,
+		   const int *subs, int nsubs, int parity, uint32_t color)
 {
-	libg_svg_cross_t	*cross;
-	int			row, y0, y1, k, n, wind, s, i, s0, s1e, j;
-	float			miny, maxy, yc, t, span_x;
+	libg_svg_cross_t *cross;
+	int row, y0, y1, k, n, wind, s, i, s0, s1e, j;
+	float miny, maxy, yc, t, span_x;
 
-	if (ctx == NULL || pts == NULL || subs == NULL ||
-	    nsubs <= 0 || npts < 3) {
+	if (ctx == NULL || pts == NULL || subs == NULL || nsubs <= 0 ||
+	    npts < 3) {
 		return;
 	}
 
-	cross = (libg_svg_cross_t *)malloc((size_t)npts *
-	    sizeof(libg_svg_cross_t));
+	cross =
+	    (libg_svg_cross_t *)malloc((size_t)npts * sizeof(libg_svg_cross_t));
 	if (cross == NULL) {
 		return;
 	}
@@ -1084,8 +2147,8 @@ libg_svg_fill_rule(libg_context_t *ctx, const libg_svg_point_t *pts,
 					continue;
 				}
 				t = (yc - pts[i].y) / (pts[j].y - pts[i].y);
-				cross[n].x = pts[i].x +
-				    t * (pts[j].x - pts[i].x);
+				cross[n].x =
+				    pts[i].x + t * (pts[j].x - pts[i].x);
 				cross[n].dir = (pts[j].y > pts[i].y) ? 1 : -1;
 				n++;
 			}
@@ -1094,14 +2157,14 @@ libg_svg_fill_rule(libg_context_t *ctx, const libg_svg_point_t *pts,
 			continue;
 		}
 		qsort(cross, (size_t)n, sizeof(libg_svg_cross_t),
-		    libg_svg_cross_cmp);
+		      libg_svg_cross_cmp);
 
 		wind = 0;
 		span_x = 0.0f;
 		if (parity != 0) {
 			for (k = 0; k + 1 < n; k += 2) {
-				libg_svg_span(ctx, cross[k].x,
-				    cross[k + 1].x, row, color);
+				libg_svg_span(ctx, cross[k].x, cross[k + 1].x,
+					      row, color);
 			}
 			continue;
 		}
@@ -1111,8 +2174,8 @@ libg_svg_fill_rule(libg_context_t *ctx, const libg_svg_point_t *pts,
 			}
 			wind += cross[k].dir;
 			if (wind == 0) {
-				libg_svg_span(ctx, span_x, cross[k].x,
-				    row, color);
+				libg_svg_span(ctx, span_x, cross[k].x, row,
+					      color);
 			}
 		}
 	}
@@ -1120,13 +2183,12 @@ libg_svg_fill_rule(libg_context_t *ctx, const libg_svg_point_t *pts,
 }
 
 static void
-libg_svg_thick_segment(libg_context_t *ctx,
-    const libg_svg_point_t *p0, const libg_svg_point_t *p1,
-    float width, uint32_t color)
+libg_svg_thick_segment(libg_context_t *ctx, const libg_svg_point_t *p0,
+		       const libg_svg_point_t *p1, float width, uint32_t color)
 {
-	libg_svg_point_t	quad[4];
-	static const int	subs[1] = { 0 };
-	float			dx, dy, len, nx, ny;
+	libg_svg_point_t quad[4];
+	static const int subs[1] = {0};
+	float dx, dy, len, nx, ny;
 
 	dx = p1->x - p0->x;
 	dy = p1->y - p0->y;
@@ -1151,23 +2213,22 @@ libg_svg_thick_segment(libg_context_t *ctx,
 
 static void
 libg_svg_stroke_subpath(libg_context_t *ctx, const libg_svg_point_t *pts,
-    int s0, int s1e, int loop, float width, uint32_t color)
+			int s0, int s1e, int loop, float width, uint32_t color)
 {
-	int32_t		r;
-	int		i;
-	const libg_svg_point_t	*p, *q;
+	const libg_svg_point_t *p, *q;
+	int32_t r;
+	int i;
 
 	if (s1e - s0 < 2) {
 		return;
 	}
 
 	for (i = s0; i + 1 < s1e; i++) {
-		libg_svg_thick_segment(ctx, &pts[i], &pts[i + 1], width,
-		    color);
+		libg_svg_thick_segment(ctx, &pts[i], &pts[i + 1], width, color);
 	}
 	if (loop != 0 && s1e - s0 >= 3) {
 		libg_svg_thick_segment(ctx, &pts[s1e - 1], &pts[s0], width,
-		    color);
+				       color);
 	}
 
 	r = (int32_t)(width * 0.5f) + 1;
@@ -1181,27 +2242,26 @@ libg_svg_stroke_subpath(libg_context_t *ctx, const libg_svg_point_t *pts,
 		}
 		(void)q;
 		libgFillCircle(ctx, (int32_t)(p->x + 0.5f),
-		    (int32_t)(p->y + 0.5f), r, color);
+			       (int32_t)(p->y + 0.5f), r, color);
 	}
 }
 
 void
-libgSvgShape(libg_context_t *ctx, const svg_shape_t *shape,
-    const double m[6])
+libgSvgShape(libg_context_t *ctx, const svg_shape_t *shape, const double m[6])
 {
-	libg_svg_point_t	*scr;
-	uint32_t		col;
-	float			width;
-	double			x, y;
-	int			i, a, s, s0, s1e;
+	libg_svg_point_t *scr;
+	double x, y;
+	uint32_t col;
+	float width;
+	int i, a, s, s0, s1e;
 
-	if (ctx == NULL || shape == NULL || m == NULL ||
-	    shape->npts < 2 || shape->nsubs < 1) {
+	if (ctx == NULL || shape == NULL || m == NULL || shape->npts < 2 ||
+	    shape->nsubs < 1) {
 		return;
 	}
 
 	scr = (libg_svg_point_t *)malloc((size_t)shape->npts *
-	    sizeof(libg_svg_point_t));
+					 sizeof(libg_svg_point_t));
 	if (scr == NULL) {
 		return;
 	}
@@ -1219,27 +2279,28 @@ libgSvgShape(libg_context_t *ctx, const svg_shape_t *shape,
 		}
 		if (a > 0) {
 			col = ((uint32_t)a << 24) | (shape->fill & 0xffffffu);
-			libg_svg_fill_rule(ctx, scr, shape->npts,
-			    shape->subs, shape->nsubs,
+			libg_svg_fill_rule(
+			    ctx, scr, shape->npts, shape->subs, shape->nsubs,
 			    (shape->flags & SVG_EVENODD) != 0, col);
 		}
 	}
 
 	if ((shape->flags & SVG_STROKE) != 0) {
-		width = (float)(shape->stroke_width *
-		    (m[0] < 0.0 ? -m[0] : m[0]));
+		width =
+		    (float)(shape->stroke_width * (m[0] < 0.0 ? -m[0] : m[0]));
 		a = (int)(shape->stroke_opacity * 255.0 + 0.5);
 		if (a > 255) {
 			a = 255;
 		}
 		if (width >= 0.05f && a > 0) {
-			col = ((uint32_t)a << 24) |
-			    (shape->stroke & 0xffffffu);
+			col = ((uint32_t)a << 24) | (shape->stroke & 0xffffffu);
 			for (s = 0; s < shape->nsubs; s++) {
 				s0 = shape->subs[s];
-				s1e = (s + 1 < shape->nsubs) ?
-				    shape->subs[s + 1] : shape->npts;
-				libg_svg_stroke_subpath(ctx, scr, s0, s1e,
+				s1e = (s + 1 < shape->nsubs)
+					  ? shape->subs[s + 1]
+					  : shape->npts;
+				libg_svg_stroke_subpath(
+				    ctx, scr, s0, s1e,
 				    (shape->flags & SVG_CLOSED) != 0, width,
 				    col);
 			}
@@ -1252,15 +2313,14 @@ libgSvgShape(libg_context_t *ctx, const svg_shape_t *shape,
 void
 libgSvgDoc(libg_context_t *ctx, const svg_doc_t *doc, libg_rect_t rect)
 {
-	double	m[6];
-	int	i;
+	double m[6];
+	int i;
 
-	if (ctx == NULL || doc == NULL || rect.width <= 0 ||
-	    rect.height <= 0) {
+	if (ctx == NULL || doc == NULL || rect.width <= 0 || rect.height <= 0) {
 		return;
 	}
-	if (svg_view_transform(doc, (double)rect.width,
-	    (double)rect.height, m) != 0) {
+	if (svg_view_transform(doc, (double)rect.width, (double)rect.height,
+			       m) != 0) {
 		return;
 	}
 	m[4] += rect.x;
@@ -1271,18 +2331,310 @@ libgSvgDoc(libg_context_t *ctx, const svg_doc_t *doc, libg_rect_t rect)
 }
 
 void
-libgText(libg_context_t *ctx, int32_t x, int32_t y,
-    const char *text, uint32_t color)
+libgText(libg_context_t *ctx, int32_t x, int32_t y, const char *text,
+	 uint32_t color)
 {
-	libgTextScale(ctx, x, y, text, color, 1);
+	libgTextPx(ctx, x, y, text, color, 0);
+}
+
+static int32_t
+libg_blit_glyph(libg_context_t *ctx, libg_cache_entry_t *entry, int32_t x,
+		int32_t y, uint32_t color)
+{
+	ttf_glyph_t *g;
+	const uint32_t *src;
+	int32_t sx, sy, dx, dy, advance;
+
+	if (!entry || !entry->glyph) {
+		return (0);
+	}
+	g = entry->glyph;
+	advance = ttfGlyphAdvance(g);
+	src = ttfGlyphPixels(g);
+	libg_mark_dirty(ctx, x + ttfGlyphLeft(g), y - ttfGlyphTop(g),
+			ttfGlyphWidth(g), ttfGlyphHeight(g));
+
+	for (sy = 0; sy < ttfGlyphHeight(g); sy++) {
+		for (sx = 0; sx < ttfGlyphWidth(g); sx++) {
+			uint32_t cov;
+			uint8_t a;
+
+			dx = x + ttfGlyphLeft(g) + sx;
+			dy = y - ttfGlyphTop(g) + sy;
+			if (dx < 0 || dy < 0 || dx >= (int32_t)ctx->width ||
+			    dy >= (int32_t)ctx->height) {
+				continue;
+			}
+			cov = src[sy * ttfGlyphWidth(g) + sx];
+			a = (uint8_t)(cov >> 24);
+			if (a == 0) {
+				continue;
+			}
+			if (a == 255) {
+				libg_put_pixel(ctx, dx, dy,
+					       (color & 0x00FFFFFFu) |
+						   0xFF000000u);
+			} else {
+				uint32_t tinted;
+
+				tinted =
+				    (color & 0x00FFFFFFu) | ((uint32_t)a << 24);
+				libg_put_pixel(ctx, dx, dy, tinted);
+			}
+		}
+	}
+	return (advance);
+}
+
+void
+libgTextMetrics(libg_context_t *ctx, int32_t size_px, libg_text_metrics_t *out)
+{
+	float px;
+
+	if (!out) {
+		return;
+	}
+	memset(out, 0, sizeof(*out));
+	size_px = libg_text_px(ctx, size_px);
+
+	px = (float)size_px;
+	out->px = px;
+
+	if (ctx && ctx->cache && ctx->cache->font) {
+		ttf_font_metrics_t fm;
+
+		ttfFontMetrics(ctx->cache->font, px, &fm);
+		out->ascent = fm.ascent;
+		out->descent = fm.descent;
+		out->line_height = fm.line_height;
+
+		out->cap_height = fm.ascent + fm.descent;
+		if (out->line_height <= 0) {
+			out->line_height = 1;
+		}
+	} else {
+		int32_t cells;
+
+		cells = libg_bitmap_cells(size_px);
+		out->ascent = LIBG_FONT_HEIGHT * cells;
+		out->descent = 0;
+		out->line_height = (LIBG_FONT_HEIGHT + 2) * cells;
+		out->cap_height = out->ascent;
+	}
+
+	out->cell_w = (int32_t)(px * 0.6f);
+	if (ctx && ctx->cache && ctx->cache->font) {
+		ttf_metrics_h_t hm;
+		ttf_font_t *font;
+		ttf_glyph_id gid;
+		uint32_t upem;
+
+		font = ctx->cache->font;
+		upem = ttfUnitsPerEm(font);
+		gid = ttfGlyphIndex(font, 'M');
+		if (upem > 0 && gid != TTF_GLYPH_MISSING &&
+		    ttfGlyphMetrics(font, gid, &hm) == TTF_OK &&
+		    hm.advance_width > 0) {
+			out->cell_w = (int32_t)((float)hm.advance_width /
+						    (float)upem * px +
+						0.5f);
+		}
+	}
+	out->row_height = out->cap_height + 8;
+}
+
+int32_t
+libgRowHeight(libg_context_t *ctx, int32_t size_px)
+{
+	libg_text_metrics_t tm;
+
+	libgTextMetrics(ctx, size_px, &tm);
+	return (tm.row_height);
+}
+
+int32_t
+libgLineBoxHeight(libg_context_t *ctx, int32_t size_px, int32_t pad)
+{
+	libg_text_metrics_t tm;
+
+	if (pad < 0) {
+		pad = 0;
+	}
+	libgTextMetrics(ctx, size_px, &tm);
+	return (tm.cap_height + 2 * pad);
+}
+
+void
+libgTextInRect(libg_context_t *ctx, libg_rect_t rect, const char *text,
+	       uint32_t color, int32_t size_px)
+{
+	libg_text_metrics_t tm;
+	int32_t w, h, y;
+
+	if (!ctx || !text || text[0] == '\0') {
+		return;
+	}
+	size_px = libg_text_px(ctx, size_px);
+	libgTextMetrics(ctx, size_px, &tm);
+	libgMeasureText(ctx, text, size_px, &w, &h);
+	y = rect.y + (rect.height - tm.cap_height) / 2;
+	if (y < rect.y) {
+		y = rect.y;
+	}
+	libgTextPx(ctx, rect.x, y, text, color, size_px);
+}
+
+void
+libgTextPair(libg_context_t *ctx, libg_rect_t rect, const char *label,
+	     const char *value, uint32_t label_color, uint32_t value_color,
+	     int32_t size_px)
+{
+	libg_text_metrics_t tm;
+	int32_t row_h, y;
+
+	if (!ctx) {
+		return;
+	}
+	size_px = libg_text_px(ctx, size_px);
+	libgTextMetrics(ctx, size_px, &tm);
+
+	row_h = tm.cap_height;
+	y = rect.y;
+
+	if (label && label[0] != '\0' && y + row_h <= rect.y + rect.height) {
+		libgTextPx(ctx, rect.x, y, label, label_color, size_px);
+	}
+	y += row_h;
+	if (value && value[0] != '\0' && y + row_h <= rect.y + rect.height) {
+		libgTextPx(ctx, rect.x, y, value, value_color, size_px);
+	}
+}
+
+static void
+libg_measure(libg_context_t *ctx, const char *text, int32_t size_px,
+	     int32_t *out_w, int32_t *out_h)
+{
+	int32_t max_w, line_w, h;
+	int has_font;
+
+	max_w = 0;
+	line_w = 0;
+	h = 0;
+	has_font = ctx && ctx->cache && ctx->cache->font;
+	size_px = libg_text_px(ctx, size_px);
+
+	if (has_font) {
+		libg_text_metrics_t tm;
+		ttf_font_t *font;
+		float size;
+		uint32_t prev_gid;
+		int first;
+
+		libgTextMetrics(ctx, size_px, &tm);
+		font = ctx->cache->font;
+		size = tm.px;
+		h = tm.line_height;
+		prev_gid = TTF_GLYPH_MISSING;
+		first = 1;
+		{
+			const char *p;
+
+			p = text ? text : "";
+			while (*p != '\0') {
+				size_t step;
+				uint32_t cp, gid;
+				int32_t adv;
+
+				step = libgUtf8Decode(p, &cp);
+				if (step == 0) {
+					cp = LIBG_UTF8_INVALID;
+					step = 1;
+				}
+				p += step;
+				if (cp == '\n') {
+					if (line_w > max_w)
+						max_w = line_w;
+					line_w = 0;
+					h += tm.line_height;
+					prev_gid = TTF_GLYPH_MISSING;
+					continue;
+				}
+				gid = ttfGlyphIndex(font, cp);
+				if (gid == TTF_GLYPH_MISSING)
+					gid = 0;
+				if (!first && prev_gid != TTF_GLYPH_MISSING) {
+					int32_t kern;
+
+					kern = ttfGlyphKerning(font, prev_gid,
+							       gid);
+					line_w +=
+					    (int32_t)((float)kern /
+						      ttfUnitsPerEm(font) *
+						      size);
+				}
+				adv = 0;
+				{
+					ttf_metrics_h_t m;
+
+					if (ttfGlyphMetrics(font, gid, &m) ==
+					    TTF_OK)
+						adv =
+						    (int32_t)((float)m.advance_width /
+								  ttfUnitsPerEm(
+								      font) *
+								  size +
+							      0.5f);
+				}
+				line_w += adv;
+				prev_gid = gid;
+				first = 0;
+			}
+		}
+		if (line_w > max_w)
+			max_w = line_w;
+	} else {
+		libg_text_metrics_t tm;
+		const char *p;
+
+		libgTextMetrics(ctx, size_px, &tm);
+		p = text ? text : "";
+		h = tm.line_height;
+		while (*p != '\0') {
+			size_t step;
+			uint32_t cp;
+
+			step = libgUtf8Decode(p, &cp);
+			if (step == 0) {
+				cp = LIBG_UTF8_INVALID;
+				step = 1;
+			}
+			p += step;
+			if (cp == '\n') {
+				if (line_w > max_w)
+					max_w = line_w;
+				line_w = 0;
+				h += tm.line_height;
+				continue;
+			}
+			line_w +=
+			    LIBG_FONT_ADVANCE * libg_bitmap_cells(size_px);
+		}
+		if (line_w > max_w)
+			max_w = line_w;
+	}
+
+	if (out_w)
+		*out_w = max_w;
+	if (out_h)
+		*out_h = h;
 }
 
 size_t
 libgUtf8Decode(const char *text, uint32_t *out_cp)
 {
-	const unsigned char	*p;
-	uint32_t		cp;
-	size_t			len, i;
+	const unsigned char *p;
+	size_t len, i;
+	uint32_t cp;
 
 	if (out_cp != NULL) {
 		*out_cp = LIBG_UTF8_INVALID;
@@ -1334,8 +2686,7 @@ libgUtf8Decode(const char *text, uint32_t *out_cp)
 size_t
 libgUtf8Encode(uint32_t cp, char out[LIBG_UTF8_MAX])
 {
-	if (out == NULL || cp > 0x10FFFFu ||
-	    (cp >= 0xD800u && cp <= 0xDFFFu)) {
+	if (out == NULL || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
 		return (0);
 	}
 	if (cp < 0x80u) {
@@ -1363,8 +2714,8 @@ libgUtf8Encode(uint32_t cp, char out[LIBG_UTF8_MAX])
 size_t
 libgUtf8Prev(const char *text, size_t offset)
 {
-	const unsigned char	*p;
-	size_t			i, start;
+	const unsigned char *p;
+	size_t i, start;
 
 	if (text == NULL || offset == 0) {
 		return (0);
@@ -1381,75 +2732,39 @@ libgUtf8Prev(const char *text, size_t offset)
 	return (i);
 }
 
+/*
+ * Draw one line of text at an exact pixel size.  Every size in LibG is a
+ * length in whole pixels; a size of zero or less means the context's
+ * default em, which is what libgText uses.
+ */
 void
-libgTextScale(libg_context_t *ctx, int32_t x, int32_t y,
-    const char *text, uint32_t color, uint32_t scale)
+libgTextPx(libg_context_t *ctx, int32_t x, int32_t y, const char *text,
+	   uint32_t color, int32_t size_px)
 {
-	const char	*p;
-	int32_t		origin_x;
-	uint32_t	row, col, bits, cp;
-	size_t		step;
+	libg_text_metrics_t tm;
+	const char *p;
+	size_t step;
+	int32_t origin_x, pen_x;
+	uint32_t cp;
+	float px;
+	uint32_t size_ff, prev_gid;
+	int first, has_font;
 
 	if (!ctx || !text) {
 		return;
 	}
-	if (scale == 0) {
-		scale = 1;
-	}
+	size_px = libg_text_px(ctx, size_px);
 
-	origin_x = x;
-	p = text;
-	while (*p != '\0') {
-		step = libgUtf8Decode(p, &cp);
-		if (step == 0) {
-			cp = LIBG_UTF8_INVALID;
-			step = 1;
-		}
-		p += step;
+	libgTextMetrics(ctx, size_px, &tm);
 
-		if (cp == '\n') {
-			x = origin_x;
-			y += (LIBG_FONT_HEIGHT + 2) * (int32_t)scale;
-			continue;
-		}
-		if (cp == '\t') {
-			x += LIBG_FONT_ADVANCE * (int32_t)scale * 4;
-			continue;
-		}
-		for (row = 0; row < LIBG_FONT_HEIGHT; row++) {
-			bits = libg_font_row(cp, row);
-			for (col = 0; col < LIBG_FONT_WIDTH; col++) {
-				if ((bits & (1U << (LIBG_FONT_WIDTH - 1 - col)))
-				    != 0) {
-					libg_draw_text_cell(ctx,
-					    x + (int32_t)(col * scale),
-					    y + (int32_t)(row * scale),
-					    scale, color);
-				}
-			}
-		}
-		x += LIBG_FONT_ADVANCE * (int32_t)scale;
-	}
-}
+	has_font = ctx->cache && ctx->cache->font;
+	if (!has_font) {
+		int32_t cells, row, col;
+		uint32_t bits;
 
-void
-libgMeasureText(const char *text, uint32_t scale, int32_t *out_w,
-    int32_t *out_h)
-{
-	const char	*p;
-	int32_t		line_w, max_w, lines;
-	uint32_t	cp;
-	size_t		step;
-
-	if (scale == 0) {
-		scale = 1;
-	}
-	line_w = 0;
-	max_w = 0;
-	lines = 1;
-	if (text) {
+		cells = libg_bitmap_cells(size_px);
+		origin_x = x;
 		p = text;
-
 		while (*p != '\0') {
 			step = libgUtf8Decode(p, &cp);
 			if (step == 0) {
@@ -1458,33 +2773,97 @@ libgMeasureText(const char *text, uint32_t scale, int32_t *out_w,
 			}
 			p += step;
 			if (cp == '\n') {
-				if (line_w > max_w) {
-					max_w = line_w;
-				}
-				line_w = 0;
-				lines++;
-			} else if (cp == '\t') {
-				line_w += LIBG_FONT_ADVANCE *
-				    (int32_t)scale * 4;
-			} else {
-				line_w += LIBG_FONT_ADVANCE *
-				    (int32_t)scale;
+				x = origin_x;
+				y += tm.line_height;
+				continue;
 			}
+			if (cp == '\t') {
+				x += LIBG_FONT_ADVANCE * cells * 4;
+				continue;
+			}
+			for (row = 0; row < LIBG_FONT_HEIGHT; row++) {
+				bits = libg_font_row(cp, row);
+				for (col = 0; col < LIBG_FONT_WIDTH; col++) {
+					if ((bits & (1U << (LIBG_FONT_WIDTH -
+							    1 - col))) != 0) {
+						libg_draw_text_cell(
+						    ctx, x + col * cells,
+						    y + row * cells, cells,
+						    color);
+					}
+				}
+			}
+			x += LIBG_FONT_ADVANCE * cells;
 		}
+		return;
 	}
-	if (line_w > max_w) {
-		max_w = line_w;
+
+	px = tm.px;
+	size_ff = (uint32_t)(px * 65536.0f);
+
+	y += tm.ascent;
+
+	origin_x = x;
+	pen_x = x;
+	prev_gid = TTF_GLYPH_MISSING;
+	first = 1;
+	p = text;
+	while (*p != '\0') {
+		libg_cache_entry_t *entry;
+		uint32_t gid;
+		int32_t adv, kern;
+
+		step = libgUtf8Decode(p, &cp);
+		if (step == 0) {
+			cp = LIBG_UTF8_INVALID;
+			step = 1;
+		}
+		p += step;
+
+		if (cp == '\n') {
+			pen_x = origin_x;
+			y += tm.line_height;
+			prev_gid = TTF_GLYPH_MISSING;
+			first = 1;
+			continue;
+		}
+		if (cp == '\t') {
+			pen_x += (int32_t)(px * 4.0f);
+			prev_gid = TTF_GLYPH_MISSING;
+			continue;
+		}
+
+		gid = ttfGlyphIndex(ctx->cache->font, cp);
+		if (gid == TTF_GLYPH_MISSING) {
+			gid = 0;
+		}
+
+		kern = 0;
+		if (!first && prev_gid != TTF_GLYPH_MISSING) {
+			kern = ttfGlyphKerning(ctx->cache->font, prev_gid, gid);
+			kern = (int32_t)((float)kern /
+					 ttfUnitsPerEm(ctx->cache->font) * px);
+		}
+		pen_x += kern;
+
+		entry = libg_cache_glyph(ctx, cp, size_ff);
+		if (entry && entry->glyph) {
+			adv = libg_blit_glyph(ctx, entry, pen_x, y, color);
+		} else {
+			adv = 0;
+		}
+		pen_x += adv;
+		prev_gid = gid;
+		first = 0;
 	}
-	if (max_w > 0) {
-		max_w -= (int32_t)scale;
-	}
-	if (out_w) {
-		*out_w = max_w;
-	}
-	if (out_h) {
-		*out_h = lines * LIBG_FONT_HEIGHT * (int32_t)scale +
-		    (lines - 1) * 2 * (int32_t)scale;
-	}
+}
+
+void
+libgMeasureText(libg_context_t *ctx, const char *text, int32_t size_px,
+		int32_t *out_w, int32_t *out_h)
+{
+
+	libg_measure(ctx, text, size_px, out_w, out_h);
 }
 
 void
@@ -1493,16 +2872,18 @@ libgPanel(libg_context_t *ctx, libg_rect_t rect)
 	if (!ctx) {
 		return;
 	}
-	libgFillRect(ctx, rect, ctx->style.panel);
-	libgStrokeRect(ctx, rect, ctx->style.panel_border);
+	libgElevation(ctx, rect, ctx->theme.corner_overlay, 1);
+	libgFillRoundRect(ctx, rect, ctx->theme.corner_overlay,
+			  ctx->theme.card);
+	libgStrokeRoundRect(ctx, rect, ctx->theme.corner_overlay,
+			    ctx->theme.card_stroke);
 }
 
 uint32_t
 libgButton(libg_context_t *ctx, uint32_t id, libg_rect_t rect,
-    const char *label)
+	   const char *label)
 {
-	uint32_t	state, fill, scale;
-	int32_t		tw, th;
+	uint32_t state, fill, material, key;
 
 	if (!ctx) {
 		return (LIBG_WIDGET_NONE);
@@ -1515,32 +2896,36 @@ libgButton(libg_context_t *ctx, uint32_t id, libg_rect_t rect,
 		fill = ctx->style.control_hot;
 	}
 
-	libgFillRect(ctx, rect, fill);
-	libgStrokeRect(ctx, rect, ctx->style.panel_border);
-	scale = 1;
-	libgMeasureText(label, 2, &tw, &th);
-	if (tw + 4 <= rect.width && th + 4 <= rect.height) {
-		scale = 2;
+	/*
+	 * The state machine above always runs - a button that is not drawn still
+	 * has to report a click - but the drawing only happens when the button
+	 * looks different or its pixels have to be painted again anyway.
+	 */
+	material = fill ^ ctx->style.text ^ (uint32_t)ctx->theme.corner_control;
+	material = (material ^ ctx->theme_generation) * 16777619u;
+	key = libg_control_key(id, rect, material);
+	if (libgNeedsPaint(ctx, rect) || libg_control_changed(ctx, id, key)) {
+		libgFillRoundRect(ctx, rect, ctx->theme.corner_control, fill);
+		libgStrokeRoundRect(ctx, rect, ctx->theme.corner_control,
+				    ctx->theme.stroke);
+		libg_draw_centered_text(ctx, rect, label, ctx->style.text, 0);
 	}
-	libg_draw_centered_text(ctx, rect, label, ctx->style.text, scale);
 	return (state);
 }
 
-
-#define LIBG_MASK_MAX	64
-
+#define LIBG_MASK_MAX 64
 
 static uint32_t
 libg_field(libg_context_t *ctx, uint32_t id, libg_rect_t rect, char *buf,
-    size_t cap, int mask)
+	   size_t cap, int mask)
 {
-	libg_rect_t	caret;
-	char		dots[LIBG_MASK_MAX + 1];
-	const char	*shown;
-	uint32_t	state, color;
-	size_t		i, n;
-	int32_t		tw, th;
-	int		inside;
+	char dots[65];
+	libg_rect_t caret;
+	const char *shown;
+	size_t i, n;
+	uint32_t state, color, material, key;
+	int32_t tw, th, top;
+	int inside;
 
 	if (!ctx || !buf || cap == 0) {
 		return (LIBG_WIDGET_NONE);
@@ -1559,7 +2944,7 @@ libg_field(libg_context_t *ctx, uint32_t id, libg_rect_t rect, char *buf,
 	}
 
 	state = LIBG_WIDGET_NONE;
-	if (ctx->focus_id == id && id != 0) {
+	if (ctx->focus_id == id && id != 0 && ctx->input_enabled) {
 		state |= libg_apply_text_input(ctx, buf, cap);
 	}
 
@@ -1576,48 +2961,75 @@ libg_field(libg_context_t *ctx, uint32_t id, libg_rect_t rect, char *buf,
 		shown = dots;
 	}
 
-	color = ctx->focus_id == id ? ctx->style.field_focus :
-	    ctx->style.field;
-	libgFillRect(ctx, rect, color);
-	libgStrokeRect(ctx, rect, ctx->style.panel_border);
-	libgTextScale(ctx, rect.x + 8, rect.y + (rect.height - 14) / 2,
-	    shown, ctx->style.text, 2);
+	color = ctx->focus_id == id && ctx->window_active
+	    ? ctx->style.field_focus
+	    : ctx->style.field;
+	material =
+	    color ^ ctx->style.text ^ (uint32_t)ctx->theme.corner_control;
+	material = (material ^ ctx->theme_generation) * 16777619u;
+	for (i = 0; shown[i] != '\0'; i++) {
+		material = (material ^ (uint8_t)shown[i]) * 16777619u;
+	}
+	material = (material ^ (uint32_t)ctx->focus_id) * 16777619u;
+	material = (material ^ (uint32_t)ctx->window_active) * 16777619u;
+	key = libg_control_key(id, rect, material);
+	if (!libgNeedsPaint(ctx, rect) && !libg_control_changed(ctx, id, key)) {
+		return (state);
+	}
 
-	if (ctx->focus_id == id && id != 0) {
-		libgMeasureText(shown, 2, &tw, &th);
-		caret.x = rect.x + 8 + tw + 4;
-		caret.y = rect.y + (rect.height - 14) / 2;
+	libgFillRoundRect(ctx, rect, ctx->theme.corner_control, color);
+	libgStrokeRoundRect(ctx, rect, ctx->theme.corner_control,
+			    ctx->theme.stroke);
+
+	/*
+	 * The field, the caret and the baseline all take their size from the
+	 * context's default em, so they agree by construction.
+	 */
+	{
+		libg_text_metrics_t tm;
+		int32_t size_px;
+
+		size_px = libgFontSize(ctx);
+		libgTextMetrics(ctx, size_px, &tm);
+		top = rect.y + (rect.height - tm.cap_height) / 2;
+		libgTextPx(ctx, rect.x + 8, top, shown, ctx->style.text,
+			   size_px);
+	}
+
+	if (ctx->focus_id == id && id != 0 && ctx->window_active) {
+		libg_measure(ctx, shown, libgFontSize(ctx), &tw, &th);
+		caret.x = rect.x + 8 + tw;
+		caret.y = rect.y + (rect.height - th) / 2;
 		caret.width = 2;
-		caret.height = 14;
+		caret.height = th;
 		libgFillRect(ctx, caret, ctx->style.accent_hot);
-		(void)th;
 	}
 	return (state);
 }
 
 uint32_t
 libgTextField(libg_context_t *ctx, uint32_t id, libg_rect_t rect, char *buf,
-    size_t cap)
+	      size_t cap)
 {
 	return (libg_field(ctx, id, rect, buf, cap, 0));
 }
 
 uint32_t
 libgPasswordField(libg_context_t *ctx, uint32_t id, libg_rect_t rect, char *buf,
-    size_t cap)
+		  size_t cap)
 {
 	return (libg_field(ctx, id, rect, buf, cap, 1));
 }
 
 uint32_t
-libgSlider(libg_context_t *ctx, uint32_t id, libg_rect_t rect,
-    int32_t min, int32_t max, int32_t *value)
+libgSlider(libg_context_t *ctx, uint32_t id, libg_rect_t rect, int32_t min,
+	   int32_t max, int32_t *value)
 {
-	libg_rect_t	track, fill, knob;
-	int64_t		range, pos, next;
-	uint32_t	state;
-	int32_t		old;
-	int		inside;
+	libg_rect_t track, fill, knob;
+	int64_t range, pos, next;
+	uint32_t state, material, key;
+	int32_t old;
+	int inside;
 
 	if (!ctx || !value || max <= min) {
 		return (LIBG_WIDGET_NONE);
@@ -1639,7 +3051,7 @@ libgSlider(libg_context_t *ctx, uint32_t id, libg_rect_t rect,
 	if (ctx->active_id == id && id != 0 &&
 	    (ctx->mouse_buttons & LIBG_MOUSE_LEFT) != 0) {
 		next = ((int64_t)(ctx->mouse_x - rect.x) * range) /
-		    (rect.width > 1 ? rect.width - 1 : 1);
+		       (rect.width > 1 ? rect.width - 1 : 1);
 		*value = libg_clamp_i32(min + (int32_t)next, min, max);
 	}
 	if (ctx->mouse_released && ctx->active_id == id) {
@@ -1667,13 +3079,21 @@ libgSlider(libg_context_t *ctx, uint32_t id, libg_rect_t rect,
 	knob.width = 12;
 	knob.height = 12;
 
-	libgFillRect(ctx, track, ctx->style.control);
-	libgFillRect(ctx, fill, ctx->style.accent);
-	libgFillCircle(ctx, knob.x + 6, knob.y + 6, 7,
-	    ctx->active_id == id ? ctx->style.accent_hot :
-	    ctx->style.text_muted);
-	libgStrokeCircle(ctx, knob.x + 6, knob.y + 6, 7,
-	    ctx->style.panel_border);
+	material = (uint32_t)fill.width ^ (uint32_t)track.width ^
+		   (uint32_t)ctx->theme.control ^ (uint32_t)ctx->theme.accent ^
+		   (uint32_t)ctx->theme.focus ^ (uint32_t)ctx->theme.text ^
+		   (uint32_t)(ctx->active_id == id ? 1 : 0) ^
+		   ctx->theme_generation;
+	key = libg_control_key(id, rect, material);
+	if (libgNeedsPaint(ctx, rect) || libg_control_changed(ctx, id, key)) {
+		libgFillRoundRect(ctx, track, 3, ctx->theme.control);
+		libgFillRoundRect(ctx, fill, 3, ctx->theme.accent);
+		libgFillCircle(ctx, knob.x + 6, knob.y + 6, 7,
+			       ctx->active_id == id ? ctx->theme.focus
+						    : ctx->theme.text);
+		libgStrokeCircle(ctx, knob.x + 6, knob.y + 6, 7,
+				 ctx->theme.stroke);
+	}
 	return (state);
 }
 
@@ -1692,9 +3112,7 @@ libgLerp(int32_t a, int32_t b, int32_t progress_256)
 uint32_t
 libgBlendColor(uint32_t c1, uint32_t c2, int32_t alpha_256)
 {
-	uint32_t	a1, r1, g1, b1;
-	uint32_t	a2, r2, g2, b2;
-	uint32_t	a, r, g, b;
+	uint32_t a1, r1, g1, b1, a2, r2, g2, b2, a, r, g, b;
 
 	if (alpha_256 <= 0) {
 		return (c1);
@@ -1721,8 +3139,8 @@ libgBlendColor(uint32_t c1, uint32_t c2, int32_t alpha_256)
 }
 
 void
-libgAnimStart(libg_anim_t *anim, int32_t from, int32_t to,
-    uint32_t duration_ms, uint32_t easing, uint64_t now_ms)
+libgAnimStart(libg_anim_t *anim, int32_t from, int32_t to, uint32_t duration_ms,
+	      uint32_t easing, uint64_t now_ms)
 {
 	if (!anim) {
 		return;
@@ -1739,8 +3157,8 @@ libgAnimStart(libg_anim_t *anim, int32_t from, int32_t to,
 int
 libgAnimUpdate(libg_anim_t *anim, uint64_t now_ms, int32_t *out_val)
 {
-	uint64_t	elapsed;
-	int32_t		p, eased;
+	uint64_t elapsed;
+	int32_t p, eased;
 
 	if (!anim || !anim->active) {
 		if (anim && out_val) {

@@ -188,7 +188,7 @@ path_exists(const char *path)
 {
 	struct api_fs_stat	st;
 
-	return (fsStat(path, &st) == 0 && st.type == API_FS_TYPE_REG);
+	return (fsStat(path, &st, 0) == 0 && st.type == API_FS_TYPE_REG);
 }
 
 static int
@@ -199,10 +199,6 @@ find_library_path(const char *name, char *out, size_t outsz)
 			return (copy_path(out, outsz, name));
 		}
 		return (-1);
-	}
-	if (make_lib_path(out, outsz, "/lib/", name) == 0 &&
-	    path_exists(out)) {
-		return (0);
 	}
 	if (make_lib_path(out, outsz, "/usr/lib/", name) == 0 &&
 	    path_exists(out)) {
@@ -222,7 +218,7 @@ read_file(const char *path, void **out_buf, size_t *out_size)
 	size_t			size;
 	int			fd;
 
-	if (fsStat(path, &st) != 0 || st.type != API_FS_TYPE_REG) {
+	if (fsStat(path, &st, 0) != 0 || st.type != API_FS_TYPE_REG) {
 		return (-1);
 	}
 	if (st.size == 0 || st.size > (64UL * 1024UL * 1024UL)) {

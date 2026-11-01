@@ -1,3 +1,36 @@
+/* !DEFINES!
+
+$define %type int32_t as 32 bit signed
+$define %type libg_rect as integer rectangle
+$define %type rg_layout as per frame pixel geometry of every hit region
+$define %type rg_state as regedit gui global state
+$define %type rg_metrics as cached text geometry resolved by LibG
+
+$define %func rg_metrics_init as procedure with args libg_context_t *
+$define %func rg_button_label as function with args int
+$define %func rg_rect_hit as function with args libg_rect, int32_t, int32_t
+$define %func rg_row_count as function with args rg_state *, int
+$define %func rg_row_rect as function with args libg_rect, int
+$define %func rg_crumb_last as function with args rg_state *
+$define %func rg_hot_row as function with args rg_state *, pane_rect, pane, off, y
+$define %func rg_hot_update as function with args rg_state *, rg_layout *
+$define %func rg_clamp_view as procedure with args rg_state *, rg_layout *
+$define %func rg_crumbs_build as procedure with args rg_state *, libg_rect
+$define %func rg_dialog_body_rows as function with args rg_dialog *
+$define %func rg_layout_dialog as procedure with args rg_state *, rg_layout *
+$define %func rg_layout_compute as procedure with args rg_state *, rg_layout *
+
+*/
+
+/* !SPACE!
+
+$space %internal rg_crumbs_build, rg_dialog_body_rows, rg_layout_dialog
+$space %internal rg_hot_row
+$space %export rg_metrics_init, rg_button_label, rg_rect_hit, rg_row_count
+$space %export rg_layout_compute, rg_row_rect, rg_crumb_last, rg_hot_update
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -24,41 +57,28 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* !DEFINES!
-
-$define %type int32_t as 32 bit signed
-$define %type libg_rect as integer rectangle
-$define %type rg_layout as per frame pixel geometry of every hit region
-$define %type rg_state as regedit gui global state
-
-$define %func rg_button_label as function with args int
-$define %func rg_rect_hit as function with args libg_rect, int32_t, int32_t
-$define %func rg_row_count as function with args rg_state *, int
-$define %func rg_row_rect as function with args libg_rect, int
-$define %func rg_crumb_last as function with args rg_state *
-$define %func rg_hot_row as function with args rg_state *, pane_rect, pane, off, y
-$define %func rg_hot_update as function with args rg_state *, rg_layout *
-$define %func rg_clamp_view as procedure with args rg_state *, rg_layout *
-$define %func rg_crumbs_build as procedure with args rg_state *, libg_rect
-$define %func rg_dialog_body_rows as function with args rg_dialog *
-$define %func rg_layout_dialog as procedure with args rg_state *, rg_layout *
-$define %func rg_layout_compute as procedure with args rg_state *, rg_layout *
-
-*/
-
-/* !SPACE!
-
-$space %internal rg_crumbs_build, rg_dialog_body_rows, rg_layout_dialog
-$space %internal rg_hot_row
-$space %export rg_button_label, rg_rect_hit, rg_row_count, rg_clamp_view
-$space %export rg_layout_compute, rg_row_rect, rg_crumb_last, rg_hot_update
-
-*/
-
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "gui.h"
+
+/*
+ * Cache of the metrics LibG resolved from the live font.  Seeded with the
+ * library's own values at startup; every RG_GLYPH_* / RG_ROW_H use reads this,
+ * so the layout follows the font instead of a retired bitmap grid.
+ */
+rg_metrics_t	rg_metrics;
+
+void
+rg_metrics_init(libg_context_t *ctx)
+{
+	libg_text_metrics_t	tm;
+
+	libgTextMetrics(ctx, libgFontSize(ctx), &tm);
+	rg_metrics.cell_w = tm.cell_w;
+	rg_metrics.cap_height = tm.cap_height;
+	rg_metrics.row_height = tm.row_height;
+}
 
 #define RG_BTN_PAD		10
 #define RG_BTN_GAP		6
@@ -316,15 +336,27 @@ rg_layout_dialog(rg_state_t *st, rg_layout_t *out)
 	if (w > 660) {
 		w = 660;
 	}
-	if (w < 300) {
-		w = 300;
+	if (w < 0) {
+		w = 0;
 	}
 	h = RG_PAD + RG_GLYPH_H + RG_PAD + body + RG_PAD + btn_h + RG_PAD;
 	if (h > (int32_t)st->height - 2 * RG_PAD) {
 		h = (int32_t)st->height - 2 * RG_PAD;
 	}
-	if (h < 2 * RG_PAD + btn_h) {
-		h = 2 * RG_PAD + btn_h;
+	if (h < 0) {
+		h = 0;
+	}
+	if (btn_w > (w - 2 * RG_PAD - RG_BTN_GAP) / 2) {
+		btn_w = (w - 2 * RG_PAD - RG_BTN_GAP) / 2;
+	}
+	if (btn_w < 0) {
+		btn_w = 0;
+	}
+	if (btn_h > h - 2 * RG_PAD) {
+		btn_h = h - 2 * RG_PAD;
+	}
+	if (btn_h < 0) {
+		btn_h = 0;
 	}
 	x = ((int32_t)st->width - w) / 2;
 	y = ((int32_t)st->height - h) / 2;
@@ -343,6 +375,9 @@ rg_layout_dialog(rg_state_t *st, rg_layout_t *out)
 	out->dlg_field.x = x + RG_PAD;
 	out->dlg_field.y = y + RG_PAD + RG_GLYPH_H + RG_PAD;
 	out->dlg_field.width = w - 2 * RG_PAD;
+	if (out->dlg_field.width < 0) {
+		out->dlg_field.width = 0;
+	}
 	if (st->dialog.kind == RG_DLG_CHOICE) {
 		out->dlg_field.height =
 		    rg_dialog_body_rows(&st->dialog) * RG_ROW_H;
@@ -359,12 +394,20 @@ rg_layout_dialog(rg_state_t *st, rg_layout_t *out)
 
 	out->dlg_ok = out->dlg_cancel;
 	out->dlg_ok.x -= btn_w + RG_BTN_GAP;
+	body = out->dlg_ok.y - RG_PAD - RG_GLYPH_H - 4 -
+	    out->dlg_field.y;
+	if (body < 0) {
+		body = 0;
+	}
+	if (out->dlg_field.height > body) {
+		out->dlg_field.height = body;
+	}
 }
 
 void
 rg_layout_compute(rg_state_t *st, rg_layout_t *out)
 {
-	int32_t	w, h, top, list_h, pane, x;
+	int32_t	w, h, top, list_h, pane, x, y, btn_w, btn_h, available;
 	int	i;
 
 	if (!st || !out) {
@@ -387,10 +430,30 @@ rg_layout_compute(rg_state_t *st, rg_layout_t *out)
 	out->toolbar.x = 0;
 	out->toolbar.y = out->crumbs.y + RG_CRUMB_H;
 	out->toolbar.width = w;
-	out->toolbar.height = RG_TOOLBAR_H;
+	x = RG_PAD;
+	y = out->toolbar.y + 5;
+	btn_h = RG_TOOLBAR_H - 10;
+	available = w - 2 * RG_PAD;
+	if (available < 0) {
+		available = 0;
+	}
+	for (i = 0; i < RG_BTN_COUNT; i++) {
+		btn_w = (int32_t)strlen(rg_button_labels[i]) * RG_GLYPH_W +
+		    2 * RG_BTN_PAD;
+		if (btn_w > available) {
+			btn_w = available;
+		}
+		if (x != RG_PAD && btn_w > w - RG_PAD - x) {
+			x = RG_PAD;
+			y += btn_h + RG_BTN_GAP;
+		}
+		out->buttons[i] = (libg_rect_t){ x, y, btn_w, btn_h };
+		x += btn_w + RG_BTN_GAP;
+	}
+	out->toolbar.height = y + btn_h + 5 - out->toolbar.y;
 
 	out->columns.x = 0;
-	out->columns.y = out->toolbar.y + RG_TOOLBAR_H;
+	out->columns.y = out->toolbar.y + out->toolbar.height;
 	out->columns.width = w;
 	out->columns.height = RG_COLUMN_H;
 
@@ -401,43 +464,39 @@ rg_layout_compute(rg_state_t *st, rg_layout_t *out)
 
 	top = out->columns.y + RG_COLUMN_H;
 	list_h = out->status.y - top;
-	if (list_h < RG_ROW_H) {
-		list_h = RG_ROW_H;
+	if (list_h < 0) {
+		list_h = 0;
 	}
 	out->rows = list_h / RG_ROW_H;
-	if (out->rows < 1) {
-		out->rows = 1;
-	}
 
-	pane = w * RG_PANE_SHARE / 100;
-	if (pane < RG_PANE_MIN) {
-		pane = RG_PANE_MIN;
-	}
-	if (pane > w - RG_PANE_MIN) {
-		pane = w - RG_PANE_MIN;
-	}
-	if (pane < RG_SCROLL_W + 1) {
-		pane = RG_SCROLL_W + 1;
+	pane = (int32_t)((int64_t)w * RG_PANE_SHARE / 100);
+	if (w >= 2 * RG_PANE_MIN) {
+		if (pane < RG_PANE_MIN) {
+			pane = RG_PANE_MIN;
+		}
+		if (pane > w - RG_PANE_MIN) {
+			pane = w - RG_PANE_MIN;
+		}
 	}
 
 	out->keys.x = 0;
 	out->keys.y = top;
-	out->keys.width = pane - RG_SCROLL_W;
+	out->keys_bar.width = pane > RG_SCROLL_W ? RG_SCROLL_W : pane;
+	out->keys.width = pane - out->keys_bar.width;
 	out->keys.height = list_h;
-	out->keys_bar = out->keys;
-	out->keys_bar.x = pane - RG_SCROLL_W;
-	out->keys_bar.width = RG_SCROLL_W;
+	out->keys_bar.x = out->keys.width;
+	out->keys_bar.y = top;
+	out->keys_bar.height = list_h;
 
 	out->values.x = pane;
 	out->values.y = top;
-	out->values.width = w - pane - RG_SCROLL_W;
-	if (out->values.width < 0) {
-		out->values.width = 0;
-	}
+	out->values_bar.width = w - pane > RG_SCROLL_W ? RG_SCROLL_W :
+	    w - pane;
+	out->values.width = w - pane - out->values_bar.width;
 	out->values.height = list_h;
-	out->values_bar = out->values;
-	out->values_bar.x = w - RG_SCROLL_W;
-	out->values_bar.width = RG_SCROLL_W;
+	out->values_bar.x = w - out->values_bar.width;
+	out->values_bar.y = top;
+	out->values_bar.height = list_h;
 	out->name_w = out->values.width * 34 / 100;
 	if (out->name_w < 8 * RG_GLYPH_W) {
 		out->name_w = 8 * RG_GLYPH_W;
@@ -453,20 +512,6 @@ rg_layout_compute(rg_state_t *st, rg_layout_t *out)
 	out->data_w = out->values.width - out->name_w - out->type_w;
 	if (out->data_w < 0) {
 		out->data_w = 0;
-	}
-
-	x = RG_PAD;
-	for (i = 0; i < RG_BTN_COUNT; i++) {
-		out->buttons[i].x = x;
-		out->buttons[i].y = out->toolbar.y + 5;
-		out->buttons[i].width =
-		    (int32_t)strlen(rg_button_labels[i]) * RG_GLYPH_W +
-		    2 * RG_BTN_PAD;
-		out->buttons[i].height = out->toolbar.height - 10;
-		x += out->buttons[i].width + RG_BTN_GAP;
-		if (x > w - RG_PAD) {
-			out->buttons[i].width = 0;
-		}
 	}
 
 	rg_crumbs_build(st, out->crumbs);

@@ -18,12 +18,12 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 	-Iinclude -I$(NATIVE_DIR)/include -I$(LIBELF_DIR)/include \
 	-I$(LIBEMIT_DIR)/include
 LDFLAGS ?= -m elf_x86_64 -pie --oformat=elf64-x86-64 \
-	-nostdlib -dynamic-linker /lib/drld --export-dynamic
+	-nostdlib -dynamic-linker /usr/lib/drld --export-dynamic
 
 BIN = as
 LIB = lib/libas.a
-OBJ = as.o
-LIBOBJ = build/as_lib.o
+OBJ = as.o encode.o
+LIBOBJ = build/as_lib.o build/encode_lib.o
 
 .PHONY: all clean FORCE
 
@@ -53,14 +53,23 @@ $(LIB): $(LIBOBJ)
 	@rm -f $@
 	@$(AR) rcs $@ $(LIBOBJ)
 
-as.o: as.c
+as.o: as.c encode.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-build/as_lib.o: as.c include/libas.h
+encode.o: encode.c encode.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+build/as_lib.o: as.c include/libas.h encode.h
 	@mkdir -p build
 	@echo "  CC      $< (libas)"
 	@$(CC) $(CFLAGS) -DLIBAS_NO_MAIN -c $< -o $@
+
+build/encode_lib.o: encode.c encode.h
+	@mkdir -p build
+	@echo "  CC      $< (libas)"
+	@$(CC) $(CFLAGS) -c $< -o $@
 
 clean:
 	rm -rf build lib

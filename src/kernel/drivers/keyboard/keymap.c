@@ -200,7 +200,7 @@ keymap_ascii(u16 key, u32 mods)
 	case KEY_0: return (shift ? ')' : '0');
 	case KEY_ENTER:
 	case KEY_KP_ENTER:
-		return ('\n');
+		return ('\r');
 	case KEY_ESC: return (27);
 	case KEY_BACKSPACE: return ('\b');
 	case KEY_TAB: return ('\t');

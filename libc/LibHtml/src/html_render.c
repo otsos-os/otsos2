@@ -14,14 +14,40 @@ $space %export html_layout_render, html_layout_hit_test
 
 */
 
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
+
 #include <html.h>
 #include <libg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* Must match LibG's glyph box; strike and underline are placed off it. */
-#define HTML_GLYPH_HEIGHT	7
+/*
+ * Last-ditch advance, used only if a measurement comes back empty.  Every
+ * real answer comes from the embedder's own font.
+ */
 #define HTML_GLYPH_ADVANCE	6
 
 /*
@@ -111,8 +137,8 @@ html_render_ctrl(libg_context_t *ctx, const html_layout_t *layout,
 	libg_rect_t	r;
 	const char	*text;
 	uint32_t	fg;
-	int32_t		adv, inner_w, cols, tx, ty, i;
-	size_t		len, start, caret, n;
+	int32_t		inner_w, tx, ty, i, width, caret_x;
+	size_t		len, start, caret, n, prev, step, count;
 	int		focused, hint;
 
 	r = c->rect;
@@ -179,47 +205,68 @@ html_render_ctrl(libg_context_t *ctx, const html_layout_t *layout,
 		}
 	}
 
-	adv = (int32_t)c->scale * HTML_GLYPH_ADVANCE;
-	if (adv <= 0) {
-		adv = HTML_GLYPH_ADVANCE;
-	}
-	inner_w = r.width - c->pad_left - c->border_width;
+	inner_w = r.width - c->pad_left - c->border_width - 1;
 	if (inner_w <= 0) {
 		return;
 	}
-	cols = inner_w / adv;
-	if (cols <= 0) {
-		return;
-	}
-
 	len = strlen(text);
-	caret = (focused != 0 && hint == 0) ? layout->caret : 0;
+	caret = focused && !hint ? layout->caret : 0;
 	if (caret > len) {
 		caret = len;
 	}
+	while (caret < len && ((unsigned char)text[caret] & 0xc0) == 0x80) {
+		caret++;
+	}
 
-	/*
-	 * Horizontal scroll: keep the caret in view by showing the window that
-	 * ends at it.  Without this a query longer than the field looks empty
-	 * from the first overflowing character on, and the user cannot see what
-	 * they are typing.
-	 */
-	start = 0;
-	if (focused != 0 && caret > (size_t)cols) {
-		start = caret - (size_t)cols;
+	/* Fit the prefix on scalar boundaries, using the actual font width. */
+	start = caret;
+	count = 0;
+	while (start != 0) {
+		prev = libgUtf8Prev(text, start);
+		n = c->password && !hint ? count + 1 : caret - prev;
+		if (n >= sizeof(buf)) {
+			break;
+		}
+		if (c->password && !hint) {
+			memset(buf, '*', n);
+		} else {
+			memcpy(buf, text + prev, n);
+		}
+		buf[n] = '\0';
+		if (html_layout_text_width(layout, buf, c->font_px) > inner_w) {
+			break;
+		}
+		start = prev;
+		count++;
 	}
-	n = len - start;
-	if (n > (size_t)cols) {
-		n = (size_t)cols;
-	}
-	if (n >= sizeof(buf)) {
-		n = sizeof(buf) - 1;
-	}
-	memcpy(buf, text + start, n);
-	buf[n] = '\0';
 
-	if (c->password != 0 && hint == 0) {
-		memset(buf, '*', n);
+	n = 0;
+	width = caret_x = 0;
+	buf[0] = '\0';
+	while (start < len) {
+		prev = n;
+		step = libgUtf8Decode(text + start, NULL);
+		count = c->password && !hint ? 1 : step;
+		if (step == 0 || n + count >= sizeof(buf)) {
+			break;
+		}
+		if (c->password && !hint) {
+			buf[n] = '*';
+		} else {
+			memcpy(buf + n, text + start, step);
+		}
+		n += count;
+		buf[n] = '\0';
+		i = html_layout_text_width(layout, buf, c->font_px);
+		if (i > inner_w) {
+			buf[prev] = '\0';
+			break;
+		}
+		width = i;
+		start += step;
+		if (start <= caret) {
+			caret_x = width;
+		}
 	}
 
 	tx = r.x + c->pad_left;
@@ -227,7 +274,7 @@ html_render_ctrl(libg_context_t *ctx, const html_layout_t *layout,
 
 	/* Button faces are centred; field text is left-aligned at the pad. */
 	if (c->label != NULL) {
-		int32_t	slack = inner_w - (int32_t)n * adv;
+		int32_t	slack = inner_w - width;
 
 		if (slack > 0) {
 			tx += slack / 2;
@@ -235,18 +282,27 @@ html_render_ctrl(libg_context_t *ctx, const html_layout_t *layout,
 	}
 
 	if (buf[0] != '\0') {
-		if (c->scale > 1) {
-			libgTextScale(ctx, tx, ty, buf, fg, c->scale);
-		} else {
-			libgText(ctx, tx, ty, buf, fg);
-		}
+		libgTextPx(ctx, tx, ty, buf, fg, c->font_px);
 	}
 
 	if (focused != 0 && layout->caret_on != 0 && c->label == NULL) {
+		html_text_metrics_t	cm;
 		int32_t	cx = r.x + c->pad_left +
-			    (int32_t)(caret - start) * adv;
+			    caret_x;
 		int32_t	cy0 = ty;
-		int32_t	cy1 = ty + (int32_t)c->scale * HTML_GLYPH_HEIGHT;
+		int32_t	cy1;
+
+		/*
+		 * A caret as tall as the glyphs, not as tall as the seven
+		 * pixel cell the layout used to assume: with a real font it
+		 * has to cover the text it is sitting in.  An em is the
+		 * fallback only when the measurer has nothing to say.
+		 */
+		if (html_layout_text_metrics(layout, "X", c->font_px, &cm) != 0 ||
+		    cm.cap_height <= 0) {
+			cm.cap_height = c->font_px;
+		}
+		cy1 = ty + cm.cap_height;
 
 		if (cx >= r.x && cx < r.x + r.width) {
 			libgLine(ctx, cx, cy0, cx, cy1, HTML_COLOR_CARET);
@@ -260,7 +316,7 @@ html_layout_render(libg_context_t *ctx, const html_layout_t *layout,
     int32_t scroll_y, html_image_draw_fn draw, void *draw_user)
 {
 	const html_layout_line_t	*line;
-	int32_t				sx, sy, sh, rule_y;
+	int32_t				sx, sy, sh, rule_y, rule_mid;
 
 	(void)view_w;
 	if (ctx == NULL || layout == NULL) {
@@ -300,21 +356,32 @@ html_layout_render(libg_context_t *ctx, const html_layout_t *layout,
 			continue;
 		}
 
-		if (line->scale > 1) {
-			libgTextScale(ctx, sx, sy, line->text, line->color, line->scale);
-			if (line->bold) {
-				libgTextScale(ctx, sx + 1, sy, line->text, line->color, line->scale);
+		libgTextPx(ctx, sx, sy, line->text, line->color, line->font_px);
+		if (line->bold) {
+			libgTextPx(ctx, sx + 1, sy, line->text, line->color,
+			    line->font_px);
+		}
+
+		/*
+		 * The rule goes under the glyphs, not through them: the cap
+		 * height comes from the same measurement the line was laid
+		 * out with, so a real font puts its underline where the font
+		 * would and not seven pixels below the top of the box.
+		 */
+		if (line->underline || line->strike) {
+			html_text_metrics_t	lm;
+
+			if (html_layout_text_metrics(layout, "Xg",
+			    line->font_px, &lm) != 0 || lm.cap_height <= 0) {
+				lm.cap_height = line->font_px;
 			}
+			rule_y = sy + lm.cap_height + 1;
+			rule_mid = sy + lm.cap_height / 2;
 		} else {
-			libgText(ctx, sx, sy, line->text, line->color);
-			if (line->bold) {
-				libgText(ctx, sx + 1, sy, line->text, line->color);
-			}
+			rule_mid = 0;
 		}
 
 		if (line->underline) {
-			rule_y = sy + (int32_t)line->scale * HTML_GLYPH_HEIGHT
-			    + 1;
 			if (rule_y >= view_y && rule_y < view_y + view_h) {
 				libgLine(ctx, sx, rule_y, sx + line->width,
 				    rule_y, line->color);
@@ -322,10 +389,12 @@ html_layout_render(libg_context_t *ctx, const html_layout_t *layout,
 		}
 
 		if (line->strike) {
-			/* Through the glyph middle, not the line box middle:
-			 * the line box carries leading below the glyphs. */
-			rule_y = sy + ((int32_t)line->scale *
-			    HTML_GLYPH_HEIGHT) / 2;
+			/*
+			 * Through the glyph middle, not the line box middle:
+			 * the line box carries leading below the glyphs.
+			 */
+			rule_y = (rule_mid != 0) ? rule_mid :
+			    sy + line->font_px / 2;
 			if (rule_y >= view_y && rule_y < view_y + view_h) {
 				libgLine(ctx, sx, rule_y, sx + line->width,
 				    rule_y, line->color);

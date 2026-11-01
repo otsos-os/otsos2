@@ -24,7 +24,7 @@ move_one(const char *src, const char *dst)
 	struct api_fs_stat	st;
 	int	code;
 
-	if (fsStat(src, &st) < 0) {
+	if (fsStat(src, &st, 0) < 0) {
 		code = errno;
 		ybx_error("mv", src, code);
 		return (1);

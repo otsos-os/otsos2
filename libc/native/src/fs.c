@@ -1,10 +1,16 @@
 /* !DEFINES!
 
 $define %type api_fs_stat as struct with native file metadata
+$define %type api_fs_attr as struct with mutable native file metadata
 $define %type api_dirent as struct with native directory entry
-$define %func fsStat as function with args const char *, api_fs_stat *
-$define %func fsListdirAt as function with args const char *, uint32_t, api_dirent *, uint32_t
-$define %func fsMnt as function with args const char *, const char *, const char *, uint64_t, const void *
+$define %func fsStat as function with args
+	const char *, api_fs_stat *, uint32_t
+$define %func fsSetAttr as function with args
+	const char *, const api_fs_attr *
+$define %func fsListdirAt as function with args
+	const char *, uint32_t, api_dirent *, uint32_t
+$define %func fsMnt as function with args
+	const char *, const char *, const char *, uint64_t, const void *
 $define %func fsUmnt as function with args const char *, uint64_t
 
 */
@@ -12,7 +18,7 @@ $define %func fsUmnt as function with args const char *, uint64_t
 /* !SPACE!
 
 $space %export fsChdir, fsGetcwd, fsListdir, fsListdirAt
-$space %export fsStat, fsRename, fsUnlink
+$space %export fsStat, fsSetAttr, fsRename, fsUnlink
 $space %export fsLinkNew, fsLinkGo, fsMnt, fsUmnt
 
 */
@@ -54,10 +60,17 @@ fsListdirAt(const char *path, uint32_t offset, struct api_dirent *buf,
 }
 
 int
-fsStat(const char *path, struct api_fs_stat *buf)
+fsStat(const char *path, struct api_fs_stat *buf, uint32_t flags)
 {
-	return (__sysret_int(__syscall2(CALL_FS_STAT, (long)path,
-	    (long)buf)));
+	return (__sysret_int(__syscall3(CALL_FS_STAT, (long)path,
+	    (long)buf, (long)flags)));
+}
+
+int
+fsSetAttr(const char *path, const struct api_fs_attr *attr)
+{
+	return (__sysret_int(__syscall2(CALL_FS_SETATTR, (long)path,
+	    (long)attr)));
 }
 
 int

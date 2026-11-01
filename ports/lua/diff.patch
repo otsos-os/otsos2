@@ -31,7 +31,7 @@
 +OBJCOPY= llvm-objcopy
 +LDFLAGS= -m elf_x86_64 -pie --oformat=elf64-x86-64 -nostdlib \
 +	-L../../../libc/musl/lib \
-+	-dynamic-linker /lib/ld-musl-x86_64.so.1
++	-dynamic-linker /usr/lib/ld-musl-x86_64.so.1
 +MUSL_CRT= ../../../libc/musl/lib/Scrt1.o
 +MUSL_LIBC= -lc
  RM= rm -f

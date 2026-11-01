@@ -62,6 +62,9 @@ x86_64 four-level page table operations. Moved from `kernel/mmu.c`.
 - `pmap_enter(vaddr, paddr, flags)` — map a page
 - `pmap_remove(vaddr)` — unmap a page
 - `pmap_extract(vaddr)` — virtual-to-physical translation
+- `pmap_direct_map(paddr, size)` — bounded view of a nonzero physical range in
+  the existing 64-GiB kernel direct map; does not allocate, modify page tables
+  or change cache attributes. Firmware table readers use this general API.
 - `pmap_create()` — create new address space (copies kernel mappings)
 - `pmap_clone(src_cr3)` — deep-copy user space (for fork)
 - `pmap_destroy(cr3)` — free all user pages and page tables

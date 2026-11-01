@@ -183,7 +183,6 @@ mtp_next_seqno(mtp_client_t *c, int content_related)
 
 	seqno = c->seq_no * 2;
 	if (content_related) {
-		c->seq_no++;
 		seqno++;
 	}
 	return (seqno);
@@ -245,8 +244,8 @@ mtp_send_encrypted(mtp_client_t *c, const void *body, size_t len,
 	uint8_t		*packet;
 	uint8_t		key[32], iv[32], msg_key[MTP_MSG_KEY_SIZE];
 	int64_t		msg_id;
-	int32_t		seqno;
 	size_t		plain_len, padding, packet_len;
+	int32_t		seqno;
 	int		ret;
 
 	if (!c->auth_key_valid) {
@@ -276,6 +275,15 @@ mtp_send_encrypted(mtp_client_t *c, const void *body, size_t len,
 	}
 	plain_len = SESSION_DATA_HEAD + len + padding;
 	packet_len = SESSION_CRYPT_HEAD + plain_len;
+	/* Reserve framing bytes and defer sends while the socket is backed up. */
+	if (packet_len + MTP_LEN_PREFIX + 4 > sizeof(c->out_buf)) {
+		return (mtp_fail(c, MTP_ERR_INVAL,
+		    "encrypted packet exceeds the transport buffer"));
+	}
+	if (packet_len + MTP_LEN_PREFIX + (c->magic_sent ? 0u : 4u) >
+	    sizeof(c->out_buf) - c->out_len) {
+		return (MTP_ERR_BUSY);
+	}
 	plain = (uint8_t *)malloc(plain_len);
 	packet = (uint8_t *)malloc(packet_len);
 	if (plain == NULL || packet == NULL) {
@@ -330,6 +338,10 @@ mtp_send_encrypted(mtp_client_t *c, const void *body, size_t len,
 	free(packet);
 	if (ret != MTP_OK) {
 		return (ret);
+	}
+	/* Only a queued content message consumes a sequence number. */
+	if (content_related) {
+		c->seq_no++;
 	}
 	if (out_msg_id != NULL) {
 		*out_msg_id = msg_id;
@@ -455,17 +467,17 @@ mtp_derive_auth_key_id(mtp_client_t *c)
 void
 mtp_session_reset(mtp_client_t *c)
 {
-	c->server_salt = 0;
+	mtp_upload_fail(c, MTP_ERR_NET,
+	    "Connection interrupted; send the attachment again");
+	/* The server salt belongs to the auth key, not the session id. */
 	c->seq_no = 0;
 	c->last_msg_id = 0;
 	c->init_done = 0;
 	c->ack_count = 0;
 	c->next_ping = 0;
 	c->ping_id = 0;
-	memset(c->pending, 0, sizeof(c->pending));
-	c->last_req_len = 0;
-	c->last_req_msg_id = 0;
-	c->last_req_resent = 0;
+	c->session_recover = 0;
+	mtp_pending_reset(c);
 	c->upd_difference_chain = 0;
 	if (c->upd_have_state) {
 		c->upd_need_difference = 1;

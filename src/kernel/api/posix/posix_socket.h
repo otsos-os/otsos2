@@ -34,45 +34,81 @@ $define %type short as 16 bit signed
 $define %type vnode_t as struct with VFS vnode state
 $define %type registers_t as struct with CPU register snapshot
 
-$define %func posix_socket as function with args Linux socket tuple
-$define %func posix_bind as function with args socket, address
-$define %func posix_connect as function with args socket, address
-$define %func posix_listen as function with args socket, backlog
-$define %func posix_accept as function with args socket, address
-$define %func posix_accept4 as function with args socket, address, flags
-$define %func posix_sendto as function with args socket, buffer, address
-$define %func posix_recvfrom as function with args socket, buffer, address
-$define %func posix_sendmsg as function with args socket, msghdr
-$define %func posix_recvmsg as function with args socket, msghdr
-$define %func posix_shutdown as function with args socket, how
-$define %func posix_getsockname as function with args socket, address
-$define %func posix_getpeername as function with args socket, address
-$define %func posix_socketpair as function with args domain, type, sv
-$define %func posix_setsockopt as function with args socket, option
-$define %func posix_getsockopt as function with args socket, option
-$define %func posix_socket_read as function with args vnode, buffer
-$define %func posix_socket_write as function with args vnode, buffer
-$define %func posix_socket_close as procedure with args vnode_t *
-$define %func posix_socket_hold as procedure with args vnode_t *
-$define %func posix_socket_set_nonblock as procedure with args vnode_t *, int
-$define %func posix_socket_fd_status as function with args vnode_t *
-$define %func posix_socket_fd_readable as function with args vnode_t *
-$define %func posix_socket_fd_writable as function with args vnode_t *
+$define %func posix_socket as function with args u64 domain, u64 type, u64
+	protocol, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_bind as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_connect as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_listen as function with args u64 sockfd, u64 backlog, u64
+	a3, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_accept as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_accept4 as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 flags, u64 a5, u64 a6, registers_t *regs
+$define %func posix_sendto as function with args u64 sockfd, u64 buf, u64 len,
+	u64 flags, u64 dest_addr, u64 addrlen, registers_t *regs
+$define %func posix_recvfrom as function with args u64 sockfd, u64 buf, u64 len,
+	u64 flags, u64 src_addr, u64 addrlen, registers_t *regs
+$define %func posix_sendmsg as function with args u64 sockfd, u64 msg, u64
+	flags, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_recvmsg as function with args u64 sockfd, u64 msg, u64
+	flags, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_shutdown as function with args u64 sockfd, u64 how, u64 a3,
+	u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_getsockname as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_getpeername as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_socketpair as function with args u64 domain, u64 type, u64
+	protocol, u64 sv, u64 a5, u64 a6, registers_t *regs
+$define %func posix_setsockopt as function with args u64 sockfd, u64 level, u64
+	optname, u64 optval, u64 optlen, u64 a6, registers_t *regs
+$define %func posix_getsockopt as function with args u64 sockfd, u64 level, u64
+	optname, u64 optval, u64 optlen, u64 a6, registers_t *regs
+$define %func posix_socket_read as function with args vnode_t *vn, void *buf,
+	u32 count, int nonblock
+$define %func posix_socket_write as function with args vnode_t *vn, const void
+	*buf, u32 count, int nonblock
+$define %func posix_socket_request as function with args vnode_t *vnode,
+	io_request_t *request
+$define %func posix_socket_vnode_closed as procedure with args vnode_t *vnode
+$define %func posix_socket_close as procedure with args vnode_t *vn
+$define %func posix_socket_set_nonblock as procedure with args vnode_t *vn, int
+	nonblock
+$define %func posix_socket_fd_status as function with args vnode_t *vn
+$define %func posix_socket_fd_readable as function with args vnode_t *vn
+$define %func posix_socket_fd_writable as function with args vnode_t *vn
 
 */
 
 /* !SPACE!
 
-$space %export posix_socket, posix_bind, posix_connect
-$space %export posix_listen, posix_accept, posix_accept4
-$space %export posix_sendto, posix_recvfrom, posix_sendmsg, posix_recvmsg
-$space %export posix_shutdown, posix_getsockname, posix_getpeername
-$space %export posix_socketpair, posix_setsockopt, posix_getsockopt
-$space %export posix_socket_read, posix_socket_write
-$space %export posix_socket_close, posix_socket_hold
+$space %export posix_socket
+$space %export posix_bind
+$space %export posix_connect
+$space %export posix_listen
+$space %export posix_accept
+$space %export posix_accept4
+$space %export posix_sendto
+$space %export posix_recvfrom
+$space %export posix_sendmsg
+$space %export posix_recvmsg
+$space %export posix_shutdown
+$space %export posix_getsockname
+$space %export posix_getpeername
+$space %export posix_socketpair
+$space %export posix_setsockopt
+$space %export posix_getsockopt
+$space %export posix_socket_read
+$space %export posix_socket_write
+$space %export posix_socket_request
+$space %export posix_socket_vnode_closed
+$space %export posix_socket_close
 $space %export posix_socket_set_nonblock
 $space %export posix_socket_fd_status
-$space %export posix_socket_fd_readable, posix_socket_fd_writable
+$space %export posix_socket_fd_readable
+$space %export posix_socket_fd_writable
 
 */
 
@@ -82,6 +118,7 @@ $space %export posix_socket_fd_readable, posix_socket_fd_writable
 #include <kernel/interrupts/idt.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <kernel/drivers/net/unix_sock.h>
+#include <kernel/io/io.h>
 #include <mlibc/mlibc.h>
 
 #define	AF_INET		2
@@ -111,47 +148,72 @@ $space %export posix_socket_fd_readable, posix_socket_fd_writable
 #define	MSG_NOSIGNAL	0x4000
 #define	MSG_MORE	0x8000
 
-s64	posix_socket(u64 domain, u64 type, u64 protocol, u64 a4, u64 a5,
-	    u64 a6, registers_t *regs);
-s64	posix_bind(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5,
-	    u64 a6, registers_t *regs);
-s64	posix_connect(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5,
-	    u64 a6, registers_t *regs);
-s64	posix_listen(u64 sockfd, u64 backlog, u64 a3, u64 a4, u64 a5,
-	    u64 a6, registers_t *regs);
-s64	posix_accept(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5,
-	    u64 a6, registers_t *regs);
-s64	posix_accept4(u64 sockfd, u64 addr, u64 addrlen, u64 flags,
-	    u64 a5, u64 a6, registers_t *regs);
-s64	posix_sendto(u64 sockfd, u64 buf, u64 len, u64 flags,
-	    u64 dest_addr, u64 addrlen, registers_t *regs);
-s64	posix_recvfrom(u64 sockfd, u64 buf, u64 len, u64 flags,
-	    u64 src_addr, u64 addrlen, registers_t *regs);
-s64	posix_sendmsg(u64 sockfd, u64 msg, u64 flags, u64 a4, u64 a5,
-	    u64 a6, registers_t *regs);
-s64	posix_recvmsg(u64 sockfd, u64 msg, u64 flags, u64 a4, u64 a5,
-	    u64 a6, registers_t *regs);
-s64	posix_shutdown(u64 sockfd, u64 how, u64 a3, u64 a4, u64 a5,
-	    u64 a6, registers_t *regs);
-s64	posix_getsockname(u64 sockfd, u64 addr, u64 addrlen, u64 a4,
-	    u64 a5, u64 a6, registers_t *regs);
-s64	posix_getpeername(u64 sockfd, u64 addr, u64 addrlen, u64 a4,
-	    u64 a5, u64 a6, registers_t *regs);
-s64	posix_socketpair(u64 domain, u64 type, u64 protocol, u64 sv,
-	    u64 a5, u64 a6, registers_t *regs);
-s64	posix_setsockopt(u64 sockfd, u64 level, u64 optname, u64 optval,
-	    u64 optlen, u64 a6, registers_t *regs);
-s64	posix_getsockopt(u64 sockfd, u64 level, u64 optname, u64 optval,
-	    u64 optlen, u64 a6, registers_t *regs);
+s64
+posix_socket(u64 domain, u64 type, u64 protocol, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_bind(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_connect(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_listen(u64 sockfd, u64 backlog, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_accept(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_accept4(u64 sockfd, u64 addr, u64 addrlen, u64 flags, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_sendto(u64 sockfd, u64 buf, u64 len, u64 flags, u64 dest_addr,
+	u64 addrlen, registers_t *regs);
+s64
+posix_recvfrom(u64 sockfd, u64 buf, u64 len, u64 flags, u64 src_addr,
+	u64 addrlen, registers_t *regs);
+s64
+posix_sendmsg(u64 sockfd, u64 msg, u64 flags, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_recvmsg(u64 sockfd, u64 msg, u64 flags, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_shutdown(u64 sockfd, u64 how, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_getsockname(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_getpeername(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_socketpair(u64 domain, u64 type, u64 protocol, u64 sv, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_setsockopt(u64 sockfd, u64 level, u64 optname, u64 optval, u64 optlen,
+	u64 a6, registers_t *regs);
+s64
+posix_getsockopt(u64 sockfd, u64 level, u64 optname, u64 optval, u64 optlen,
+	u64 a6, registers_t *regs);
 
-int	posix_socket_read(vnode_t *vn, void *buf, u32 count, int nonblock);
-int	posix_socket_write(vnode_t *vn, const void *buf, u32 count,
-	    int nonblock);
-void	posix_socket_close(vnode_t *vn);
-void	posix_socket_hold(vnode_t *vn);
-void	posix_socket_set_nonblock(vnode_t *vn, int nonblock);
-short	posix_socket_fd_status(vnode_t *vn);
-int	posix_socket_fd_readable(vnode_t *vn);
-int	posix_socket_fd_writable(vnode_t *vn);
+int
+posix_socket_read(vnode_t *vn, void *buf, u32 count, int nonblock);
+int
+posix_socket_write(vnode_t *vn, const void *buf, u32 count, int nonblock);
+s64
+posix_socket_request(vnode_t *vnode, io_request_t *request);
+void
+posix_socket_vnode_closed(vnode_t *vnode);
+void
+posix_socket_close(vnode_t *vn);
+void
+posix_socket_set_nonblock(vnode_t *vn, int nonblock);
+short
+posix_socket_fd_status(vnode_t *vn);
+int
+posix_socket_fd_readable(vnode_t *vn);
+int
+posix_socket_fd_writable(vnode_t *vn);
 
 #endif

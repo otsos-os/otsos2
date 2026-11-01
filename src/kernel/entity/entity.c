@@ -36,70 +36,136 @@ $define %type entity_id as 64 bit packed archetype/generation/index
 $define %type process as struct with process control block
 $define %type entity_meta_block as block of entity metadata SoA columns
 
-$define %func entity_slot as function with args entity id
-$define %func entity_free_push as procedure with args u32
+$define %func entity_trace_notify as procedure with args entity_id_t id, u32
+	fflags
+$define %func entity_slot as function with args entity_id_t id,
+	entity_meta_block_t **out_block, u32 *out_slot
+$define %func entity_free_push as procedure with args u32 index
 $define %func entity_free_pop as function with args void
-$define %func entity_fill_name as function with args entity id, char *, u32
+$define %func entity_slot_reset_payload as procedure with args
+	entity_meta_block_t *block, u32 slot
+$define %func entity_meta_init as procedure with args u16 arch,
+	entity_meta_block_t *meta, u32 base, u32 count
+$define %func entity_meta_register as function with args u16 arch,
+	entity_meta_block_t *meta, u32 base, u32 count
+$define %func entity_fill_name as function with args entity_id_t id, char *buf,
+	u32 bufsize
 $define %func entity_init as procedure with args void
-$define %func entity_arch_release_register as function with args archetype, callback
-$define %func entity_create as function with args archetype, flags, credentials
-$define %func entity_attach as function with args archetype, index, flags, credentials
-$define %func entity_meta_register as function with args archetype, meta block, base, count
-$define %func entity_destroy as function with args entity id
-$define %func entity_retain as procedure with args entity id
-$define %func entity_release as procedure with args entity id
-$define %func entity_valid as function with args entity id
-$define %func entity_arch as function with args entity id
-$define %func entity_state as function with args entity id
-$define %func entity_refs as function with args entity id
-$define %func entity_flags as function with args entity id
-$define %func entity_owner as function with args entity id
-$define %func entity_uid as function with args entity id
-$define %func entity_gid as function with args entity id
-$define %func entity_euid as function with args entity id
-$define %func entity_egid as function with args entity id
-$define %func entity_size as function with args entity id
-$define %func entity_created as function with args entity id
-$define %func entity_set_size as function with args entity id, u64
-$define %func entity_get_data as function with args entity id, index, u64 *
-$define %func entity_set_data as function with args entity id, index, u64
-$define %func entity_get_i32 as function with args entity id, index, s32 *
-$define %func entity_set_i32 as function with args entity id, index, s32
-$define %func entity_name as function with args entity id, char *, u32
-$define %func entity_access as function with args process *, entity id, u32
-$define %func entity_foreach as function with args archetype, start, callback
+$define %func entity_slot_used as function with args u16 arch, u32 index
+$define %func entity_id_at as function with args u16 arch, u32 index
+$define %func entity_saturations as function with args void
+$define %func entity_arch_release_register as function with args u16 arch,
+	entity_release_fn fn
+$define %func entity_arch_io_register as function with args u16 arch, const
+	entity_io_ops_t *ops
+$define %func entity_arch_io_get as function with args u16 arch
+$define %func entity_is_initialized as function with args void
+$define %func entity_create as function with args u16 arch, u32 flags, u32
+	owner_pid, u32 uid, u32 gid, u32 euid, u32 egid, int kusr
+$define %func entity_attach as function with args u16 arch, u32 index, u32
+	flags, u32 owner_pid, u32 uid, u32 gid, u32 euid, u32 egid, int kusr
+$define %func entity_event_set_notify as procedure with args void
+	(*fn)(entity_id_t id, u32 fflags)
+$define %func entity_destroy as function with args entity_id_t id
+$define %func entity_retain_checked as function with args entity_id_t id
+$define %func entity_retain as procedure with args entity_id_t id
+$define %func entity_pin as function with args entity_id_t id
+$define %func entity_release as procedure with args entity_id_t id
+$define %func entity_valid as function with args entity_id_t id
+$define %func entity_arch as function with args entity_id_t id
+$define %func entity_state as function with args entity_id_t id
+$define %func entity_refs as function with args entity_id_t id
+$define %func entity_flags as function with args entity_id_t id
+$define %func entity_owner as function with args entity_id_t id
+$define %func entity_uid as function with args entity_id_t id
+$define %func entity_gid as function with args entity_id_t id
+$define %func entity_euid as function with args entity_id_t id
+$define %func entity_egid as function with args entity_id_t id
+$define %func entity_size as function with args entity_id_t id
+$define %func entity_created as function with args entity_id_t id
+$define %func entity_set_size as function with args entity_id_t id, u64 size
+$define %func entity_get_data as function with args entity_id_t id, u32 index,
+	u64 *value
+$define %func entity_set_data as function with args entity_id_t id, u32 index,
+	u64 value
+$define %func entity_data_compare_exchange as function with args entity_id_t id,
+	u32 index, u64 expected, u64 replacement, u64 *previous
+$define %func entity_get_i32 as function with args entity_id_t id, u32 index,
+	s32 *value
+$define %func entity_set_i32 as function with args entity_id_t id, u32 index,
+	s32 value
+$define %func entity_name as function with args entity_id_t id, char *buf, u32
+	bufsize
+$define %func entity_access as function with args const struct process *proc,
+	entity_id_t id, u32 want
+$define %func entity_foreach as function with args u16 arch, u32 start, int
+	(*cb)(entity_id_t id, void *ctx), void *ctx
 $define %func entity_dump as procedure with args void
-$define %func entity_event_set_notify as procedure with args callback
-$define %func entity_arch_io_register as function with args archetype, ops
-$define %func entity_arch_io_get as function with args archetype
+$define %func entity_core_identify as procedure with args driver_t *driver,
+	device_t parent
+$define %func entity_core_attach as function with args device_t dev
 
 */
 
 /* !SPACE!
 
-$space %internal entity_slot, entity_free_push, entity_free_pop
+$space %internal entity_trace_notify
+$space %internal entity_slot
+$space %internal entity_free_push
+$space %internal entity_free_pop
+$space %internal entity_slot_reset_payload
+$space %internal entity_meta_init
+$space %export entity_meta_register
 $space %internal entity_fill_name
-$space %export entity_init, entity_is_initialized
+$space %export entity_init
+$space %export entity_slot_used
+$space %export entity_id_at
+$space %export entity_saturations
 $space %export entity_arch_release_register
-$space %export entity_create, entity_attach, entity_meta_register
-$space %export entity_destroy, entity_retain, entity_release
-$space %export entity_valid, entity_arch, entity_state, entity_refs
-$space %export entity_flags, entity_owner, entity_size, entity_set_size
-$space %export entity_uid, entity_gid, entity_euid, entity_egid
-$space %export entity_created
-$space %export entity_get_data, entity_set_data
-$space %export entity_get_i32, entity_set_i32
-$space %export entity_name, entity_access, entity_foreach, entity_dump
-$space %export entity_event_set_notify
 $space %export entity_arch_io_register
 $space %export entity_arch_io_get
+$space %export entity_is_initialized
+$space %export entity_create
+$space %export entity_attach
+$space %export entity_event_set_notify
+$space %export entity_destroy
+$space %export entity_retain_checked
+$space %export entity_retain
+$space %export entity_pin
+$space %export entity_release
+$space %export entity_valid
+$space %export entity_arch
+$space %export entity_state
+$space %export entity_refs
+$space %export entity_flags
+$space %export entity_owner
+$space %export entity_uid
+$space %export entity_gid
+$space %export entity_euid
+$space %export entity_egid
+$space %export entity_size
+$space %export entity_created
+$space %export entity_set_size
+$space %export entity_get_data
+$space %export entity_set_data
+$space %export entity_data_compare_exchange
+$space %export entity_get_i32
+$space %export entity_set_i32
+$space %export entity_name
+$space %export entity_access
+$space %export entity_foreach
+$space %export entity_dump
+$space %internal entity_core_identify
+$space %internal entity_core_attach
 
 */
 
+#include <kernel/api/api.h>
 #include <kernel/api/errno.h>
 #include <kernel/drivers/timer.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/entity/entity.h>
+#include <kernel/io/io.h>
 #include <kernel/process.h>
 #include <kernel/smp/smp.h>
 #include <kernel/sync/sync.h>
@@ -161,9 +227,9 @@ entity_trace_notify(entity_id_t id, u32 fflags)
 static int
 entity_slot(entity_id_t id, entity_meta_block_t **out_block, u32 *out_slot)
 {
-	u16		arch;
-	u32		index, slot, base, count;
 	entity_meta_block_t	*block;
+	u32		index, slot, base, count;
+	u16		arch;
 
 	arch = entity_id_archetype(id);
 	if (arch == 0 || arch > ENTITY_ARCH_MAX) {
@@ -218,6 +284,22 @@ entity_free_pop(void)
 }
 
 static void
+entity_slot_reset_payload(entity_meta_block_t *block, u32 slot)
+{
+	u32	i;
+
+	/* SoA columns are not contiguous within one slot. Old pointers must
+	 * not reach a new generation's release hook or readiness interests.
+	 */
+	for (i = 0; i < ENTITY_DATA_COUNT; i++) {
+		block->data[i][slot] = 0;
+	}
+	for (i = 0; i < ENTITY_I32_COUNT; i++) {
+		block->i32[i][slot] = 0;
+	}
+}
+
+static void
 entity_meta_init(u16 arch, entity_meta_block_t *meta, u32 base, u32 count)
 {
 	if (arch == 0 || arch > ENTITY_ARCH_MAX) {
@@ -229,11 +311,10 @@ entity_meta_init(u16 arch, entity_meta_block_t *meta, u32 base, u32 count)
 }
 
 int
-entity_meta_register(u16 arch, entity_meta_block_t *meta, u32 base,
-    u32 count)
+entity_meta_register(u16 arch, entity_meta_block_t *meta, u32 base, u32 count)
 {
-	if (arch == 0 || arch > ENTITY_ARCH_MAX || meta == NULL ||
-	    count == 0 || count > ENTITY_BLOCK_ENTRIES) {
+	if (arch == 0 || arch > ENTITY_ARCH_MAX || meta == NULL || count == 0 ||
+		count > ENTITY_BLOCK_ENTRIES) {
 		return (-API_ERR_BAD_VALUE);
 	}
 	spin_lock(&entity_spin);
@@ -295,17 +376,17 @@ entity_init(void)
 	entity_arch_names[ENTITY_ARCH_NB_INTERFACE] = "nb_interface";
 	entity_arch_names[ENTITY_ARCH_PROCESS] = "process";
 	entity_arch_names[ENTITY_ARCH_THREAD] = "thread";
-	entity_arch_names[ENTITY_ARCH_TTY] = "tty";
 	entity_arch_names[ENTITY_ARCH_DRM] = "drm";
 	entity_arch_names[ENTITY_ARCH_PTY] = "pty";
 	entity_arch_names[ENTITY_ARCH_NB_DEVICE] = "nb_device";
 	entity_arch_names[ENTITY_ARCH_AUDIO] = "audio";
 	entity_arch_names[ENTITY_ARCH_AUDIO_STREAM] = "audio_stream";
+	entity_arch_names[ENTITY_ARCH_CON] = "con";
 	entity_initialized = 1;
 	drivers_log("[ENTITY] initialized: %d slots (%d blocks x %d), "
-	    "%d handles, %d namespace nodes\n", ENTITY_MAX_ENTITIES,
-	    ENTITY_BLOCK_COUNT, ENTITY_BLOCK_ENTRIES,
-	    ENTITY_MAX_HANDLES, ENTITY_MAX_NS_NODES);
+		    "%d handles, %d namespace nodes\n",
+		ENTITY_MAX_ENTITIES, ENTITY_BLOCK_COUNT, ENTITY_BLOCK_ENTRIES,
+		ENTITY_MAX_HANDLES, ENTITY_MAX_NS_NODES);
 }
 
 int
@@ -416,14 +497,14 @@ entity_is_initialized(void)
 }
 
 entity_id_t
-entity_create(u16 arch, u32 flags, u32 owner_pid, u32 uid, u32 gid,
-    u32 euid, u32 egid, int kusr)
+entity_create(u16 arch, u32 flags, u32 owner_pid, u32 uid, u32 gid, u32 euid,
+	u32 egid, int kusr)
 {
 	entity_id_t	id;
-	u32		index, block_idx, slot;
 	entity_meta_block_t	*block;
-	u16		gen;
 	u64		created;
+	u32		index, block_idx, slot;
+	u16		gen;
 
 	if (arch == 0 || arch > ENTITY_ARCH_MAX) {
 		return (0);
@@ -451,6 +532,7 @@ entity_create(u16 arch, u32 flags, u32 owner_pid, u32 uid, u32 gid,
 	if (gen == 0) {
 		gen = 1;
 	}
+	entity_slot_reset_payload(block, slot);
 	block->gen[slot] = gen;
 	block->arch[slot] = arch;
 	block->used[slot] = 1;
@@ -477,14 +559,14 @@ entity_create(u16 arch, u32 flags, u32 owner_pid, u32 uid, u32 gid,
 }
 
 entity_id_t
-entity_attach(u16 arch, u32 index, u32 flags, u32 owner_pid, u32 uid,
-    u32 gid, u32 euid, u32 egid, int kusr)
+entity_attach(u16 arch, u32 index, u32 flags, u32 owner_pid, u32 uid, u32 gid,
+	u32 euid, u32 egid, int kusr)
 {
 	entity_id_t	id;
 	entity_meta_block_t	*block;
+	u64		created;
 	u32		slot, base, count;
 	u16		gen;
-	u64		created;
 
 	if (arch == 0 || arch > ENTITY_ARCH_MAX) {
 		return (0);
@@ -511,6 +593,7 @@ entity_attach(u16 arch, u32 index, u32 flags, u32 owner_pid, u32 uid,
 	if (gen == 0) {
 		gen = 1;
 	}
+	entity_slot_reset_payload(block, slot);
 	block->gen[slot] = gen;
 	block->arch[slot] = arch;
 	block->used[slot] = 1;
@@ -567,8 +650,8 @@ entity_destroy(entity_id_t id)
 	}
 	entity_trace_notify(id, ENTITY_EVENT_STATE | ENTITY_EVENT_DESTROY);
 	if (entity_event_notify) {
-		entity_event_notify(id, ENTITY_EVENT_STATE |
-		    ENTITY_EVENT_DESTROY);
+		entity_event_notify(id,
+			ENTITY_EVENT_STATE | ENTITY_EVENT_DESTROY);
 	}
 	entity_release(id);
 	return (0);
@@ -600,8 +683,8 @@ entity_retain_checked(entity_id_t id)
 	spin_unlock(&entity_spin);
 	if (saturated) {
 		printk("[ENTITY] refcount saturated on id=%p arch=%u: "
-		    "slot leaked for the lifetime of the system\n",
-		    (void *)id, (unsigned)entity_id_archetype(id));
+		       "slot leaked for the lifetime of the system\n",
+			(void *)id, (unsigned)entity_id_archetype(id));
 		return (-API_ERR_RETRY);
 	}
 	entity_trace_notify(id, ENTITY_EVENT_RETAIN);
@@ -615,6 +698,25 @@ void
 entity_retain(entity_id_t id)
 {
 	(void)entity_retain_checked(id);
+}
+
+int
+entity_pin(entity_id_t id)
+{
+	entity_meta_block_t *block;
+	u32 slot;
+	int error;
+
+	spin_lock(&entity_spin);
+	error = entity_slot(id, &block, &slot);
+	if (error == 0 && block->state[slot] != ENTITY_STATE_DYING &&
+		block->refs[slot] < ENTITY_REF_MAX) {
+		block->refs[slot]++;
+	} else {
+		error = -API_ERR_BAD_HANDLE;
+	}
+	spin_unlock(&entity_spin);
+	return (error);
 }
 
 void
@@ -651,6 +753,7 @@ entity_release(entity_id_t id)
 	hook = entity_arch_release[arch];
 	spin_unlock(&entity_spin);
 
+	io_entity_release(id);
 	if (hook != NULL) {
 		hook(id);
 	}
@@ -658,7 +761,7 @@ entity_release(entity_id_t id)
 
 	spin_lock(&entity_spin);
 	if (entity_slot(id, &block, &slot) == 0 &&
-	    block->state[slot] == ENTITY_STATE_DYING) {
+		block->state[slot] == ENTITY_STATE_DYING) {
 		block->used[slot] = 0;
 		entity_count--;
 		if (entity_arch_blocks[arch].meta == NULL) {
@@ -668,8 +771,8 @@ entity_release(entity_id_t id)
 	spin_unlock(&entity_spin);
 	entity_trace_notify(id, ENTITY_EVENT_RELEASE | ENTITY_EVENT_DESTROY);
 	if (entity_event_notify) {
-		entity_event_notify(id, ENTITY_EVENT_RELEASE |
-		    ENTITY_EVENT_DESTROY);
+		entity_event_notify(id,
+			ENTITY_EVENT_RELEASE | ENTITY_EVENT_DESTROY);
 	}
 }
 
@@ -690,12 +793,11 @@ u16
 entity_arch(entity_id_t id)
 {
 	entity_meta_block_t	*block;
-	u16			arch;
 	u32			slot;
+	u16			arch;
 
 	spin_lock(&entity_spin);
-	arch = entity_slot(id, &block, &slot) == 0 ?
-	    block->arch[slot] : 0;
+	arch = entity_slot(id, &block, &slot) == 0 ? block->arch[slot] : 0;
 	spin_unlock(&entity_spin);
 	return (arch);
 }
@@ -708,8 +810,7 @@ entity_state(entity_id_t id)
 	u32			slot;
 
 	spin_lock(&entity_spin);
-	state = entity_slot(id, &block, &slot) == 0 ?
-	    block->state[slot] : 0;
+	state = entity_slot(id, &block, &slot) == 0 ? block->state[slot] : 0;
 	spin_unlock(&entity_spin);
 	return (state);
 }
@@ -722,8 +823,7 @@ entity_refs(entity_id_t id)
 	u32			slot;
 
 	spin_lock(&entity_spin);
-	refs = entity_slot(id, &block, &slot) == 0 ?
-	    block->refs[slot] : 0;
+	refs = entity_slot(id, &block, &slot) == 0 ? block->refs[slot] : 0;
 	spin_unlock(&entity_spin);
 	return (refs);
 }
@@ -736,8 +836,7 @@ entity_flags(entity_id_t id)
 	u32			slot;
 
 	spin_lock(&entity_spin);
-	flags = entity_slot(id, &block, &slot) == 0 ?
-	    block->flags[slot] : 0;
+	flags = entity_slot(id, &block, &slot) == 0 ? block->flags[slot] : 0;
 	spin_unlock(&entity_spin);
 	return (flags);
 }
@@ -750,8 +849,7 @@ entity_owner(entity_id_t id)
 	u32			slot;
 
 	spin_lock(&entity_spin);
-	owner = entity_slot(id, &block, &slot) == 0 ?
-	    block->owner[slot] : 0;
+	owner = entity_slot(id, &block, &slot) == 0 ? block->owner[slot] : 0;
 	spin_unlock(&entity_spin);
 	return (owner);
 }
@@ -764,8 +862,7 @@ entity_uid(entity_id_t id)
 	u32			slot;
 
 	spin_lock(&entity_spin);
-	value = entity_slot(id, &block, &slot) == 0 ?
-	    block->uid[slot] : 0;
+	value = entity_slot(id, &block, &slot) == 0 ? block->uid[slot] : 0;
 	spin_unlock(&entity_spin);
 	return (value);
 }
@@ -778,8 +875,7 @@ entity_gid(entity_id_t id)
 	u32			slot;
 
 	spin_lock(&entity_spin);
-	value = entity_slot(id, &block, &slot) == 0 ?
-	    block->gid[slot] : 0;
+	value = entity_slot(id, &block, &slot) == 0 ? block->gid[slot] : 0;
 	spin_unlock(&entity_spin);
 	return (value);
 }
@@ -792,8 +888,7 @@ entity_euid(entity_id_t id)
 	u32			slot;
 
 	spin_lock(&entity_spin);
-	value = entity_slot(id, &block, &slot) == 0 ?
-	    block->euid[slot] : 0;
+	value = entity_slot(id, &block, &slot) == 0 ? block->euid[slot] : 0;
 	spin_unlock(&entity_spin);
 	return (value);
 }
@@ -806,8 +901,7 @@ entity_egid(entity_id_t id)
 	u32			slot;
 
 	spin_lock(&entity_spin);
-	value = entity_slot(id, &block, &slot) == 0 ?
-	    block->egid[slot] : 0;
+	value = entity_slot(id, &block, &slot) == 0 ? block->egid[slot] : 0;
 	spin_unlock(&entity_spin);
 	return (value);
 }
@@ -820,8 +914,7 @@ entity_size(entity_id_t id)
 	u32			slot;
 
 	spin_lock(&entity_spin);
-	size = entity_slot(id, &block, &slot) == 0 ?
-	    block->size[slot] : 0;
+	size = entity_slot(id, &block, &slot) == 0 ? block->size[slot] : 0;
 	spin_unlock(&entity_spin);
 	return (size);
 }
@@ -834,8 +927,7 @@ entity_created(entity_id_t id)
 	u32			slot;
 
 	spin_lock(&entity_spin);
-	created = entity_slot(id, &block, &slot) == 0 ?
-	    block->born[slot] : 0;
+	created = entity_slot(id, &block, &slot) == 0 ? block->born[slot] : 0;
 	spin_unlock(&entity_spin);
 	return (created);
 }
@@ -898,6 +990,29 @@ entity_set_data(entity_id_t id, u32 index, u64 value)
 }
 
 int
+entity_data_compare_exchange(entity_id_t id, u32 index, u64 expected,
+	u64 replacement, u64 *previous)
+{
+	entity_meta_block_t *block;
+	u32 slot;
+
+	if (previous == NULL || index >= ENTITY_DATA_COUNT) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	spin_lock(&entity_spin);
+	if (entity_slot(id, &block, &slot) < 0) {
+		spin_unlock(&entity_spin);
+		return (-API_ERR_BAD_HANDLE);
+	}
+	*previous = block->data[index][slot];
+	if (*previous == expected) {
+		block->data[index][slot] = replacement;
+	}
+	spin_unlock(&entity_spin);
+	return (0);
+}
+
+int
 entity_get_i32(entity_id_t id, u32 index, s32 *value)
 {
 	entity_meta_block_t	*block;
@@ -954,8 +1069,8 @@ entity_access(const struct process *proc, entity_id_t id, u32 want)
 {
 	entity_meta_block_t	*block;
 	u32			slot;
+	u32 public_access;
 
-	(void)want;
 	if (!proc) {
 		return (0);
 	}
@@ -965,6 +1080,17 @@ entity_access(const struct process *proc, entity_id_t id, u32 want)
 		return (-API_ERR_BAD_HANDLE);
 	}
 	if (proc->kusr_auth || proc->euid == 0) {
+		spin_unlock(&entity_spin);
+		return (0);
+	}
+	public_access = 0;
+	if ((block->flags[slot] & ENTITY_F_PUBLIC_READ) != 0) {
+		public_access |= ENTITY_ACCESS_READ;
+	}
+	if ((block->flags[slot] & ENTITY_F_PUBLIC_WRITE) != 0) {
+		public_access |= ENTITY_ACCESS_WRITE;
+	}
+	if (want != 0 && (want & ~public_access) == 0) {
 		spin_unlock(&entity_spin);
 		return (0);
 	}
@@ -982,7 +1108,7 @@ entity_access(const struct process *proc, entity_id_t id, u32 want)
 
 int
 entity_foreach(u16 arch, u32 start, int (*cb)(entity_id_t id, void *ctx),
-    void *ctx)
+	void *ctx)
 {
 	u32	index, slot, a;
 	u32	n;
@@ -994,12 +1120,11 @@ entity_foreach(u16 arch, u32 start, int (*cb)(entity_id_t id, void *ctx),
 	spin_lock(&entity_spin);
 	n = 0;
 	if (arch == 0 || arch > ENTITY_ARCH_MAX ||
-	    entity_arch_blocks[arch].meta == NULL) {
+		entity_arch_blocks[arch].meta == NULL) {
 		for (index = start; index < ENTITY_MAX_ENTITIES; index++) {
 			entity_meta_block_t	*block;
 
-			block = &entity_blocks[index >>
-			    ENTITY_BLOCK_SHIFT];
+			block = &entity_blocks[index >> ENTITY_BLOCK_SHIFT];
 			slot = index & (ENTITY_BLOCK_ENTRIES - 1);
 			if (!block->used[slot]) {
 				continue;
@@ -1008,7 +1133,7 @@ entity_foreach(u16 arch, u32 start, int (*cb)(entity_id_t id, void *ctx),
 				continue;
 			}
 			entity_foreach_ids[n++] = entity_id_make(
-			    block->arch[slot], block->gen[slot], index);
+				block->arch[slot], block->gen[slot], index);
 		}
 	}
 	if (arch == 0) {
@@ -1020,12 +1145,12 @@ entity_foreach(u16 arch, u32 start, int (*cb)(entity_id_t id, void *ctx),
 				continue;
 			}
 			for (slot = 0; slot < entity_arch_blocks[a].count;
-			    slot++) {
+				slot++) {
 				if (!block->used[slot]) {
 					continue;
 				}
-				entity_foreach_ids[n++] = entity_id_make(
-				    (u16)a, block->gen[slot], slot);
+				entity_foreach_ids[n++] = entity_id_make((u16)a,
+					block->gen[slot], slot);
 			}
 		}
 	} else if (entity_arch_blocks[arch].meta != NULL) {
@@ -1033,12 +1158,12 @@ entity_foreach(u16 arch, u32 start, int (*cb)(entity_id_t id, void *ctx),
 
 		block = entity_arch_blocks[arch].meta;
 		for (slot = start; slot < entity_arch_blocks[arch].count;
-		    slot++) {
+			slot++) {
 			if (!block->used[slot]) {
 				continue;
 			}
-			entity_foreach_ids[n++] = entity_id_make(arch,
-			    block->gen[slot], slot);
+			entity_foreach_ids[n++] =
+				entity_id_make(arch, block->gen[slot], slot);
 		}
 	}
 	spin_unlock(&entity_spin);
@@ -1060,11 +1185,12 @@ entity_dump(void)
 
 	spin_lock(&entity_spin);
 	printk("Entity dump (%u used / %d slots, %llu refcount "
-	    "saturations):\n", entity_count, ENTITY_MAX_ENTITIES,
-	    (unsigned long long)entity_refs_saturated);
+	       "saturations):\n",
+		entity_count, ENTITY_MAX_ENTITIES,
+		(unsigned long long)entity_refs_saturated);
 	for (index = 0; index < ENTITY_MAX_ENTITIES; index++) {
-		entity_meta_block_t	*block;
 		char			name[ENTITY_NAME_MAX];
+		entity_meta_block_t	*block;
 		const char		*arch_name;
 
 		block = &entity_blocks[index >> ENTITY_BLOCK_SHIFT];
@@ -1074,17 +1200,18 @@ entity_dump(void)
 		}
 		name[0] = '\0';
 		entity_fill_name(entity_id_make(block->arch[slot],
-		    block->gen[slot], index), name, sizeof(name));
+					 block->gen[slot], index),
+			name, sizeof(name));
 		arch_name = entity_arch_names[block->arch[slot]];
 		if (!arch_name) {
 			arch_name = "?";
 		}
 		printk("  [%u] arch=%u(%s) gen=%u state=%u refs=%d "
-		    "owner=%u size=%llu name=%s\n", index,
-		    (u32)block->arch[slot], arch_name,
-		    (u32)block->gen[slot], block->state[slot],
-		    block->refs[slot], block->owner[slot],
-		    (unsigned long long)block->size[slot], name);
+		       "owner=%u size=%llu name=%s\n",
+			index, (u32)block->arch[slot], arch_name,
+			(u32)block->gen[slot], block->state[slot],
+			block->refs[slot], block->owner[slot],
+			(unsigned long long)block->size[slot], name);
 	}
 	for (a = 1; a <= ENTITY_ARCH_MAX; a++) {
 		entity_meta_block_t	*block;
@@ -1101,18 +1228,19 @@ entity_dump(void)
 				continue;
 			}
 			name[0] = '\0';
-			entity_fill_name(entity_id_make(a, block->gen[slot],
-			    slot), name, sizeof(name));
+			entity_fill_name(
+				entity_id_make(a, block->gen[slot], slot), name,
+				sizeof(name));
 			arch_name = entity_arch_names[a];
 			if (!arch_name) {
 				arch_name = "?";
 			}
 			printk("  [%u] arch=%u(%s) gen=%u state=%u refs=%d "
-			    "owner=%u size=%llu name=%s\n", slot,
-			    (u32)a, arch_name, (u32)block->gen[slot],
-			    block->state[slot], block->refs[slot],
-			    block->owner[slot],
-			    (unsigned long long)block->size[slot], name);
+			       "owner=%u size=%llu name=%s\n",
+				slot, (u32)a, arch_name, (u32)block->gen[slot],
+				block->state[slot], block->refs[slot],
+				block->owner[slot],
+				(unsigned long long)block->size[slot], name);
 		}
 	}
 	spin_unlock(&entity_spin);
@@ -1132,6 +1260,7 @@ entity_core_attach(device_t dev)
 {
 	(void)dev;
 	entity_init();
+	entity_io_init();
 	return (entity_is_initialized() ? 0 : -1);
 }
 
@@ -1147,5 +1276,5 @@ static driver_t entity_core_driver = {
 	.attach		= entity_core_attach,
 };
 
-PSEUDO_DRIVER_MODULE(entity_core, entity_core_driver,
-    entity_core_devclass, NEWBUS_PASS_CORE, NEWBUS_ORDER_FIRST);
+PSEUDO_DRIVER_MODULE(entity_core, entity_core_driver, entity_core_devclass,
+	NEWBUS_PASS_CORE, NEWBUS_ORDER_FIRST);

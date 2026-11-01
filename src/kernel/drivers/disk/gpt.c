@@ -204,6 +204,7 @@ gpt_slice_register(disk_t *parent, const gpt_entry_t *entry, u32 index)
 	slice->disk.ops = &gpt_slice_ops;
 	slice->disk.private_data = slice;
 	slice->disk.parent = parent;
+	slice->disk.partition_index = index + 1;
 
 	if (parent->dev != NULL) {
 		child = device_add_child(parent->dev, unitname, (int)index);

@@ -6,6 +6,8 @@ $define %func mtp_pending_find as function with args client, message id
 $define %func mtp_pending_kind as function with args client, request kind
 $define %func mtp_pending_active as function with args client, request kind
 $define %func mtp_pending_clear as procedure with args client, message id
+$define %func mtp_pending_reset as procedure with args client
+$define %func rpc_pending_release as procedure with args pending request
 $define %func mtp_ack_add as procedure with args client, message id
 $define %func mtp_flush_acks as function with args client
 $define %func mtp_handle_frame as function with args client, frame, frame length
@@ -18,9 +20,10 @@ $define %func mtp_flood_left as function with args client
 /* !SPACE!
 
 $space %internal rpc_handle_body, rpc_handle_result, rpc_handle_container
-$space %internal rpc_inflate, rpc_handle_result_object
+$space %internal rpc_inflate, rpc_handle_result_object, rpc_pending_release
 $space %export mtp_pending_add, mtp_pending_find, mtp_pending_kind
 $space %export mtp_pending_active, mtp_pending_clear, mtp_ack_add
+$space %export mtp_pending_reset
 $space %export mtp_flush_acks, mtp_handle_frame, mtp_fail, mtp_soft_fail
 $space %export mtp_flood_left
 
@@ -86,6 +89,7 @@ mtp_fail(mtp_client_t *c, int err, const char *fmt, ...)
 	    c->error, err, mtpStrerror(err), mtpStateName(c->state),
 	    mtp_dc_id(c->dc_index));
 	mtp_set_state(c, MTP_STATE_FAILED, "failure");
+	mtp_upload_fail(c, err, c->error);
 	mtp_transport_close(c);
 	return (err);
 }
@@ -188,6 +192,16 @@ mtp_pending_find(mtp_client_t *c, int64_t msg_id)
 	return (NULL);
 }
 
+static void
+rpc_pending_release(mtp_pending_t *p)
+{
+	if (p->body != NULL) {
+		lc_wipe(p->body, p->body_len);
+		free(p->body);
+	}
+	memset(p, 0, sizeof(*p));
+}
+
 void
 mtp_pending_clear(mtp_client_t *c, int64_t msg_id)
 {
@@ -195,7 +209,17 @@ mtp_pending_clear(mtp_client_t *c, int64_t msg_id)
 
 	p = mtp_pending_find(c, msg_id);
 	if (p != NULL) {
-		memset(p, 0, sizeof(*p));
+		rpc_pending_release(p);
+	}
+}
+
+void
+mtp_pending_reset(mtp_client_t *c)
+{
+	int	i;
+
+	for (i = 0; i < MTP_MAX_PENDING; i++) {
+		rpc_pending_release(&c->pending[i]);
 	}
 }
 
@@ -219,9 +243,9 @@ int
 mtp_flush_acks(mtp_client_t *c)
 {
 	mtp_writer_t	w;
-	uint8_t		body[4 + 4 + MTP_MAX_ACK * 8];
+	uint8_t		body[12 + MTP_MAX_ACK * 8];
 	int64_t		msg_id;
-	int			i;
+	int		i, ret;
 
 	if (c->ack_count == 0 || !c->auth_key_valid) {
 		return (MTP_OK);
@@ -238,8 +262,12 @@ mtp_flush_acks(mtp_client_t *c)
 		return (mtp_fail(c, MTP_ERR_PROTO, "msgs_ack for %d ids exceeds "
 		    "its buffer", c->ack_count));
 	}
-	if (mtp_send_encrypted(c, body, w.len, 0, &msg_id) != MTP_OK) {
-		return (c->last_error);
+	ret = mtp_send_encrypted(c, body, w.len, 0, &msg_id);
+	if (ret == MTP_ERR_BUSY) {
+		return (MTP_OK);
+	}
+	if (ret != MTP_OK) {
+		return (ret);
 	}
 	c->ack_count = 0;
 	return (MTP_OK);
@@ -287,6 +315,7 @@ rpc_handle_result_object(mtp_client_t *c, mtp_pending_t *p, int64_t request_id,
 {
 	mtp_object_t	o;
 	int32_t		code;
+	int		ret;
 	size_t		result_pos, avail;
 	char		message[MTP_MAX_ERROR];
 
@@ -310,8 +339,14 @@ rpc_handle_result_object(mtp_client_t *c, mtp_pending_t *p, int64_t request_id,
 		    (unsigned int)result_pos);
 		mtp_log_hex(MTP_LOG_ERROR, "unparsed result", r->buf + result_pos,
 		    avail < 64 ? avail : 64);
-		return (mtp_fail(c, MTP_ERR_PROTO, "%s reply does not parse: %s",
-		    mtp_log_req_name(p->kind), why));
+		mtp_features_error(c, p, "Cannot decode the server response");
+		ret = p->kind == MTP_REQ_INIT ?
+		    mtp_fail(c, MTP_ERR_PROTO, "%s reply does not parse: %s",
+		    mtp_log_req_name(p->kind), why) :
+		    mtp_soft_fail(c, MTP_ERR_PROTO, "%s reply does not parse: %s",
+		    mtp_log_req_name(p->kind), why);
+		mtp_pending_clear(c, request_id);
+		return (c->state == MTP_STATE_FAILED ? ret : MTP_OK);
 	}
 	mtp_logf(MTP_LOG_DEBUG, "rpc_result: %s -> %s", mtp_log_req_name(p->kind),
 	    o.ctor->name);
@@ -323,10 +358,18 @@ rpc_handle_result_object(mtp_client_t *c, mtp_pending_t *p, int64_t request_id,
 		return (c->state == MTP_STATE_FAILED ? code : MTP_OK);
 	}
 	r->pos = result_pos;
-	if (mtp_dispatch_result(c, p, r) != MTP_OK) {
-		return (MTP_ERR_RPC);
+	ret = mtp_dispatch_result(c, p, r);
+	if (ret != MTP_OK && c->state != MTP_STATE_FAILED) {
+		mtp_features_error(c, p, "Cannot decode the server response");
+		if (c->soft_error == MTP_OK) {
+			(void)mtp_soft_fail(c, ret, "%s response failed: %s",
+			    mtp_log_req_name(p->kind), mtpStrerror(ret));
+		}
 	}
 	mtp_pending_clear(c, request_id);
+	if (c->state == MTP_STATE_FAILED) {
+		return (ret);
+	}
 	return (MTP_OK);
 }
 
@@ -395,6 +438,9 @@ rpc_handle_container(mtp_client_t *c, mtp_reader_t *r)
 		if (rpc_handle_body(c, msg_id, seqno, body, (size_t)bytes) != MTP_OK) {
 			return (c->last_error);
 		}
+		if (c->session_recover != 0) {
+			return (MTP_OK);
+		}
 	}
 	return (MTP_OK);
 }
@@ -416,7 +462,13 @@ rpc_handle_body(mtp_client_t *c, int64_t msg_id, int32_t seqno,
 		    "need at least 4 and a multiple of 4",
 		    (unsigned int)body_len));
 	}
-	mtp_ack_add(c, msg_id);
+	if ((seqno & 1) != 0) {
+		if (c->ack_count == MTP_MAX_ACK &&
+		    mtp_flush_acks(c) != MTP_OK) {
+			return (c->last_error);
+		}
+		mtp_ack_add(c, msg_id);
+	}
 	mtp_reader_init(&r, body, body_len);
 	id = mtp_read_u32(&r);
 	if (r.error) {
@@ -458,11 +510,16 @@ rpc_handle_body(mtp_client_t *c, int64_t msg_id, int32_t seqno,
 		int64_t	bad_msg_id;
 
 		bad_msg_id = mtp_object_i64(&o, "bad_msg_id", 0);
+		if (mtp_pending_find(c, bad_msg_id) == NULL) {
+			mtp_logf(MTP_LOG_DEBUG, "bad_server_salt: ignored for "
+			    "non-pending msg_id=%lld", (long long)bad_msg_id);
+			return (MTP_OK);
+		}
 		c->server_salt = mtp_object_i64(&o, "new_server_salt", 0);
 		mtp_logf(MTP_LOG_INFO, "bad_server_salt: adopted %016llx, resending "
 		    "the rejected msg_id=%lld",
 		    (unsigned long long)c->server_salt, (long long)bad_msg_id);
-		return (mtp_resend_last(c, bad_msg_id));
+		return (mtp_resend_request(c, bad_msg_id, 48));
 	}
 
 	if (o.ctor->id == MTP_ID_pong) {
@@ -490,12 +547,45 @@ rpc_handle_body(mtp_client_t *c, int64_t msg_id, int32_t seqno,
 		return (MTP_OK);
 	}
 	if (o.ctor->id == MTP_ID_bad_msg_notification) {
+		int64_t	bad_msg_id;
+		int32_t	error_code;
 
+		bad_msg_id = mtp_object_i64(&o, "bad_msg_id", 0);
+		error_code = mtp_object_i32(&o, "error_code", 0);
+		if (error_code == 32 || error_code == 33) {
+			mtp_logf(MTP_LOG_INFO, "bad_msg_notification %d: "
+			    "msg_id=%lld seqno=%d, renewing the session",
+			    (int)error_code, (long long)bad_msg_id,
+			    mtp_object_i32(&o, "bad_msg_seqno", 0));
+			/* Renew only after the current frame has been consumed. */
+			c->session_recover = error_code;
+			return (MTP_OK);
+		}
+		if (error_code == 16 || error_code == 17) {
+			p = mtp_pending_find(c, bad_msg_id);
+			if (p == NULL && bad_msg_id != c->last_msg_id) {
+				mtp_logf(MTP_LOG_DEBUG, "clock: ignored stale "
+				    "bad_msg_notification for msg_id=%lld",
+				    (long long)bad_msg_id);
+				return (MTP_OK);
+			}
+			mtp_logf(MTP_LOG_INFO, "bad_msg_notification %d: "
+			    "synchronizing from server msg_id=%lld",
+			    (int)error_code, (long long)msg_id);
+			if (mtp_sync_time(c, (int64_t)((uint64_t)msg_id >> 32)) !=
+			    MTP_OK) {
+				return (c->last_error);
+			}
+			if (mtp_store_save(c) != MTP_OK) {
+				return (mtp_fail(c, MTP_ERR_STORE,
+				    "cannot save the corrected MTProto clock"));
+			}
+			return (mtp_resend_request(c, bad_msg_id, error_code));
+		}
 		return (mtp_fail(c, MTP_ERR_PROTO,
 		    "bad_msg_notification %d for msg_id=%lld seqno=%d "
 		    "(16/17=clock skew, 32-35=seqno)",
-		    mtp_object_i32(&o, "error_code", 0),
-		    (long long)mtp_object_i64(&o, "bad_msg_id", 0),
+		    error_code, (long long)bad_msg_id,
 		    mtp_object_i32(&o, "bad_msg_seqno", 0)));
 	}
 	return (MTP_OK);

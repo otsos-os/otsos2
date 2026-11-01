@@ -32,16 +32,22 @@ $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
 $define %type volatile as qualifier for MMIO
 
-$define %func lapic_read as inline u32 with args u32
-$define %func lapic_write as inline void with args u32, u32
-$define %func lapic_rdmsr as inline u64 with args u32
-$define %func lapic_wrmsr as inline void with args u32, u64
+$define %func lapic_read as function with args u32 offset
+$define %func lapic_write as procedure with args u32 offset, u32 value
+$define %func lapic_rdmsr as function with args u32 msr
+$define %func lapic_wrmsr as procedure with args u32 msr, u64 value
+$define %func lapic_panic_nmi as function with args u8 apic_id
 $define %func lapic_init as function with args void
+$define %func lapic_enable as procedure with args void
+$define %func lapic_icr_send as procedure with args u32 vector, u8 apic_id
+$define %func lapic_timer_get_freq as function with args void
+$define %func lapic_timer_init_ap as procedure with args void
 $define %func lapic_eoi as procedure with args void
-$define %func lapic_timer_set as procedure with args u32, int
+$define %func lapic_timer_set as procedure with args u32 vector, int periodic
 $define %func lapic_timer_stop as procedure with args void
-$define %func lapic_timer_set_count as procedure with args u32
+$define %func lapic_timer_set_count as procedure with args u32 count
 $define %func lapic_timer_get_count as function with args void
+$define %func lapic_timer_calibrate_read as function with args void *arg
 $define %func lapic_timer_calibrate as function with args void
 $define %func lapic_get_id as function with args void
 $define %func lapic_is_enabled as function with args void
@@ -50,12 +56,25 @@ $define %func lapic_is_enabled as function with args void
 
 /* !SPACE!
 
-$space %internal lapic_read, lapic_write, lapic_rdmsr, lapic_wrmsr
-$space %export lapic_init, lapic_eoi
-$space %export lapic_timer_set, lapic_timer_stop
-$space %export lapic_timer_set_count, lapic_timer_get_count
+$space %internal lapic_read
+$space %internal lapic_write
+$space %internal lapic_rdmsr
+$space %internal lapic_wrmsr
+$space %export lapic_panic_nmi
+$space %export lapic_init
+$space %export lapic_enable
+$space %export lapic_icr_send
+$space %export lapic_timer_get_freq
+$space %export lapic_timer_init_ap
+$space %export lapic_eoi
+$space %export lapic_timer_set
+$space %export lapic_timer_stop
+$space %export lapic_timer_set_count
+$space %export lapic_timer_get_count
+$space %internal lapic_timer_calibrate_read
 $space %export lapic_timer_calibrate
-$space %export lapic_get_id, lapic_is_enabled
+$space %export lapic_get_id
+$space %export lapic_is_enabled
 
 */
 
@@ -69,6 +88,8 @@ $space %export lapic_get_id, lapic_is_enabled
 static u64	lapic_base;
 static int	lapic_enabled;
 static u64	lapic_timer_freq;
+
+#define LAPIC_PANIC_SEND_SPINS 100000U
 
 static inline u32
 lapic_read(u32 offset)
@@ -102,6 +123,33 @@ lapic_wrmsr(u32 msr, u64 value)
 }
 
 int
+lapic_panic_nmi(u8 apic_id)
+{
+	u32 spins;
+
+	if (!lapic_enabled || lapic_base == 0) {
+		return (0);
+	}
+	spins = LAPIC_PANIC_SEND_SPINS;
+	while (lapic_read(LAPIC_ICR_LO) & LAPIC_ICR_PENDING) {
+		if (spins-- == 0) {
+			return (0);
+		}
+		__asm__ volatile("pause");
+	}
+	lapic_write(LAPIC_ICR_HI, (u32)apic_id << 24);
+	lapic_write(LAPIC_ICR_LO, LAPIC_ICR_NMI | LAPIC_ICR_ASSERT);
+	spins = LAPIC_PANIC_SEND_SPINS;
+	while (lapic_read(LAPIC_ICR_LO) & LAPIC_ICR_PENDING) {
+		if (spins-- == 0) {
+			return (0);
+		}
+		__asm__ volatile("pause");
+	}
+	return (1);
+}
+
+int
 lapic_init(void)
 {
 	u64	apic_msr;
@@ -120,21 +168,17 @@ lapic_init(void)
 	pmap_enter(vaddr, apic_phys, PTE_RW | PTE_PCD | PTE_PWT);
 
 	svr = lapic_read(LAPIC_SVR);
-	lapic_write(LAPIC_SVR,
-	    (svr & ~0xFFU) | 0xFF | LAPIC_SVR_ENABLE);
+	lapic_write(LAPIC_SVR, (svr & ~0xFFU) | 0xFF | LAPIC_SVR_ENABLE);
 
-	lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASK |
-	    APIC_TIMER_VECTOR);
+	lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASK | APIC_TIMER_VECTOR);
 	lapic_write(LAPIC_TIMER_DCR, LAPIC_TIMER_DIV16);
 
 	lapic_write(LAPIC_DFR, 0xFFFFFFFF);
 	lapic_write(LAPIC_LDR, (1U << lapic_get_id()));
 
 	lapic_enabled = 1;
-	printk("[LAPIC] id=%u ver=%u base=0x%p\n",
-	    (u32)lapic_get_id(),
-	    lapic_read(LAPIC_VERSION) & 0xFF,
-	    (void *)apic_phys);
+	printk("[LAPIC] id=%u ver=%u base=0x%p\n", (u32)lapic_get_id(),
+		lapic_read(LAPIC_VERSION) & 0xFF, (void *)apic_phys);
 	return (0);
 }
 void
@@ -149,8 +193,7 @@ lapic_enable(void)
 		lapic_wrmsr(IA32_APIC_BASE, apic_msr);
 	}
 	svr = lapic_read(LAPIC_SVR);
-	lapic_write(LAPIC_SVR, (svr & ~0xFFU) | 0xFF |
-	    LAPIC_SVR_ENABLE);
+	lapic_write(LAPIC_SVR, (svr & ~0xFFU) | 0xFF | LAPIC_SVR_ENABLE);
 	lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASK | APIC_TIMER_VECTOR);
 	lapic_write(LAPIC_TIMER_ICR, 0);
 	if (!lapic_enabled) {
@@ -180,8 +223,8 @@ lapic_timer_get_freq(void)
 void
 lapic_timer_init_ap(void)
 {
-	u32	hz;
 	u64	freq;
+	u32	hz;
 	u32	count;
 
 	freq = lapic_timer_freq;
@@ -221,8 +264,7 @@ lapic_timer_set(u32 vector, int periodic)
 void
 lapic_timer_stop(void)
 {
-	lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASK |
-	    APIC_TIMER_VECTOR);
+	lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASK | APIC_TIMER_VECTOR);
 	lapic_write(LAPIC_TIMER_ICR, 0);
 }
 
@@ -255,12 +297,12 @@ lapic_timer_calibrate(void)
 
 	if (!timer_is_initialized()) {
 		printk("[LAPIC] timer not running, cannot "
-		    "calibrate\n");
+		       "calibrate\n");
 		return (0);
 	}
 
-	cm_get_string_default("SYSTEM", "Timer", "TimerToCalibrate",
-	    calib_name, sizeof(calib_name), "pit");
+	cm_get_string_default(0, "SYSTEM", "Timer", "TimerToCalibrate",
+		calib_name, sizeof(calib_name), "pit");
 	printk("[LAPIC] calibrating via %s timer...\n", calib_name);
 
 	lapic_write(LAPIC_TIMER_DCR, LAPIC_TIMER_DIV128);

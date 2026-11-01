@@ -35,37 +35,63 @@ $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
 
 $define %func vm_radix_node_alloc as function with args void
-$define %func vm_radix_node_free as procedure with args vm_radix_node_t *
-$define %func vm_radix_slot as function with args u64, int
-$define %func vm_radix_lookup_locked as function with args vm_object_t *, u64
-$define %func vm_radix_insert_locked as function with args vm_object_t *, u64, vm_page_t *
-$define %func vm_radix_remove_locked as function with args vm_object_t *, u64
-$define %func vm_radix_destroy as procedure with args vm_radix_node_t *, int, vm_object_t *
-$define %func vm_object_destroy as procedure with args vm_object_t *
+$define %func vm_radix_node_free as procedure with args vm_radix_node_t *node
+$define %func vm_radix_slot as function with args u64 index, int level
+$define %func vm_radix_lookup_locked as function with args vm_object_t *obj, u64
+	index
+$define %func vm_radix_insert_locked as function with args vm_object_t *obj, u64
+	index, vm_page_t *page
+$define %func vm_radix_remove_locked as function with args vm_object_t *obj, u64
+	index
+$define %func vm_radix_destroy as procedure with args vm_radix_node_t *node, int
+	level, vm_object_t *obj
+$define %func vm_object_destroy as procedure with args vm_object_t *obj
 $define %func vm_object_init as procedure with args void
-$define %func vm_object_create as function with args u32, u64, void *
-$define %func vm_object_create_shadow as function with args vm_object_t *
-$define %func vm_object_ref as procedure with args vm_object_t *
-$define %func vm_object_unref as procedure with args vm_object_t *
-$define %func vm_object_type as function with args vm_object_t *
-$define %func vm_object_page as function with args vm_object_t *, u64
-$define %func vm_object_find_page as function with args vm_object_t *, u64
-$define %func vm_object_set_page as function with args vm_object_t *, u64, u64
-$define %func vm_object_get_page as function with args vm_object_t *, u64, u64
-$define %func vm_object_resize as function with args vm_object_t *, u64
+$define %func vm_object_create_internal as function with args u32 type, u64
+	size, void *backing, void *owner, void (*release)(void *)
+$define %func vm_object_create as function with args u32 type, u64 size, void
+	*backing
+$define %func vm_object_create_owned as function with args u32 type, u64 size,
+	void *backing, void *owner, void (*release)(void *)
+$define %func vm_object_create_shadow as function with args vm_object_t *backing
+$define %func vm_object_ref as procedure with args vm_object_t *obj
+$define %func vm_object_unref as procedure with args vm_object_t *obj
+$define %func vm_object_type as function with args vm_object_t *obj
+$define %func vm_object_page as function with args vm_object_t *obj, u64 index
+$define %func vm_object_find_page as function with args vm_object_t *obj, u64
+	index
+$define %func vm_object_set_page as function with args vm_object_t *obj, u64
+	index, u64 phys
+$define %func vm_object_get_page as function with args vm_object_t *obj, u64
+	index, u64 file_offset
+$define %func vm_object_resize as function with args vm_object_t *obj, u64
+	new_size
 
 */
 
 /* !SPACE!
 
-$space %internal vm_radix_node_alloc, vm_radix_node_free
-$space %internal vm_radix_slot, vm_radix_lookup_locked
-$space %internal vm_radix_insert_locked, vm_radix_remove_locked, vm_radix_destroy
+$space %internal vm_radix_node_alloc
+$space %internal vm_radix_node_free
+$space %internal vm_radix_slot
+$space %internal vm_radix_lookup_locked
+$space %internal vm_radix_insert_locked
+$space %internal vm_radix_remove_locked
+$space %internal vm_radix_destroy
 $space %internal vm_object_destroy
-$space %export vm_object_init, vm_object_create, vm_object_create_shadow
-$space %export vm_object_ref, vm_object_unref, vm_object_type
-$space %export vm_object_page, vm_object_find_page, vm_object_set_page
-$space %export vm_object_get_page, vm_object_resize
+$space %export vm_object_init
+$space %internal vm_object_create_internal
+$space %export vm_object_create
+$space %export vm_object_create_owned
+$space %export vm_object_create_shadow
+$space %export vm_object_ref
+$space %export vm_object_unref
+$space %export vm_object_type
+$space %export vm_object_page
+$space %export vm_object_find_page
+$space %export vm_object_set_page
+$space %export vm_object_get_page
+$space %export vm_object_resize
 
 */
 
@@ -82,11 +108,10 @@ $space %export vm_object_get_page, vm_object_resize
 #define VM_OBJECT_READAHEAD	8
 
 #define VM_OBJECT_PINDEX_BITS	(VM_RADIX_LEVELS * VM_RADIX_SHIFT)
-#define VM_OBJECT_SIZE_MAX	(((u64)1 << VM_OBJECT_PINDEX_BITS) << \
-				    VM_OBJECT_PAGE_SHIFT)
+#define VM_OBJECT_SIZE_MAX                                                     \
+	(((u64)1 << VM_OBJECT_PINDEX_BITS) << VM_OBJECT_PAGE_SHIFT)
 
-static spin_t		vm_object_list_spin =
-	SPIN_INITIALIZER("vm_object", LO_KMEM);
+static spin_t vm_object_list_spin = SPIN_INITIALIZER("vm_object", LO_KMEM);
 static vm_object_t	*vm_object_list;
 static uma_zone_t	vm_radix_zone;
 
@@ -111,7 +136,7 @@ static u32
 vm_radix_slot(u64 index, int level)
 {
 	return ((u32)((index >> (level * VM_RADIX_SHIFT)) &
-	    (VM_RADIX_SLOTS - 1)));
+		      (VM_RADIX_SLOTS - 1)));
 }
 
 static vm_page_t *
@@ -125,7 +150,8 @@ vm_radix_lookup_locked(vm_object_t *obj, u64 index)
 		return (NULL);
 	}
 	for (level = VM_RADIX_LEVELS - 1; level > 0; level--) {
-		node = (vm_radix_node_t *)node->slots[vm_radix_slot(index, level)];
+		node = (vm_radix_node_t *)
+			       node->slots[vm_radix_slot(index, level)];
 		if (node == NULL) {
 			return (NULL);
 		}
@@ -148,7 +174,8 @@ vm_radix_insert_locked(vm_object_t *obj, u64 index, vm_page_t *page)
 	}
 	node = obj->root;
 	for (level = VM_RADIX_LEVELS - 1; level > 0; level--) {
-		child = (vm_radix_node_t *)node->slots[vm_radix_slot(index, level)];
+		child = (vm_radix_node_t *)
+				node->slots[vm_radix_slot(index, level)];
 		if (child == NULL) {
 			child = vm_radix_node_alloc();
 			if (child == NULL) {
@@ -177,7 +204,8 @@ vm_radix_remove_locked(vm_object_t *obj, u64 index)
 		return (NULL);
 	}
 	for (level = VM_RADIX_LEVELS - 1; level > 0; level--) {
-		node = (vm_radix_node_t *)node->slots[vm_radix_slot(index, level)];
+		node = (vm_radix_node_t *)
+			       node->slots[vm_radix_slot(index, level)];
 		if (node == NULL) {
 			return (NULL);
 		}
@@ -206,14 +234,15 @@ vm_radix_destroy(vm_radix_node_t *node, int level, vm_object_t *obj)
 				page->object = NULL;
 				page->pindex = 0;
 			}
-			if (obj->type != VM_OBJ_GEM && obj->type != VM_OBJ_DEVICE) {
+			if (obj->type != VM_OBJ_GEM &&
+				obj->type != VM_OBJ_DEVICE) {
 				vm_page_free_phys(page->phys_addr);
 			}
 		}
 	} else {
 		for (i = 0; i < VM_RADIX_SLOTS; i++) {
-			vm_radix_destroy((vm_radix_node_t *)node->slots[i], level - 1,
-			    obj);
+			vm_radix_destroy((vm_radix_node_t *)node->slots[i],
+				level - 1, obj);
 		}
 	}
 	vm_radix_node_free(node);
@@ -250,6 +279,9 @@ vm_object_destroy(vm_object_t *obj)
 	if (obj->pager != NULL) {
 		vm_pager_destroy(obj->pager);
 	}
+	if (obj->backing_release != NULL) {
+		obj->backing_release(obj->backing_owner);
+	}
 	kmem_free(obj);
 }
 
@@ -260,19 +292,21 @@ vm_object_init(void)
 	vm_object_list = NULL;
 	spin_unlock(&vm_object_list_spin);
 	vm_radix_zone = uma_zcreate("vm_radix", sizeof(vm_radix_node_t),
-	    UMA_ALIGN_CACHE, 0);
+		UMA_ALIGN_CACHE, 0);
 	if (vm_radix_zone == NULL) {
 		printk("vm_object: cannot create radix node zone\n");
 		return;
 	}
 	(void)uma_prealloc(vm_radix_zone, 16);
-	printk("vm_object: radix zone=%p slot=%p item=%zu (%u-way, %d levels)\n",
-	    (void *)vm_radix_zone, (void *)&vm_radix_zone,
-	    sizeof(vm_radix_node_t), VM_RADIX_SLOTS, VM_RADIX_LEVELS);
+	printk("vm_object: radix zone=%p slot=%p item=%zu (%u-way, %d "
+	       "levels)\n",
+		(void *)vm_radix_zone, (void *)&vm_radix_zone,
+		sizeof(vm_radix_node_t), VM_RADIX_SLOTS, VM_RADIX_LEVELS);
 }
 
-vm_object_t *
-vm_object_create(u32 type, u64 size, void *backing)
+static vm_object_t *
+vm_object_create_internal(u32 type, u64 size, void *backing, void *owner,
+	void (*release)(void *))
 {
 	vm_object_t	*obj;
 
@@ -285,8 +319,8 @@ vm_object_create(u32 type, u64 size, void *backing)
 	}
 	obj->type = type;
 	obj->ref_count = 1;
-	obj->size = (size + VM_OBJECT_PAGE_SIZE - 1) &
-	    ~(VM_OBJECT_PAGE_SIZE - 1);
+	obj->size =
+		(size + VM_OBJECT_PAGE_SIZE - 1) & ~(VM_OBJECT_PAGE_SIZE - 1);
 	obj->page_count = obj->size >> VM_OBJECT_PAGE_SHIFT;
 	spin_init(&obj->spin, "vm_object", LO_KMEM);
 
@@ -296,7 +330,7 @@ vm_object_create(u32 type, u64 size, void *backing)
 		obj->pager = vm_pager_create_default(obj->size);
 		break;
 	case VM_OBJ_FILE:
-		obj->pager = vm_pager_create_vnode((const char *)backing, obj->size);
+		obj->pager = vm_pager_create_vnode(backing, obj->size);
 		break;
 	case VM_OBJ_GEM:
 	case VM_OBJ_DEVICE:
@@ -310,11 +344,29 @@ vm_object_create(u32 type, u64 size, void *backing)
 		kmem_free(obj);
 		return (NULL);
 	}
+	obj->backing_owner = owner;
+	obj->backing_release = release;
 	spin_lock(&vm_object_list_spin);
 	obj->next = vm_object_list;
 	vm_object_list = obj;
 	spin_unlock(&vm_object_list_spin);
 	return (obj);
+}
+
+vm_object_t *
+vm_object_create(u32 type, u64 size, void *backing)
+{
+	return (vm_object_create_internal(type, size, backing, NULL, NULL));
+}
+
+vm_object_t *
+vm_object_create_owned(u32 type, u64 size, void *backing, void *owner,
+	void (*release)(void *))
+{
+	if (owner == NULL || release == NULL) {
+		return (NULL);
+	}
+	return (vm_object_create_internal(type, size, backing, owner, release));
 }
 
 vm_object_t *
@@ -399,22 +451,23 @@ vm_object_find_page(vm_object_t *obj, u64 index)
 int
 vm_object_set_page(vm_object_t *obj, u64 index, u64 phys)
 {
+	uma_stat_t	st;
 	vm_page_t	*page;
 	vm_page_t	*old;
-	uma_stat_t	st;
 	uma_zone_t	found;
 
 	if (obj == NULL || index >= obj->page_count || phys == 0) {
-		printk("[VM] set_page: bad args obj=%p idx=%llu count=%llu phys=%llx\n",
-		    (void *)obj, (unsigned long long)index,
-		    (unsigned long long)(obj != NULL ? obj->page_count : 0),
-		    (unsigned long long)phys);
+		printk("[VM] set_page: bad args obj=%p idx=%llu count=%llu "
+		       "phys=%llx\n",
+			(void *)obj, (unsigned long long)index,
+			(unsigned long long)(obj != NULL ? obj->page_count : 0),
+			(unsigned long long)phys);
 		return (-1);
 	}
 	page = vm_page_lookup_phys(phys);
 	if (page == NULL) {
 		printk("[VM] set_page: lookup_phys miss phys=%llx idx=%llu\n",
-		    (unsigned long long)phys, (unsigned long long)index);
+			(unsigned long long)phys, (unsigned long long)index);
 		return (-1);
 	}
 	spin_lock(&obj->spin);
@@ -426,7 +479,8 @@ vm_object_set_page(vm_object_t *obj, u64 index, u64 phys)
 	if (page->object != NULL && page->object != obj) {
 		spin_unlock(&obj->spin);
 		printk("[VM] set_page: page owned phys=%llx obj=%p holder=%p\n",
-		    (unsigned long long)phys, (void *)obj, (void *)page->object);
+			(unsigned long long)phys, (void *)obj,
+			(void *)page->object);
 		return (-1);
 	}
 	if (vm_radix_insert_locked(obj, index, page) != 0) {
@@ -455,12 +509,13 @@ vm_object_get_page(vm_object_t *obj, u64 index, u64 file_offset)
 		return (phys);
 	}
 	for (pager_obj = obj; pager_obj != NULL && pager_obj->pager == NULL;
-	    pager_obj = pager_obj->shadow) {
+		pager_obj = pager_obj->shadow) {
 		;
 	}
 	if (pager_obj == NULL || pager_obj->pager == NULL ||
-	    pager_obj->pager->getpage(pager_obj->pager, file_offset, &phys) != 0 ||
-	    phys == 0) {
+		pager_obj->pager->getpage(pager_obj->pager, file_offset,
+			&phys) != 0 ||
+		phys == 0) {
 		return (0);
 	}
 	if (pager_obj->type == VM_OBJ_GEM || pager_obj->type == VM_OBJ_DEVICE) {
@@ -478,10 +533,12 @@ vm_object_get_page(vm_object_t *obj, u64 index, u64 file_offset)
 			ra_end = pager_obj->page_count;
 		}
 		for (i = index + 1; i < ra_end; i++) {
-			ra_off = file_offset + (i - index) * VM_OBJECT_PAGE_SIZE;
+			ra_off =
+				file_offset + (i - index) * VM_OBJECT_PAGE_SIZE;
 			ra_phys = 0;
 			if (pager_obj->pager->getpage(pager_obj->pager, ra_off,
-			    &ra_phys) != 0 || ra_phys == 0) {
+				    &ra_phys) != 0 ||
+				ra_phys == 0) {
 				break;
 			}
 			if (vm_object_set_page(pager_obj, i, ra_phys) != 0) {
@@ -504,7 +561,7 @@ vm_object_resize(vm_object_t *obj, u64 new_size)
 		return (-1);
 	}
 	new_size = (new_size + VM_OBJECT_PAGE_SIZE - 1) &
-	    ~(VM_OBJECT_PAGE_SIZE - 1);
+		   ~(VM_OBJECT_PAGE_SIZE - 1);
 	new_pages = new_size >> VM_OBJECT_PAGE_SHIFT;
 	spin_lock(&obj->spin);
 	if (new_pages < obj->page_count) {
@@ -517,7 +574,8 @@ vm_object_resize(vm_object_t *obj, u64 new_size)
 				page->object = NULL;
 				page->pindex = 0;
 			}
-			if (obj->type != VM_OBJ_GEM && obj->type != VM_OBJ_DEVICE) {
+			if (obj->type != VM_OBJ_GEM &&
+				obj->type != VM_OBJ_DEVICE) {
 				vm_page_free_phys(page->phys_addr);
 			}
 		}

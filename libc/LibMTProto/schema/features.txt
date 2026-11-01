@@ -1,0 +1,46 @@
+# Additional result types and methods used by the XML Telegram client.
+root users.UserFull
+root messages.ChatFull
+root channels.ChannelParticipants
+root contacts.Found
+root upload.File
+root auth.ExportedAuthorization
+root messages.AffectedMessages
+root messages.ChatInviteJoinResult
+root inputUser
+root inputUserSelf
+root inputChannel
+root inputNotifyPeer
+root inputPeerNotifySettings
+root inputDialogPeer
+root inputPhotoFileLocation
+root inputPeerPhotoFileLocation
+root inputMessagesFilterEmpty
+
+func messages.search
+func contacts.search
+func messages.editMessage
+func messages.deleteMessages
+func channels.deleteMessages
+func messages.getFullChat
+func users.getFullUser
+func channels.getFullChannel
+func channels.getParticipants
+func messages.toggleDialogPin
+func account.updateNotifySettings
+func messages.updatePinnedMessage
+func channels.joinChannel
+func channels.leaveChannel
+func messages.deleteChatUser
+func messages.editChatTitle
+func channels.editTitle
+func channels.readHistory
+func messages.readDiscussion
+func upload.getFile
+func upload.saveFilePart
+func upload.saveBigFilePart
+func messages.sendMedia
+func auth.exportAuthorization
+func auth.importAuthorization
+
+root channelParticipantsRecent

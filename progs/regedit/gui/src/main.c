@@ -130,6 +130,9 @@ rg_main(const char *path)
 	}
 
 	st->running = 1;
+	if (!re_store_decided()) {
+		rg_dialog_open(st, RG_ACT_STORE);
+	}
 	rg_reload(st);
 	rg_run(st);
 	rg_window_close(st);

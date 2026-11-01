@@ -2,6 +2,7 @@
 #define KERNEL_DRIVERS_NET_UNIX_SOCK_H
 
 #include <kernel/drivers/fs/vfs/vfs.h>
+#include <kernel/event/poll.h>
 #include <mlibc/mlibc.h>
 
 #define	AF_UNSPEC	0
@@ -54,6 +55,7 @@ struct dgram_msg {
 };
 
 struct unix_sock {
+	event_source_t		event_source;
 	int			id;
 	int			state;
 	int			domain;
@@ -139,5 +141,6 @@ int	unix_sock_getpeername(unix_sock_t *s, char *path,
 
 /* Pair creation */
 int	unix_sock_pair(unix_sock_t *a, unix_sock_t *b);
+event_source_t *unix_sock_event_source(unix_sock_t *s);
 
 #endif

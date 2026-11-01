@@ -68,6 +68,7 @@ $space %export netdev_poll_all, netdev_dump_all
 #define	NETDEV_F_BROADCAST	(1 << 4)
 
 struct netdev;
+struct newbus_device;
 
 typedef void (*netdev_rx_handler_t)(struct netdev *ndev,
     const u8 *frame, u16 len);
@@ -88,6 +89,8 @@ typedef struct netdev {
 	int			flags;
 	int			index;
 	void			*priv;
+	/* Hardware owner, also useful to driver management and diagnostics. */
+	struct newbus_device	*dev;
 	netdev_ops_t		*ops;
 	netdev_rx_handler_t	rx_handler;
 	u64			tx_submitted;

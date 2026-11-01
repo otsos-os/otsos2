@@ -133,7 +133,6 @@ All functions return 0 on success, -1 on error (unless noted).
 - `chainfs_format(u32 total_clusters, u32 max_files)` — Format a disk for ChainFS.
 
 ### File Operations
-- `chainfs_find_file(path, entry, *entry_cluster, *entry_offset)` — Look up a file/dir by path.
 - `chainfs_find_free_file_entry(*entry_cluster, *entry_offset)` — Find a free slot in the File Table.
 - `chainfs_find_free_blocks(count, *blocks)` — Find `count` free data clusters.
 - `chainfs_read_block_map_entry(block_index, *next_block)` — Read a block map entry.
@@ -149,12 +148,15 @@ All functions return 0 on success, -1 on error (unless noted).
 ### Directory Operations
 - `chainfs_mkdir(path)` — Create a directory.
 - `chainfs_rmdir(path)` — Remove an empty directory.
-- `chainfs_chdir(path)` — Change current working directory.
-- `chainfs_list_dir(path, *files, max_files, *file_count)` — List directory contents.
-- `chainfs_get_file_list(*files, max_files, *file_count)` — List current directory (convenience wrapper).
-- `chainfs_get_current_path(*buffer, buffer_size)` — Reconstruct absolute path of CWD.
+- `chainfs_list_dir_range(path, start, *files, max_files, *file_count, *total_count)` — List a directory range, optionally returning its total entry count.
 - `chainfs_find_in_directory(dir_block, name, entry, *entry_cluster, *entry_offset)` — Search for name under a specific parent.
-- `chainfs_resolve_path(path, entry, *entry_cluster, *entry_offset)` — Resolve full/relative path.
+- `chainfs_resolve_path(path, entry, *entry_cluster, *entry_offset)` — Resolve a path from the selected volume root.
+
+ChainFS has no working-directory state. Both `/dir/file` and `dir/file` refer
+to the selected volume root. VFS alone resolves user-relative paths against
+its working directory before dispatching to a backend. Direct block-device
+operations use the selected volume independently of VFS. Directory listings
+require an explicit path; use `/` for the volume root.
 
 ### Internal Helpers
 - `read_entry_by_index(index, entry, *cluster, *offset)` — Read entry by flat file-table index.

@@ -65,7 +65,7 @@ $space %export cfsr_dir_entry
 #define CFSR_TYPE_DIR		1
 #define CFSR_TYPE_SYMLINK	2
 #define CFSR_MAX_DEPTH		16U
-#define CFSR_NAME_MAX		30U
+#define CFSR_NAME_MAX		255U
 
 typedef int	(*cfsr_read_fn)(void *ctx, u64 lba, u32 count, void *dst);
 
@@ -82,12 +82,23 @@ typedef struct {
 typedef struct {
 	u8	status;
 	u8	type;
-	char	name[30];
-	u32	size;
+	u16	flags;
+	char	name[256];
+	u64	size;
 	u32	start_block;
 	u32	parent_block;
+	u64	inode;
 	u32	nlink;
-	u8	reserved[12];
+	u32	mode;
+	u32	uid;
+	u32	gid;
+	s64	atime;
+	s64	mtime;
+	s64	ctime;
+	u32	atime_nsec;
+	u32	mtime_nsec;
+	u32	ctime_nsec;
+	u8	reserved[48];
 } __attribute__((packed)) cfsr_entry_t;
 
 typedef struct {

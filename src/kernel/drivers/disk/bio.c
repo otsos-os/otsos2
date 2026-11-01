@@ -35,6 +35,7 @@ $define %type bio_stat_t as struct with block layer accounting counters
 $define %type disk_t as struct with one registered block device and its geometry
 
 $define %func bio_now_ns as function with args void
+$define %func bio_wakeup_tick as function with args u64
 $define %func bio_fail as function with args bio_t *, int
 $define %func bio_account_done as procedure with args bio_t *
 $define %func bio_complete as procedure with args bio_t *, int, u32
@@ -56,6 +57,7 @@ $define %func bio_dump as procedure with args void
 /* !SPACE!
 
 $space %internal bio_now_ns, bio_fail, bio_account_done, bio_complete
+$space %internal bio_wakeup_tick
 $space %internal bio_force_timeout, bio_rw_sync
 $space %export bio_init, bio_submit, bio_done, bio_wait
 $space %export bio_read, bio_write, bio_flush
@@ -66,6 +68,7 @@ $space %export bio_status_name, bio_stats, bio_dump
 #include <kernel/drivers/disk/bio.h>
 #include <kernel/drivers/disk/disk.h>
 #include <kernel/drivers/newbus/newbus.h>
+#include <kernel/drivers/timer.h>
 #include <kernel/event/event.h>
 #include <kernel/sync/sync.h>
 #include <kernel/thread.h>
@@ -85,6 +88,31 @@ bio_now_ns(void)
 
 	getnanouptime(&ts);
 	return ((u64)ts.tv_sec * 1000000000ULL + (u64)ts.tv_nsec);
+}
+
+static u64
+bio_wakeup_tick(u64 remaining_ns)
+{
+	u64 seconds, ticks, fraction, now;
+	u32 frequency;
+
+	frequency = timer_get_frequency();
+	seconds = remaining_ns / NSEC_PER_SEC;
+	if (frequency == 0 || seconds > ~0ULL / frequency) {
+		return (~0ULL);
+	}
+	ticks = seconds * frequency;
+	fraction = (remaining_ns % NSEC_PER_SEC * frequency +
+	    NSEC_PER_SEC - 1) / NSEC_PER_SEC;
+	if (fraction > ~0ULL - ticks) {
+		return (~0ULL);
+	}
+	ticks += fraction;
+	if (ticks == 0) {
+		ticks = 1;
+	}
+	now = timer_get_ticks();
+	return (ticks > ~0ULL - now ? ~0ULL : now + ticks);
 }
 
 static int
@@ -320,6 +348,7 @@ int
 bio_wait(bio_t *bio, u64 timeout_ns)
 {
 	disk_t	*disk;
+	thread_t *td;
 	u64	now, deadline;
 	u32	flags;
 	int	status;
@@ -332,7 +361,8 @@ bio_wait(bio_t *bio, u64 timeout_ns)
 	if (timeout_ns == 0) {
 		timeout_ns = BIO_TIMEOUT_DEFAULT_NS;
 	}
-	deadline = bio_now_ns() + timeout_ns;
+	now = bio_now_ns();
+	deadline = timeout_ns > ~0ULL - now ? ~0ULL : now + timeout_ns;
 
 	spin_lock(&bio_wait_lock);
 	for (;;) {
@@ -362,14 +392,17 @@ bio_wait(bio_t *bio, u64 timeout_ns)
 			continue;
 		}
 
-		if (thread_current() == NULL) {
+		td = thread_current();
+		if (td == NULL) {
 			spin_unlock(&bio_wait_lock);
 			__asm__ volatile("sti; hlt" ::: "memory");
 			spin_lock(&bio_wait_lock);
 			continue;
 		}
 
+		td->sleep_target_ticks = bio_wakeup_tick(deadline - now);
 		proc_sleep_interlock(bio, &bio_wait_lock);
+		td->sleep_target_ticks = 0;
 		spin_lock(&bio_wait_lock);
 	}
 }

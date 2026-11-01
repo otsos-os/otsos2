@@ -1,29 +1,3 @@
-/*
- * Copyright (c) 2026, otsos team
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice,
- * this list of conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice,
- *    this list of conditions and the following disclaimer in the documentation
- *    and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
- * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
- * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
- * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
- * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGE.
- */
-
 /* !DEFINES!
 
 $define %type shm_segment_t as shared memory segment metadata
@@ -34,7 +8,8 @@ $define %func align_up as function with args u64, u64
 $define %func shm_entity_release as procedure with args entity_id_t
 $define %func shm_free_if_dead as procedure with args shm_segment_t *
 $define %func shm_range_busy as function with args process_t *, u64, u64
-$define %func shm_access_allowed as function with args shm_segment_t *, process_t *, u32
+$define %func shm_access_allowed as function with args shm_segment_t *,
+	process_t *, u32
 $define %func shm_handle_get as function with args int, u32, int
 $define %func shm_init as procedure with args void
 $define %func shm_get as function with args int
@@ -61,6 +36,32 @@ $space %export shm_map, shm_info
 $space %export api_shm_get, api_shm_map, api_shm_ctl
 
 */
+
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ * this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
 
 #include <kernel/api/api.h>
 #include <kernel/api/shm.h>
@@ -417,7 +418,6 @@ shm_map(shm_segment_t *seg, u64 addr, u64 size, u32 prot, u32 flags)
 	    (u32)seg->id, seg->object, 0) != 0) {
 		return ((u64)-API_ERR_NO_MEMORY);
 	}
-	seg->attaches++;
 
 	return (addr);
 }
@@ -511,7 +511,8 @@ api_shm_map(struct api_shmmap_args *uargs)
 	if (access == 0) {
 		return ((u64)-API_ERR_BAD_VALUE);
 	}
-	seg = shm_handle_get((int)args.id, access, 0);
+	/* Unlink ends discovery; an existing capability can still map it. */
+	seg = shm_handle_get((int)args.id, access, 1);
 	if (seg == NULL) {
 		return ((u64)-API_ERR_BAD_HANDLE);
 	}

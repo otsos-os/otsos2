@@ -32,6 +32,8 @@ $define %type int as 32 bit signed
 
 $define %func timer_init as procedure with args u32
 $define %func timer_get_ticks as function with args void
+$define %func timer_tick as function with args void
+$define %func timer_cpu_sync as procedure with args void
 $define %func timer_is_initialized as function with args void
 $define %func timer_get_frequency as function with args void
 
@@ -40,6 +42,7 @@ $define %func timer_get_frequency as function with args void
 /* !SPACE!
 
 $space %export timer_init, timer_get_ticks
+$space %export timer_tick, timer_cpu_sync
 $space %export timer_is_initialized, timer_get_frequency
 
 */
@@ -57,6 +60,8 @@ struct timer_calibrate {
 void	timer_init(u32 frequency);
 void	timer_reinit(u32 frequency);
 u64	timer_get_ticks(void);
+u64	timer_tick(void);
+void	timer_cpu_sync(void);
 int	timer_is_initialized(void);
 u32	timer_get_frequency(void);
 u64	timer_calibrate(struct timer_calibrate *calib, u32 ticks,

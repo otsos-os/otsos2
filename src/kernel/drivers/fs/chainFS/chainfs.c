@@ -1,3 +1,95 @@
+/* !DEFINES!
+
+$define %type u8 as 8 bit unsigned
+$define %type u32 as 32 bit unsigned
+$define %type u64 as 64 bit unsigned
+$define %type int as 32 bit signed
+$define %type char as 8 bit signed
+$define %type chainfs_superblock_t as
+	packed struct with magic, block counts, root dir
+$define %type chainfs_file_entry_t as
+	packed struct with status, type, name, size, blocks
+$define %type chainfs_t as
+	struct with superblock, data area, sector buffer, disk
+$define %type disk_t as struct with one registered block device and its geometry
+
+$define %func cfs_sector_read as function with args u32, u8 *
+$define %func cfs_sector_write as function with args u32, const u8 *
+$define %func chainfs_init as function with args disk_t *
+$define %func chainfs_root_disk as function with args void
+$define %func chainfs_format as function with args u32, u32
+$define %func chainfs_find_free_file_entry as function with args u32 *, u32 *
+$define %func chainfs_read_block_map_entry as function with args u32, u32 *
+$define %func chainfs_write_block_map_entry as function with args u32, u32
+$define %func chainfs_find_free_blocks as function with args u32, u32 *
+$define %func chainfs_free_block_chain as procedure with args u32
+$define %func chainfs_read_file as function with args
+	const char *, u8 *, u32, u32 *
+$define %func chainfs_read_file_range as function with args
+	const char *, u8 *, u32, u32, u32 *
+$define %func chainfs_write_file as function with args
+	const char *, const u8 *, u32, u32
+$define %func chainfs_write_file_range as function with args
+	const char *, const u8 *, u32, u32
+$define %func chainfs_truncate as function with args const char *, u64
+$define %func chainfs_split_parent as function with args
+	const char *, u32 *, char *
+$define %func chainfs_read_entry_at as function with args
+	u32, u32, chainfs_file_entry_t *
+$define %func chainfs_setattr as function with args
+	const char *, u32, u32, u32, u32, s64, u32, s64, u32
+$define %func cfs_inode_allocate as function with args u64 *
+$define %func cfs_inode_sync as function with args
+	const chainfs_file_entry_t *
+$define %func cfs_entry_initialize as function with args
+	chainfs_file_entry_t *, u8, const char *, u32
+$define %func cfs_seek_block as function with args
+	u32, u32, u32, u32, u32 *
+$define %func chainfs_link as function with args const char *, const char *
+$define %func chainfs_rename as function with args const char *, const char *
+$define %func chainfs_delete_file as function with args const char *
+$define %func read_entry_by_index as function with args
+	u32, chainfs_file_entry_t *, u32 *, u32 *
+$define %func chainfs_find_in_directory as function with args
+	u32, const char *, chainfs_file_entry_t *, u32 *, u32 *
+$define %func chainfs_resolve_path as function with args
+	const char *, chainfs_file_entry_t *, u32 *, u32 *
+$define %func chainfs_mkdir as function with args const char *
+$define %func chainfs_create_socket as function with args const char *
+$define %func chainfs_list_dir_range as function with args
+	const char *, u32, chainfs_file_entry_t *, u32, u32 *, u32 *
+$define %func chainfs_rmdir as function with args const char *
+$define %func chainfs_live_boot as function with args void
+
+*/
+
+/* !SPACE!
+
+$space %internal cfs_sector_read, cfs_sector_write
+$space %internal cfs_sectors_read, cfs_sectors_write
+$space %internal cfs_cluster_read, cfs_cluster_write
+$space %internal cfs_name_eq, cfs_entry_at, cfs_file_table_flush, cfs_map_load
+$space %internal cfs_map_flush
+$space %internal cfs_inode_allocate, cfs_inode_sync, cfs_entry_initialize
+$space %internal cfs_seek_block
+$space %internal read_entry_by_index, chainfs_live_boot
+$space %export chainfs_split_parent, chainfs_read_entry_at
+$space %export chainfs_setattr
+$space %export chainfs_init, chainfs_root_disk, chainfs_format
+$space %export chainfs_find_free_file_entry, chainfs_read_block_map_entry
+$space %export chainfs_write_block_map_entry, chainfs_find_free_blocks
+$space %export chainfs_free_block_chain, chainfs_read_file
+$space %export chainfs_read_file_range, chainfs_write_file
+$space %export chainfs_link, chainfs_delete_file
+$space %export chainfs_rename
+$space %export chainfs_find_in_directory, chainfs_resolve_path
+$space %export chainfs_mkdir, chainfs_create_socket
+$space %export chainfs_list_dir_range
+$space %export chainfs_rmdir
+$space %export g_chainfs, g_chainfs_phys
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -24,77 +116,6 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* !DEFINES!
-
-$define %type u8 as 8 bit unsigned
-$define %type u32 as 32 bit unsigned
-$define %type u64 as 64 bit unsigned
-$define %type int as 32 bit signed
-$define %type char as 8 bit signed
-$define %type chainfs_superblock_t as packed struct with magic, block counts, root dir
-$define %type chainfs_file_entry_t as packed struct with status, type, name, size, blocks
-$define %type chainfs_t as struct with superblock, data area, dir, sector buffer, disk
-$define %type disk_t as struct with one registered block device and its geometry
-
-$define %func cfs_sector_read as function with args u32, u8 *
-$define %func cfs_sector_write as function with args u32, const u8 *
-$define %func chainfs_init as function with args disk_t *
-$define %func chainfs_root_disk as function with args void
-$define %func chainfs_format as function with args u32, u32
-$define %func chainfs_find_file as function with args const char *, chainfs_file_entry_t *, u32 *, u32 *
-$define %func chainfs_find_free_file_entry as function with args u32 *, u32 *
-$define %func chainfs_read_block_map_entry as function with args u32, u32 *
-$define %func chainfs_write_block_map_entry as function with args u32, u32
-$define %func chainfs_find_free_blocks as function with args u32, u32 *
-$define %func chainfs_free_block_chain as procedure with args u32
-$define %func chainfs_read_file as function with args const char *, u8 *, u32, u32 *
-$define %func chainfs_read_file_range as function with args const char *, u8 *, u32, u32, u32 *
-$define %func chainfs_write_file as function with args const char *, const u8 *, u32, u32
-$define %func chainfs_write_file_range as function with args const char *, const u8 *, u32, u32
-$define %func chainfs_truncate as function with args const char *, u32
-$define %func chainfs_split_parent as function with args const char *, u32 *, char *
-$define %func chainfs_read_entry_at as function with args u32, u32, chainfs_file_entry_t *
-$define %func chainfs_link as function with args const char *, const char *
-$define %func chainfs_delete_file as function with args const char *
-$define %func chainfs_get_file_list as function with args chainfs_file_entry_t *, u32, u32 *
-$define %func read_entry_by_index as function with args u32, chainfs_file_entry_t *, u32 *, u32 *
-$define %func split_path as function with args const char *, char[][32], int
-$define %func chainfs_find_in_directory as function with args u32, const char *, chainfs_file_entry_t *, u32 *, u32 *
-$define %func chainfs_resolve_path as function with args const char *, chainfs_file_entry_t *, u32 *, u32 *
-$define %func chainfs_mkdir as function with args const char *
-$define %func chainfs_create_socket as function with args const char *
-$define %func chainfs_chdir as function with args const char *
-$define %func chainfs_list_dir as function with args const char *, chainfs_file_entry_t *, u32, u32 *
-$define %func chainfs_list_dir_range as function with args const char *, u32, chainfs_file_entry_t *, u32, u32 *, u32 *
-$define %func chainfs_get_current_path as function with args char *, u32
-$define %func chainfs_rmdir as function with args const char *
-$define %func chainfs_live_boot as function with args void
-
-*/
-
-/* !SPACE!
-
-$space %internal cfs_sector_read, cfs_sector_write
-$space %internal cfs_sectors_read, cfs_sectors_write
-$space %internal cfs_cluster_read, cfs_cluster_write
-$space %internal cfs_name_eq, cfs_entry_at, cfs_file_table_flush, cfs_map_load, cfs_map_flush
-$space %internal read_entry_by_index, split_path, chainfs_live_boot
-$space %export chainfs_split_parent, chainfs_read_entry_at
-$space %export chainfs_init, chainfs_root_disk, chainfs_format
-$space %export chainfs_find_file
-$space %export chainfs_find_free_file_entry, chainfs_read_block_map_entry
-$space %export chainfs_write_block_map_entry, chainfs_find_free_blocks
-$space %export chainfs_free_block_chain, chainfs_read_file
-$space %export chainfs_read_file_range, chainfs_write_file
-$space %export chainfs_link, chainfs_delete_file, chainfs_get_file_list
-$space %export chainfs_find_in_directory, chainfs_resolve_path
-$space %export chainfs_mkdir, chainfs_create_socket, chainfs_chdir
-$space %export chainfs_list_dir, chainfs_list_dir_range
-$space %export chainfs_get_current_path, chainfs_rmdir
-$space %export g_chainfs, g_chainfs_phys
-
-*/
-
 #include <kernel/drivers/fs/chainFS/chainfs.h>
 #include <kernel/api/errno.h>
 #include <kernel/drivers/disk/bio.h>
@@ -102,6 +123,7 @@ $space %export g_chainfs, g_chainfs_phys
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/multiboot2.h>
 #include <kernel/sync/sync.h>
+#include <kernel/time.h>
 #include <mm/kmem.h>
 #include <mm/vm/pmap.h>
 
@@ -116,7 +138,7 @@ static int		chainfs_ctx_lock_ready;
 
 #define	ENTRIES_PER_BLOCK \
     (CHAINFS_CLUSTER_SIZE / sizeof(chainfs_file_entry_t))
-#define	CHAINFS_BOOT_MAX_FILES	4096
+#define	CHAINFS_BOOT_MAX_FILES	32768
 #define	CFS_FORMAT_BATCH		64U
 #define	CFS_MAX_RUN_SECTORS	256U
 #define	CFS_LIVE_MODULE		"init"
@@ -134,11 +156,13 @@ static int		chainfs_ctx_lock_ready;
 
 int	chainfs_split_parent(const char *path, u32 *parent_block,
 	    char *leaf_out);
+static int	cfs_seek_block(u32 entry_block, u32 entry_offset,
+	    u32 start_block, u32 block_index, u32 *out_block);
 
 static int
 cfs_io_limit(void)
 {
-	u32	limit;
+	u32	limit, sectors_per_cluster;
 
 	limit = cfs->disk != NULL ? cfs->disk->max_io_sectors : 1;
 	if (limit == 0) {
@@ -146,6 +170,14 @@ cfs_io_limit(void)
 	}
 	if (limit > CFS_MAX_RUN_SECTORS) {
 		limit = CFS_MAX_RUN_SECTORS;
+	}
+	sectors_per_cluster = cfs->sectors_per_cluster;
+	if (sectors_per_cluster == 0) {
+		sectors_per_cluster = 1;
+	}
+	limit /= sectors_per_cluster;
+	if (limit == 0) {
+		limit = 1;
 	}
 	return ((int)limit);
 }
@@ -364,8 +396,9 @@ chainfs_sync(void)
 	if (ret == 0) {
 		ret = cfs_file_table_flush();
 	}
-	if (cfs->disk != NULL) {
-		(void)bio_flush(cfs->disk);
+	if (ret == 0 && cfs->disk != NULL &&
+	    bio_flush(cfs->disk) != BIO_STATUS_OK) {
+		ret = -API_ERR_IO;
 	}
 	return (ret);
 }
@@ -419,8 +452,6 @@ chainfs_init(disk_t *disk)
 	    cfs->superblock.file_table_block_count +
 	    cfs->superblock.block_map_block_count;
 
-	cfs->current_dir_block =
-	    cfs->superblock.root_dir_block;
 	cfs->alloc_hint = 0;
 	cfs_map_invalidate();
 
@@ -655,9 +686,11 @@ chainfs_format_disk(disk_t *disk, u64 total_blocks, u32 max_files)
 	entries[0].name[0] = '/';
 	entries[0].name[1] = 0;
 	entries[0].size = 0;
-	entries[0].start_block = 0;
+	entries[0].start_block = CHAINFS_EOF_MARKER;
 	entries[0].parent_block = 0xFFFFFFFF;
+	entries[0].inode = 1;
 	entries[0].nlink = 1;
+	entries[0].mode = POSIX_S_IFDIR | 0755;
 	error = bio_write(disk, spc, spc, buffer);
 	if (error != BIO_STATUS_OK) {
 		goto fail;
@@ -706,22 +739,6 @@ chainfs_format(u32 total_blocks, u32 max_files)
 	return (chainfs_init(cfs->disk));
 }
 
-int
-chainfs_find_file(const char *filename, chainfs_file_entry_t *entry,
-    u32 *entry_block, u32 *entry_offset)
-{
-	if (!filename || filename[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
-	}
-	if (strchr(filename, '/') != 0) {
-		return (chainfs_resolve_path(filename, entry,
-		    entry_block, entry_offset));
-	}
-
-	return (chainfs_find_in_directory(
-	    cfs->current_dir_block, filename, entry,
-	    entry_block, entry_offset));
-}
 static chainfs_file_entry_t *
 cfs_entry_at(u32 i)
 {
@@ -732,6 +749,119 @@ cfs_entry_at(u32 i)
 	offset = i % cfs->entries_per_cluster;
 	return ((chainfs_file_entry_t *)(cfs->file_table +
 	    (u64)cluster * CHAINFS_CLUSTER_SIZE) + offset);
+}
+
+static int
+cfs_inode_allocate(u64 *inode)
+{
+	u64	maximum;
+	u32	i, total_slots;
+
+	if (inode == NULL || cfs->file_table == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	total_slots = cfs->superblock.file_table_block_count *
+	    cfs->entries_per_cluster;
+	if (total_slots > cfs->superblock.total_files) {
+		total_slots = cfs->superblock.total_files;
+	}
+	maximum = 0;
+	for (i = 0; i < total_slots; i++) {
+		if (cfs_entry_at(i)->status == 1 &&
+		    cfs_entry_at(i)->inode > maximum) {
+			maximum = cfs_entry_at(i)->inode;
+		}
+	}
+	if (maximum == 0xFFFFFFFFFFFFFFFFULL) {
+		return (-API_ERR_NO_SPACE);
+	}
+	*inode = maximum + 1;
+	return (0);
+}
+
+static int
+cfs_inode_sync(const chainfs_file_entry_t *source)
+{
+	chainfs_file_entry_t	*entry;
+	u32			i, total_slots;
+
+	if (source == NULL || source->inode == 0 ||
+	    cfs->file_table == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	total_slots = cfs->superblock.file_table_block_count *
+	    cfs->entries_per_cluster;
+	if (total_slots > cfs->superblock.total_files) {
+		total_slots = cfs->superblock.total_files;
+	}
+	for (i = 0; i < total_slots; i++) {
+		entry = cfs_entry_at(i);
+		if (entry->status != 1 || entry->inode != source->inode) {
+			continue;
+		}
+		entry->type = source->type;
+		entry->flags = source->flags;
+		entry->size = source->size;
+		entry->start_block = source->start_block;
+		entry->nlink = source->nlink;
+		entry->mode = source->mode;
+		entry->uid = source->uid;
+		entry->gid = source->gid;
+		entry->atime = source->atime;
+		entry->mtime = source->mtime;
+		entry->ctime = source->ctime;
+		entry->atime_nsec = source->atime_nsec;
+		entry->mtime_nsec = source->mtime_nsec;
+		entry->ctime_nsec = source->ctime_nsec;
+		memcpy(entry->reserved, source->reserved,
+		    sizeof(entry->reserved));
+		cfs->file_table_dirty[i / cfs->entries_per_cluster] = 1;
+	}
+	return (0);
+}
+
+static int
+cfs_entry_initialize(chainfs_file_entry_t *entry, u8 type,
+    const char *name, u32 parent)
+{
+	struct timespec	now;
+	u64		inode;
+	u32		mode;
+	int		ret;
+
+	if (entry == NULL || name == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	ret = cfs_inode_allocate(&inode);
+	if (ret != 0) {
+		return (ret);
+	}
+	if (type == CHAINFS_TYPE_DIR) {
+		mode = POSIX_S_IFDIR | 0755;
+	} else if (type == CHAINFS_TYPE_SYMLINK) {
+		mode = POSIX_S_IFLNK | 0777;
+	} else if (type == CHAINFS_TYPE_SOCK) {
+		mode = POSIX_S_IFSOCK | 0600;
+	} else {
+		mode = POSIX_S_IFREG | 0644;
+	}
+	getnanotime(&now);
+	memset(entry, 0, sizeof(*entry));
+	entry->status = 1;
+	entry->type = type;
+	strcpy(entry->name, name);
+	entry->parent_block = parent;
+	entry->start_block = CHAINFS_EOF_MARKER;
+	entry->inode = inode;
+	entry->nlink = 1;
+	entry->mode = mode;
+	entry->atime = (s64)now.tv_sec;
+	entry->mtime = (s64)now.tv_sec;
+	entry->ctime = (s64)now.tv_sec;
+	entry->atime_nsec = (u32)now.tv_nsec;
+	entry->mtime_nsec = (u32)now.tv_nsec;
+	entry->ctime_nsec = (u32)now.tv_nsec;
+	return (0);
 }
 
 int
@@ -888,7 +1018,7 @@ chainfs_read_file(const char *filename, u8 *buffer, u32 buffer_size,
 	u32			run, full, last_block;
 	int			ret;
 
-	ret = chainfs_find_file(filename, &entry, &entry_block,
+	ret = chainfs_resolve_path(filename, &entry, &entry_block,
 	    &entry_offset);
 	if (ret != 0) {
 		drivers_log("ChainFS: File '%s' not found\n",
@@ -970,16 +1100,16 @@ chainfs_read_file(const char *filename, u8 *buffer, u32 buffer_size,
 }
 
 int
-chainfs_truncate(const char *filename, u32 size)
+chainfs_truncate(const char *filename, u64 size)
 {
 	chainfs_file_entry_t	entry;
-	chainfs_file_entry_t	*entries;
+	struct timespec		now;
+	u32			*blocks;
 	u32			entry_block, entry_offset;
-	u32			parent_block, blocks_needed;
-	u32			*allocated_blocks;
-	u32			i, next_block, name_len;
-	char			file_name[32];
-	int			file_exists, ret;
+	u32			old_blocks, new_blocks, added;
+	u32			current, next, tail, i, zero_start;
+	u64			block_count;
+	int			ret;
 
 	if (cfs->superblock.magic != CHAINFS_MAGIC) {
 		return (-API_ERR_IO);
@@ -987,86 +1117,123 @@ chainfs_truncate(const char *filename, u32 size)
 	if (filename == NULL) {
 		return (-API_ERR_BAD_VALUE);
 	}
-
-	ret = chainfs_split_parent(filename, &parent_block, file_name);
+	block_count = (size + CHAINFS_CLUSTER_SIZE - 1) /
+	    CHAINFS_CLUSTER_SIZE;
+	if (block_count == 0) {
+		block_count = 1;
+	}
+	if (block_count > 0xFFFFFFFFULL) {
+		return (-API_ERR_FILE_TOO_BIG);
+	}
+	ret = chainfs_resolve_path(filename, &entry, &entry_block,
+	    &entry_offset);
 	if (ret != 0) {
 		return (ret);
 	}
+	if (entry.type != CHAINFS_TYPE_FILE) {
+		return (entry.type == CHAINFS_TYPE_DIR ?
+		    -API_ERR_IS_DIR : -API_ERR_BAD_VALUE);
+	}
+	if (entry.size == size) {
+		return (0);
+	}
+	old_blocks = (u32)((entry.size + CHAINFS_CLUSTER_SIZE - 1) /
+	    CHAINFS_CLUSTER_SIZE);
+	if (old_blocks == 0) {
+		old_blocks = 1;
+	}
+	new_blocks = (u32)block_count;
+	current = entry.start_block;
+	if (current == CHAINFS_EOF_MARKER) {
+		return (-API_ERR_IO);
+	}
 
-	ret = chainfs_find_file(filename, &entry, &entry_block,
-	    &entry_offset);
-	file_exists = (ret == 0);
-	if (file_exists) {
-		if (entry.type == CHAINFS_TYPE_DIR) {
-			return (-API_ERR_IS_DIR);
+	if (new_blocks < old_blocks) {
+		ret = cfs_seek_block(entry_block, entry_offset,
+		    entry.start_block, new_blocks - 1, &current);
+		if (ret != 0) {
+			return (ret);
 		}
-		chainfs_free_block_chain(entry.start_block);
-	} else {
-		ret = chainfs_find_free_file_entry(&entry_block,
-		    &entry_offset);
+		ret = chainfs_read_block_map_entry(current, &tail);
+		if (ret != 0) {
+			return (ret);
+		}
+		ret = chainfs_write_block_map_entry(current,
+		    CHAINFS_EOF_MARKER);
+		if (ret != 0) {
+			return (ret);
+		}
+		if (tail != CHAINFS_EOF_MARKER) {
+			chainfs_free_block_chain(tail);
+		}
+	} else if (new_blocks > old_blocks) {
+		added = new_blocks - old_blocks;
+		if (added > 0xFFFFFFFFU / sizeof(u32)) {
+			return (-API_ERR_FILE_TOO_BIG);
+		}
+		blocks = kmem_alloc(added * sizeof(u32));
+		if (blocks == NULL) {
+			return (-API_ERR_NO_MEMORY);
+		}
+		ret = chainfs_find_free_blocks(added, blocks);
+		if (ret != 0) {
+			kmem_free(blocks);
+			return (ret);
+		}
+		memset(cfs->sector_buffer, 0, CHAINFS_CLUSTER_SIZE);
+		for (i = 0; i < added; i++) {
+			if (cfs_sector_write(cfs->data_area_start + blocks[i],
+			    cfs->sector_buffer) != BIO_STATUS_OK) {
+				kmem_free(blocks);
+				return (-API_ERR_IO);
+			}
+		}
+		ret = cfs_seek_block(entry_block, entry_offset,
+		    entry.start_block, old_blocks - 1, &current);
+		if (ret == 0) {
+			ret = chainfs_write_block_map_entry(current, blocks[0]);
+		}
+		for (i = 0; ret == 0 && i < added; i++) {
+			next = i + 1 < added ? blocks[i + 1] :
+			    CHAINFS_EOF_MARKER;
+			ret = chainfs_write_block_map_entry(blocks[i], next);
+		}
+		kmem_free(blocks);
 		if (ret != 0) {
 			return (ret);
 		}
 	}
 
-	blocks_needed = (size + CHAINFS_CLUSTER_SIZE - 1) /
-	    CHAINFS_CLUSTER_SIZE;
-	if (blocks_needed == 0) {
-		blocks_needed = 1;
-	}
-
-	allocated_blocks = (u32 *)kmem_alloc(
-	    (u64)blocks_needed * sizeof(u32));
-	if (allocated_blocks == NULL) {
-		return (-API_ERR_NO_MEMORY);
-	}
-	if (chainfs_find_free_blocks(blocks_needed,
-	    allocated_blocks) != 0) {
-		kmem_free(allocated_blocks);
-		return (-API_ERR_NO_SPACE);
-	}
-
-	for (i = 0; i < blocks_needed; i++) {
-		next_block = (i + 1 < blocks_needed) ?
-		    allocated_blocks[i + 1] : CHAINFS_EOF_MARKER;
-		if (chainfs_write_block_map_entry(allocated_blocks[i],
-		    next_block) != 0) {
-			kmem_free(allocated_blocks);
+	zero_start = (u32)(size % CHAINFS_CLUSTER_SIZE);
+	if (zero_start != 0 || size == 0) {
+		ret = cfs_seek_block(entry_block, entry_offset,
+		    entry.start_block, new_blocks - 1, &current);
+		if (ret != 0) {
+			return (ret);
+		}
+		if (cfs_sector_read(cfs->data_area_start + current,
+		    cfs->sector_buffer) != BIO_STATUS_OK) {
+			return (-API_ERR_IO);
+		}
+		memset(cfs->sector_buffer + zero_start, 0,
+		    CHAINFS_CLUSTER_SIZE - zero_start);
+		if (cfs_sector_write(cfs->data_area_start + current,
+		    cfs->sector_buffer) != BIO_STATUS_OK) {
 			return (-API_ERR_IO);
 		}
 	}
-
-	if (cfs_sector_read(entry_block, cfs->sector_buffer) !=
-	    BIO_STATUS_OK) {
-		kmem_free(allocated_blocks);
-		return (-API_ERR_IO);
+	entry.size = size;
+	getnanotime(&now);
+	entry.mtime = (s64)now.tv_sec;
+	entry.ctime = (s64)now.tv_sec;
+	entry.mtime_nsec = (u32)now.tv_nsec;
+	entry.ctime_nsec = (u32)now.tv_nsec;
+	ret = cfs_inode_sync(&entry);
+	if (ret != 0) {
+		return (ret);
 	}
-	entries = (chainfs_file_entry_t *)cfs->sector_buffer;
-	entries[entry_offset].status = 1;
-	entries[entry_offset].type = CHAINFS_TYPE_FILE;
-	for (i = 0; i < 30; i++) {
-		entries[entry_offset].name[i] = 0;
-	}
-	name_len = strlen(file_name);
-	for (i = 0; i < name_len; i++) {
-		entries[entry_offset].name[i] = file_name[i];
-	}
-	entries[entry_offset].size = size;
-	entries[entry_offset].start_block = allocated_blocks[0];
-	entries[entry_offset].parent_block = parent_block;
-	if (!file_exists) {
-		entries[entry_offset].nlink = 1;
-	}
-	if (cfs_sector_write(entry_block, cfs->sector_buffer) !=
-	    BIO_STATUS_OK) {
-		kmem_free(allocated_blocks);
-		return (-API_ERR_IO);
-	}
-
-	kmem_free(allocated_blocks);
 	cfs->seek_entry_block = CHAINFS_MAP_NONE;
-	(void)cfs_flush_metadata();
-	return (0);
+	return (cfs_flush_metadata());
 }
 
 static int
@@ -1112,6 +1279,7 @@ chainfs_write_file_range(const char *filename, const u8 *data, u32 size,
     u32 offset)
 {
 	chainfs_file_entry_t	entry;
+	struct timespec		now;
 	u32			entry_block, entry_offset;
 	u32			block_index, intra, current_block;
 	u32			remaining, done, run, chunk, next_block;
@@ -1128,7 +1296,7 @@ chainfs_write_file_range(const char *filename, const u8 *data, u32 size,
 		return (0);
 	}
 
-	ret = chainfs_find_file(filename, &entry, &entry_block,
+	ret = chainfs_resolve_path(filename, &entry, &entry_block,
 	    &entry_offset);
 	if (ret != 0) {
 		return (ret);
@@ -1169,8 +1337,7 @@ chainfs_write_file_range(const char *filename, const u8 *data, u32 size,
 		done += chunk;
 		remaining -= chunk;
 		if (remaining == 0) {
-			(void)cfs_flush_metadata();
-			return (0);
+			goto complete;
 		}
 		if (chainfs_read_block_map_entry(current_block,
 		    &next_block) != 0) {
@@ -1248,8 +1415,17 @@ chainfs_write_file_range(const char *filename, const u8 *data, u32 size,
 		cfs->seek_block = current_block;
 	}
 
-	(void)cfs_flush_metadata();
-	return (0);
+complete:
+	getnanotime(&now);
+	entry.mtime = (s64)now.tv_sec;
+	entry.ctime = (s64)now.tv_sec;
+	entry.mtime_nsec = (u32)now.tv_nsec;
+	entry.ctime_nsec = (u32)now.tv_nsec;
+	ret = cfs_inode_sync(&entry);
+	if (ret != 0) {
+		return (ret);
+	}
+	return (cfs_flush_metadata());
 }
 
 int
@@ -1260,14 +1436,14 @@ chainfs_read_file_range(const char *filename, u8 *buffer,
 	u32			entry_block, entry_offset;
 	u32			remaining, block_index, intra_offset;
 	u32			current_block, copied, real_sector;
-	u32			to_copy, next_block;
+	u32			to_copy, next_block, run, last_block;
 	int			ret;
 
 	if (bytes_read == NULL || buffer == NULL) {
 		return (-API_ERR_BAD_VALUE);
 	}
 
-	ret = chainfs_find_file(filename, &entry, &entry_block,
+	ret = chainfs_resolve_path(filename, &entry, &entry_block,
 	    &entry_offset);
 	if (ret != 0) {
 		return (ret);
@@ -1296,7 +1472,7 @@ chainfs_read_file_range(const char *filename, u8 *buffer,
 	}
 
 	copied = 0;
-	while (remaining > 0) {
+	if (intra_offset != 0) {
 		real_sector = cfs->data_area_start + current_block;
 		if (cfs_sector_read(real_sector,
 		    cfs->sector_buffer) != BIO_STATUS_OK) {
@@ -1314,22 +1490,71 @@ chainfs_read_file_range(const char *filename, u8 *buffer,
 		copied += to_copy;
 		remaining -= to_copy;
 		intra_offset = 0;
-
 		if (remaining == 0) {
-			break;
+			goto complete;
 		}
-
 		if (chainfs_read_block_map_entry(current_block,
 		    &next_block) != 0) {
 			return (-API_ERR_IO);
 		}
 		if (next_block == CHAINFS_EOF_MARKER) {
-			break;
+			return (-API_ERR_IO);
 		}
 		current_block = next_block;
 		block_index++;
 	}
 
+	while (remaining >= CHAINFS_CLUSTER_SIZE) {
+		run = 1;
+		last_block = current_block;
+		while ((u64)(run + 1) * CHAINFS_CLUSTER_SIZE <= remaining) {
+			if (chainfs_read_block_map_entry(last_block,
+			    &next_block) != 0) {
+				return (-API_ERR_IO);
+			}
+			if (next_block == CHAINFS_EOF_MARKER ||
+			    next_block != last_block + 1) {
+				break;
+			}
+			last_block = next_block;
+			run++;
+		}
+		real_sector = cfs->data_area_start + current_block;
+		if (cfs_sectors_read(real_sector, run, buffer + copied) !=
+		    BIO_STATUS_OK) {
+			return (-API_ERR_IO);
+		}
+		to_copy = run * CHAINFS_CLUSTER_SIZE;
+		copied += to_copy;
+		remaining -= to_copy;
+		block_index += run - 1;
+		current_block = last_block;
+		if (remaining == 0) {
+			goto complete;
+		}
+		if (chainfs_read_block_map_entry(current_block,
+		    &next_block) != 0) {
+			return (-API_ERR_IO);
+		}
+		if (next_block == CHAINFS_EOF_MARKER) {
+			return (-API_ERR_IO);
+		}
+		current_block = next_block;
+		block_index++;
+	}
+
+	if (remaining != 0) {
+		real_sector = cfs->data_area_start + current_block;
+		if (cfs_sector_read(real_sector,
+		    cfs->sector_buffer) != BIO_STATUS_OK) {
+			return (-API_ERR_IO);
+		}
+		memcpy(buffer + copied, cfs->sector_buffer, remaining);
+		copied += remaining;
+		remaining = 0;
+	}
+
+complete:
 	/* Record where the walk stopped so the next sequential read of this
 	 * file resumes from here instead of re-walking the chain. */
 	cfs->seek_entry_block = entry_block;
@@ -1356,7 +1581,7 @@ chainfs_split_parent(const char *path, u32 *parent_block, char *leaf_out)
 	if (path == NULL || parent_block == NULL || leaf_out == NULL) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	*parent_block = cfs->current_dir_block;
+	*parent_block = cfs->superblock.root_dir_block;
 	leaf = path;
 
 	if (strchr(path, '/') != 0) {
@@ -1404,7 +1629,7 @@ chainfs_split_parent(const char *path, u32 *parent_block, char *leaf_out)
 	if (leaf[0] == '\0') {
 		return (-API_ERR_BAD_VALUE);
 	}
-	if (strlen(leaf) > 29) {
+	if (strlen(leaf) > CHAINFS_MAX_FILENAME) {
 		return (-API_ERR_TOO_BIG);
 	}
 	strcpy(leaf_out, leaf);
@@ -1415,15 +1640,16 @@ int
 chainfs_write_file(const char *filename, const u8 *data, u32 size,
     u32 alloc_size)
 {
-	chainfs_file_entry_t	entry;
+	chainfs_file_entry_t	entry, updated;
+	chainfs_file_entry_t	*slot;
+	struct timespec		now;
 	u32			entry_block, entry_offset;
 	u32			parent_block, blocks_needed;
 	u32			*allocated_blocks, remaining, data_offset;
 	u32			real_sector, next_block, to_copy;
-	u32			name_len, i, j, run, full;
-	char			file_name[32];
+	u32			old_start, index, i, j, run, full;
+	char			file_name[CHAINFS_MAX_FILENAME + 1];
 	int			file_exists, ret;
-	chainfs_file_entry_t	*entries;
 
 	if (cfs->superblock.magic != CHAINFS_MAGIC) {
 		drivers_log("ChainFS: write failed, filesystem "
@@ -1436,7 +1662,7 @@ chainfs_write_file(const char *filename, const u8 *data, u32 size,
 	if (alloc_size < size) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	ret = chainfs_find_file(filename, &entry, &entry_block,
+	ret = chainfs_resolve_path(filename, &entry, &entry_block,
 	    &entry_offset);
 	file_exists = (ret == 0);
 
@@ -1446,11 +1672,10 @@ chainfs_write_file(const char *filename, const u8 *data, u32 size,
 	}
 
 	if (file_exists) {
-		if (entry.type == CHAINFS_TYPE_DIR) {
-			return (-API_ERR_IS_DIR);
+		if (entry.type != CHAINFS_TYPE_FILE) {
+			return (entry.type == CHAINFS_TYPE_DIR ?
+			    -API_ERR_IS_DIR : -API_ERR_BAD_VALUE);
 		}
-		chainfs_free_block_chain(entry.start_block);
-		cfs->seek_entry_block = CHAINFS_MAP_NONE;
 	} else {
 		ret = chainfs_find_free_file_entry(&entry_block,
 		    &entry_offset);
@@ -1464,6 +1689,7 @@ chainfs_write_file(const char *filename, const u8 *data, u32 size,
 			return (ret);
 		}
 	}
+	old_start = file_exists ? entry.start_block : CHAINFS_EOF_MARKER;
 
 	blocks_needed = (alloc_size + CHAINFS_CLUSTER_SIZE - 1) /
 	    CHAINFS_CLUSTER_SIZE;
@@ -1547,51 +1773,56 @@ chainfs_write_file(const char *filename, const u8 *data, u32 size,
 		return (-API_ERR_IO);
 	}
 
-	cfs_sector_read(entry_block,
-	    cfs->sector_buffer);
-	entries = (chainfs_file_entry_t *)
-	    cfs->sector_buffer;
-
-	entries[entry_offset].status = 1;
-	entries[entry_offset].type = CHAINFS_TYPE_FILE;
-	for (i = 0; i < 30; i++) {
-		entries[entry_offset].name[i] = 0;
-	}
-
-	name_len = strlen(file_name);
-	for (i = 0; i < name_len; i++) {
-		entries[entry_offset].name[i] = file_name[i];
-	}
-
-	entries[entry_offset].size = alloc_size;
-	entries[entry_offset].start_block = allocated_blocks[0];
-	entries[entry_offset].parent_block = parent_block;
+	index = (entry_block - 1) * cfs->entries_per_cluster +
+	    entry_offset;
+	slot = cfs_entry_at(index);
 	if (!file_exists) {
-		entries[entry_offset].nlink = 1;
+		ret = cfs_entry_initialize(slot, CHAINFS_TYPE_FILE,
+		    file_name, parent_block);
+		if (ret != 0) {
+			kmem_free(allocated_blocks);
+			return (ret);
+		}
 	}
-
-	cfs_sector_write(entry_block,
-	    cfs->sector_buffer);
+	updated = *slot;
+	updated.size = alloc_size;
+	updated.start_block = allocated_blocks[0];
+	getnanotime(&now);
+	updated.mtime = (s64)now.tv_sec;
+	updated.ctime = (s64)now.tv_sec;
+	updated.mtime_nsec = (u32)now.tv_nsec;
+	updated.ctime_nsec = (u32)now.tv_nsec;
+	ret = cfs_inode_sync(&updated);
+	if (ret == 0) {
+		ret = cfs_file_table_flush();
+	}
 
 	kmem_free(allocated_blocks);
-
-	/* Flush the entry (and any remaining dirty file-table cluster). */
-	(void)cfs_flush_metadata();
+	if (ret != 0) {
+		return (ret);
+	}
+	if (old_start != CHAINFS_EOF_MARKER) {
+		chainfs_free_block_chain(old_start);
+	}
+	cfs->seek_entry_block = CHAINFS_MAP_NONE;
+	ret = cfs_flush_metadata();
 
 	/*drivers_log("ChainFS: Wrote %u bytes to '%s' using "
 	    "%u blocks\n", size, filename, blocks_needed);*/
-	return (0);
+	return (ret);
 }
 int
 chainfs_symlink(const char *target, const char *linkpath)
 {
-	chainfs_file_entry_t	entry;
+	chainfs_file_entry_t	entry, new_entry;
 	u32			entry_block, entry_offset;
 	u32			parent_block;
-	u32			i, name_len;
+	u32			i, index;
 	u32			target_len;
-	char			file_name[32];
-	chainfs_file_entry_t	*entries;
+	char			file_name[CHAINFS_MAX_FILENAME + 1];
+	u32			*allocated_blocks;
+	u32			blocks_needed, remaining, data_offset;
+	u32			to_copy, real_sector, next_block, j;
 	int			ret;
 
 	if (cfs->superblock.magic != CHAINFS_MAGIC) {
@@ -1602,7 +1833,7 @@ chainfs_symlink(const char *target, const char *linkpath)
 	}
 
 	target_len = strlen(target);
-	if (target_len == 0 || target_len >= 256) {
+	if (target_len == 0 || target_len >= CHAINFS_MAX_PATH) {
 		return (-API_ERR_BAD_VALUE);
 	}
 
@@ -1620,60 +1851,30 @@ chainfs_symlink(const char *target, const char *linkpath)
 	if (ret != 0) {
 		return (ret);
 	}
-
-	cfs_sector_read(entry_block,
-	    cfs->sector_buffer);
-	entries = (chainfs_file_entry_t *)
-	    cfs->sector_buffer;
-
-	entries[entry_offset].status = 1;
-	entries[entry_offset].type = CHAINFS_TYPE_SYMLINK;
-	for (i = 0; i < 30; i++) {
-		entries[entry_offset].name[i] = 0;
+	ret = cfs_entry_initialize(&new_entry, CHAINFS_TYPE_SYMLINK,
+	    file_name, parent_block);
+	if (ret != 0) {
+		return (ret);
 	}
+	new_entry.size = target_len;
 
-	name_len = strlen(file_name);
-	if (name_len > 29) {
-		name_len = 29;
-	}
-	for (i = 0; i < name_len; i++) {
-		entries[entry_offset].name[i] = file_name[i];
-	}
-
-	entries[entry_offset].size = target_len;
-	entries[entry_offset].parent_block = parent_block;
-	entries[entry_offset].nlink = 1;
-
-	if (target_len <= 12) {
+	if (target_len <= sizeof(new_entry.reserved)) {
 		for (i = 0; i < target_len; i++) {
-			entries[entry_offset].reserved[i] =
-			    (u8)target[i];
+			new_entry.reserved[i] = (u8)target[i];
 		}
-		entries[entry_offset].start_block =
-		    CHAINFS_EOF_MARKER;
 	} else {
-		u32		blocks_needed;
-		u32		*allocated_blocks;
-		u32		remaining, data_offset, to_copy;
-		u32		real_sector, next_block;
-		u32		j;
-
 		blocks_needed = (target_len + CHAINFS_CLUSTER_SIZE -
 		    1) / CHAINFS_CLUSTER_SIZE;
 
 		allocated_blocks = (u32 *)kmem_alloc(
 		    blocks_needed * sizeof(u32));
 		if (!allocated_blocks) {
-			cfs_sector_write(entry_block,
-			    cfs->sector_buffer);
 			return (-API_ERR_NO_MEMORY);
 		}
 
 		if (chainfs_find_free_blocks(blocks_needed,
 		    allocated_blocks) != 0) {
 			kmem_free(allocated_blocks);
-			cfs_sector_write(entry_block,
-			    cfs->sector_buffer);
 			return (-API_ERR_NO_SPACE);
 		}
 
@@ -1697,40 +1898,45 @@ chainfs_symlink(const char *target, const char *linkpath)
 
 			real_sector = cfs->data_area_start +
 			    allocated_blocks[i];
-			cfs_sector_write(real_sector,
-			    cfs->sector_buffer);
+			if (cfs_sector_write(real_sector,
+			    cfs->sector_buffer) != BIO_STATUS_OK) {
+				kmem_free(allocated_blocks);
+				return (-API_ERR_IO);
+			}
 
 			next_block = (i + 1 < blocks_needed) ?
 			    allocated_blocks[i + 1] :
 			    CHAINFS_EOF_MARKER;
-			chainfs_write_block_map_entry(
+			ret = chainfs_write_block_map_entry(
 			    allocated_blocks[i], next_block);
+			if (ret != 0) {
+				kmem_free(allocated_blocks);
+				return (ret);
+			}
 
 			remaining -= to_copy;
 			data_offset += to_copy;
 		}
 
-		entries[entry_offset].start_block =
-		    allocated_blocks[0];
+		new_entry.start_block = allocated_blocks[0];
 		kmem_free(allocated_blocks);
 	}
-
-	cfs_sector_write(entry_block,
-	    cfs->sector_buffer);
-
-	(void)cfs_flush_metadata();
-	return (0);
+	index = (entry_block - 1) * cfs->entries_per_cluster +
+	    entry_offset;
+	*cfs_entry_at(index) = new_entry;
+	cfs->file_table_dirty[entry_block - 1] = 1;
+	return (cfs_flush_metadata());
 }
 
 int
 chainfs_link(const char *oldpath, const char *newpath)
 {
-	chainfs_file_entry_t	old_entry;
+	chainfs_file_entry_t	old_entry, existing, new_entry;
+	struct timespec		now;
 	u32			old_block, old_offset;
 	u32			entry_block, entry_offset;
-	u32			parent_block, i;
-	char			file_name[32];
-	chainfs_file_entry_t	*entries;
+	u32			parent_block, index;
+	char			file_name[CHAINFS_MAX_FILENAME + 1];
 	int			ret;
 
 	if (cfs->superblock.magic != CHAINFS_MAGIC) {
@@ -1740,7 +1946,7 @@ chainfs_link(const char *oldpath, const char *newpath)
 		return (-API_ERR_BAD_VALUE);
 	}
 
-	ret = chainfs_find_file(oldpath, &old_entry, &old_block,
+	ret = chainfs_resolve_path(oldpath, &old_entry, &old_block,
 	    &old_offset);
 	if (ret != 0) {
 		return (ret);
@@ -1755,7 +1961,7 @@ chainfs_link(const char *oldpath, const char *newpath)
 		return (ret);
 	}
 	if (chainfs_find_in_directory(parent_block, file_name,
-	    &old_entry, &old_block, &old_offset) == 0) {
+	    &existing, &entry_block, &entry_offset) == 0) {
 		return (-API_ERR_EXISTS);
 	}
 
@@ -1765,37 +1971,27 @@ chainfs_link(const char *oldpath, const char *newpath)
 		return (ret);
 	}
 
-	cfs_sector_read(old_block,
-	    cfs->sector_buffer);
-	entries = (chainfs_file_entry_t *)
-	    cfs->sector_buffer;
-	entries[old_offset].nlink++;
-	cfs_sector_write(old_block,
-	    cfs->sector_buffer);
-
-	cfs_sector_read(entry_block,
-	    cfs->sector_buffer);
-	entries = (chainfs_file_entry_t *)
-	    cfs->sector_buffer;
-
-	entries[entry_offset].status = 1;
-	entries[entry_offset].type = old_entry.type;
-	for (i = 0; i < 30; i++) {
-		entries[entry_offset].name[i] = 0;
+	if (old_entry.nlink == 0xFFFFFFFFU) {
+		return (-API_ERR_TOO_BIG);
 	}
-	for (i = 0; i < 29 && file_name[i] != '\0'; i++) {
-		entries[entry_offset].name[i] = file_name[i];
+	new_entry = old_entry;
+	memset(new_entry.name, 0, sizeof(new_entry.name));
+	strcpy(new_entry.name, file_name);
+	new_entry.parent_block = parent_block;
+	new_entry.nlink++;
+	getnanotime(&now);
+	new_entry.ctime = (s64)now.tv_sec;
+	new_entry.ctime_nsec = (u32)now.tv_nsec;
+	index = (entry_block - 1) * cfs->entries_per_cluster +
+	    entry_offset;
+	*cfs_entry_at(index) = new_entry;
+	cfs->file_table_dirty[entry_block - 1] = 1;
+	ret = cfs_inode_sync(&new_entry);
+	if (ret != 0) {
+		cfs_entry_at(index)->status = 0;
+		return (ret);
 	}
-	entries[entry_offset].size = old_entry.size;
-	entries[entry_offset].start_block = old_entry.start_block;
-	entries[entry_offset].parent_block = parent_block;
-	entries[entry_offset].nlink = 1;
-
-	cfs_sector_write(entry_block,
-	    cfs->sector_buffer);
-
-	(void)cfs_flush_metadata();
-	return (0);
+	return (cfs_flush_metadata());
 }
 
 int
@@ -1807,7 +2003,7 @@ chainfs_readlink(const char *path, char *buf, u32 bufsize)
 	u32			bytes_read;
 	int			ret;
 
-	ret = chainfs_find_file(path, &entry, &entry_block,
+	ret = chainfs_resolve_path(path, &entry, &entry_block,
 	    &entry_offset);
 	if (ret != 0) {
 		return (ret);
@@ -1821,7 +2017,7 @@ chainfs_readlink(const char *path, char *buf, u32 bufsize)
 		return (-API_ERR_BAD_VALUE);
 	}
 
-	if (entry.size <= 12 && entry.start_block ==
+	if (entry.size <= sizeof(entry.reserved) && entry.start_block ==
 	    CHAINFS_EOF_MARKER) {
 		u32	i;
 		u32	copy_len;
@@ -1855,15 +2051,139 @@ chainfs_readlink(const char *path, char *buf, u32 bufsize)
 }
 
 int
+chainfs_rename(const char *oldpath, const char *newpath)
+{
+	chainfs_file_entry_t source, source_shared, target, target_shared;
+	chainfs_file_entry_t ancestor;
+	struct timespec now;
+	char leaf[CHAINFS_MAX_FILENAME + 1];
+	chainfs_file_entry_t *src, *dst, *node;
+	u32 source_block, source_offset, target_block, target_offset;
+	u32 parent, source_index, index, slots, walked, old_start;
+	int ret, exists;
+
+	if (oldpath == NULL || newpath == NULL || cfs->file_table == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	ret = chainfs_resolve_path(oldpath, &source, &source_block,
+	    &source_offset);
+	if (ret != 0) {
+		return (ret);
+	}
+	source_index = (source_block - 1) * cfs->entries_per_cluster +
+	    source_offset;
+	if (source_index == cfs->superblock.root_dir_block) {
+		return (-API_ERR_BUSY);
+	}
+	ret = chainfs_split_parent(newpath, &parent, leaf);
+	if (ret != 0) {
+		return (ret);
+	}
+	ret = chainfs_find_in_directory(parent, leaf, &target,
+	    &target_block, &target_offset);
+	if (ret != 0 && ret != -API_ERR_NOT_FOUND) {
+		return (ret);
+	}
+	exists = ret == 0;
+	if (exists && source_block == target_block &&
+	    source_offset == target_offset) {
+		return (0);
+	}
+	if (exists && source.inode == target.inode) {
+		return (0);
+	}
+	slots = cfs->superblock.total_files;
+	if (source.type == CHAINFS_TYPE_DIR) {
+		if (exists && target.type != CHAINFS_TYPE_DIR) {
+			return (-API_ERR_NOT_DIR);
+		}
+		index = parent;
+		walked = 0;
+		while (index != cfs->superblock.root_dir_block) {
+			if (index == source_index) {
+				return (-API_ERR_BAD_VALUE);
+			}
+			if (index >= slots || walked++ >= slots) {
+				return (-API_ERR_IO);
+			}
+			ancestor = *cfs_entry_at(index);
+			if (ancestor.status != 1 ||
+			    ancestor.type != CHAINFS_TYPE_DIR) {
+				return (-API_ERR_IO);
+			}
+			index = ancestor.parent_block;
+		}
+		if (exists) {
+			index = (target_block - 1) * cfs->entries_per_cluster +
+			    target_offset;
+			for (walked = 0; walked < slots; walked++) {
+				node = cfs_entry_at(walked);
+				if (node->status == 1 && node->parent_block == index) {
+					return (-API_ERR_NOT_EMPTY);
+				}
+			}
+		}
+	} else if (exists && target.type == CHAINFS_TYPE_DIR) {
+		return (-API_ERR_IS_DIR);
+	}
+	src = cfs_entry_at(source_index);
+	old_start = CHAINFS_EOF_MARKER;
+	if (exists) {
+		index = (target_block - 1) * cfs->entries_per_cluster +
+		    target_offset;
+		dst = cfs_entry_at(index);
+		dst->status = 0;
+		cfs->file_table_dirty[target_block - 1] = 1;
+		if (target.nlink > 1) {
+			target_shared = target;
+			target_shared.nlink--;
+			getnanotime(&now);
+			target_shared.ctime = (s64)now.tv_sec;
+			target_shared.ctime_nsec = (u32)now.tv_nsec;
+			ret = cfs_inode_sync(&target_shared);
+			if (ret != 0) {
+				*dst = target;
+				return (ret);
+			}
+		} else if (target.type != CHAINFS_TYPE_DIR &&
+		    !(target.type == CHAINFS_TYPE_SYMLINK &&
+		    target.start_block == CHAINFS_EOF_MARKER)) {
+			old_start = target.start_block;
+		}
+	}
+	memset(src->name, 0, sizeof(src->name));
+	strcpy(src->name, leaf);
+	src->parent_block = parent;
+	cfs->file_table_dirty[source_block - 1] = 1;
+	source_shared = source;
+	getnanotime(&now);
+	source_shared.ctime = (s64)now.tv_sec;
+	source_shared.ctime_nsec = (u32)now.tv_nsec;
+	ret = cfs_inode_sync(&source_shared);
+	if (ret != 0) {
+		return (ret);
+	}
+	ret = cfs_file_table_flush();
+	if (ret != 0) {
+		return (ret);
+	}
+	if (old_start != CHAINFS_EOF_MARKER) {
+		chainfs_free_block_chain(old_start);
+	}
+	return (cfs_flush_metadata());
+}
+
+int
 chainfs_delete_file(const char *filename)
 {
-	chainfs_file_entry_t	entry;
+	chainfs_file_entry_t	entry, updated;
+	chainfs_file_entry_t	*slot;
+	struct timespec		now;
 	u32			entry_block, entry_offset;
-	u32			start_block;
-	chainfs_file_entry_t	*entries;
+	u32			index, start_block;
 	int			ret;
 
-	ret = chainfs_find_file(filename, &entry, &entry_block,
+	ret = chainfs_resolve_path(filename, &entry, &entry_block,
 	    &entry_offset);
 	if (ret != 0) {
 		drivers_log("ChainFS: File '%s' not found\n",
@@ -1876,34 +2196,34 @@ chainfs_delete_file(const char *filename)
 		return (-API_ERR_IS_DIR);
 	}
 
-	cfs_sector_read(entry_block,
-	    cfs->sector_buffer);
-	entries = (chainfs_file_entry_t *)
-	    cfs->sector_buffer;
-
-	if (entries[entry_offset].nlink > 1) {
-		entries[entry_offset].nlink--;
-		cfs_sector_write(entry_block,
-		    cfs->sector_buffer);
+	index = (entry_block - 1) * cfs->entries_per_cluster +
+	    entry_offset;
+	slot = cfs_entry_at(index);
+	start_block = entry.start_block;
+	slot->status = 0;
+	cfs->file_table_dirty[entry_block - 1] = 1;
+	if (entry.nlink > 1) {
+		updated = entry;
+		updated.nlink--;
+		getnanotime(&now);
+		updated.ctime = (s64)now.tv_sec;
+		updated.ctime_nsec = (u32)now.tv_nsec;
+		ret = cfs_inode_sync(&updated);
+		if (ret != 0) {
+			*slot = entry;
+			return (ret);
+		}
+		ret = cfs_flush_metadata();
 	} else {
-		start_block = entry.start_block;
-		entries[entry_offset].status = 0;
-		cfs_sector_write(entry_block,
-		    cfs->sector_buffer);
-		chainfs_free_block_chain(start_block);
+		ret = cfs_file_table_flush();
+		if (ret == 0 && start_block != CHAINFS_EOF_MARKER) {
+			chainfs_free_block_chain(start_block);
+			ret = cfs_flush_metadata();
+		}
 	}
-
-	drivers_log("ChainFS: Deleted file '%s'\n", filename);
-	(void)cfs_flush_metadata();
-	return (0);
-}
-
-int
-chainfs_get_file_list(chainfs_file_entry_t *files, u32 max_files,
-    u32 *file_count)
-{
-	return (chainfs_list_dir("", files, max_files,
-	    file_count));
+	cfs->seek_entry_block = CHAINFS_MAP_NONE;
+	//drivers_log("ChainFS: Deleted file '%s'\n", filename);
+	return (ret);
 }
 
 static int
@@ -1962,47 +2282,61 @@ chainfs_read_entry_at(u32 entry_block, u32 entry_offset,
 	return (0);
 }
 
-static int
-split_path(const char *path, char components[][32], int max_components)
+int
+chainfs_setattr(const char *path, u32 mask, u32 mode, u32 uid,
+    u32 gid, s64 atime, u32 atime_nsec, s64 mtime, u32 mtime_nsec)
 {
-	int	count, start, len, i, j;
+	chainfs_file_entry_t	entry;
+	struct timespec		now;
+	u32			entry_block, entry_offset;
+	int			ret;
 
-	count = 0;
-	start = 0;
-	len = strlen(path);
-
-	if (len > 0 && path[0] == '/') {
-		start = 1;
+	if (path == NULL || mask == 0 || (mask & ~VFS_ATTR_ALL) != 0) {
+		return (-API_ERR_BAD_VALUE);
 	}
-
-	for (i = start; i <= len && count < max_components; i++) {
-		if (path[i] == '/' || path[i] == 0) {
-			int	comp_len;
-
-			comp_len = i - start;
-			if (comp_len > 0 && comp_len < 31) {
-				for (j = 0; j < comp_len; j++) {
-					components[count][j] =
-					    path[start + j];
-				}
-				components[count][comp_len] = 0;
-				count++;
-			}
-			start = i + 1;
-		}
+	if (((mask & VFS_ATTR_ATIME) != 0 && atime_nsec >= 1000000000U) ||
+	    ((mask & VFS_ATTR_MTIME) != 0 && mtime_nsec >= 1000000000U)) {
+		return (-API_ERR_BAD_VALUE);
 	}
-
-	return (count);
+	ret = chainfs_resolve_path(path, &entry, &entry_block, &entry_offset);
+	if (ret != 0) {
+		return (ret);
+	}
+	if ((mask & VFS_ATTR_MODE) != 0) {
+		entry.mode = (entry.mode & POSIX_S_IFMT) |
+		    (mode & ~POSIX_S_IFMT);
+	}
+	if ((mask & VFS_ATTR_UID) != 0) {
+		entry.uid = uid;
+	}
+	if ((mask & VFS_ATTR_GID) != 0) {
+		entry.gid = gid;
+	}
+	if ((mask & VFS_ATTR_ATIME) != 0) {
+		entry.atime = atime;
+		entry.atime_nsec = atime_nsec;
+	}
+	if ((mask & VFS_ATTR_MTIME) != 0) {
+		entry.mtime = mtime;
+		entry.mtime_nsec = mtime_nsec;
+	}
+	getnanotime(&now);
+	entry.ctime = (s64)now.tv_sec;
+	entry.ctime_nsec = (u32)now.tv_nsec;
+	ret = cfs_inode_sync(&entry);
+	if (ret != 0) {
+		return (ret);
+	}
+	return (cfs_flush_metadata());
 }
 
-/* Fixed-length name compare: entry names are 30 bytes and may lack a
- * terminator, so strcmp is unsafe. */
+/* Compare an on-disk bounded name with a terminated path component. */
 static int
 cfs_name_eq(const char *a, const char *b)
 {
-	int	i;
+	u32	i;
 
-	for (i = 0; i < 30; i++) {
+	for (i = 0; i < sizeof(((chainfs_file_entry_t *)0)->name); i++) {
 		if (a[i] != b[i]) {
 			return (0);
 		}
@@ -2023,6 +2357,9 @@ chainfs_find_in_directory(u32 dir_block, const char *name,
 	if (!name || name[0] == '\0' || !entry || !entry_block ||
 	    !entry_offset || cfs->file_table == NULL) {
 		return (-API_ERR_BAD_VALUE);
+	}
+	if (strlen(name) > CHAINFS_MAX_FILENAME) {
+		return (-API_ERR_TOO_BIG);
 	}
 
 	total_slots = cfs->superblock.file_table_block_count *
@@ -2050,74 +2387,102 @@ int
 chainfs_resolve_path(const char *path, chainfs_file_entry_t *entry,
     u32 *entry_block, u32 *entry_offset)
 {
-	char	components[16][32];
-	int	comp_count, i;
-	u32	current_block, root_idx, root_block, root_offset;
-	u32	found_block, found_offset;
+	const char		*cursor, *next;
+	char			component[CHAINFS_MAX_FILENAME + 1];
+	u32	current_block;
+	u32	found_block, found_offset, component_len, i;
 	chainfs_file_entry_t	found_entry;
-	chainfs_file_entry_t	*entries;
 	int			ret;
 
 	if (!path || !entry || !entry_block || !entry_offset ||
 	    path[0] == '\0') {
 		return (-API_ERR_BAD_VALUE);
 	}
-
-	comp_count = split_path(path, components, 16);
-
-	current_block = (path[0] == '/') ?
-	    cfs->superblock.root_dir_block :
-	    cfs->current_dir_block;
-
-	if (comp_count == 0 && path[0] == '/') {
-		root_idx = cfs->superblock.root_dir_block;
-		root_block = 1 + (root_idx / ENTRIES_PER_BLOCK);
-		root_offset = root_idx % ENTRIES_PER_BLOCK;
-		cfs_sector_read(root_block,
-		    cfs->sector_buffer);
-		entries = (chainfs_file_entry_t *)
-		    cfs->sector_buffer;
-		*entry = entries[root_offset];
-		*entry_block = root_block;
-		*entry_offset = root_offset;
-		return (0);
+	if (strlen(path) >= CHAINFS_MAX_PATH) {
+		return (-API_ERR_TOO_BIG);
 	}
 
-	for (i = 0; i < comp_count; i++) {
+	current_block = cfs->superblock.root_dir_block;
+	cursor = path;
+	while (*cursor == '/') {
+		cursor++;
+	}
+	if (*cursor == '\0') {
+		return (read_entry_by_index(current_block, entry,
+		    entry_block, entry_offset));
+	}
+
+	for (;;) {
+		next = cursor;
+		while (*next != '/' && *next != '\0') {
+			next++;
+		}
+		component_len = (u32)(next - cursor);
+		if (component_len > CHAINFS_MAX_FILENAME) {
+			return (-API_ERR_TOO_BIG);
+		}
+		for (i = 0; i < component_len; i++) {
+			component[i] = cursor[i];
+		}
+		component[component_len] = '\0';
+		while (*next == '/') {
+			next++;
+		}
+		if (component_len == 1 && component[0] == '.') {
+			if (*next == '\0') {
+				return (read_entry_by_index(current_block, entry,
+				    entry_block, entry_offset));
+			}
+			cursor = next;
+			continue;
+		}
+		if (component_len == 2 && component[0] == '.' &&
+		    component[1] == '.') {
+			if (current_block != cfs->superblock.root_dir_block) {
+				ret = read_entry_by_index(current_block,
+				    &found_entry, NULL, NULL);
+				if (ret != 0) {
+					return (ret);
+				}
+				current_block = found_entry.parent_block;
+			}
+			if (*next == '\0') {
+				return (read_entry_by_index(current_block, entry,
+				    entry_block, entry_offset));
+			}
+			cursor = next;
+			continue;
+		}
 		ret = chainfs_find_in_directory(current_block,
-		    components[i], &found_entry, &found_block,
+		    component, &found_entry, &found_block,
 		    &found_offset);
 		if (ret != 0) {
 			return (ret);
 		}
-
-		if (i == comp_count - 1) {
+		if (*next == '\0') {
 			*entry = found_entry;
 			*entry_block = found_block;
 			*entry_offset = found_offset;
 			return (0);
-		} else {
-			if (found_entry.type != CHAINFS_TYPE_DIR) {
-				return (-API_ERR_NOT_DIR);
-			}
-			current_block = (found_block - 1) *
-			    ENTRIES_PER_BLOCK + found_offset;
 		}
+		if (found_entry.type != CHAINFS_TYPE_DIR) {
+			return (-API_ERR_NOT_DIR);
+		}
+		current_block = (found_block - 1) *
+		    ENTRIES_PER_BLOCK + found_offset;
+		cursor = next;
 	}
-
-	return (-API_ERR_NOT_FOUND);
 }
 
 int
 chainfs_mkdir(const char *path)
 {
-	char			dir_name[32];
+	char			dir_name[CHAINFS_MAX_FILENAME + 1];
 	chainfs_file_entry_t	existing_entry;
 	u32			parent_block;
 	u32			existing_block, existing_offset;
 	u32			entry_block, entry_offset;
-	u32			i;
-	chainfs_file_entry_t	*entries;
+	u32			index;
 	int			ret;
 
 	if (cfs->superblock.magic != CHAINFS_MAGIC) {
@@ -2148,65 +2513,17 @@ chainfs_mkdir(const char *path)
 		return (ret);
 	}
 
-	cfs_sector_read(entry_block,
-	    cfs->sector_buffer);
-	entries = (chainfs_file_entry_t *)
-	    cfs->sector_buffer;
-
-	entries[entry_offset].status = 1;
-	entries[entry_offset].type = CHAINFS_TYPE_DIR;
-	for (i = 0; i < 30; i++) {
-		entries[entry_offset].name[i] = 0;
-	}
-	strcpy(entries[entry_offset].name, dir_name);
-	entries[entry_offset].size = 0;
-	entries[entry_offset].start_block = 0;
-	entries[entry_offset].parent_block = parent_block;
-	entries[entry_offset].nlink = 1;
-
-	cfs_sector_write(entry_block,
-	    cfs->sector_buffer);
-
-	drivers_log("ChainFS: Created directory: %s\n", path);
-	(void)cfs_flush_metadata();
-	return (0);
-}
-
-int
-chainfs_chdir(const char *path)
-{
-	chainfs_file_entry_t	entry;
-	u32			entry_block, entry_offset;
-	int			ret;
-
-	ret = chainfs_resolve_path(path, &entry, &entry_block,
-	    &entry_offset);
+	index = (entry_block - 1) * cfs->entries_per_cluster +
+	    entry_offset;
+	ret = cfs_entry_initialize(cfs_entry_at(index), CHAINFS_TYPE_DIR,
+	    dir_name, parent_block);
 	if (ret != 0) {
-		drivers_log("ChainFS: Directory not found: %s\n",
-		    path);
 		return (ret);
 	}
+	cfs->file_table_dirty[entry_block - 1] = 1;
 
-	if (entry.type != CHAINFS_TYPE_DIR) {
-		drivers_log("ChainFS: Not a directory: %s\n",
-		    path);
-		return (-API_ERR_NOT_DIR);
-	}
-
-	cfs->current_dir_block =
-	    (entry_block - 1) * ENTRIES_PER_BLOCK +
-	    entry_offset;
-	drivers_log("ChainFS: Changed directory to: %s\n",
-	    path);
-	return (0);
-}
-
-int
-chainfs_list_dir(const char *path, chainfs_file_entry_t *files,
-    u32 max_files, u32 *file_count)
-{
-	return (chainfs_list_dir_range(path, 0, files, max_files,
-	    file_count, NULL));
+	drivers_log("ChainFS: Created directory: %s\n", path);
+	return (cfs_flush_metadata());
 }
 
 int
@@ -2224,25 +2541,16 @@ chainfs_list_dir_range(const char *path, u32 start,
 		return (-API_ERR_BAD_VALUE);
 	}
 
-	if (path[0] == 0) {
-		dir_block = cfs->current_dir_block;
-	} else {
-		ret = chainfs_resolve_path(path, &dir_entry,
-		    &dir_block, &dir_offset);
-		if (ret != 0) {
-			drivers_log("ChainFS: Directory not "
-			    "found: %s\n", path);
-			return (ret);
-		}
-
-		if (dir_entry.type != CHAINFS_TYPE_DIR) {
-			drivers_log("ChainFS: Not a directory: "
-			    "%s\n", path);
-			return (-API_ERR_NOT_DIR);
-		}
-		dir_block = (dir_block - 1) *
-		    ENTRIES_PER_BLOCK + dir_offset;
+	ret = chainfs_resolve_path(path, &dir_entry, &dir_block, &dir_offset);
+	if (ret != 0) {
+		drivers_log("ChainFS: Directory not found: %s\n", path);
+		return (ret);
 	}
+	if (dir_entry.type != CHAINFS_TYPE_DIR) {
+		drivers_log("ChainFS: Not a directory: %s\n", path);
+		return (-API_ERR_NOT_DIR);
+	}
+	dir_block = (dir_block - 1) * ENTRIES_PER_BLOCK + dir_offset;
 
 	found = 0;
 	seen = 0;
@@ -2286,66 +2594,15 @@ chainfs_list_dir_range(const char *path, u32 start,
 	return (0);
 }
 
-char *
-chainfs_get_current_path(char *buffer, u32 buffer_size)
-{
-	char	temp_path[CHAINFS_MAX_PATH];
-	u32	current_idx;
-	chainfs_file_entry_t	entry;
-
-	if (cfs->current_dir_block ==
-	    cfs->superblock.root_dir_block) {
-		if (buffer_size >= 2) {
-			buffer[0] = '/';
-			buffer[1] = 0;
-			return (buffer);
-		}
-		return (0);
-	}
-
-	temp_path[0] = 0;
-	current_idx = cfs->current_dir_block;
-
-	while (current_idx !=
-	    cfs->superblock.root_dir_block &&
-	    current_idx != 0xFFFFFFFF) {
-		char	new_name[CHAINFS_MAX_PATH];
-
-		if (read_entry_by_index(current_idx, &entry,
-		    NULL, NULL) != 0) {
-			break;
-		}
-
-		new_name[0] = '/';
-		strcpy(new_name + 1, entry.name);
-		strcat(new_name, temp_path);
-		strcpy(temp_path, new_name);
-
-		current_idx = entry.parent_block;
-	}
-
-	if (strlen(temp_path) == 0) {
-		strcpy(temp_path, "/");
-	}
-
-	if (strlen(temp_path) < buffer_size) {
-		strcpy(buffer, temp_path);
-		return (buffer);
-	}
-
-	return (0);
-}
-
 int
 chainfs_create_socket(const char *path)
 {
-	char			sock_name[32];
+	char			sock_name[CHAINFS_MAX_FILENAME + 1];
 	chainfs_file_entry_t	existing_entry;
 	u32			parent_block;
 	u32			existing_block, existing_offset;
 	u32			entry_block, entry_offset;
-	u32			i;
-	chainfs_file_entry_t	*entries;
+	u32			index;
 	int			ret;
 
 	if (cfs->superblock.magic != CHAINFS_MAGIC) {
@@ -2370,27 +2627,15 @@ chainfs_create_socket(const char *path)
 		return (ret);
 	}
 
-	cfs_sector_read(entry_block,
-	    cfs->sector_buffer);
-	entries = (chainfs_file_entry_t *)
-	    cfs->sector_buffer;
-
-	entries[entry_offset].status = 1;
-	entries[entry_offset].type = CHAINFS_TYPE_SOCK;
-	for (i = 0; i < 30; i++) {
-		entries[entry_offset].name[i] = 0;
+	index = (entry_block - 1) * cfs->entries_per_cluster +
+	    entry_offset;
+	ret = cfs_entry_initialize(cfs_entry_at(index), CHAINFS_TYPE_SOCK,
+	    sock_name, parent_block);
+	if (ret != 0) {
+		return (ret);
 	}
-	strcpy(entries[entry_offset].name, sock_name);
-	entries[entry_offset].size = 0;
-	entries[entry_offset].start_block = 0;
-	entries[entry_offset].parent_block = parent_block;
-	entries[entry_offset].nlink = 1;
-
-	cfs_sector_write(entry_block,
-	    cfs->sector_buffer);
-
-	(void)cfs_flush_metadata();
-	return (0);
+	cfs->file_table_dirty[entry_block - 1] = 1;
+	return (cfs_flush_metadata());
 }
 
 int
@@ -2422,7 +2667,7 @@ chainfs_rmdir(const char *path)
 		return (-API_ERR_BUSY);
 	}
 
-	if (chainfs_list_dir(path, files, 1, &file_count) == 0 &&
+	if (chainfs_list_dir_range(path, 0, files, 1, &file_count, NULL) == 0 &&
 	    file_count > 0) {
 		drivers_log("ChainFS: Directory not empty: %s\n",
 		    path);

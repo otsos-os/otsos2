@@ -17,7 +17,7 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 	-I$(NATIVE_DIR)/include -I$(LIBARCHIVE_DIR)/include \
 	-I$(LIBAUDIO_DIR)/include -I.
 LDFLAGS ?= -m elf_x86_64 -pie --oformat=elf64-x86-64 \
-	-nostdlib -dynamic-linker /lib/drld --export-dynamic
+	-nostdlib -dynamic-linker /usr/lib/drld --export-dynamic
 
 TOOLS = ls cat touch pwd whoami rm mkdir rmdir cp mv mmod profile lse ecat
 ARCHIVE_TOOLS = unzip

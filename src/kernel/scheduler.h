@@ -34,6 +34,7 @@ $define %func scheduler_cm_update as function with args u32
 $define %func scheduler_assign_process as procedure with args process_t *
 $define %func scheduler_tick as procedure with args registers_t *
 $define %func scheduler_yield as procedure with args registers_t *
+$define %func scheduler_return_frame as function with args registers_t *
 
 */
 
@@ -41,6 +42,7 @@ $define %func scheduler_yield as procedure with args registers_t *
 
 $space %export scheduler_init, scheduler_assign_process, scheduler_tick
 $space %export scheduler_cm_update, scheduler_yield
+$space %export scheduler_return_frame
 
 */
 
@@ -56,5 +58,6 @@ int	scheduler_cm_update(u32 flags);
 void	scheduler_assign_process(struct process *proc);
 void	scheduler_tick(registers_t *regs);
 void	scheduler_yield(registers_t *regs);
+registers_t *scheduler_return_frame(registers_t *regs);
 
 #endif

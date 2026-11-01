@@ -8,6 +8,7 @@ $define %func mtp_dc_index_of as function with args int
 $define %func mtp_now_ms as function with args void
 $define %func mtp_unix_time as function with args client
 $define %func mtp_unix_time_ns as function with args client, out nanoseconds
+$define %func mtp_sync_time as function with args client, server time
 $define %func mtp_wait as function with args client, fd, filter
 $define %func mtp_unwatch as procedure with args client
 $define %func mtp_transport_open as function with args client
@@ -26,6 +27,7 @@ $define %func mtp_transport_drop_frame as procedure with args client, length
 $space %internal transport_grow, mtp_dc_table
 $space %export mtp_dc, mtp_dc_address, mtp_dc_id, mtp_dc_index_of
 $space %export mtp_now_ms, mtp_unix_time, mtp_unix_time_ns
+$space %export mtp_sync_time
 $space %export mtp_wait, mtp_unwatch
 $space %export mtp_transport_open, mtp_transport_close
 $space %export mtp_transport_check_connect, mtp_transport_queue
@@ -164,6 +166,33 @@ mtp_unix_time_ns(const mtp_client_t *c, uint32_t *out_nsec)
 		    (uint32_t)ti.wall_nsec : 999999999u;
 	}
 	return ((int64_t)ti.wall_sec + (int64_t)c->time_offset);
+}
+
+int
+mtp_sync_time(mtp_client_t *c, int64_t server_time)
+{
+	struct api_timeinfo	ti;
+	int64_t			offset;
+	int32_t			old_offset;
+
+	memset(&ti, 0, sizeof(ti));
+	if (sysTimeInfo(&ti) != 0) {
+		return (mtp_fail(c, MTP_ERR_PROTO,
+		    "cannot read the local clock to synchronize MTProto"));
+	}
+	/* Compare with the raw clock, never with an already corrected time. */
+	offset = server_time - (int64_t)ti.wall_sec;
+	if (server_time <= 0 || offset < INT32_MIN || offset > INT32_MAX) {
+		return (mtp_fail(c, MTP_ERR_PROTO,
+		    "server clock correction is outside the supported range"));
+	}
+	old_offset = c->time_offset;
+	c->time_offset = (int32_t)offset;
+	/* A rejected future ID must not clamp the corrected IDs to the future. */
+	c->last_msg_id = 0;
+	mtp_logf(MTP_LOG_INFO, "clock: server_time=%lld, offset %+d -> %+d s",
+	    (long long)server_time, (int)old_offset, (int)c->time_offset);
+	return (MTP_OK);
 }
 
 
@@ -352,12 +381,11 @@ mtp_transport_queue(mtp_client_t *c, const void *data, size_t len)
 	    (unsigned int)len, c->magic_sent ? "sent" : "pending",
 	    (unsigned int)c->out_len);
 	if (need > sizeof(c->out_buf) - c->out_len) {
-
-		return (mtp_fail(c, MTP_ERR_BUSY,
-		    "send buffer full: need %u, %u of %u free",
-		    (unsigned int)need,
-		    (unsigned int)(sizeof(c->out_buf) - c->out_len),
-		    (unsigned int)sizeof(c->out_buf)));
+		if (need > sizeof(c->out_buf)) {
+			return (mtp_fail(c, MTP_ERR_INVAL,
+			    "outgoing frame exceeds the transport buffer"));
+		}
+		return (MTP_ERR_BUSY);
 	}
 
 	if (!c->magic_sent) {

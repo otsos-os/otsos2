@@ -33,87 +33,241 @@ $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
 $define %type char as 8 bit signed
 $define %type registers_t as struct with CPU register snapshot
-$define %type kms_console_t as struct with KMS console state
+$define %type rapi_emergency_t as prepared raw display lease
+$define %type rapi_canvas_t as bounded emergency pixel drawing context
 
-$define %func dump_memory as procedure with args u64, int
-$define %func print_stack_trace as procedure with args u64
-$define %func print_panic_logo as procedure with args void
-$define %func kernel_panic as procedure with args registers_t *
-$define %func panic as procedure with args const char *, ...
+$define %func panic_emit as procedure with args const char *fmt, ...
+$define %func panic_resolve as function with args u64 address, u64 *physical
+$define %func panic_read_memory as function with args u64 address, void *buffer,
+	u32 length
+$define %func panic_screen_begin as procedure with args void
+$define %func panic_screen_flush as procedure with args void
+$define %func dump_memory as procedure with args u64 addr, int count
+$define %func print_stack_trace as procedure with args u64 rbp
+$define %func panic_emit_raw as procedure with args const char *s
+$define %func kernel_panic as procedure with args registers_t *regs
+$define %func panic as procedure with args const char *format, ...
 
 */
 
 /* !SPACE!
 
-$space %export dump_memory, print_stack_trace
-$space %export print_panic_logo, kernel_panic, panic
+$space %internal panic_emit
+$space %internal panic_resolve
+$space %internal panic_read_memory
+$space %internal panic_screen_begin
+$space %internal panic_screen_flush
+$space %export dump_memory
+$space %export print_stack_trace
+$space %internal panic_emit_raw
+$space %export kernel_panic
+$space %export panic
 
 */
 
-#include <kernel/console/console.h>
-#include <kernel/console/terminal.h>
-#include <kernel/drivers/console/kms_console.h>
-#include <kernel/drivers/uart/uart.h>
-#include <kernel/drivers/video/drm/rapi/rapi.h>
-#include <evr/evr.h>
 #include <kernel/interrupts/idt.h>
+#include <kernel/panic.h>
+#include <drm/rapi/rapi.h>
+#include <kernel/smp/smp.h>
+#include <mm/vm/pmap.h>
 #include <mlibc/mlibc.h>
 #include <mlibc/stdio.h>
 
-static void	panic_emit(const char *fmt, ...);
+#define PANIC_TEXT_SIZE 16384U
 
-static const char *exception_messages[] = {
-	"Division By Zero",
-	"Debug",
-	"Non Maskable Interrupt",
-	"Breakpoint",
-	"Into Detected Overflow",
-	"Out of Bounds",
-	"Invalid Opcode",
-	"No Coprocessor",
-	"Double Fault",
-	"Coprocessor Segment Overrun",
-	"Bad TSS",
-	"Segment Not Present",
-	"Stack Fault",
-	"General Protection Fault",
-	"Page Fault",
-	"Unknown Interrupt",
-	"Coprocessor Fault",
-	"Alignment Check",
-	"Machine Check",
-	"SIMD Floating-Point",
-	"Virtualization",
-	"Control Protection",
-	"Reserved",
-	"Reserved",
-	"Reserved",
-	"Reserved",
-	"Reserved",
-	"Reserved",
-	"Reserved",
-	"Reserved",
-	"Reserved",
-	"Security",
-	"Reserved"
-};
+_Static_assert(__builtin_offsetof(registers_t, int_no) == 120,
+	"IDT assembly saved interrupt offset");
+_Static_assert(__builtin_offsetof(registers_t, cs) == 144,
+	"IDT assembly saved CS offset");
+
+static rapi_emergency_t panic_display;
+static rapi_canvas_t panic_canvas;
+static char panic_text[PANIC_TEXT_SIZE];
+static u32 panic_text_length;
+static int panic_display_ready;
+static int panic_in_progress;
+static const char panic_stop_warning[] =
+	"[PANIC] CPU quiescence "
+	"unavailable; emergency display not taken over.\n";
+static const char panic_title[] = "Kernel panic";
+static const char panic_intro[] = "An unrecoverable error stopped the system.";
+static const char panic_footer[] = "The system is halted. Restart to continue.";
+
+static void
+panic_emit(const char *fmt, ...);
+
+static int
+panic_resolve(u64 address, u64 *physical)
+{
+	const u64 *table;
+	u64 entry, table_address, mask;
+	u32 level, index;
+
+	if ((u64)((s64)(address << 16) >> 16) != address) {
+		return (0);
+	}
+	table_address = pmap_get_cr3() & PTE_ADDR_MASK;
+	for (level = 0; level < 4; level++) {
+		table = pmap_direct_map(table_address, PAGE_SIZE);
+		if (table == NULL) {
+			return (0);
+		}
+		index = (u32)((address >> (39 - level * 9)) & 0x1FF);
+		entry = __atomic_load_n(&table[index], __ATOMIC_ACQUIRE);
+		if (!(entry & PTE_PRESENT)) {
+			return (0);
+		}
+		if (level == 0 && (entry & PTE_HUGE)) {
+			return (0);
+		}
+		if (level == 3 || (entry & PTE_HUGE)) {
+			mask = level == 1   ? 0x3FFFFFFFULL
+			       : level == 2 ? 0x1FFFFFULL
+					    : 0xFFFULL;
+			*physical = (entry & PTE_ADDR_MASK & ~mask) |
+				    (address & mask);
+			return (pmap_direct_map(*physical, 1) != NULL);
+		}
+		table_address = entry & PTE_ADDR_MASK;
+	}
+	return (0);
+}
+
+static int
+panic_read_memory(u64 address, void *buffer, u32 length)
+{
+	const volatile u8 *source;
+	u8 *bytes;
+	u64 physical;
+	u32 index;
+
+	if (length != 0 && address > ~0ULL - (length - 1)) {
+		return (0);
+	}
+	bytes = buffer;
+	for (index = 0; index < length; index++) {
+		if (!panic_resolve(address + index, &physical)) {
+			return (0);
+		}
+		source = pmap_direct_map(physical, 1);
+		if (source == NULL) {
+			return (0);
+		}
+		bytes[index] = *source;
+	}
+	return (1);
+}
+
+static void
+panic_screen_begin(void)
+{
+	rapi_text_style_t style;
+	rapi_box_t bounds;
+
+	panic_text_length = 0;
+	panic_display_ready = 0;
+	if (!smp_panic_stop_others()) {
+		stdio_log_write(panic_stop_warning,
+			sizeof(panic_stop_warning) - 1);
+		return;
+	}
+	if (rapi_emergency_begin(&panic_display) < 0 ||
+		rapi_canvas_init(&panic_canvas, &panic_display.surface,
+			&panic_display.damage) < 0) {
+		return;
+	}
+	panic_display_ready = 1;
+	bounds.x = 0;
+	bounds.y = 0;
+	bounds.width = panic_display.surface.width;
+	bounds.height = panic_display.surface.height;
+	rapi_draw_fill(&panic_canvas, bounds, RAPI_RGB(0, 0, 0));
+	rapi_draw_frame(&panic_canvas, bounds, 2, RAPI_RGB(160, 40, 40));
+	style.font = rapi_font_default();
+	style.foreground = RAPI_RGB(255, 255, 255);
+	style.background = RAPI_RGB(0, 0, 0);
+	style.scale = 2;
+	style.flags = RAPI_TEXT_WRAP;
+	bounds.x = 24;
+	bounds.y = 20;
+	bounds.width = bounds.width > 48 ? bounds.width - 48 : 0;
+	bounds.height = 40;
+	rapi_draw_text(&panic_canvas, bounds, panic_title,
+		sizeof(panic_title) - 1, &style);
+	style.scale = 1;
+	bounds.y = 68;
+	bounds.height = 32;
+	rapi_draw_text(&panic_canvas, bounds, panic_intro,
+		sizeof(panic_intro) - 1, &style);
+	/* Present before inspecting damaged code and stack mappings. */
+	if (rapi_emergency_end(&panic_display) < 0) {
+		panic_display_ready = 0;
+	}
+}
+
+static void
+panic_screen_flush(void)
+{
+	rapi_text_style_t style;
+	rapi_box_t bounds;
+
+	if (!panic_display_ready) {
+		return;
+	}
+	style.font = rapi_font_default();
+	style.foreground = RAPI_RGB(232, 232, 232);
+	style.background = RAPI_RGB(0, 0, 0);
+	style.scale = 1;
+	style.flags = RAPI_TEXT_WRAP;
+	bounds.x = 24;
+	bounds.y = 112;
+	bounds.width = panic_display.surface.width > 48
+			       ? panic_display.surface.width - 48
+			       : 0;
+	bounds.height = panic_display.surface.height > 160
+				? panic_display.surface.height - 160
+				: 0;
+	rapi_draw_fill(&panic_canvas, bounds, RAPI_RGB(0, 0, 0));
+	rapi_draw_text(&panic_canvas, bounds, panic_text, panic_text_length,
+		&style);
+	bounds.y = panic_display.surface.height > 32
+			   ? (s32)panic_display.surface.height - 32
+			   : 0;
+	bounds.height = 24;
+	rapi_draw_text(&panic_canvas, bounds, panic_footer,
+		sizeof(panic_footer) - 1, &style);
+	(void)rapi_emergency_end(&panic_display);
+}
+
+static const char *exception_messages[] = {"Division By Zero", "Debug",
+	"Non Maskable Interrupt", "Breakpoint", "Into Detected Overflow",
+	"Out of Bounds", "Invalid Opcode", "No Coprocessor", "Double Fault",
+	"Coprocessor Segment Overrun", "Bad TSS", "Segment Not Present",
+	"Stack Fault", "General Protection Fault", "Page Fault",
+	"Unknown Interrupt", "Coprocessor Fault", "Alignment Check",
+	"Machine Check", "SIMD Floating-Point", "Virtualization",
+	"Control Protection", "Reserved", "Reserved", "Reserved", "Reserved",
+	"Reserved", "Reserved", "Reserved", "Reserved", "Reserved", "Security",
+	"Reserved"};
 
 void
 dump_memory(u64 addr, int count)
 {
-	u8	*ptr;
-	int	i;
-	char	buf[3];
+	int index;
+	char buf[3];
+	u8 byte;
 
-	ptr = (u8 *)addr;
-	for (i = 0; i < count; i++) {
-		if (i > 0 && i % 16 == 0) {
+	for (index = 0; index < count; index++) {
+		if (index > 0 && index % 16 == 0) {
 			panic_emit("\n");
 		}
-
-		itoa(ptr[i], buf, 16);
-
-		if (ptr[i] < 16) {
+		if (addr > ~0ULL - (u64)index ||
+			!panic_read_memory(addr + (u64)index, &byte, 1)) {
+			panic_emit("?? ");
+			continue;
+		}
+		itoa(byte, buf, 16);
+		if (byte < 16) {
 			panic_emit("0");
 		}
 		panic_emit("%s ", buf);
@@ -124,226 +278,39 @@ dump_memory(u64 addr, int count)
 void
 print_stack_trace(u64 rbp)
 {
-	u64	*frame;
-	int	i;
+	u64 frame[2], next;
+	int index;
 
 	panic_emit("\nStack Trace:\n");
-
-	frame = (u64 *)rbp;
-	for (i = 0; i < 8 && frame; i++) {
-		u64	rip;
-
-		if ((u64)frame < 0x100000 ||
-		    (u64)frame > 0x800000) {
+	next = rbp;
+	for (index = 0; index < 8 && next != 0; index++) {
+		if ((next & (sizeof(u64) - 1)) != 0 ||
+			!panic_read_memory(next, frame, sizeof(frame))) {
+			panic_emit("  [unavailable frame at %p]\n",
+				(void *)next);
 			break;
 		}
-		rip = frame[1];
-		panic_emit("  [%d] %p\n", i, (void *)rip);
-		frame = (u64 *)frame[0];
-	}
-}
-
-void
-print_panic_logo(void)
-{
-	const char	*logo;
-	int		width, height, x, y, cur_x, cur_y;
-	const char	*p;
-	kms_console_t	*con;
-
-	logo = "\n" "\n"
-	    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@+@@@@@##@@@@@:@@@@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%#@@@@**@@@@+@@@@@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@##@@@**@@@*@@@@@@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@@@@@@@@@%++++****++++++****+++++*@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@@@@@@@@@*#@@@@@%%@@@@@@@%%%@@@@@+%@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@@@@@@@@@+@@@@@:#@:*@@@@==@+=@@@@+#@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@@@@@@@@@+@@@@@:#@:*@@@@==@+=@@@@+#@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@%%%=---=##%@@@@@@@@**@@@@@@@@@@@@@@@@@@@@@%+%@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@#---------:---+%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@+--=---------=---#@@@@@@@@@@+#@@@@@@@@@@@@=%@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@#--%%%------=%%#---#@@@@@@@@@=@@@@@@@@@@@@@=%@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@%----*=--+++---*=---+%@@@@@@@@=%@@@@@@@@@@@@=%@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@%-=++**++#%#==#+++=--*@@@@@@@@@%@@@#*****@@%@@@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@%-**+**+=-#-=+#++*+---#@@@@@@@@@+@@@@#%@+@@+@#%@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@%--+*=+****###+=*+-----+%@@@@@@*#@@@=#@@#@#@@@+@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@%===-----------------------+*#@#%@@@@#%@@%#@@@+@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@%================================+%@@@*@@*%@@##@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@#===================================#%@@@@@@@@@@@@@@@"
-	    "@@%*===%@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@%*====================================*#@@@@@@@@@@@@%"
-	    "#==*%#%@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@#+=====================================+*%@@@@@@@@%+"
-	    "===*%%@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@#+========+====+=======++===============++*%%%%%+=="
-	    "==++*%@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@%*++++++++++++#*+++++++#*+++++++++++++++++++++++++"
-	    "+######%@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@%#*%%*++++++++++#%*+++++++##++++++++++++++++++++++++"
-	    "++++++++*%@@@@@@@"
-	    "@@@@@\n"
-	    "@@@%#****#%#*+++++++++##*++++++++%*+++++++++++++++++++*++"
-	    "+++++++***#@@@@@@"
-	    "@@@@@\n"
-	    "@%#********#@@##*******#%#**++****%****++*++******##@@@@@"
-	    "@%*******###%@@@@"
-	    "@@@@@\n"
-	    "@@%%%%%%%%@@@@@@@%%####**%%%**#**%%******####%%%@@@@@@@@@"
-	    "@@@@@@%%%%%%@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@@@@@@@@@##@@@@@@@@@@@@@@@@@@@@@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@%+++*@@=..+%@@+++*@@*+++*@@@++=+@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@.*@%::@#::@@@.=@@@@=.+@%.=@::%@@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@%.#@@::@%::@@@*::.#@=.*@@.=@#::.+%@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@:=#*:+@%::#@%###:.%+.=#*.*@#**-.*@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n"
-	    "@@@@@@@@@@@@@@@@@@@@%%%@@@@@%%@@%%%%@@@@%%%@@@%%%%@@@@@@@"
-	    "@@@@@@@@@@@@@@@@@"
-	    "@@@@@\n";
-
-	width = console_get_width();
-	height = console_get_height();
-	x = width - 81;
-	if (x < 16) {
-		return;
-	}
-	y = height - 36;
-	if (y < 6) {
-		return;
-	}
-
-	cur_x = x;
-	cur_y = y;
-
-	for (p = logo; *p; p++) {
-		if (*p == '\n') {
-			cur_y++;
-			cur_x = x;
-		} else {
-			con = kms_kernel_console();
-			if (con) {
-				rapi_console_glyph(con,
-				    (u32)(cur_x * 8),
-				    (u32)(cur_y * 16), *p,
-				    console_color_rgb(0x1F),
-				    0x000000);
-			}
-			cur_x++;
+		panic_emit("  [%d] %p\n", index, (void *)frame[1]);
+		if (frame[0] <= next) {
+			break;
 		}
+		next = frame[0];
 	}
-	con = kms_kernel_console();
-	if (con) {
-		kms_console_flush(con);
-	}
-}
-
-static int	panic_screen_x;
-static int	panic_screen_y;
-
-static void
-panic_screen_puts(const char *s)
-{
-	kms_console_t	*con;
-	const char	*p;
-	int		cols, rows;
-
-	con = kms_kernel_console();
-	if (!con) {
-		evr_write(s);
-		return;
-	}
-	cols = (int)con->cols;
-	rows = (int)con->rows;
-	if (cols <= 0) {
-		cols = 80;
-	}
-	if (rows <= 0) {
-		rows = 25;
-	}
-	for (p = s; *p; p++) {
-		if (*p == '\r') {
-			panic_screen_x = 0;
-			continue;
-		}
-		if (*p == '\n') {
-			panic_screen_x = 0;
-			panic_screen_y++;
-			continue;
-		}
-		if (panic_screen_y < rows) {
-			rapi_console_glyph(con,
-			    (u32)(panic_screen_x * 8),
-			    (u32)(panic_screen_y * 16), *p,
-			    console_color_rgb(0x1F), 0x000000);
-		}
-		panic_screen_x++;
-		if (panic_screen_x >= cols) {
-			panic_screen_x = 0;
-			panic_screen_y++;
-		}
-	}
-	kms_console_flush(con);
 }
 
 static void
 panic_emit_raw(const char *s)
 {
-	uart_write_string(s);
-	panic_screen_puts(s);
+	u32 length, copy;
+
+	length = (u32)strlen(s);
+	stdio_log_write(s, length);
+	copy = length;
+	if (copy > PANIC_TEXT_SIZE - panic_text_length) {
+		copy = PANIC_TEXT_SIZE - panic_text_length;
+	}
+	memcpy(panic_text + panic_text_length, s, copy);
+	panic_text_length += copy;
 }
 
 static void
@@ -358,61 +325,56 @@ panic_emit(const char *fmt, ...)
 	panic_emit_raw(buffer);
 }
 
-static int	panic_in_progress;
-
 void
 kernel_panic(registers_t *regs)
 {
-	const char	*msg;
-	u64		cr0, cr2, cr3, cr4;
 	struct {
 		u16	limit;
 		u64	base;
 	} __attribute__((packed)) gdtr, idtr;
+	const char *msg;
+	u64 cr0, cr2, cr3, cr4;
 
-	if (__atomic_exchange_n(&panic_in_progress, 1,
-	    __ATOMIC_ACQUIRE) != 0) {
+	if (__atomic_exchange_n(&panic_in_progress, 1, __ATOMIC_ACQUIRE) != 0) {
 		__asm__ volatile("cli");
-		while (1)
+		(void)smp_panic_handle_nmi();
+		while (1) {
 			__asm__ volatile("hlt");
+		}
 	}
 
 	__asm__ volatile("cli");
 
-	console_set_color(0x1F);
-	clear_scr();
-	panic_screen_x = 0;
-	panic_screen_y = 0;
+	panic_screen_begin();
 
-	msg = (regs->int_no < 32) ?
-	    exception_messages[regs->int_no] :
-	    "Unexpected Interrupt";
+	msg = (regs->int_no < 32) ? exception_messages[regs->int_no]
+				  : "Unexpected Interrupt";
 
 	panic_emit("\n:::::::::::::::::::::::: KERNEL "
-	    "PANIC ::::::::::::::::::::::::\n");
+		   "PANIC ::::::::::::::::::::::::\n");
 
 	panic_emit("Exception: %s\n", msg);
 
-	panic_emit("RIP: %p  CS: %x  RFLAGS: %p  ERR: %x\n",
-	    (void *)regs->rip, (int)regs->cs,
-	    (void *)regs->rflags, (int)regs->err_code);
+	panic_emit("RIP: %p  CS: %x  RFLAGS: %p  ERR: %x\n", (void *)regs->rip,
+		(int)regs->cs, (void *)regs->rflags, (int)regs->err_code);
 
-	panic_emit("RAX: %p RBX: %p RCX: %p RDX: %p\n",
-	    (void *)regs->rax, (void *)regs->rbx,
-	    (void *)regs->rcx, (void *)regs->rdx);
+	panic_emit("RAX: %p RBX: %p RCX: %p RDX: %p\n", (void *)regs->rax,
+		(void *)regs->rbx, (void *)regs->rcx, (void *)regs->rdx);
 
-	panic_emit("RSI: %p RDI: %p RBP: %p RSP: %p\n",
-	    (void *)regs->rsi, (void *)regs->rdi,
-	    (void *)regs->rbp, (void *)regs->rsp);
+	panic_emit("RSI: %p RDI: %p RBP: %p RSP: %p\n", (void *)regs->rsi,
+		(void *)regs->rdi, (void *)regs->rbp, (void *)regs->rsp);
+	panic_emit("R8:  %p R9:  %p R10: %p R11: %p\n", (void *)regs->r8,
+		(void *)regs->r9, (void *)regs->r10, (void *)regs->r11);
+	panic_emit("R12: %p R13: %p R14: %p R15: %p\n", (void *)regs->r12,
+		(void *)regs->r13, (void *)regs->r14, (void *)regs->r15);
 
 	__asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
 	__asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
 	__asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
 	__asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
 
-	panic_emit("CR0: %p  CR2: %p  CR3: %p  CR4: %p\n",
-	    (void *)cr0, (void *)cr2, (void *)cr3,
-	    (void *)cr4);
+	panic_emit("CR0: %p  CR2: %p  CR3: %p  CR4: %p\n", (void *)cr0,
+		(void *)cr2, (void *)cr3, (void *)cr4);
 
 	if (regs->int_no == 14) {
 		panic_emit("PF Details: ");
@@ -433,9 +395,8 @@ kernel_panic(registers_t *regs)
 	__asm__ volatile("sgdt %0" : "=m"(gdtr));
 	__asm__ volatile("sidt %0" : "=m"(idtr));
 	panic_emit("GDTR: %p (Limit: %x)  IDTR: %p "
-	    "(Limit: %x)\n",
-	    (void *)gdtr.base, gdtr.limit,
-	    (void *)idtr.base, idtr.limit);
+		   "(Limit: %x)\n",
+		(void *)gdtr.base, gdtr.limit, (void *)idtr.base, idtr.limit);
 
 	panic_emit("\nCode dump at RIP:\n");
 	dump_memory(regs->rip, 16);
@@ -447,8 +408,7 @@ kernel_panic(registers_t *regs)
 
 	panic_emit("\nSystem Halted.\n");
 
-	terminal_flush_kernel();
-	print_panic_logo();
+	panic_screen_flush();
 
 	while (1) {
 		__asm__ volatile("hlt");
@@ -458,112 +418,35 @@ kernel_panic(registers_t *regs)
 void
 panic(const char *format, ...)
 {
-	__builtin_va_list	args;
 	char			buffer[512];
-	int			i;
-	const char		*p;
+	__builtin_va_list	args;
 
-	if (__atomic_exchange_n(&panic_in_progress, 1,
-	    __ATOMIC_ACQUIRE) != 0) {
+	if (__atomic_exchange_n(&panic_in_progress, 1, __ATOMIC_ACQUIRE) != 0) {
 		__asm__ volatile("cli");
-		while (1)
+		(void)smp_panic_handle_nmi();
+		while (1) {
 			__asm__ volatile("hlt");
+		}
 	}
 
 	__asm__ volatile("cli");
 
-	console_set_color(0x1F);
-	clear_scr();
-	panic_screen_x = 0;
-	panic_screen_y = 0;
+	panic_screen_begin();
 
 	panic_emit("\n:::::::::::::::::::::::: KERNEL "
-	    "PANIC ::::::::::::::::::::::::\n");
+		   "PANIC ::::::::::::::::::::::::\n");
 
 	panic_emit("Message: ");
 
 	__builtin_va_start(args, format);
-
-	i = 0;
-	p = format;
-
-	while (*p && i < 511) {
-		if (*p == '%') {
-			p++;
-			switch (*p) {
-			case 's': {
-				const char	*str;
-
-				str = __builtin_va_arg(args,
-				    const char *);
-				while (*str && i < 511) {
-					buffer[i++] = *str++;
-				}
-				break;
-			}
-			case 'd': {
-				int	val, j;
-				char	tmp[16];
-
-				val = __builtin_va_arg(args, int);
-				if (val < 0) {
-					buffer[i++] = '-';
-					val = -val;
-				}
-				j = 0;
-				do {
-					tmp[j++] = '0' +
-					    (val % 10);
-					val /= 10;
-				} while (val && j < 16);
-				while (j > 0 && i < 511) {
-					buffer[i++] = tmp[--j];
-				}
-				break;
-			}
-			case 'x': {
-				u32		val;
-				int		j;
-				const char	hex[] =
-				    "0123456789ABCDEF";
-				char		tmp[16];
-
-				val = __builtin_va_arg(args, u32);
-				j = 0;
-				do {
-					tmp[j++] = hex[val % 16];
-					val /= 16;
-				} while (val && j < 16);
-				while (j > 0 && i < 511) {
-					buffer[i++] = tmp[--j];
-				}
-				break;
-			}
-			case '%':
-				buffer[i++] = '%';
-				break;
-			default:
-				buffer[i++] = '%';
-				if (i < 511) {
-					buffer[i++] = *p;
-				}
-				break;
-			}
-		} else {
-			buffer[i++] = *p;
-		}
-		p++;
-	}
-	buffer[i] = '\0';
-
+	(void)vsnprintf(buffer, sizeof(buffer), format, args);
 	__builtin_va_end(args);
 
 	panic_emit("%s\n", buffer);
 
 	panic_emit("\nSystem Halted.\n");
 
-	terminal_flush_kernel();
-	print_panic_logo();
+	panic_screen_flush();
 
 	while (1) {
 		__asm__ volatile("hlt");

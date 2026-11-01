@@ -30,31 +30,60 @@ $define %type ipc_endpoint_t as IPC endpoint state
 $define %type ipc_service_t as named IPC service state
 $define %type ipc_message_t as queued IPC message
 $define %type api_ipc_message as native IPC message descriptor
+
 $define %func ipc_init as procedure with args void
-$define %func ipc_service_create as function with args const char *, u32, u32, int *
-$define %func ipc_service_connect as function with args const char *, u32, int *
-$define %func ipc_endpoint_retain as procedure with args ipc_endpoint_t *
-$define %func ipc_endpoint_release as procedure with args ipc_endpoint_t *
-$define %func ipc_endpoint_send as function with args ipc_endpoint_t *, const api_ipc_message *, const void *
-$define %func ipc_endpoint_recv as function with args ipc_endpoint_t *, api_ipc_message *, void *, u32
-$define %func ipc_endpoint_call as function with args ipc_endpoint_t *, const api_ipc_message *, const void *, api_ipc_message *, void *, u32
-$define %func ipc_endpoint_ctl as function with args ipc_endpoint_t *, u32, void *
-$define %func ipc_endpoint_readable as function with args ipc_endpoint_t *
-$define %func ipc_endpoint_writable as function with args ipc_endpoint_t *
-$define %func ipc_endpoint_hup as function with args ipc_endpoint_t *
-$define %func ipc_endpoint_pending as function with args ipc_endpoint_t *
+$define %func ipc_service_create as function with args const char *name, u32
+	flags, u32 mode, int *error
+$define %func ipc_service_connect as function with args const char *name, u32
+	flags, int *error
+$define %func ipc_endpoint_retain as procedure with args ipc_endpoint_t
+	*endpoint
+$define %func ipc_endpoint_release as procedure with args ipc_endpoint_t
+	*endpoint
+$define %func ipc_endpoint_opened as function with args ipc_endpoint_t *endpoint
+$define %func ipc_endpoint_closed as procedure with args ipc_endpoint_t
+	*endpoint
+$define %func ipc_endpoint_send as function with args ipc_endpoint_t *endpoint,
+	const struct api_ipc_message *message, const void *payload
+$define %func ipc_endpoint_recv as function with args ipc_endpoint_t *endpoint,
+	struct api_ipc_message *message, void *payload, u32 flags
+$define %func ipc_endpoint_call as function with args ipc_endpoint_t *endpoint,
+	const struct api_ipc_message *request, const void *request_payload,
+	struct api_ipc_message *reply, void *reply_payload, s64 timeout_ms
+$define %func ipc_endpoint_ctl as function with args ipc_endpoint_t *endpoint,
+	u32 op, void *arg
+$define %func ipc_endpoint_readable as function with args ipc_endpoint_t
+	*endpoint
+$define %func ipc_endpoint_writable as function with args ipc_endpoint_t
+	*endpoint
+$define %func ipc_endpoint_hup as function with args ipc_endpoint_t *endpoint
+$define %func ipc_endpoint_pending as function with args ipc_endpoint_t
+	*endpoint
+$define %func ipc_service_peer_list as function with args ipc_endpoint_t
+	*endpoint, u64 *peers, u32 max_peers, u32 *count
 $define %func ipc_timer_tick as procedure with args void
 
 */
 
 /* !SPACE!
 
-$space %export ipc_init, ipc_service_create, ipc_service_connect
-$space %export ipc_endpoint_retain, ipc_endpoint_release
-$space %export ipc_endpoint_send, ipc_endpoint_recv, ipc_endpoint_call
-$space %export ipc_endpoint_ctl, ipc_endpoint_readable
-$space %export ipc_endpoint_writable, ipc_endpoint_hup
-$space %export ipc_endpoint_pending, ipc_timer_tick
+$space %export ipc_init
+$space %export ipc_service_create
+$space %export ipc_service_connect
+$space %export ipc_endpoint_retain
+$space %export ipc_endpoint_release
+$space %export ipc_endpoint_opened
+$space %export ipc_endpoint_closed
+$space %export ipc_endpoint_send
+$space %export ipc_endpoint_recv
+$space %export ipc_endpoint_call
+$space %export ipc_endpoint_ctl
+$space %export ipc_endpoint_readable
+$space %export ipc_endpoint_writable
+$space %export ipc_endpoint_hup
+$space %export ipc_endpoint_pending
+$space %export ipc_service_peer_list
+$space %export ipc_timer_tick
 
 */
 
@@ -63,6 +92,7 @@ $space %export ipc_endpoint_pending, ipc_timer_tick
 
 #include <kernel/api/api.h>
 #include <kernel/entity/entity.h>
+#include <kernel/event/poll.h>
 #include <mlibc/mlibc.h>
 
 #define	IPC_NAME_MAX		48
@@ -85,6 +115,8 @@ $space %export ipc_endpoint_pending, ipc_timer_tick
 #define	IPC_CTL_GET_INFO	1
 #define	IPC_CTL_SET_MODE	2
 #define	IPC_CTL_DISCONNECT	3
+#define	IPC_CTL_PEER_LIST	4
+#define	IPC_CTL_DISCONNECT_PEER	5
 #define	IPC_STATE_READABLE	0x00000001
 #define	IPC_STATE_WRITABLE	0x00000002
 #define	IPC_STATE_HUP		0x00000004
@@ -132,6 +164,12 @@ struct api_ipc_info {
 	char	name[IPC_NAME_MAX];
 };
 
+struct api_ipc_peers {
+	u64	*peers;
+	u32	max_peers;
+	u32	count;
+};
+
 typedef struct ipc_message {
 	u64	id;
 	u64	reply_to;
@@ -149,12 +187,16 @@ typedef struct ipc_message {
 } ipc_message_t;
 
 struct ipc_service;
+struct knote;
 
 typedef struct ipc_endpoint {
 	int			used;
 	int			refcount;
 	int			role;
 	int			closed;
+	u32 opens;
+	volatile u32 retired;
+	event_source_t source;
 	u32			flags;
 	u64			peer_id;
 	u64			next_id;
@@ -162,10 +204,12 @@ typedef struct ipc_endpoint {
 	u32			cancel_pos;
 	u32			peer_generation;
 	struct ipc_service	*service;
+	struct knote		*watchers;
 	ipc_message_t		queue[IPC_QUEUE_MESSAGES];
 	u32			queue_head;
 	u32			queue_tail;
 	u32			queue_count;
+	u32 queue_reserved;
 	u32			queue_bytes;
 } ipc_endpoint_t;
 
@@ -183,30 +227,44 @@ typedef struct ipc_service {
 	u32			client_count;
 } ipc_service_t;
 
-void		ipc_init(void);
-ipc_endpoint_t *ipc_service_create(const char *name, u32 flags,
-		    u32 mode, int *error);
-ipc_endpoint_t *ipc_service_connect(const char *name, u32 flags,
-		    int *error);
-void		ipc_endpoint_retain(ipc_endpoint_t *endpoint);
-void		ipc_endpoint_release(ipc_endpoint_t *endpoint);
-int		ipc_endpoint_send(ipc_endpoint_t *endpoint,
-		    const struct api_ipc_message *message,
-		    const void *payload);
-int		ipc_endpoint_recv(ipc_endpoint_t *endpoint,
-		    struct api_ipc_message *message, void *payload,
-		    u32 flags);
-int		ipc_endpoint_call(ipc_endpoint_t *endpoint,
-		    const struct api_ipc_message *request,
-		    const void *request_payload,
-		    struct api_ipc_message *reply, void *reply_payload,
-		    s64 timeout_ms);
-int		ipc_endpoint_ctl(ipc_endpoint_t *endpoint, u32 op,
-		    void *arg);
-int		ipc_endpoint_readable(ipc_endpoint_t *endpoint);
-int		ipc_endpoint_writable(ipc_endpoint_t *endpoint);
-int		ipc_endpoint_hup(ipc_endpoint_t *endpoint);
-u32		ipc_endpoint_pending(ipc_endpoint_t *endpoint);
-void		ipc_timer_tick(void);
+void
+ipc_init(void);
+ipc_endpoint_t *
+ipc_service_create(const char *name, u32 flags, u32 mode, int *error);
+ipc_endpoint_t *
+ipc_service_connect(const char *name, u32 flags, int *error);
+void
+ipc_endpoint_retain(ipc_endpoint_t *endpoint);
+void
+ipc_endpoint_release(ipc_endpoint_t *endpoint);
+int
+ipc_endpoint_opened(ipc_endpoint_t *endpoint);
+void
+ipc_endpoint_closed(ipc_endpoint_t *endpoint);
+int
+ipc_endpoint_send(ipc_endpoint_t *endpoint,
+	const struct api_ipc_message *message, const void *payload);
+int
+ipc_endpoint_recv(ipc_endpoint_t *endpoint, struct api_ipc_message *message,
+	void *payload, u32 flags);
+int
+ipc_endpoint_call(ipc_endpoint_t *endpoint,
+	const struct api_ipc_message *request, const void *request_payload,
+	struct api_ipc_message *reply, void *reply_payload, s64 timeout_ms);
+int
+ipc_endpoint_ctl(ipc_endpoint_t *endpoint, u32 op, void *arg);
+int
+ipc_endpoint_readable(ipc_endpoint_t *endpoint);
+int
+ipc_endpoint_writable(ipc_endpoint_t *endpoint);
+int
+ipc_endpoint_hup(ipc_endpoint_t *endpoint);
+u32
+ipc_endpoint_pending(ipc_endpoint_t *endpoint);
+int
+ipc_service_peer_list(ipc_endpoint_t *endpoint, u64 *peers, u32 max_peers,
+	u32 *count);
+void
+ipc_timer_tick(void);
 
 #endif

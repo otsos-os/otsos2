@@ -26,30 +26,44 @@
 
 /* !DEFINES!
 
+$define %type int as console read status and installer action
 $define %type inst_win_t as the window's own navigation state
 
-$define %func inst_ui_wrap as function with args const char *, int, int, char *, size_t
-$define %func inst_ui_error as procedure with args inst_ctx_t *, const char *
+$define %func inst_ui_wrap as function with args const char *text, int width,
+	int line, char *out, size_t size
+$define %func inst_ui_error as procedure with args inst_ctx_t *ctx, const char
+	*what
 $define %func inst_welcome as function with args void
-$define %func inst_ui_run as function with args inst_ctx_t *
-$define %func inst_finish as function with args inst_ctx_t *
-
 $define %func inst_nav_width as function with args void
-$define %func inst_win_layout as procedure with args tui_win_t *, tui_win_t *
-$define %func inst_nav_row as procedure with args int, int, int, void *
-$define %func inst_button_draw as procedure with args inst_win_t *, const tui_win_t *
-$define %func inst_win_draw as procedure with args inst_win_t *
-$define %func inst_win_enter as function with args inst_win_t *, int
-$define %func inst_win_next as function with args inst_win_t *
+$define %func inst_win_layout as procedure with args tui_win_t *nav, tui_win_t
+	*pane
+$define %func inst_nav_row as procedure with args int index, int width, int
+	selected, void *arg
+$define %func inst_button_draw as procedure with args inst_win_t *win, const
+	tui_win_t *pane
+$define %func inst_win_draw as procedure with args inst_win_t *win
+$define %func inst_win_enter as function with args inst_win_t *win, int index
+$define %func inst_win_next as function with args inst_win_t *win
+$define %func inst_ui_run as function with args inst_ctx_t *ctx
+$define %func inst_finish as function with args inst_ctx_t *ctx
 
 */
 
 /* !SPACE!
 
-$space %internal inst_win_t, inst_nav_width, inst_win_layout, inst_nav_row
-$space %internal inst_button_draw, inst_win_draw, inst_win_enter, inst_win_next
-$space %export inst_ui_wrap, inst_ui_error, inst_welcome
-$space %export inst_ui_run, inst_finish
+$space %export inst_ui_wrap
+$space %export inst_ui_error
+$space %export inst_welcome
+$space %internal inst_nav_width
+$space %internal inst_win_layout
+$space %internal inst_nav_row
+$space %internal inst_button_draw
+$space %internal inst_win_draw
+$space %internal inst_win_enter
+$space %internal inst_win_next
+$space %export inst_ui_run
+$space %export inst_finish
+$space %internal inst_win_t
 
 */
 
@@ -60,7 +74,6 @@ $space %export inst_ui_run, inst_finish
 
 #include "inst.h"
 #include "ui.h"
-
 
 #define INST_NAV_NUM		30
 #define INST_NAV_DEN		100
@@ -157,19 +170,18 @@ inst_ui_error(inst_ctx_t *ctx, const char *what)
 int
 inst_welcome(void)
 {
-	static const char *const	labels[] = { "Return", "Continue" };
+	static const char *const	labels[] = {"Return", "Continue"};
 	int				pick;
 
 	tui_backdrop(INST_TITLE);
 	pick = tui_buttonbox("Welcome to installer",
-	    "This will install otsos onto a disk of this machine. "
-	    "The disk you choose is erased in full.\n"
-	    "\n"
-	    "please choose",
-	    labels, 2, 1);
+		"This will install otsos onto a disk of this machine. "
+		"The disk you choose is erased in full.\n"
+		"\n"
+		"please choose",
+		labels, 2, 1);
 	return (pick == 1);
 }
-
 
 static int
 inst_nav_width(void)
@@ -185,7 +197,6 @@ inst_nav_width(void)
 	}
 	return (w);
 }
-
 
 static void
 inst_win_layout(tui_win_t *nav, tui_win_t *pane)
@@ -231,10 +242,9 @@ inst_nav_row(int index, int width, int selected, void *arg)
 		return;
 	}
 
-
 	mark = " ";
 	if (win->sec[index].ready != NULL &&
-	    win->sec[index].ready(win->ctx) != 0) {
+		win->sec[index].ready(win->ctx) != 0) {
 		mark = "*";
 	}
 
@@ -243,17 +253,15 @@ inst_nav_row(int index, int width, int selected, void *arg)
 		win->sec[index].summary(win->ctx, sum, sizeof(sum));
 	}
 
-
 	if (sum[0] != '\0' && width >= INST_NAV_SUMMARY) {
 		snprintf(line, sizeof(line), " %s %s: %s", mark,
-		    win->sec[index].title, sum);
+			win->sec[index].title, sum);
 	} else {
 		snprintf(line, sizeof(line), " %s %s", mark,
-		    win->sec[index].title);
+			win->sec[index].title);
 	}
 	tui_field(line, width);
 }
-
 
 static void
 inst_button_draw(inst_win_t *win, const tui_win_t *pane)
@@ -273,7 +281,7 @@ inst_button_draw(inst_win_t *win, const tui_win_t *pane)
 
 	row = pane->frame.row + pane->frame.height - 1;
 	len = snprintf(label, sizeof(label), "  %s  ",
-	    (win->cur + 1 < win->count) ? "Continue" : "Install");
+		(win->cur + 1 < win->count) ? "Continue" : "Install");
 	if (len < 0 || len + 4 > pane->frame.width) {
 		return;
 	}
@@ -308,24 +316,24 @@ inst_win_draw(inst_win_t *win)
 
 	inst_win_layout(&win->nav_win, &win->pane_win);
 	(void)snprintf(win->pane_win.title, sizeof(win->pane_win.title), "%s",
-	    win->sec[win->cur].title);
+		win->sec[win->cur].title);
 
-	tui_screen_begin(INST_TITLE, (win->focus == INST_FOCUS_NAV) ?
-	    "Up/Down select   Right/Enter open   Esc abort" :
-	    "Left back to sections   Tab continue   Esc abort");
-
+	tui_screen_begin(INST_TITLE,
+		(win->focus == INST_FOCUS_NAV)
+			? "Up/Down select   Right/Enter open   Esc abort"
+			: "Left back to sections   Tab continue   Esc abort");
 
 	tui_win_draw(&win->pane_win);
 	tui_win_draw(&win->nav_win);
 
 	win->nav.rect = win->nav_win.body;
 	tui_list_draw(&win->nav, inst_nav_row, win,
-	    win->focus == INST_FOCUS_NAV);
+		win->focus == INST_FOCUS_NAV);
 
 	inner = win->pane_win.body;
 	if (win->sec[win->cur].draw != NULL) {
 		win->sec[win->cur].draw(win->ctx, &inner,
-		    win->focus == INST_FOCUS_PANE);
+			win->focus == INST_FOCUS_PANE);
 	}
 
 	inst_button_draw(win, &win->pane_win);
@@ -334,7 +342,6 @@ inst_win_draw(inst_win_t *win)
 	tui_flush();
 }
 
-
 static int
 inst_win_enter(inst_win_t *win, int index)
 {
@@ -342,7 +349,7 @@ inst_win_enter(inst_win_t *win, int index)
 		return (-1);
 	}
 	if (win->sec[index].enter != NULL &&
-	    win->sec[index].enter(win->ctx) != 0) {
+		win->sec[index].enter(win->ctx) != 0) {
 		inst_ui_error(win->ctx, win->sec[index].title);
 		return (-1);
 	}
@@ -351,7 +358,6 @@ inst_win_enter(inst_win_t *win, int index)
 	win->focus = INST_FOCUS_PANE;
 	return (0);
 }
-
 
 static int
 inst_win_next(inst_win_t *win)
@@ -363,8 +369,10 @@ inst_win_next(inst_win_t *win)
 	sec = &win->sec[win->cur];
 	if (sec->ready != NULL && sec->ready(win->ctx) == 0) {
 		why = (sec->blocked != NULL) ? sec->blocked(win->ctx) : NULL;
-		tui_msgbox(sec->title, (why != NULL && why[0] != '\0') ? why :
-		    "this section is not finished yet");
+		tui_msgbox(sec->title,
+			(why != NULL && why[0] != '\0')
+				? why
+				: "this section is not finished yet");
 		return (INST_ACT_NONE);
 	}
 
@@ -402,7 +410,9 @@ inst_ui_run(inst_ctx_t *ctx)
 
 	for (;;) {
 		inst_win_draw(&win);
-		tui_key_read(&key);
+		if (tui_key_read(&key) <= 0) {
+			return (-1);
+		}
 
 		if (key.code == TUI_KEY_ESC) {
 			if (win.focus == INST_FOCUS_PANE) {
@@ -410,8 +420,10 @@ inst_ui_run(inst_ctx_t *ctx)
 				continue;
 			}
 			if (tui_yesno(INST_TITLE,
-			    "Abandon the installation and leave the disk "
-			    "untouched?", 0) == TUI_OK) {
+				    "Abandon the installation and leave the "
+				    "disk "
+				    "untouched?",
+				    0) == TUI_OK) {
 				return (-1);
 			}
 			continue;
@@ -424,8 +436,8 @@ inst_ui_run(inst_ctx_t *ctx)
 				continue;
 			}
 			if (key.code == TUI_KEY_RIGHT ||
-			    key.code == TUI_KEY_ENTER ||
-			    key.code == TUI_KEY_KP_ENTER) {
+				key.code == TUI_KEY_ENTER ||
+				key.code == TUI_KEY_KP_ENTER) {
 				(void)inst_win_enter(&win, win.nav.sel);
 			}
 			continue;
@@ -435,7 +447,6 @@ inst_ui_run(inst_ctx_t *ctx)
 			win.focus = INST_FOCUS_NAV;
 			continue;
 		}
-
 
 		if (key.code == TUI_KEY_TAB) {
 			if (inst_win_next(&win) == INST_ACT_FINISH) {
@@ -471,16 +482,16 @@ inst_ui_run(inst_ctx_t *ctx)
 int
 inst_finish(inst_ctx_t *ctx)
 {
-	static const char *const	labels[] = { "Live system", "Reboot" };
+	static const char *const	labels[] = {"Live system", "Reboot"};
 	char				text[TUI_TEXT_MAX];
 	int				pick;
 
 	snprintf(text, sizeof(text),
-	    "otsos is installed on %s: %d files written%s.\n"
-	    "\n"
-	    "Stay in the live system, or reboot into the installed one?",
-	    ctx->target.disk.info.name, ctx->copied,
-	    ctx->boot_done ? " and the boot code is in place" : "");
+		"otsos is installed on %s: %d files written%s.\n"
+		"\n"
+		"Stay in the live system, or reboot into the installed one?",
+		ctx->target.disk.info.name, ctx->copied,
+		ctx->boot_done ? " and the boot code is in place" : "");
 
 	tui_backdrop(INST_TITLE);
 	pick = tui_buttonbox("Installation complete", text, labels, 2, 1);
@@ -492,7 +503,7 @@ inst_finish(inst_ctx_t *ctx)
 	if (powerState(API_POWER_STATE_REBOOT) != 0) {
 
 		printf("install: reboot was refused, "
-		    "power-cycle the machine manually\n");
+		       "power-cycle the machine manually\n");
 		return (-1);
 	}
 	return (0);

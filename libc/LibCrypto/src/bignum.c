@@ -143,7 +143,7 @@ lc_bn_from_bytes(lc_bn *a, const void *buf, size_t len)
 	if (a == NULL || (buf == NULL && len != 0)) {
 		return (-1);
 	}
-	if (len > (size_t)LC_BN_LIMBS * 4) {
+	if (len > LC_BN_MAX_BYTES) {
 		return (-1);
 	}
 

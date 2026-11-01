@@ -60,6 +60,9 @@ $define %func virtio_hw_enable_queue as procedure with args virtio_hw_t *
 $define %func virtio_hw_notify_queue as procedure with args virtio_hw_t *, u16
 $define %func virtio_hw_read_isr as function with args virtio_hw_t *
 $define %func virtio_hw_read_gpu_config as procedure with args virtio_hw_t *, virtio_gpu_config_t *
+$define %func virtio_hw_write_device_config as function with args hw, offset, buffer, length
+$define %func virtio_hw_set_config_vector as function with args hw, vector
+$define %func virtio_hw_set_queue_vector as function with args hw, vector
 
 */
 
@@ -78,6 +81,8 @@ $space %export virtio_hw_set_queue_device
 $space %export virtio_hw_get_queue_notify_off
 $space %export virtio_hw_enable_queue, virtio_hw_notify_queue
 $space %export virtio_hw_read_isr, virtio_hw_read_gpu_config
+$space %export virtio_hw_write_device_config
+$space %export virtio_hw_set_config_vector, virtio_hw_set_queue_vector
 
 */
 
@@ -105,6 +110,7 @@ $space %export virtio_hw_read_isr, virtio_hw_read_gpu_config
 #define	VIRTIO_STATUS_DRIVER		2
 #define	VIRTIO_STATUS_DRIVER_OK		4
 #define	VIRTIO_STATUS_FEATURES_OK	8
+#define	VIRTIO_STATUS_NEEDS_RESET	64
 #define	VIRTIO_STATUS_FAILED		128
 
 #define	VIRTIO_GPU_F_VIRGL		0
@@ -240,6 +246,8 @@ void	virtio_hw_set_queue_driver(virtio_hw_t *hw, u64 addr);
 void	virtio_hw_set_queue_device(virtio_hw_t *hw, u64 addr);
 u16	virtio_hw_get_queue_notify_off(virtio_hw_t *hw);
 void	virtio_hw_enable_queue(virtio_hw_t *hw);
+int	virtio_hw_set_config_vector(virtio_hw_t *hw, u16 vector);
+int	virtio_hw_set_queue_vector(virtio_hw_t *hw, u16 vector);
 
 void	virtio_hw_notify_queue(virtio_hw_t *hw, u16 queue_index);
 
@@ -247,6 +255,8 @@ u8	virtio_hw_read_isr(virtio_hw_t *hw);
 u8	virtio_hw_get_config_generation(virtio_hw_t *hw);
 int	virtio_hw_read_device_config(virtio_hw_t *hw, u32 offset,
     void *buf, u32 len);
+int	virtio_hw_write_device_config(virtio_hw_t *hw, u32 offset,
+    const void *buf, u32 len);
 void	virtio_hw_read_gpu_config(virtio_hw_t *hw,
     virtio_gpu_config_t *out);
 

@@ -1,30 +1,129 @@
 /* !DEFINES!
 
+$define %type FILE as buffered diagnostics over an entity I/O handle
 $define %type browser_ui as UI layout and rendering
-$define %func browser_draw as procedure with args browser_state *
-$define %func browser_handle_event as procedure with args browser_state *, const sprot_event *
-$define %func browser_navigate as function with args browser_state *, const char *
-$define %func browser_load_poll as procedure with args browser_state *
+
+$define %func browser_toolbar_height as function with args const browser_state_t
+	*st
+$define %func browser_viewport_size as procedure with args const browser_state_t
+	*st, int32_t *width, int32_t *height
+$define %func browser_apply_resize as procedure with args browser_state_t *st
+$define %func browser_status_set as procedure with args browser_state_t *st,
+	const char *msg
+$define %func browser_history_push as procedure with args browser_state_t *st,
+	const char *url, const char *title
+$define %func browser_history_back as procedure with args browser_state_t *st
+$define %func browser_history_forward as procedure with args browser_state_t *st
+$define %func browser_navigate as function with args browser_state_t *st, const
+	char *url
+$define %func browser_count_images as function with args const html_node_t *root
+$define %func browser_load_drop as procedure with args browser_state_t *st
+$define %func browser_load_apply as procedure with args browser_state_t *st
+$define %func browser_relayout as procedure with args browser_state_t *st
+$define %func browser_css_fetch_next as function with args browser_state_t *st
+$define %func browser_css_apply as procedure with args browser_state_t *st
+$define %func browser_image_fetch_next as function with args browser_state_t *st
+$define %func browser_image_apply as function with args browser_state_t *st
+$define %func browser_next_resource as function with args browser_state_t *st
+$define %func browser_css_done as procedure with args browser_state_t *st
+$define %func browser_image_done as procedure with args browser_state_t *st
+$define %func browser_load_progress as procedure with args browser_state_t *st
+$define %func browser_caret_tick as procedure with args browser_state_t *st
+$define %func browser_load_poll as procedure with args browser_state_t *st
+$define %func browser_ui_init as procedure with args browser_state_t *st
+$define %func draw_top_bar as procedure with args browser_state_t *st
+$define %func draw_toolbar as procedure with args browser_state_t *st
+$define %func draw_scrollbar as procedure with args browser_state_t *st, int32_t
+	vx, int32_t vy, int32_t vw, int32_t vh
+$define %func draw_viewport as procedure with args browser_state_t *st
+$define %func draw_status_bar as procedure with args browser_state_t *st
+$define %func browser_draw as procedure with args browser_state_t *st
+$define %func get_header_widget_id as function with args const browser_state_t
+	*st, int32_t x, int32_t y
+$define %func browser_ctrl_edit as procedure with args browser_state_t *st,
+	html_ctrl_box_t *c, size_t at, const char *text, size_t size
+$define %func browser_ctrl_text as function with args browser_state_t *st, const
+	char *text, size_t size
+$define %func browser_ctrl_submit as procedure with args browser_state_t *st,
+	html_ctrl_box_t *c
+$define %func browser_ctrl_key as function with args browser_state_t *st,
+	uint32_t scancode
+$define %func browser_ctrl_click as function with args browser_state_t *st,
+	int32_t doc_x, int32_t doc_y
+$define %func browser_handle_event as procedure with args browser_state_t *st,
+	const sprot_event_t *event
 
 */
 
 /* !SPACE!
 
-$space %internal draw_top_bar, draw_toolbar, draw_viewport, draw_status_bar, draw_scrollbar
-$space %internal translate_key_to_char, get_header_widget_id
-$space %internal browser_load_apply, browser_load_progress, browser_load_drop
-$space %internal browser_count_images, browser_relayout
-$space %internal browser_css_fetch_next, browser_css_apply, browser_css_done
-$space %internal browser_img_src_at, browser_image_fetch_next
-$space %internal browser_image_apply, browser_image_done
-$space %internal browser_next_resource, browser_caret_tick
-$space %export browser_ui_init, browser_draw, browser_handle_event
-$space %export browser_navigate, browser_status_set, browser_load_poll
-$space %export browser_history_push, browser_history_back, browser_history_forward
+$space %internal browser_toolbar_height
+$space %export browser_viewport_size
+$space %export browser_apply_resize
+$space %export browser_status_set
+$space %export browser_history_push
+$space %export browser_history_back
+$space %export browser_history_forward
+$space %export browser_navigate
+$space %internal browser_count_images
+$space %internal browser_load_drop
+$space %internal browser_load_apply
+$space %export browser_relayout
+$space %internal browser_css_fetch_next
+$space %internal browser_css_apply
+$space %internal browser_image_fetch_next
+$space %internal browser_image_apply
+$space %internal browser_next_resource
+$space %internal browser_css_done
+$space %internal browser_image_done
+$space %internal browser_load_progress
+$space %internal browser_caret_tick
+$space %export browser_load_poll
+$space %export browser_ui_init
+$space %internal draw_top_bar
+$space %internal draw_toolbar
+$space %internal draw_scrollbar
+$space %internal draw_viewport
+$space %internal draw_status_bar
+$space %export browser_draw
+$space %internal get_header_widget_id
+$space %internal browser_ctrl_edit
+$space %internal browser_ctrl_text
+$space %internal browser_ctrl_submit
+$space %internal browser_ctrl_key
+$space %internal browser_ctrl_click
+$space %export browser_handle_event
 
 */
 
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
+
 #include <browser.h>
+#include <web_api.h>
 #include <ctype.h>
 #include <html.h>
 #include <libg.h>
@@ -33,9 +132,39 @@ $space %export browser_history_push, browser_history_back, browser_history_forwa
 #include <string.h>
 
 #define TOP_BAR_H 32
-#define TOOLBAR_H 36
-#define STATUS_BAR_H 24
+/*
+ * The toolbar band holds the navigation buttons AND the two-row stats box on
+ * its right.  Its height is therefore the taller of the two, resolved from the
+ * live font, so neither element can spill into the other or clip its text.
+ */
+#define TOOLBAR_BTN_H 28
+#define TOOLBAR_H (browser_toolbar_height(st))
 #define HEADER_TOTAL_H (TOP_BAR_H + TOOLBAR_H)
+
+/*
+ * Height of the toolbar band: enough for the navigation buttons and for the
+ * two-row stats box beside them, whichever is taller.  Derived from the live
+ * font so a larger font grows the band instead of pushing the stats box into
+ * the page below.
+ */
+static int32_t
+browser_toolbar_height(const browser_state_t *st)
+{
+	int32_t	stats;
+
+	if (st->width < 464) {
+		return (TOOLBAR_BTN_H + 8);
+	}
+	stats = libgLineBoxHeight(st->ui, 0, 2) * 2 + 4 + 2 * 4;
+	return (stats > TOOLBAR_BTN_H + 8 ? stats : TOOLBAR_BTN_H + 8);
+}
+/*
+ * The status bar is sized by the text it carries, not by a constant: a
+ * hardcoded height clipped the message once the bar's text grew, so every
+ * viewport calculation asks for this same measurement or the page paints
+ * under the bar.
+ */
+#define STATUS_BAR_H (libgLineBoxHeight(st->ui, BROWSER_STATUS_PX, 4))
 /*
  * Asked of LibG rather than hardcoded: the viewport width is derived from it in
  * several places, and a bar that widened in LibG while this stayed 16 would let
@@ -53,6 +182,64 @@ $space %export browser_history_push, browser_history_back, browser_history_forwa
 #define ID_STOP 108
 /* One id for the whole bar; libgScrollbar derives its own for the arrows. */
 #define ID_SCROLLBAR 109
+
+void
+browser_viewport_size(const browser_state_t *st, int32_t *width,
+	int32_t *height)
+{
+	*width = (int32_t)st->width - SCROLLBAR_W;
+	*height = (int32_t)st->height - HEADER_TOTAL_H - STATUS_BAR_H;
+	if (*width < 0) {
+		*width = 0;
+	}
+	if (*height < 0) {
+		*height = 0;
+	}
+}
+
+void
+browser_apply_resize(browser_state_t *st)
+{
+	void *pixels;
+	uint32_t width, height;
+	int changed;
+
+	if (!st->resize_pending) {
+		return;
+	}
+	width = st->resize_width;
+	height = st->resize_height;
+	st->resize_pending = 0;
+	pixels = sprot_surface_pixels(st->surface);
+	changed = width != st->width || height != st->height;
+	if (sprot_resize_surface(st->surface, width, height) != 0) {
+		fputs("browser: cannot resize surface\n", stderr);
+		st->running = 0;
+		return;
+	}
+	if (!changed && pixels == sprot_surface_pixels(st->surface)) {
+		return;
+	}
+	if (libgResizeTarget(st->ui, sprot_surface_pixels(st->surface), width,
+		    height, sprot_surface_stride(st->surface)) != LIBG_OK) {
+		fputs("browser: cannot resize render target\n", stderr);
+		st->running = 0;
+		return;
+	}
+	st->dirty_flags = BROWSER_DIRTY_ALL;
+	if (!changed) {
+		return;
+	}
+	st->width = width;
+	st->height = height;
+	st->dragging_scrollbar = 0;
+	st->last_hot_id = 0;
+	st->hover_href[0] = '\0';
+	libgMousePosition(st->ui, &st->mouse_x, &st->mouse_y,
+		&st->mouse_buttons);
+	browser_relayout(st);
+	browser_web_resize(st);
+}
 
 void
 browser_status_set(browser_state_t *st, const char *msg)
@@ -85,12 +272,12 @@ browser_history_push(browser_state_t *st, const char *url, const char *title)
 	 * appear to do nothing, so the entry is only refreshed in place.
 	 */
 	if (st->history_pos >= 0 && st->history_pos < st->history_count &&
-	    strcmp(st->history[st->history_pos].url, url) == 0) {
+		strcmp(st->history[st->history_pos].url, url) == 0) {
 		if (title != NULL) {
 			strncpy(st->history[st->history_pos].title, title,
-			    sizeof(st->history[0].title) - 1);
-			st->history[st->history_pos].title[
-			    sizeof(st->history[0].title) - 1] = '\0';
+				sizeof(st->history[0].title) - 1);
+			st->history[st->history_pos]
+				.title[sizeof(st->history[0].title) - 1] = '\0';
 		}
 		return;
 	}
@@ -106,7 +293,7 @@ browser_history_push(browser_state_t *st, const char *url, const char *title)
 	st->history[st->history_pos].url[BROWSER_MAX_URL - 1] = '\0';
 	if (title != NULL) {
 		strncpy(st->history[st->history_pos].title, title,
-		    sizeof(st->history[0].title) - 1);
+			sizeof(st->history[0].title) - 1);
 	} else {
 		st->history[st->history_pos].title[0] = '\0';
 	}
@@ -115,7 +302,8 @@ browser_history_push(browser_state_t *st, const char *url, const char *title)
 	 * shift above copies entries by value, so the truncated tail would travel
 	 * with the entry and later be printed as the window title.
 	 */
-	st->history[st->history_pos].title[sizeof(st->history[0].title) - 1] = '\0';
+	st->history[st->history_pos].title[sizeof(st->history[0].title) - 1] =
+		'\0';
 	st->history_count = st->history_pos + 1;
 }
 
@@ -160,11 +348,10 @@ browser_navigate(browser_state_t *st, const char *url)
 	 * the time the queued request runs, a redirect may already have moved
 	 * current_url, and a relative href must bind to the page it came from.
 	 */
-	if (st->current_url[0] != '\0' &&
-	    strncasecmp(url, "http://", 7) != 0 &&
-	    strncasecmp(url, "https://", 8) != 0) {
+	if (st->current_url[0] != '\0' && strncasecmp(url, "http://", 7) != 0 &&
+		strncasecmp(url, "https://", 8) != 0) {
 		browser_url_resolve(st->current_url, url, full_url,
-		    sizeof(full_url));
+			sizeof(full_url));
 	} else {
 		browser_url_normalize(url, full_url, sizeof(full_url));
 	}
@@ -221,6 +408,8 @@ browser_count_images(const html_node_t *root)
 static void
 browser_load_drop(browser_state_t *st)
 {
+	browser_images_abort(st);
+	browser_web_free(st);
 	browser_image_cache_free(st);
 	if (st->layout != NULL) {
 		html_layout_free(st->layout);
@@ -250,10 +439,13 @@ browser_load_apply(browser_state_t *st)
 	char			ctype[128];
 	const char		*title;
 	size_t			off, body_len;
+	uint64_t		start, step;
 	int32_t			viewport_w, view_h;
 	int			is_image, is_image_doc;
 
 	ld = &st->loader;
+	browser_debug_init(st, ld->url);
+	start = browser_debug_begin(st, "page.apply", ld->response_len);
 	off = browser_http_body_offset(ld->response, ld->response_len);
 	if (off > ld->response_len) {
 		off = ld->response_len;
@@ -263,15 +455,17 @@ browser_load_apply(browser_state_t *st)
 	is_image = 0;
 	if (body_len != 0) {
 		if (browser_http_header(ld->response, ld->response_len,
-		    "Content-Type:", ctype, sizeof(ctype)) == 0 &&
-		    strncasecmp(ctype, "image/", 6) == 0) {
-			is_image = 1;
+			    "Content-Type:", ctype, sizeof(ctype)) == 0 &&
+			strcasecmp(ctype, "application/octet-stream") != 0) {
+			is_image = strncasecmp(ctype, "image/", 6) == 0;
 		} else if (libgImageProbe(ld->response + off, body_len)) {
 			is_image = 1;
 		}
 	}
 
+	step = browser_debug_begin(st, "page.drop", st->raw_html_len);
 	browser_load_drop(st);
+	browser_debug_end(st, "page.drop", step);
 
 	if (off != 0) {
 		memmove(ld->response, ld->response + off, body_len);
@@ -292,20 +486,20 @@ browser_load_apply(browser_state_t *st)
 	strncpy(st->input_url, ld->url, sizeof(st->input_url) - 1);
 	st->input_url[sizeof(st->input_url) - 1] = '\0';
 
-
 	is_image_doc = 0;
 	if (is_image) {
 		synth = browser_image_document(st, st->raw_html,
-		    st->raw_html_len);
+			st->raw_html_len);
 		if (synth != NULL) {
 			free(st->raw_html);
 			st->raw_html = synth;
 			st->raw_html_len = strlen(synth);
 			is_image_doc = 1;
 		} else {
-			synth = strdup("<html><head><title>Image</title>"
-			    "</head><body><p>This image could not be "
-			    "decoded.</p></body></html>");
+			synth = strdup(
+				"<html><head><title>Image</title>"
+				"</head><body><p>This image could not be "
+				"decoded.</p></body></html>");
 			if (synth != NULL) {
 				free(st->raw_html);
 				st->raw_html = synth;
@@ -314,21 +508,21 @@ browser_load_apply(browser_state_t *st)
 		}
 	}
 
+	step = browser_debug_begin(st, "html.parse", st->raw_html_len);
 	st->doc = html_parse(st->raw_html, st->raw_html_len);
-	st->images_count = (st->doc != NULL) ?
-	    browser_count_images(st->doc->root) : 0;
+	browser_debug_end(st, "html.parse", step);
+	step = browser_debug_begin(st, "web.init", st->raw_html_len);
+	(void)browser_web_init(st);
+	browser_debug_end(st, "web.init", step);
+	step = browser_debug_begin(st, "images.count", 0);
+	st->images_count =
+		(st->doc != NULL) ? browser_count_images(st->doc->root) : 0;
+	browser_debug_end(st, "images.count", step);
 
 	st->images_loaded = (is_image_doc != 0) ? 1 : 0;
-	viewport_w = (int32_t)st->width - SCROLLBAR_W;
-	if (viewport_w < 100) {
-		viewport_w = 600;
-	}
-	view_h = (int32_t)st->height - HEADER_TOTAL_H - STATUS_BAR_H;
-	if (view_h < 50) {
-		view_h = 400;
-	}
-	st->layout = html_layout_create_ex(st->doc, viewport_w, view_h,
-	    browser_image_size, st);
+	browser_viewport_size(st, &viewport_w, &view_h);
+	st->layout =
+		browser_layout_create(st, viewport_w, view_h, "layout.initial");
 
 	st->scroll_y = 0;
 	if (st->layout != NULL && st->layout->content_height > view_h) {
@@ -339,19 +533,24 @@ browser_load_apply(browser_state_t *st)
 
 	title = NULL;
 	if (st->doc != NULL && st->doc->title != NULL &&
-	    st->doc->title[0] != '\0') {
+		st->doc->title[0] != '\0') {
 		title = st->doc->title;
 	}
 	snprintf(win_title, sizeof(win_title), "Dillo: %s",
-	    (title != NULL) ? title : st->current_url);
+		(title != NULL) ? title : st->current_url);
 	browser_history_push(st, st->current_url,
-	    (title != NULL) ? title : st->current_url);
+		(title != NULL) ? title : st->current_url);
 	if (st->surface != NULL) {
 		sprot_set_title(st->surface, win_title);
 	}
 
-	snprintf(status, sizeof(status), "Loaded %u bytes",
-	    (unsigned int)body_len);
+	if (st->loader.is_https && browser_tls_suite(&st->loader)[0] != '\0') {
+		snprintf(status, sizeof(status), "Loaded %u bytes, %s",
+			(unsigned int)body_len, browser_tls_suite(&st->loader));
+	} else {
+		snprintf(status, sizeof(status), "Loaded %u bytes",
+			(unsigned int)body_len);
+	}
 	browser_status_set(st, status);
 	st->dirty_flags = BROWSER_DIRTY_ALL;
 
@@ -365,15 +564,17 @@ browser_load_apply(browser_state_t *st)
 	st->img_next = 0;
 	st->img_fetching = 0;
 	st->img_url[0] = '\0';
+	st->image_jobs_started = 1;
+	browser_debug_end(st, "page.apply", start);
 }
 
-
-static void
+void
 browser_relayout(browser_state_t *st)
 {
 	html_ctrl_box_t		*ctrl;
 	const html_node_t	*focus_node;
 	size_t			 caret;
+	uint64_t		 start;
 	int32_t			 viewport_w, view_h;
 	int			 caret_on;
 
@@ -381,14 +582,7 @@ browser_relayout(browser_state_t *st)
 		return;
 	}
 
-	viewport_w = (int32_t)st->width - SCROLLBAR_W;
-	if (viewport_w < 100) {
-		viewport_w = 600;
-	}
-	view_h = (int32_t)st->height - HEADER_TOTAL_H - STATUS_BAR_H;
-	if (view_h < 50) {
-		view_h = 400;
-	}
+	browser_viewport_size(st, &viewport_w, &view_h);
 
 	focus_node = NULL;
 	caret = 0;
@@ -399,14 +593,16 @@ browser_relayout(browser_state_t *st)
 			caret = st->layout->caret;
 			caret_on = st->layout->caret_on;
 		}
+		start = browser_debug_begin(st, "layout.free", 0);
 		html_layout_free(st->layout);
+		browser_debug_end(st, "layout.free", start);
 	}
-	st->layout = html_layout_create_ex(st->doc, viewport_w, view_h,
-	    browser_image_size, st);
+	st->layout =
+		browser_layout_create(st, viewport_w, view_h, "layout.rebuild");
 
 	if (st->layout != NULL && focus_node != NULL) {
 		for (ctrl = st->layout->ctrls; ctrl != NULL;
-		    ctrl = ctrl->next) {
+			ctrl = ctrl->next) {
 			if (ctrl->node == focus_node) {
 				st->layout->focus = ctrl;
 				st->layout->caret = caret;
@@ -442,7 +638,7 @@ browser_css_fetch_next(browser_state_t *st)
 	char	href[BROWSER_MAX_URL];
 	char	url[BROWSER_MAX_URL];
 	char	status[BROWSER_MAX_URL + 64];
-	int	is_https, port;
+	int	port;
 	char	host[BROWSER_MAX_HOST];
 	char	path[BROWSER_MAX_PATH];
 
@@ -454,7 +650,7 @@ browser_css_fetch_next(browser_state_t *st)
 		int	idx = st->css_next++;
 
 		if (html_doc_stylesheet_link(st->doc, idx, href,
-		    sizeof(href)) != 0) {
+			    sizeof(href)) != 0) {
 			return (0);	/* no more links */
 		}
 
@@ -464,9 +660,9 @@ browser_css_fetch_next(browser_state_t *st)
 		 * these hrefs are relative to, redirects included.
 		 */
 		if (strncasecmp(href, "http://", 7) != 0 &&
-		    strncasecmp(href, "https://", 8) != 0) {
+			strncasecmp(href, "https://", 8) != 0) {
 			browser_url_resolve(st->current_url, href, url,
-			    sizeof(url));
+				sizeof(url));
 		} else {
 			browser_url_normalize(href, url, sizeof(url));
 		}
@@ -475,13 +671,15 @@ browser_css_fetch_next(browser_state_t *st)
 		}
 
 		/*
-		 * An https sheet is skipped quietly rather than failing the
-		 * page.  There is no TLS in this tree, and most sites serve
-		 * their stylesheets from an https CDN; treating that as an
-		 * error would put a scary message on every otherwise fine load.
+		 * Any scheme the loader can fetch is fetched: http, and https
+		 * now that the loader speaks TLS.  A sheet behind a
+		 * certificate this system does not trust still fails here,
+		 * and it fails quietly - the page is already on screen and
+		 * readable, and replacing that with a stylesheet error would
+		 * say the page failed when it did not.
 		 */
 		if (browser_url_parse(url, host, sizeof(host), &port, path,
-		    sizeof(path), &is_https) != 0 || is_https != 0) {
+			    sizeof(path), NULL) != 0) {
 			continue;
 		}
 
@@ -492,7 +690,7 @@ browser_css_fetch_next(browser_state_t *st)
 		st->css_fetching = 1;
 		st->is_loading = 1;
 		snprintf(status, sizeof(status), "Fetching stylesheet %s...",
-		    host);
+			host);
 		browser_status_set(st, status);
 		return (1);
 	}
@@ -512,6 +710,7 @@ browser_css_apply(browser_state_t *st)
 {
 	browser_loader_t	*ld;
 	size_t			off, len;
+	uint64_t		start;
 	int			status;
 
 	ld = &st->loader;
@@ -535,103 +734,17 @@ browser_css_apply(browser_state_t *st)
 		return;
 	}
 
-	if (html_doc_append_css(st->doc, ld->response + off, len) == 0) {
+	start = browser_debug_begin(st, "css.append", len);
+	if (browser_web_append_css(st, ld->response + off, len) == 0) {
 		st->css_applied++;
 	}
+	browser_debug_end(st, "css.append", start);
 }
-
-static const char *
-browser_img_src_at(const html_node_t *root, int index)
-{
-	const html_node_t	*node;
-	const char		*src;
-	int			 seen, visited;
-
-	seen = 0;
-	visited = 0;
-	node = root;
-	while (node != NULL && visited < BROWSER_MAX_NODES) {
-		visited++;
-		if (node->tag == HTML_TAG_IMG) {
-			src = html_node_get_attr(node, "src");
-			if (src != NULL && src[0] != '\0') {
-				if (seen == index) {
-					return (src);
-				}
-				seen++;
-			}
-		}
-		if (node->first_child != NULL) {
-			node = node->first_child;
-			continue;
-		}
-		while (node != NULL && node->next_sibling == NULL) {
-			node = node->parent;
-			if (node == root) {
-				return (NULL);
-			}
-		}
-		if (node == NULL) {
-			break;
-		}
-		node = node->next_sibling;
-	}
-	return (NULL);
-}
-
 
 static int
 browser_image_fetch_next(browser_state_t *st)
 {
-	char		url[BROWSER_MAX_URL];
-	char		status[BROWSER_MAX_HOST + 64];
-	char		host[BROWSER_MAX_HOST];
-	char		path[BROWSER_MAX_PATH];
-	const char	*src;
-	int		is_https, port;
-
-	if (st->doc == NULL || st->doc->root == NULL) {
-		return (0);
-	}
-
-	while (st->img_next < BROWSER_MAX_IMAGES) {
-		int	idx = st->img_next++;
-
-		src = browser_img_src_at(st->doc->root, idx);
-		if (src == NULL) {
-			return (0);	/* no more images */
-		}
-
-		browser_image_key(st, src, url, sizeof(url));
-		if (url[0] == '\0') {
-			continue;
-		}
-
-
-		if (browser_image_cached(st, url)) {
-			continue;
-		}
-
-
-		if (browser_url_parse(url, host, sizeof(host), &port, path,
-		    sizeof(path), &is_https) != 0 || is_https != 0) {
-			continue;
-		}
-
-		browser_loader_reset(&st->loader);
-		if (browser_loader_start(&st->loader, url) != 0) {
-			continue;
-		}
-		strncpy(st->img_url, url, sizeof(st->img_url) - 1);
-		st->img_url[sizeof(st->img_url) - 1] = '\0';
-		st->img_fetching = 1;
-		st->is_loading = 1;
-		snprintf(status, sizeof(status), "Fetching image from %s...",
-		    host);
-		browser_status_set(st, status);
-		return (1);
-	}
-	return (0);
+	return (browser_images_poll(st));
 }
 
 static int
@@ -662,7 +775,6 @@ browser_image_apply(browser_state_t *st)
 		return (0);
 	}
 
-
 	if (libgImageLoad(ld->response + off, len, &img) != LIBG_OK) {
 		browser_image_note(st, st->img_url, NULL);
 		return (0);
@@ -679,9 +791,13 @@ browser_next_resource(browser_state_t *st)
 	if (browser_css_fetch_next(st) != 0) {
 		return (1);
 	}
-	return (browser_image_fetch_next(st));
+	if (browser_web_scripts(st) != 0)
+		return (1);
+	if (browser_image_fetch_next(st) != 0)
+		return (1);
+	browser_web_loaded(st);
+	return (0);
 }
-
 
 static void
 browser_css_done(browser_state_t *st)
@@ -691,28 +807,29 @@ browser_css_done(browser_state_t *st)
 	if (st->css_applied > 0) {
 		browser_relayout(st);
 		snprintf(status, sizeof(status),
-		    "Loaded, %d stylesheet%s applied", st->css_applied,
-		    (st->css_applied == 1) ? "" : "s");
+			"Loaded, %d stylesheet%s applied", st->css_applied,
+			(st->css_applied == 1) ? "" : "s");
 		browser_status_set(st, status);
 	}
-	if (browser_image_fetch_next(st) == 0) {
+	if (browser_next_resource(st) == 0) {
 		st->is_loading = 0;
 	}
 }
-
 
 static void
 browser_image_done(browser_state_t *st)
 {
 	char	status[128];
 
+	browser_web_loaded(st);
+
 	st->is_loading = 0;
 	if (st->images_count <= 0) {
 		return;
 	}
 	snprintf(status, sizeof(status), "Loaded, %d of %d image%s",
-	    st->images_loaded, st->images_count,
-	    (st->images_count == 1) ? "" : "s");
+		st->images_loaded, st->images_count,
+		(st->images_count == 1) ? "" : "s");
 	browser_status_set(st, status);
 	st->dirty_flags |= BROWSER_DIRTY_HEADER;
 }
@@ -742,14 +859,17 @@ browser_load_progress(browser_state_t *st)
 		break;
 	case BROWSER_LOAD_CONNECT:
 		snprintf(status, sizeof(status), "Connecting to %s:%d...",
-		    ld->host, ld->port);
+			ld->host, ld->port);
+		break;
+	case BROWSER_LOAD_TLS:
+		snprintf(status, sizeof(status), "Securing %s...", ld->host);
 		break;
 	case BROWSER_LOAD_SEND:
 		snprintf(status, sizeof(status), "Requesting %s...", ld->path);
 		break;
 	case BROWSER_LOAD_RECV:
 		snprintf(status, sizeof(status), "Receiving from %s (%u KB)...",
-		    ld->host, (unsigned int)(ld->response_len / 1024u));
+			ld->host, (unsigned int)(ld->response_len / 1024u));
 		break;
 	default:
 		return;
@@ -802,9 +922,13 @@ browser_load_poll(browser_state_t *st)
 		return;
 	}
 	browser_caret_tick(st);
+	browser_web_tick(st);
+	(void)browser_images_poll(st);
 	ld = &st->loader;
 
 	if (st->pending_nav) {
+		browser_images_abort(st);
+		browser_web_free(st);
 		st->pending_nav = 0;
 		/*
 		 * Copied out first: the loader's own redirect handling writes
@@ -829,6 +953,14 @@ browser_load_poll(browser_state_t *st)
 	}
 
 	if (ld->state == BROWSER_LOAD_IDLE) {
+		if (st->is_loading && !browser_images_pending(st)) {
+			browser_image_done(st);
+		} else if (browser_images_pending(st)) {
+			snprintf(status, sizeof(status),
+				"Loading images (%d of %d)...",
+				st->images_loaded, st->images_count);
+			browser_status_set(st, status);
+		}
 		return;
 	}
 
@@ -836,16 +968,23 @@ browser_load_poll(browser_state_t *st)
 
 	switch (ld->state) {
 	case BROWSER_LOAD_DONE:
+		if (browser_web_script_pending(st)) {
+			browser_web_script_response(st, 1);
+			browser_loader_reset(ld);
+			if (browser_next_resource(st) == 0)
+				st->is_loading = 0;
+			break;
+		}
 		if (st->img_fetching != 0) {
 			st->img_fetching = 0;
 
 			if (browser_image_apply(st) != 0) {
 				if (st->layout != NULL &&
-				    st->layout->images_estimated > 0) {
+					st->layout->images_estimated > 0) {
 					browser_relayout(st);
 				} else {
 					st->dirty_flags |=
-					    BROWSER_DIRTY_VIEWPORT;
+						BROWSER_DIRTY_VIEWPORT;
 				}
 			}
 			browser_loader_reset(ld);
@@ -871,6 +1010,13 @@ browser_load_poll(browser_state_t *st)
 		}
 		break;
 	case BROWSER_LOAD_ERROR:
+		if (browser_web_script_pending(st)) {
+			browser_web_script_response(st, 0);
+			browser_loader_reset(ld);
+			if (browser_next_resource(st) == 0)
+				st->is_loading = 0;
+			break;
+		}
 		if (st->img_fetching != 0) {
 			st->img_fetching = 0;
 			browser_image_note(st, st->img_url, NULL);
@@ -896,8 +1042,8 @@ browser_load_poll(browser_state_t *st)
 		}
 		st->is_loading = 0;
 		snprintf(status, sizeof(status), "%s: %s",
-		    (ld->error[0] != '\0') ? ld->error : "Load failed",
-		    ld->url);
+			(ld->error[0] != '\0') ? ld->error : "Load failed",
+			ld->url);
 		browser_status_set(st, status);
 		browser_loader_reset(ld);
 		break;
@@ -948,8 +1094,9 @@ browser_ui_init(browser_state_t *st)
 static void
 draw_top_bar(browser_state_t *st)
 {
-	libg_rect_t rect;
-	libg_style_t style;
+	libg_style_t	style, field_style;
+	libg_rect_t	rect;
+	uint32_t	tf_res;
 
 	libgGetStyle(st->ui, &style);
 
@@ -957,8 +1104,9 @@ draw_top_bar(browser_state_t *st)
 	rect.y = 0;
 	rect.width = (int32_t)st->width;
 	rect.height = TOP_BAR_H;
-	libgFillRect(st->ui, rect, 0xFFE0DDD9);
-	libgLine(st->ui, 0, TOP_BAR_H - 1, (int32_t)st->width, TOP_BAR_H - 1, 0xFFB0ACA6);
+	libgFillRect(st->ui, rect, 0xFF2C2C2C);
+	libgLine(st->ui, 0, TOP_BAR_H - 1, (int32_t)st->width, TOP_BAR_H - 1,
+		0xFF3F3F3F);
 
 	/* Red stop/clear box */
 	rect.x = 6;
@@ -976,12 +1124,13 @@ draw_top_bar(browser_state_t *st)
 	rect.width = (int32_t)st->width - 34 - 58;
 	rect.height = 22;
 
-	libg_style_t field_style = style;
-	field_style.field = 0xFFD4EED8;
-	field_style.field_focus = 0xFFC6E8CB;
+	field_style = style;
+	field_style.field = 0xFF1C1C1C;
+	field_style.field_focus = 0xFF1C1C1C;
 	libgSetStyle(st->ui, &field_style);
 
-	uint32_t tf_res = libgTextField(st->ui, ID_LOCATION, rect, st->input_url, sizeof(st->input_url));
+	tf_res = libgTextField(st->ui, ID_LOCATION, rect,
+	    st->input_url, sizeof(st->input_url));
 	if (tf_res & LIBG_WIDGET_SUBMIT) {
 		browser_navigate(st, st->input_url);
 	} else if (tf_res & LIBG_WIDGET_CHANGED) {
@@ -1003,48 +1152,69 @@ draw_top_bar(browser_state_t *st)
 static void
 draw_toolbar(browser_state_t *st)
 {
-	libg_rect_t rect;
-	int32_t x = 6;
-	int32_t y = TOP_BAR_H + 4;
-	int32_t btn_h = 28;
+	libg_rect_t rect, box1, box2, b1, b2;
+	char img_str[32], page_str[32];
+	size_t shown;
+	int32_t x, y, btn_h;
+
+	x = 6;
+	y = TOP_BAR_H + 4;
+	btn_h = TOOLBAR_BTN_H;
 
 	rect.x = 0;
 	rect.y = TOP_BAR_H;
 	rect.width = (int32_t)st->width;
 	rect.height = TOOLBAR_H;
-	libgFillRect(st->ui, rect, 0xFFEDEAE6);
-	libgLine(st->ui, 0, HEADER_TOTAL_H - 1, (int32_t)st->width, HEADER_TOTAL_H - 1, 0xFFB0ACA6);
+	libgFillRect(st->ui, rect, 0xFF202020);
+	libgLine(st->ui, 0, HEADER_TOTAL_H - 1, (int32_t)st->width,
+		HEADER_TOTAL_H - 1, 0xFF3F3F3F);
 
 	/* Back */
-	rect.x = x; rect.y = y; rect.width = 54; rect.height = btn_h;
+	rect.x = x;
+	rect.y = y;
+	rect.width = 54;
+	rect.height = btn_h;
 	if (libgButton(st->ui, ID_BACK, rect, "< Back") & LIBG_WIDGET_CLICKED) {
 		browser_history_back(st);
 	}
 	x += 58;
 
 	/* Forward */
-	rect.x = x; rect.y = y; rect.width = 54; rect.height = btn_h;
+	rect.x = x;
+	rect.y = y;
+	rect.width = 54;
+	rect.height = btn_h;
 	if (libgButton(st->ui, ID_FORW, rect, "Forw >") & LIBG_WIDGET_CLICKED) {
 		browser_history_forward(st);
 	}
 	x += 58;
 
 	/* Home */
-	rect.x = x; rect.y = y; rect.width = 54; rect.height = btn_h;
+	rect.x = x;
+	rect.y = y;
+	rect.width = 54;
+	rect.height = btn_h;
 	if (libgButton(st->ui, ID_HOME, rect, "Home") & LIBG_WIDGET_CLICKED) {
 		browser_navigate(st, BROWSER_DEFAULT_URL);
 	}
 	x += 58;
 
 	/* Reload */
-	rect.x = x; rect.y = y; rect.width = 62; rect.height = btn_h;
-	if (libgButton(st->ui, ID_RELOAD, rect, "Reload") & LIBG_WIDGET_CLICKED) {
+	rect.x = x;
+	rect.y = y;
+	rect.width = 62;
+	rect.height = btn_h;
+	if (libgButton(st->ui, ID_RELOAD, rect, "Reload") &
+		LIBG_WIDGET_CLICKED) {
 		browser_navigate(st, st->current_url);
 	}
 	x += 66;
 
 	/* Stop */
-	rect.x = x; rect.y = y; rect.width = 54; rect.height = btn_h;
+	rect.x = x;
+	rect.y = y;
+	rect.width = 54;
+	rect.height = btn_h;
 	if (libgButton(st->ui, ID_STOP, rect, "Stop") & LIBG_WIDGET_CLICKED) {
 		/*
 		 * Also clears a queued navigation: a click that arrives in the
@@ -1054,45 +1224,56 @@ draw_toolbar(browser_state_t *st)
 		st->pending_nav = 0;
 		st->pending_url[0] = '\0';
 		browser_loader_abort(&st->loader);
+		browser_images_abort(st);
 		st->is_loading = 0;
 		browser_status_set(st, "Stopped");
 	}
+	if (st->width < 464) {
+		return;
+	}
 
 	/* Stats box */
+	/*
+	 * Stats box.  LibG sizes the two stacked rows from the live font instead
+	 * of a fixed 13-pixel step, which used to overlap the label with its
+	 * value and clip both once the scalable font replaced the bitmap cell.
+	 * The toolbar below grows to match, so the box never spills into it.
+	 */
+	rect.height = libgLineBoxHeight(st->ui, 0, 2) * 2 + 4;
 	rect.x = (int32_t)st->width - 150;
 	rect.y = TOP_BAR_H + 4;
 	rect.width = 144;
-	rect.height = 28;
-	libgStrokeRect(st->ui, rect, 0xFF9E9A94);
+	libgStrokeRoundRect(st->ui, rect, 4, 0xFF3F3F3F);
 
-	libg_rect_t box1 = { rect.x + 1, rect.y + 1, 70, 26 };
-	libg_rect_t box2 = { rect.x + 72, rect.y + 1, 71, 26 };
-	libgFillRect(st->ui, box1, 0xFFE0DDD9);
-	libgFillRect(st->ui, box2, 0xFFE0DDD9);
-	libgLine(st->ui, rect.x + 71, rect.y, rect.x + 71, rect.y + 28, 0xFF9E9A94);
+	box1 = (libg_rect_t){rect.x + 1, rect.y + 1, 70, rect.height - 2};
+	box2 = (libg_rect_t){rect.x + 72, rect.y + 1, 71, rect.height - 2};
+	libgFillRect(st->ui, box1, 0xFF2C2C2C);
+	libgFillRect(st->ui, box2, 0xFF2C2C2C);
+	libgLine(st->ui, rect.x + 71, rect.y, rect.x + 71, rect.y + rect.height,
+		0xFF3F3F3F);
 
-	char img_str[32];
 	snprintf(img_str, sizeof(img_str), "%d of %d", st->images_loaded,
-	    st->images_count);
-	libgTextScale(st->ui, box1.x + 6, box1.y + 2, "Images", 0xFF666666, 1);
-	libgTextScale(st->ui, box1.x + 10, box1.y + 13, img_str, 0xFF333333, 1);
+		st->images_count);
+	b1 = (libg_rect_t){box1.x + 6, box1.y + 2, box1.width - 8,
+		box1.height - 4};
+	libgTextPair(st->ui, b1, "Images", img_str, 0xFFC5C5C5, 0xFFFFFFFF, 0);
 
 	/*
 	 * While a load runs this shows what has arrived so far, which is the only
 	 * visible sign that a slow transfer is still making progress.
 	 */
-	char page_str[32];
-	size_t shown = st->is_loading ? st->loader.response_len :
-	    st->page_size_bytes;
+	shown = st->is_loading ? st->loader.response_len : st->page_size_bytes;
 	snprintf(page_str, sizeof(page_str), "%u.%u KB",
-	    (unsigned int)(shown / 1024u),
-	    (unsigned int)((shown % 1024u) * 10u / 1024u));
-	libgTextScale(st->ui, box2.x + 14, box2.y + 2, "Page", 0xFF666666, 1);
-	libgTextScale(st->ui, box2.x + 6, box2.y + 13, page_str, 0xFF333333, 1);
+		(unsigned int)(shown / 1024u),
+		(unsigned int)((shown % 1024u) * 10u / 1024u));
+	b2 = (libg_rect_t){box2.x + 6, box2.y + 2, box2.width - 8,
+		box2.height - 4};
+	libgTextPair(st->ui, b2, "Page", page_str, 0xFFC5C5C5, 0xFFFFFFFF, 0);
 }
 
 static void
-draw_scrollbar(browser_state_t *st, int32_t vx, int32_t vy, int32_t vw, int32_t vh)
+draw_scrollbar(browser_state_t *st, int32_t vx, int32_t vy, int32_t vw,
+	int32_t vh)
 {
 	libg_rect_t	rect;
 	uint32_t	res;
@@ -1112,8 +1293,7 @@ draw_scrollbar(browser_state_t *st, int32_t vx, int32_t vy, int32_t vw, int32_t 
 
 	before = st->scroll_y;
 	res = libgScrollbar(st->ui, ID_SCROLLBAR, rect, LIBG_SCROLL_VERTICAL,
-	    vh, content, BROWSER_SCROLL_STEP, &st->scroll_y);
-
+		vh, content, BROWSER_SCROLL_STEP, &st->scroll_y);
 
 	if ((res & LIBG_WIDGET_CHANGED) != 0 || st->scroll_y != before) {
 		st->dirty_flags |= BROWSER_DIRTY_VIEWPORT;
@@ -1125,10 +1305,14 @@ static void
 draw_viewport(browser_state_t *st)
 {
 	libg_rect_t rect;
-	int32_t vx = 0;
-	int32_t vy = HEADER_TOTAL_H;
-	int32_t vw = (int32_t)st->width - SCROLLBAR_W;
-	int32_t vh = (int32_t)st->height - HEADER_TOTAL_H - STATUS_BAR_H;
+	int32_t vx, vy, vw, vh;
+
+	vx = 0;
+	vy = HEADER_TOTAL_H;
+	browser_viewport_size(st, &vw, &vh);
+	if (vw <= 0 || vh <= 0) {
+		return;
+	}
 
 	rect.x = vx;
 	rect.y = vy;
@@ -1147,7 +1331,7 @@ draw_viewport(browser_state_t *st)
 
 	if (st->layout != NULL) {
 		html_layout_render(st->ui, st->layout, vx, vy, vw, vh,
-		    st->scroll_y, browser_image_draw, st);
+			st->scroll_y, browser_image_draw, st);
 	}
 	libgClearClip(st->ui);
 
@@ -1157,35 +1341,56 @@ draw_viewport(browser_state_t *st)
 static void
 draw_status_bar(browser_state_t *st)
 {
-	libg_rect_t rect;
-	int32_t y = (int32_t)st->height - STATUS_BAR_H;
+	libg_rect_t rect, text;
+	int32_t y;
+
+	/*
+	 * The bar is sized from the text it carries, through the same macro
+	 * the viewport maths uses, so the two can never disagree.
+	 */
+	rect.height = libgLineBoxHeight(st->ui, BROWSER_STATUS_PX, 4);
+	y = (int32_t)st->height - rect.height;
 
 	rect.x = 0;
 	rect.y = y;
 	rect.width = (int32_t)st->width;
-	rect.height = STATUS_BAR_H;
-	libgFillRect(st->ui, rect, 0xFFE0DDD9);
-	libgLine(st->ui, 0, y, (int32_t)st->width, y, 0xFFB0ACA6);
+	libgFillRect(st->ui, rect, 0xFF2C2C2C);
+	libgLine(st->ui, 0, y, (int32_t)st->width, y, 0xFF3F3F3F);
 
+	text = rect;
+	text.x = 8;
+	text.width -= 16;
 	if (st->hover_href[0] != '\0') {
 		char link_msg[300];
-		snprintf(link_msg, sizeof(link_msg), "Link to: %s", st->hover_href);
-		libgTextScale(st->ui, 8, y + 5, link_msg, 0xFF003399, 2);
+		snprintf(link_msg, sizeof(link_msg), "Link to: %s",
+			st->hover_href);
+		libgTextInRect(st->ui, text, link_msg, 0xFF60CDFF,
+			BROWSER_STATUS_PX);
 	} else {
-		libgTextScale(st->ui, 8, y + 5, st->status_msg, 0xFF333333, 2);
+		libgTextInRect(st->ui, text, st->status_msg, 0xFFFFFFFF,
+			BROWSER_STATUS_PX);
 	}
 
-	libgLine(st->ui, (int32_t)st->width - 12, (int32_t)st->height - 4, (int32_t)st->width - 4, (int32_t)st->height - 12, 0xFF888888);
-	libgLine(st->ui, (int32_t)st->width - 8, (int32_t)st->height - 4, (int32_t)st->width - 4, (int32_t)st->height - 8, 0xFF888888);
-	libgLine(st->ui, (int32_t)st->width - 4, (int32_t)st->height - 4, (int32_t)st->width - 4, (int32_t)st->height - 4, 0xFF888888);
+	libgLine(st->ui, (int32_t)st->width - 12, (int32_t)st->height - 4,
+		(int32_t)st->width - 4, (int32_t)st->height - 12, 0xFF888888);
+	libgLine(st->ui, (int32_t)st->width - 8, (int32_t)st->height - 4,
+		(int32_t)st->width - 4, (int32_t)st->height - 8, 0xFF888888);
+	libgLine(st->ui, (int32_t)st->width - 4, (int32_t)st->height - 4,
+		(int32_t)st->width - 4, (int32_t)st->height - 4, 0xFF888888);
 }
 
 void
 browser_draw(browser_state_t *st)
 {
+	uint64_t start;
+	int profile;
+
 	if (st == NULL || st->ui == NULL || st->dirty_flags == 0) {
 		return;
 	}
+	profile = browser_log_enabled && st->render_debug.id != 0 &&
+		  (st->dirty_flags & BROWSER_DIRTY_VIEWPORT) != 0;
+	start = profile ? browser_debug_begin(st, "page.draw", 0) : 0;
 
 	libgBeginOverlay(st->ui);
 
@@ -1196,81 +1401,45 @@ browser_draw(browser_state_t *st)
 
 	libgPresent(st->ui);
 	st->dirty_flags = 0;
+	if (profile)
+		browser_debug_end(st, "page.draw", start);
 }
 
 static uint32_t
 get_header_widget_id(const browser_state_t *st, int32_t x, int32_t y)
 {
+	int32_t	bx;
+
 	if (y < 0 || y >= HEADER_TOTAL_H || x < 0 || x >= (int32_t)st->width) {
 		return (0);
 	}
 	if (y < TOP_BAR_H) {
-		if (x >= 6 && x <= 28 && y >= 5 && y <= 27) return (ID_STOP_ICON);
-		if (x >= 34 && x <= (int32_t)st->width - 58 && y >= 5 && y <= 27) return (ID_LOCATION);
-		if (x >= (int32_t)st->width - 50 && x <= (int32_t)st->width - 6 && y >= 5 && y <= 27) return (ID_GO);
+		if (x >= 6 && x <= 28 && y >= 5 && y <= 27)
+			return (ID_STOP_ICON);
+		if (x >= 34 && x <= (int32_t)st->width - 58 && y >= 5 &&
+			y <= 27)
+			return (ID_LOCATION);
+		if (x >= (int32_t)st->width - 50 &&
+			x <= (int32_t)st->width - 6 && y >= 5 && y <= 27)
+			return (ID_GO);
 		return (0);
 	}
-	int32_t bx = 6;
-	if (x >= bx && x <= bx + 54 && y >= 36 && y <= 64) return (ID_BACK);
+	bx = 6;
+	if (x >= bx && x <= bx + 54 && y >= 36 && y <= 64)
+		return (ID_BACK);
 	bx += 58;
-	if (x >= bx && x <= bx + 54 && y >= 36 && y <= 64) return (ID_FORW);
+	if (x >= bx && x <= bx + 54 && y >= 36 && y <= 64)
+		return (ID_FORW);
 	bx += 58;
-	if (x >= bx && x <= bx + 54 && y >= 36 && y <= 64) return (ID_HOME);
+	if (x >= bx && x <= bx + 54 && y >= 36 && y <= 64)
+		return (ID_HOME);
 	bx += 58;
-	if (x >= bx && x <= bx + 62 && y >= 36 && y <= 64) return (ID_RELOAD);
+	if (x >= bx && x <= bx + 62 && y >= 36 && y <= 64)
+		return (ID_RELOAD);
 	bx += 66;
-	if (x >= bx && x <= bx + 54 && y >= 36 && y <= 64) return (ID_STOP);
+	if (x >= bx && x <= bx + 54 && y >= 36 && y <= 64)
+		return (ID_STOP);
 	return (0);
-}
-
-static uint32_t
-translate_key_to_char(uint32_t scancode, uint32_t mods)
-{
-	int shift = (mods & 0x03) != 0;
-	int caps = (mods & 0x04) != 0;
-
-	if (scancode >= 0x04 && scancode <= 0x1d) {
-		return (shift ^ caps) ? ('A' + (scancode - 0x04)) : ('a' + (scancode - 0x04));
-	}
-	if (scancode >= 0x59 && scancode <= 0x61) {
-		return ('1' + (scancode - 0x59));
-	}
-	if (scancode == 0x62) {
-		return ('0');
-	}
-	switch (scancode) {
-	case 0x1e: return shift ? '!' : '1';
-	case 0x1f: return shift ? '@' : '2';
-	case 0x20: return shift ? '#' : '3';
-	case 0x21: return shift ? '$' : '4';
-	case 0x22: return shift ? '%' : '5';
-	case 0x23: return shift ? '^' : '6';
-	case 0x24: return shift ? '&' : '7';
-	case 0x25: return shift ? '*' : '8';
-	case 0x26: return shift ? '(' : '9';
-	case 0x27: return shift ? ')' : '0';
-	case 0x28:
-	case 0x58: return '\n';
-	case 0x2a: return '\b';
-	case 0x2c: return ' ';
-	case 0x2d: return shift ? '_' : '-';
-	case 0x2e: return shift ? '+' : '=';
-	case 0x2f: return shift ? '{' : '[';
-	case 0x30: return shift ? '}' : ']';
-	case 0x31: return shift ? '|' : '\\';
-	case 0x33: return shift ? ':' : ';';
-	case 0x34: return shift ? '"' : '\'';
-	case 0x35: return shift ? '~' : '`';
-	case 0x36: return shift ? '<' : ',';
-	case 0x37: return shift ? '>' : '.';
-	case 0x38: return shift ? '?' : '/';
-	case 0x54: return '/';
-	case 0x55: return '*';
-	case 0x56: return '-';
-	case 0x57: return '+';
-	case 0x63: return '.';
-	default: return 0;
-	}
 }
 
 /*
@@ -1288,20 +1457,14 @@ translate_key_to_char(uint32_t scancode, uint32_t mods)
 #define KEY_KP_ENTER	0x58
 #define KEY_BACKSPACE	0x2a
 
-/*
- * Rewrites the focused field's value attribute with one character inserted at
- * the caret, or one removed.
- *
- * The value lives in the DOM, not in the layout, so this survives a relayout
- * and the renderer reads it straight back.  `ins` is 0 for a deletion, in which
- * case `at` is the index of the byte to remove.
- */
+/* Byte offsets always point to the start of a UTF-8 scalar. */
 static void
-browser_ctrl_edit(browser_state_t *st, html_ctrl_box_t *c, size_t at, char ins)
+browser_ctrl_edit(browser_state_t *st, html_ctrl_box_t *c, size_t at,
+	const char *text, size_t size)
 {
-	char		buf[BROWSER_CTRL_VALUE_MAX];
-	const char	*old;
-	size_t		len;
+	char buf[BROWSER_CTRL_VALUE_MAX];
+	const char *old;
+	size_t len, removed;
 
 	old = html_node_get_attr(c->node, "value");
 	if (old == NULL) {
@@ -1311,34 +1474,39 @@ browser_ctrl_edit(browser_state_t *st, html_ctrl_box_t *c, size_t at, char ins)
 	if (at > len) {
 		at = len;
 	}
-
-	if (ins != '\0') {
-		if (len + 2 > sizeof(buf)) {
-			return;	/* field full: drop the keystroke, keep the text */
-		}
-		memcpy(buf, old, at);
-		buf[at] = ins;
-		memcpy(buf + at + 1, old + at, len - at);
-		buf[len + 1] = '\0';
-		if (html_node_set_attr(c->node, "value", buf) == 0) {
-			st->layout->caret = at + 1;
-		}
-	} else {
-		if (at >= len || len + 1 > sizeof(buf)) {
-			return;
-		}
-		memcpy(buf, old, at);
-		memcpy(buf + at, old + at + 1, len - at - 1);
-		buf[len - 1] = '\0';
-		if (html_node_set_attr(c->node, "value", buf) == 0) {
-			st->layout->caret = at;
-		}
+	removed = text == NULL ? libgUtf8Decode(old + at, NULL) : 0;
+	if (size >= sizeof(buf) || len - removed >= sizeof(buf) - size) {
+		return;
 	}
-
-	/* Any edit restarts the blink on, so the caret is visible while typing. */
+	memcpy(buf, old, at);
+	if (size != 0) {
+		memcpy(buf + at, text, size);
+	}
+	memcpy(buf + at + size, old + at + removed, len - at - removed + 1);
+	if (html_node_set_attr(c->node, "value", buf) != 0) {
+		return;
+	}
+	st->layout->caret = at + size;
 	st->layout->caret_on = 1;
 	st->caret_next_ms = browser_now_ms() + BROWSER_CARET_MS;
 	st->dirty_flags |= BROWSER_DIRTY_VIEWPORT;
+	(void)browser_web_dispatch(st, c->node, "input");
+}
+
+static int
+browser_ctrl_text(browser_state_t *st, const char *text, size_t size)
+{
+	html_ctrl_box_t *c;
+
+	if (st->layout == NULL || st->layout->focus == NULL) {
+		return (0);
+	}
+	c = st->layout->focus;
+	if (c->kind != HTML_CTRL_TEXT && c->kind != HTML_CTRL_TEXTAREA) {
+		return (0);
+	}
+	browser_ctrl_edit(st, c, st->layout->caret, text, size);
+	return (1);
 }
 
 /*
@@ -1355,6 +1523,10 @@ browser_ctrl_submit(browser_state_t *st, html_ctrl_box_t *c)
 	char			url[BROWSER_MAX_URL];
 
 	form = html_node_form(c->node);
+	if (form != NULL &&
+		(browser_web_dispatch(st, (html_node_t *)form, "submit") ||
+			st->pending_nav))
+		return;
 	if (form == NULL) {
 		browser_status_set(st, "Control is not inside a form");
 		return;
@@ -1363,9 +1535,10 @@ browser_ctrl_submit(browser_state_t *st, html_ctrl_box_t *c)
 	if (html_form_submit_url(form, c->node, url, sizeof(url)) != 0) {
 		const char	*m = html_node_get_attr(form, "method");
 
-		browser_status_set(st, (m != NULL && strcasecmp(m, "get") != 0) ?
-		    "Cannot submit: POST forms are not supported" :
-		    "Cannot submit: form is too large");
+		browser_status_set(st,
+			(m != NULL && strcasecmp(m, "get") != 0)
+				? "Cannot submit: POST forms are not supported"
+				: "Cannot submit: form is too large");
 		return;
 	}
 
@@ -1378,8 +1551,9 @@ browser_ctrl_submit(browser_state_t *st, html_ctrl_box_t *c)
 		char	combined[BROWSER_MAX_URL];
 		size_t	n = 0;
 
-		while (st->current_url[n] != '\0' && st->current_url[n] != '?' &&
-		    st->current_url[n] != '#' && n + 1 < sizeof(combined)) {
+		while (st->current_url[n] != '\0' &&
+			st->current_url[n] != '?' &&
+			st->current_url[n] != '#' && n + 1 < sizeof(combined)) {
 			combined[n] = st->current_url[n];
 			n++;
 		}
@@ -1396,11 +1570,10 @@ browser_ctrl_submit(browser_state_t *st, html_ctrl_box_t *c)
 
 /* True when the key was consumed by a focused page control. */
 static int
-browser_ctrl_key(browser_state_t *st, uint32_t scancode, uint32_t mods)
+browser_ctrl_key(browser_state_t *st, uint32_t scancode)
 {
 	html_ctrl_box_t	*c;
 	const char	*val;
-	uint32_t	ch;
 	size_t		len;
 
 	if (st->layout == NULL || st->layout->focus == NULL) {
@@ -1420,13 +1593,15 @@ browser_ctrl_key(browser_state_t *st, uint32_t scancode, uint32_t mods)
 	switch (scancode) {
 	case KEY_LEFT:
 		if (st->layout->caret > 0) {
-			st->layout->caret--;
+			st->layout->caret =
+				libgUtf8Prev(val, st->layout->caret);
 		}
 		st->dirty_flags |= BROWSER_DIRTY_VIEWPORT;
 		return (1);
 	case KEY_RIGHT:
 		if (st->layout->caret < len) {
-			st->layout->caret++;
+			st->layout->caret +=
+				libgUtf8Decode(val + st->layout->caret, NULL);
 		}
 		st->dirty_flags |= BROWSER_DIRTY_VIEWPORT;
 		return (1);
@@ -1454,20 +1629,15 @@ browser_ctrl_key(browser_state_t *st, uint32_t scancode, uint32_t mods)
 		return (1);
 	case KEY_BACKSPACE:
 		if (st->layout->caret > 0) {
-			browser_ctrl_edit(st, c, st->layout->caret - 1, '\0');
+			browser_ctrl_edit(st, c,
+				libgUtf8Prev(val, st->layout->caret), NULL, 0);
 		}
 		return (1);
 	case KEY_DELETE:
-		browser_ctrl_edit(st, c, st->layout->caret, '\0');
+		browser_ctrl_edit(st, c, st->layout->caret, NULL, 0);
 		return (1);
 	default:
 		break;
-	}
-
-	ch = translate_key_to_char(scancode, mods);
-	if (ch >= 0x20 && ch < 0x7f) {
-		browser_ctrl_edit(st, c, st->layout->caret, (char)ch);
-		return (1);
 	}
 
 	/*
@@ -1509,10 +1679,17 @@ browser_ctrl_click(browser_state_t *st, int32_t doc_x, int32_t doc_y)
 	switch (c->kind) {
 	case HTML_CTRL_TEXT:
 	case HTML_CTRL_TEXTAREA: {
-		const char	*val = html_node_get_attr(c->node, "value");
-		size_t		len = (val != NULL) ? strlen(val) : 0;
-		int32_t		adv = (int32_t)c->scale * BROWSER_GLYPH_ADVANCE;
-		int32_t		off;
+		const char	*val;
+		size_t		len;
+		int32_t		adv, off;
+
+		val = html_node_get_attr(c->node, "value");
+		len = (val != NULL) ? strlen(val) : 0;
+		/*
+		 * The advance the field was drawn with, not a constant: the
+		 * caret has to land between the same characters the user sees.
+		 */
+		adv = html_layout_text_width(st->layout, "M", c->font_px);
 
 		st->layout->focus = c;
 
@@ -1549,11 +1726,12 @@ browser_ctrl_click(browser_state_t *st, int32_t doc_x, int32_t doc_y)
 		 * list rather than the DOM because that list is already the set
 		 * of radios the user can see and click.
 		 */
-		const char		*name = html_node_get_attr(c->node,
-					    "name");
-		const html_node_t	*form = html_node_form(c->node);
+		const char		*name;
+		const html_node_t	*form;
 		html_ctrl_box_t		*o;
 
+		name = html_node_get_attr(c->node, "name");
+		form = html_node_form(c->node);
 		st->layout->focus = NULL;
 		if (name != NULL) {
 			for (o = st->layout->ctrls; o != NULL; o = o->next) {
@@ -1570,7 +1748,7 @@ browser_ctrl_click(browser_state_t *st, int32_t doc_x, int32_t doc_y)
 					continue;
 				}
 				(void)html_node_set_attr(o->node, "checked",
-				    NULL);
+					NULL);
 			}
 		}
 		(void)html_node_set_attr(c->node, "checked", "checked");
@@ -1599,22 +1777,52 @@ browser_ctrl_click(browser_state_t *st, int32_t doc_x, int32_t doc_y)
 void
 browser_handle_event(browser_state_t *st, const sprot_event_t *event)
 {
+	struct srapi_input_event srapi_ev;
+	const char *link;
+	uint32_t wid;
+	int32_t mx, my, vy, vw, vh, doc_x, doc_y;
+	int pressed;
+
 	if (st == NULL || event == NULL) {
 		return;
 	}
 
-	if (event->kind == SPROT_EVENT_SURFACE_CLOSE || event->kind == SPROT_EVENT_DISCONNECT) {
+	if (event->kind == SPROT_EVENT_SURFACE_CLOSE ||
+		event->kind == SPROT_EVENT_DISCONNECT) {
 		st->running = 0;
 		return;
 	}
+	if (event->kind == SPROT_EVENT_SURFACE_CONFIGURE) {
+		if (event->object_id == sprot_surface_id(st->surface) &&
+			event->u.configure.width != 0 &&
+			event->u.configure.height != 0) {
+			st->resize_width = event->u.configure.width;
+			st->resize_height = event->u.configure.height;
+			st->resize_pending = 1;
+			st->dirty_flags = BROWSER_DIRTY_ALL;
+		}
+		return;
+	}
+	if (event->kind == SPROT_EVENT_POINTER_MOTION ||
+		event->kind == SPROT_EVENT_POINTER_ENTER ||
+		event->kind == SPROT_EVENT_POINTER_BUTTON ||
+		event->kind == SPROT_EVENT_POINTER_AXIS ||
+		event->kind == SPROT_EVENT_KEY ||
+		event->kind == SPROT_EVENT_TEXT) {
+		/* Hit tests use the geometry preceding this input. */
+		browser_apply_resize(st);
+		if (!st->running) {
+			return;
+		}
+	}
 
-	if (event->kind == SPROT_EVENT_POINTER_MOTION || event->kind == SPROT_EVENT_POINTER_ENTER) {
-		int32_t mx = event->u.pointer_motion.x;
-		int32_t my = event->u.pointer_motion.y;
+	if (event->kind == SPROT_EVENT_POINTER_MOTION ||
+		event->kind == SPROT_EVENT_POINTER_ENTER) {
+		mx = event->u.pointer_motion.x;
+		my = event->u.pointer_motion.y;
 		st->mouse_x = mx;
 		st->mouse_y = my;
 
-		struct srapi_input_event srapi_ev;
 		memset(&srapi_ev, 0, sizeof(srapi_ev));
 		srapi_ev.type = SRAPI_INPUT_MOUSE;
 		srapi_ev.flags = SRAPI_MOUSE_MOVE | SRAPI_MOUSE_ABSOLUTE;
@@ -1623,22 +1831,24 @@ browser_handle_event(browser_state_t *st, const sprot_event_t *event)
 		srapi_ev.buttons = st->mouse_buttons;
 		libgHandleInput(st->ui, &srapi_ev);
 
-		int32_t vy = HEADER_TOTAL_H;
-		int32_t vh = (int32_t)st->height - HEADER_TOTAL_H - STATUS_BAR_H;
+		vy = HEADER_TOTAL_H;
+		browser_viewport_size(st, &vw, &vh);
 
 		if (st->dragging_scrollbar != 0) {
 			st->dirty_flags |= BROWSER_DIRTY_VIEWPORT;
 			return;
 		}
 
-		if (my >= vy && my < vy + vh && mx < (int32_t)st->width - SCROLLBAR_W) {
-			int32_t doc_x = mx;
-			int32_t doc_y = my - vy + st->scroll_y;
-			const char *link = html_layout_hit_test(st->layout, doc_x, doc_y);
+		if (my >= vy && my < vy + vh && mx >= 0 && mx < vw) {
+			doc_x = mx;
+			doc_y = my - vy + st->scroll_y;
+			link = html_layout_hit_test(st->layout, doc_x, doc_y);
 			if (link != NULL) {
 				if (strcmp(st->hover_href, link) != 0) {
-					strncpy(st->hover_href, link, sizeof(st->hover_href) - 1);
-					st->hover_href[sizeof(st->hover_href) - 1] = '\0';
+					strncpy(st->hover_href, link,
+						sizeof(st->hover_href) - 1);
+					st->hover_href[sizeof(st->hover_href) -
+						       1] = '\0';
 					st->dirty_flags |= BROWSER_DIRTY_STATUS;
 				}
 			} else if (st->hover_href[0] != '\0') {
@@ -1650,7 +1860,7 @@ browser_handle_event(browser_state_t *st, const sprot_event_t *event)
 				st->hover_href[0] = '\0';
 				st->dirty_flags |= BROWSER_DIRTY_STATUS;
 			}
-			uint32_t wid = get_header_widget_id(st, mx, my);
+			wid = get_header_widget_id(st, mx, my);
 			if (wid != st->last_hot_id) {
 				st->last_hot_id = wid;
 				st->dirty_flags |= BROWSER_DIRTY_HEADER;
@@ -1660,14 +1870,14 @@ browser_handle_event(browser_state_t *st, const sprot_event_t *event)
 	}
 
 	if (event->kind == SPROT_EVENT_POINTER_BUTTON) {
-		int32_t mx = st->mouse_x;
-		int32_t my = st->mouse_y;
-		int pressed = (event->u.pointer_button.state == SPROT_BUTTON_STATE_PRESSED);
+		mx = st->mouse_x;
+		my = st->mouse_y;
+		pressed = event->u.pointer_button.state ==
+			  SPROT_BUTTON_STATE_PRESSED;
 
-		struct srapi_input_event srapi_ev;
 		memset(&srapi_ev, 0, sizeof(srapi_ev));
 		srapi_ev.type = SRAPI_INPUT_MOUSE;
-		srapi_ev.flags = SRAPI_MOUSE_BUTTON;
+		srapi_ev.flags = SRAPI_MOUSE_BUTTON | SRAPI_MOUSE_ABSOLUTE;
 		srapi_ev.x = mx;
 		srapi_ev.y = my;
 		if (event->u.pointer_button.button == SRAPI_MOUSE_LEFT) {
@@ -1676,13 +1886,17 @@ browser_handle_event(browser_state_t *st, const sprot_event_t *event)
 		srapi_ev.buttons = st->mouse_buttons;
 		libgHandleInput(st->ui, &srapi_ev);
 
-		int32_t vy = HEADER_TOTAL_H;
-		int32_t vh = (int32_t)st->height - HEADER_TOTAL_H - STATUS_BAR_H;
+		vy = HEADER_TOTAL_H;
+		browser_viewport_size(st, &vw, &vh);
 
-		if (pressed && my >= vy && my < vy + vh && mx < (int32_t)st->width - SCROLLBAR_W) {
-			int32_t doc_x = mx;
-			int32_t doc_y = my - vy + st->scroll_y;
-			const char *link;
+		if (pressed && my >= vy && my < vy + vh && mx >= 0 && mx < vw) {
+			doc_x = mx;
+			doc_y = my - vy + st->scroll_y;
+
+			if (browser_web_click(st, doc_x, doc_y) ||
+				st->pending_nav) {
+				return;
+			}
 
 			/* Controls first: one inside an <a> must not navigate. */
 			if (browser_ctrl_click(st, doc_x, doc_y) != 0) {
@@ -1704,19 +1918,33 @@ browser_handle_event(browser_state_t *st, const sprot_event_t *event)
 	}
 
 	if (event->kind == SPROT_EVENT_POINTER_AXIS) {
-		if (event->u.pointer_axis.dy < 0) {
+		if (event->u.pointer_axis.dy > 0) {
 			st->scroll_y -= 48;
-			if (st->scroll_y < 0) st->scroll_y = 0;
-		} else if (event->u.pointer_axis.dy > 0) {
+			if (st->scroll_y < 0) {
+				st->scroll_y = 0;
+			}
+		} else if (event->u.pointer_axis.dy < 0) {
 			st->scroll_y += 48;
-			if (st->scroll_y > st->max_scroll_y) st->scroll_y = st->max_scroll_y;
+			if (st->scroll_y > st->max_scroll_y) {
+				st->scroll_y = st->max_scroll_y;
+			}
 		}
 		st->dirty_flags |= BROWSER_DIRTY_VIEWPORT;
 		return;
 	}
 
+	if (event->kind == SPROT_EVENT_TEXT) {
+		if (!browser_ctrl_text(st, event->u.text.utf8,
+			    event->u.text.length)) {
+			(void)libgHandleText(st->ui, event->u.text.utf8,
+				event->u.text.length);
+			st->dirty_flags |= BROWSER_DIRTY_HEADER;
+		}
+		return;
+	}
+
 	if (event->kind == SPROT_EVENT_KEY) {
-		int pressed = (event->u.key.state == SPROT_KEY_STATE_PRESSED);
+		pressed = event->u.key.state == SPROT_KEY_STATE_PRESSED;
 
 		/*
 		 * A focused page field claims the keyboard before the scroll
@@ -1724,40 +1952,50 @@ browser_handle_event(browser_state_t *st, const sprot_event_t *event)
 		 * the same keystroke: typing in a search box would scroll the
 		 * page and edit the location field at the same time.
 		 */
-		if (pressed && browser_ctrl_key(st, event->u.key.scancode,
-		    event->u.key.modifiers) != 0) {
+		if (pressed &&
+			browser_ctrl_key(st, event->u.key.scancode) != 0) {
 			return;
 		}
 		if (pressed) {
 			if (event->u.key.scancode == 0x51) { /* Down arrow */
 				st->scroll_y += 24;
-				if (st->scroll_y > st->max_scroll_y) st->scroll_y = st->max_scroll_y;
+				if (st->scroll_y > st->max_scroll_y) {
+					st->scroll_y = st->max_scroll_y;
+				}
 				st->dirty_flags |= BROWSER_DIRTY_VIEWPORT;
 				return;
-			} else if (event->u.key.scancode == 0x52) { /* Up arrow */
+			} else if (event->u.key.scancode ==
+				   0x52) { /* Up arrow */
 				st->scroll_y -= 24;
-				if (st->scroll_y < 0) st->scroll_y = 0;
+				if (st->scroll_y < 0) {
+					st->scroll_y = 0;
+				}
 				st->dirty_flags |= BROWSER_DIRTY_VIEWPORT;
 				return;
-			} else if (event->u.key.scancode == 0x4e) { /* Page Down */
+			} else if (event->u.key.scancode ==
+				   0x4e) { /* Page Down */
 				st->scroll_y += 200;
-				if (st->scroll_y > st->max_scroll_y) st->scroll_y = st->max_scroll_y;
+				if (st->scroll_y > st->max_scroll_y) {
+					st->scroll_y = st->max_scroll_y;
+				}
 				st->dirty_flags |= BROWSER_DIRTY_VIEWPORT;
 				return;
-			} else if (event->u.key.scancode == 0x4b) { /* Page Up */
+			} else if (event->u.key.scancode ==
+				   0x4b) { /* Page Up */
 				st->scroll_y -= 200;
-				if (st->scroll_y < 0) st->scroll_y = 0;
+				if (st->scroll_y < 0) {
+					st->scroll_y = 0;
+				}
 				st->dirty_flags |= BROWSER_DIRTY_VIEWPORT;
 				return;
 			}
 		}
 
-		struct srapi_input_event srapi_ev;
 		memset(&srapi_ev, 0, sizeof(srapi_ev));
 		srapi_ev.type = SRAPI_INPUT_KEYBOARD;
 		srapi_ev.flags = pressed ? SRAPI_KEY_PRESS : SRAPI_KEY_RELEASE;
 		srapi_ev.key = event->u.key.scancode;
-		srapi_ev.ch = translate_key_to_char(event->u.key.scancode, event->u.key.modifiers);
+		srapi_ev.mods = event->u.key.modifiers;
 		libgHandleInput(st->ui, &srapi_ev);
 		st->dirty_flags |= BROWSER_DIRTY_HEADER;
 		return;

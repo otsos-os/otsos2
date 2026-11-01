@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Font size check</title>
+<style>
+body { font-size: 16px; color: #111111; background-color: #ffffff }
+h1 { font-size: 2em }
+h2 { font-size: 1.5em }
+h3 { font-size: 1.17em }
+.size10 { font-size: 10px }
+.size12 { font-size: 12px }
+.size16 { font-size: 16px }
+.size24 { font-size: 24px }
+.size32 { font-size: 32px }
+.em15 { font-size: 1.5em }
+.rem15 { font-size: 1.5rem }
+.pct150 { font-size: 150% }
+.pt12 { font-size: 12pt }
+.keyword { font-size: small }
+.larger { font-size: larger }
+.smaller { font-size: smaller }
+.heavy { font-weight: 700 }
+.ul { text-decoration: underline }
+.strike { text-decoration: line-through }
+.mark { background-color: #ffff88 }
+.muted { color: #666666 }
+.indent { margin-left: 32px }
+.band { background-color: #eeeeff; padding: 4px }
+</style>
+</head>
+<body>
+
+<h1>Heading one, 2em of a 16px body</h1>
+<h2>Heading two, 1.5em</h2>
+<h3>Heading three, 1.17em</h3>
+
+<p class="size10">10px: the quick brown fox jumps over the lazy dog</p>
+<p class="size12">12px: the quick brown fox jumps over the lazy dog</p>
+<p class="size16">16px: the quick brown fox jumps over the lazy dog</p>
+<p class="size24">24px: the quick brown fox jumps</p>
+<p class="size32">32px: quick brown</p>
+
+<p class="em15">1.5em of the 16px body should be 24px tall.</p>
+<p class="rem15">1.5rem of the 16px root should also be 24px.</p>
+<p class="pct150">150% of the 16px body should be 24px as well.</p>
+<p class="pt12">12pt should be 16px, one point is a third of a pixel over.</p>
+<p class="keyword">small is 13px, next to <span class="size16">16px</span> it shows.</p>
+<p class="larger">larger is 1.2 of its parent, so 19px.</p>
+<p class="smaller">smaller is 0.8 of its parent, so 12px.</p>
+
+<p>Inline sizes: <span class="size10">ten</span>
+<span class="size12">twelve</span>
+<span class="size16">sixteen</span>
+<span class="size24">twenty four</span>
+<span class="size32">thirty two</span></p>
+
+<p class="heavy">Bold text at weight 700 from the stylesheet.</p>
+<p class="ul">Underlined text should have its rule under the glyphs.</p>
+<p class="strike">Struck text should have its rule through the middle.</p>
+<p class="mark">Marked text has a fill behind it.</p>
+
+<p class="indent band">A block with a 32px left margin and a background,
+wrapping across enough words that the line breaks land somewhere the
+layout had to measure rather than guess.</p>
+
+<p style="font-size: 20px; color: #aa0000">Inline style attribute, 20px red.</p>
+<p style="font-size: 1.5em">Inline style attribute, 1.5em of 16px.</p>
+
+<div style="font-size: 12px">
+A 12px div, with a <span style="font-size: 2em">24px span</span> inside it and
+a <span style="font-size: larger">larger span</span> after that.
+</div>
+
+<p class="muted">End of the size check.</p>
+
+</body>
+</html>

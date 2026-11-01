@@ -13,7 +13,8 @@ LIB = lib/libtui.a
 SRC = src/term.c src/draw.c src/win.c src/input.c src/list.c \
 	src/dialog.c src/menu.c src/progress.c
 OBJ = $(SRC:src/%.c=build/%.o)
-HDR = include/tui.h src/tui_int.h
+HDR = include/tui.h src/tui_int.h $(wildcard $(NATIVE_DIR)/include/*.h) \
+      $(ROOT)/src/kernel/api/io_abi.h $(ROOT)/src/kernel/api/con_abi.h
 
 .PHONY: all clean
 

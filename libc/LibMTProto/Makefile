@@ -13,13 +13,19 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 	-I$(ARCHIVE_DIR)/include
 
 LIB = lib/libmtproto.a
-SRC = src/mtp_log.c src/mtp_write.c src/mtp_read.c src/mtp_transport.c src/mtp_session.c src/mtp_handshake.c src/mtp_srp.c src/mtp_rpc.c src/mtp_api.c src/mtp_store.c src/mtp_client.c src/mtp_schema.c
+SRC = src/mtp_log.c src/mtp_write.c src/mtp_read.c src/mtp_transport.c \
+	src/mtp_session.c src/mtp_handshake.c src/mtp_srp.c src/mtp_rpc.c \
+	src/mtp_api.c src/mtp_store.c src/mtp_client.c src/mtp_schema.c \
+	src/mtp_schema_extra.c src/mtp_features.c src/mtp_upload.c
 OBJ = $(SRC:src/%.c=build/%.o)
-HDR = include/mtproto.h src/mtp_internal.h src/mtp_schema.h
+HDR = include/mtproto.h src/mtp_internal.h src/mtp_schema.h src/mtp_schema_extra.h
 
-.PHONY: all clean
+.PHONY: all clean schema-extra
 
 all: $(LIB)
+
+schema-extra:
+	python3 $(ROOT)/tools/mtproto_schema_extra.py
 
 
 $(LIB): $(OBJ)

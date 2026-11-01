@@ -31,40 +31,57 @@ $define %type u32 as 32 bit unsigned
 $define %type int as 32 bit signed
 $define %type char as 8 bit signed
 
-$define %func ps2_debug_status as procedure with args const char *, u8, u8
+$define %func ps2_keyboard_init_locked as function with args void
 $define %func ps2_update_leds_locked as function with args void
 $define %func ps2_update_leds as function with args void
-$define %func ps2_keyboard_init_locked as function with args void
+$define %func ps2_keyboard_sink as procedure with args u8 scancode
+$define %func ps2_debug_status as procedure with args const char *tag, u8
+	status, u8 data
 $define %func ps2_keyboard_init as function with args void
-$define %func ps2_keyboard_sink as procedure with args u8
-$define %func buffer_write as procedure with args char
+$define %func buffer_write as procedure with args char c
 $define %func ps2_mods as function with args void
-$define %func ps2_update_modifier as procedure with args u16, int
+$define %func ps2_update_modifier as procedure with args u16 key, int released
 $define %func ps2_keyboard_reset_state as procedure with args void
 $define %func ps2_keyboard_flush as procedure with args void
 $define %func ps2_keyboard_getchar as function with args void
-$define %func ps2_process_scancode as procedure with args u8
+$define %func ps2_process_scancode as procedure with args u8 scancode
 $define %func ps2_keyboard_handler as procedure with args void
 $define %func ps2_keyboard_poll as procedure with args void
-$define %func ps2_read_char_blocking as function with args void
-$define %func ps2Scanf as function with args const char *, ...
+$define %func atkbd_intr as function with args void *arg
+$define %func atkbd_poll as procedure with args void *arg
+$define %func atkbd_probe as function with args device_t dev
+$define %func atkbd_attach as function with args device_t dev
+$define %func atkbd_detach as function with args device_t dev
 
 */
 
 /* !SPACE!
 
-$space %internal ps2_debug_status, ps2_update_leds
-$space %internal ps2_update_leds_locked, ps2_keyboard_init_locked
-$space %internal buffer_write, ps2_mods
-$space %internal ps2_update_modifier, ps2_process_scancode
-$space %internal ps2_keyboard_sink, ps2_read_char_blocking
-$space %export ps2_keyboard_init, ps2_keyboard_handler
-$space %export ps2_keyboard_getchar, ps2_keyboard_poll
-$space %export ps2_keyboard_reset_state, ps2_keyboard_flush, ps2Scanf
+$space %internal ps2_keyboard_init_locked
+$space %internal ps2_update_leds_locked
+$space %internal ps2_update_leds
+$space %internal ps2_keyboard_sink
+$space %internal ps2_debug_status
+$space %export ps2_keyboard_init
+$space %internal buffer_write
+$space %internal ps2_mods
+$space %internal ps2_update_modifier
+$space %export ps2_keyboard_reset_state
+$space %export ps2_keyboard_flush
+$space %export ps2_keyboard_getchar
+$space %internal ps2_process_scancode
+$space %export ps2_keyboard_handler
+$space %export ps2_keyboard_poll
+$space %internal atkbd_intr
+$space %internal atkbd_poll
+$space %internal atkbd_probe
+$space %internal atkbd_attach
+$space %internal atkbd_detach
 
 */
 
 #include <kernel/drivers/input/i8042.h>
+#include <kernel/drivers/input/input.h>
 #include <kernel/drivers/keyboard/keyboard.h>
 #include <kernel/drivers/keyboard/keymap.h>
 #include <kernel/drivers/keyboard/ps2.h>
@@ -99,26 +116,29 @@ static int	scancode_extended;
 static int	ps2_debug;
 static int	kshell_hotkey_latch;
 static keyboard_driver_t atkbd_keyboard_driver;
-static int	ps2_keyboard_init_locked(void);
-static int	ps2_update_leds_locked(void);
-static int	ps2_update_leds(void);
-static void	ps2_keyboard_sink(u8 scancode);
+static int
+ps2_keyboard_init_locked(void);
+static int
+ps2_update_leds_locked(void);
+static int
+ps2_update_leds(void);
+static void
+ps2_keyboard_sink(u8 scancode);
 
 static void
 ps2_debug_status(const char *tag, u8 status, u8 data)
 {
-	if (!ps2_debug) {
+	if (!ps2_debug || input_event_capture_active()) {
 		return;
 	}
-	drivers_log("[PS2] %s: status=0x%x data=0x%x\n", tag,
-	    status, data);
+	drivers_log("[PS2] %s: status=0x%x data=0x%x\n", tag, status, data);
 }
 
 static int
 ps2_update_leds_locked(void)
 {
-	u8	led_mask;
 	int	attempt;
+	u8	led_mask;
 
 	led_mask = 0;
 	if (caps_lock) {
@@ -226,16 +246,16 @@ ps2_keyboard_init_locked(void)
 		u8	self_test;
 
 		self_test = 0;
-		if (i8042_read_data(&self_test) == 0 &&
-		    self_test != 0x55) {
+		if (i8042_read_data(&self_test) == 0 && self_test != 0x55) {
 			drivers_log("[PS2] controller self-test "
-			    "failed: 0x%x\n", self_test);
+				    "failed: 0x%x\n",
+				self_test);
 		}
 	}
 
 	if (i8042_write_cmd(I8042_CMD_ENABLE_PORT1) != 0) {
 		drivers_log("[PS2] timeout enabling "
-		    "port1\n");
+			    "port1\n");
 		return (-1);
 	}
 
@@ -246,20 +266,22 @@ ps2_keyboard_init_locked(void)
 		if (i8042_read_data(&resp) == 0) {
 			if (resp != 0xFA) {
 				drivers_log("[PS2] reset ack "
-				    "unexpected: 0x%x\n", resp);
+					    "unexpected: 0x%x\n",
+					resp);
 			}
 		} else {
-				drivers_log("[PS2] reset ack "
+			drivers_log("[PS2] reset ack "
 				    "timeout\n");
-			}
+		}
 		if (i8042_read_data(&resp) == 0) {
 			if (resp != 0xAA) {
 				drivers_log("[PS2] reset self-test "
-				    "failed: 0x%x\n", resp);
+					    "failed: 0x%x\n",
+					resp);
 			}
 		} else {
 			drivers_log("[PS2] reset self-test "
-			    "timeout\n");
+				    "timeout\n");
 		}
 	}
 
@@ -270,11 +292,12 @@ ps2_keyboard_init_locked(void)
 		if (i8042_read_data(&resp) == 0) {
 			if (resp != 0xFA) {
 				drivers_log("[PS2] enable scan ack "
-				    "unexpected: 0x%x\n", resp);
+					    "unexpected: 0x%x\n",
+					resp);
 			}
 		} else {
 			drivers_log("[PS2] enable scan ack "
-			    "timeout\n");
+				    "timeout\n");
 		}
 	}
 
@@ -416,13 +439,10 @@ ps2_keyboard_getchar(void)
 static void
 ps2_process_scancode(u8 scancode)
 {
-	u32	flags;
-	u32	mods;
-	u32	ch;
+	u32 flags, mods, ch;
+	int released, extended;
 	u16	key;
-	int	released;
 	u8	code;
-	int	extended;
 
 	if (scancode == 0xFA || scancode == 0xFE) {
 		return;
@@ -452,25 +472,27 @@ ps2_process_scancode(u8 scancode)
 	if (!keyboard_driver_is_active(&atkbd_keyboard_driver)) {
 		return;
 	}
-	keyboard_handle_scancode(code, released, extended);
-
 	mods = ps2_mods();
 	flags = released ? KEY_EVENT_RELEASE : KEY_EVENT_PRESS;
 	if (extended) {
 		flags |= KEY_EVENT_EXTENDED;
 	}
 	ch = released ? 0 : keymap_ascii(key, mods);
-	kbd_event_put(key, code, flags, mods, ch);
+	if (!kbd_event_put(key, code, flags, mods, ch)) {
+		return;
+	}
+	ps2_debug_status("key", i8042_status(), scancode);
+	keyboard_handle_scancode(code, released, extended);
 
 	if (!released && (mods & MOD_CTRL) && (mods & MOD_ALT) &&
-	    (mods & MOD_SHIFT) && key == KEY_Z) {
+		(mods & MOD_SHIFT) && key == KEY_Z) {
 		drivers_log("[PS2] Ctrl+Alt+Shift+Z pressed, "
-		    "rebooting...\n");
+			    "rebooting...\n");
 		power_controller_reboot();
 	}
 
 	if (!released && (mods & MOD_CTRL) && (mods & MOD_SHIFT) &&
-	    key == KEY_BACKSPACE) {
+		key == KEY_BACKSPACE) {
 		kshell_request_open();
 		return;
 	}
@@ -486,7 +508,6 @@ ps2_keyboard_sink(u8 scancode)
 	if (!ps2_ready) {
 		return;
 	}
-	ps2_debug_status("sink", i8042_status(), scancode);
 	ps2_process_scancode(scancode);
 }
 
@@ -500,151 +521,6 @@ void
 ps2_keyboard_poll(void)
 {
 	(void)i8042_dispatch();
-}
-
-static char
-ps2_read_char_blocking(void)
-{
-	char	c;
-
-	c = 0;
-	while ((c = ps2_keyboard_getchar()) == 0) {
-		__asm__ volatile("nop");
-	}
-	return (c);
-}
-
-int
-ps2Scanf(const char *format, ...)
-{
-	__builtin_va_list	args;
-	int			count;
-
-	__builtin_va_start(args, format);
-	count = 0;
-
-	while (*format) {
-		if (*format == '%') {
-			format++;
-			if (*format == 'd') {
-				int	*val;
-				char	buf[32];
-				int	i;
-				char	c;
-				int	sign, num, started, is_neg;
-
-				val = __builtin_va_arg(args, int *);
-				i = 0;
-				while ((c = ps2_read_char_blocking()) ==
-				    ' ' || c == '\n' || c == '\t') {
-				}
-				sign = 1;
-				if (c == '-') {
-					ps2_read_char_blocking();
-				}
-				num = 0;
-				started = 0;
-				is_neg = 0;
-				while (1) {
-					c = ps2_read_char_blocking();
-					if (c != '\b') {
-					}
-					if (c == ' ' || c == '\n' ||
-					    c == '\t') {
-						if (started) {
-							break;
-						}
-						continue;
-					}
-					if (c == '-' && !started) {
-						is_neg = 1;
-						started = 1;
-						continue;
-					}
-					if (c >= '0' && c <= '9') {
-						num = num * 10 +
-						    (c - '0');
-						started = 1;
-					} else {
-						break;
-					}
-				}
-				if (is_neg) {
-					num = -num;
-				}
-				*val = num;
-				count++;
-			} else if (*format == 's') {
-				char	*str;
-				char	c;
-				int	started;
-
-				str = __builtin_va_arg(args, char *);
-				started = 0;
-				while (1) {
-					c = ps2_read_char_blocking();
-					if (c == ' ' || c == '\n' ||
-					    c == '\t') {
-						if (started) {
-							*str = 0;
-							break;
-						}
-						continue;
-					}
-					*str++ = c;
-					started = 1;
-				}
-				count++;
-			} else if (*format == 'c') {
-				char	*ch;
-
-				ch = __builtin_va_arg(args, char *);
-				*ch = ps2_read_char_blocking();
-				count++;
-			} else if (*format == 'x') {
-				int	*val;
-				int	num, started, digit;
-				char	c;
-
-				val = __builtin_va_arg(args, int *);
-				num = 0;
-				started = 0;
-				while (1) {
-					c = ps2_read_char_blocking();
-					if (c == ' ' || c == '\n' ||
-					    c == '\t') {
-						if (started) {
-							break;
-						}
-						continue;
-					}
-					digit = -1;
-					if (c >= '0' && c <= '9') {
-						digit = c - '0';
-					} else if (c >= 'a' &&
-					    c <= 'f') {
-						digit = c - 'a' + 10;
-					} else if (c >= 'A' &&
-					    c <= 'F') {
-						digit = c - 'A' + 10;
-					}
-					if (digit != -1) {
-						num = num * 16 + digit;
-						started = 1;
-					} else {
-						break;
-					}
-				}
-				*val = num;
-				count++;
-			}
-		} else {
-		}
-		format++;
-	}
-
-	__builtin_va_end(args);
-	return (count);
 }
 
 static keyboard_driver_t atkbd_keyboard_driver = {
@@ -705,9 +581,8 @@ atkbd_attach(device_t dev)
 	irq_ok = 0;
 	rid = 0;
 	irq = bus_alloc_resource_any(dev, SYS_RES_IRQ, &rid, RF_ACTIVE);
-	if (irq != NULL &&
-	    bus_setup_intr(dev, irq, atkbd_intr, NULL,
-	    &softc->irq_cookie) == 0) {
+	if (irq != NULL && bus_setup_intr(dev, irq, atkbd_intr, NULL,
+				   &softc->irq_cookie) == 0) {
 		irq_ok = 1;
 		softc->irq = irq;
 	}
@@ -733,7 +608,7 @@ atkbd_detach(device_t dev)
 	}
 	if (softc != NULL && softc->irq != NULL) {
 		bus_release_resource(dev, SYS_RES_IRQ, softc->irq->rid,
-		    softc->irq);
+			softc->irq);
 	}
 	kmem_free(softc);
 	device_set_softc(dev, NULL);
@@ -753,5 +628,5 @@ static driver_t atkbd_driver = {
 	.detach		= atkbd_detach,
 };
 
-DRIVER_MODULE(atkbd, i8042, atkbd_driver, atkbd_devclass,
-    NEWBUS_PASS_INPUT, NEWBUS_ORDER_MIDDLE);
+DRIVER_MODULE(atkbd, i8042, atkbd_driver, atkbd_devclass, NEWBUS_PASS_INPUT,
+	NEWBUS_ORDER_MIDDLE);

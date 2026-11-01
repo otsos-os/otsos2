@@ -1,8 +1,20 @@
 /* !DEFINES!
 
 $define %type html_layout_ctx as layout builder context
+$define %type html_layout_range as geometry emitted by one subtree
+$define %type html_table_geometry as bounded intrinsic column geometry
+$define %type html_intrinsic as minimum and preferred content widths
+$define %func html_layout_table_measure as function with args context,
+	table node, inherited style, column geometry, available width, depth
+$define %func html_layout_compute_css as procedure with args context,
+	DOM node, computed style
+$define %func html_layout_create_profiled as function with args document,
+	viewport width, viewport height, image callback, text callback, profiler
+$define %func html_layout_alloc as function with args layout context, size
+$define %func html_layout_copy as function with args layout context, text
 $define %func html_layout_create as function with args html_doc *, int32_t, int32_t
-$define %func html_layout_create_ex as function with args html_doc *, int32_t, int32_t, html_image_size_fn, void *
+$define %func html_layout_create_ex as function with args html_doc *, int32_t, int32_t, html_image_size_fn, void *, html_text_measure_fn, void *
+$define %func html_layout_text_width as function with args const html_layout_t *, const char *, uint32_t
 $define %func html_layout_free as procedure with args html_layout *
 $define %func html_layout_ctrl_at as function with args const html_layout *, int32_t, int32_t
 $define %func html_node_form as function with args const html_node *
@@ -14,10 +26,23 @@ $define %func html_form_submit_url as function with args const html_node *, cons
 
 $space %internal html_layout_add_line, html_layout_add_link, html_layout_node
 $space %internal html_layout_add_box, html_layout_new_line, html_layout_line_h
+$space %internal html_layout_alloc, html_layout_copy
+$space %internal html_layout_text_w, html_layout_text_h
+$space %internal html_layout_cells, html_layout_font_smaller
+$space %internal html_layout_font_larger
 $space %internal html_layout_format_text, html_layout_format_pre
 $space %internal html_layout_block_space, html_layout_flush_space
 $space %internal html_layout_table_cells, html_layout_list_marker
-$space %internal html_layout_table, html_layout_table_row, html_layout_table_cols
+$space %internal html_layout_table, html_layout_table_row
+$space %internal html_layout_table_next_row, html_layout_table_measure
+$space %internal html_layout_table_attr, html_layout_table_length
+$space %internal html_layout_table_geometry, html_layout_table_widths
+$space %internal html_layout_table_cell_style, html_layout_table_cell_edges
+$space %internal html_layout_table_grow, html_layout_compute_css
+$space %internal html_layout_intrinsic_node, html_layout_intrinsic_text
+$space %internal html_layout_intrinsic_break, html_layout_align_row
+$space %internal html_layout_range_mark, html_layout_range_finish
+$space %internal html_layout_range_shift, html_layout_range_nested_table
 $space %internal html_layout_children, html_layout_center_range
 $space %internal html_layout_control, html_layout_span_attr
 $space %internal html_layout_svg_box, html_layout_img_box
@@ -29,10 +54,37 @@ $space %internal html_layout_add_ctrl, html_ctrl_classify
 $space %internal html_form_encode, html_form_field_included
 $space %internal html_form_field_value
 $space %export html_layout_create, html_layout_create_ex
+$space %export html_layout_create_profiled
 $space %export html_layout_free, html_layout_ctrl_at
 $space %export html_node_form, html_form_submit_url
 
 */
+
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
 
 #include <ctype.h>
 #include <css.h>
@@ -42,19 +94,26 @@ $space %export html_node_form, html_form_submit_url
 #include <string.h>
 
 /*
- * Text scale is in font multiples, not points: the renderer draws a 5x7
- * bitmap font, so 1 is the smallest legible size and 4 is an <h1>.
+ * Font sizes are pixels, and the page's own CSS is the only thing that
+ * changes them afterwards.  The numbers below are what a browser gives the
+ * same elements with no stylesheet at all: body at a sixteen pixel em, <h1>
+ * at 2em, <h2> at 1.5em and <h3> at 1.17em.  <small>, <big>, <sub> and
+ * <sup> are relative, and are handled as ratios below.
+ *
+ * They were whole multiples of the em - 2/4/3/2 - from when LibG drew a 5x7
+ * bitmap cell and one "scale" was seven pixels tall.  A whole multiple cannot
+ * express <h2>'s 1.5em, or any of the sizes a real page asks for, which is
+ * why the layout, the renderer and the font now all speak pixels.
  */
-#define HTML_SCALE_BASE		2
-#define HTML_SCALE_SMALL	1
-#define HTML_SCALE_H1		4
-#define HTML_SCALE_H2		3
-#define HTML_SCALE_H3		2
+#define HTML_FONT_PX_BASE	16
+#define HTML_FONT_PX_H1		32
+#define HTML_FONT_PX_H2		24
+#define HTML_FONT_PX_H3		19
 
 /*
- * Floor on the line advance, which is also what body text uses.  Equals
- * (HTML_GLYPH_HEIGHT + HTML_GLYPH_LEADING) * HTML_SCALE_BASE - keep it that way
- * if the base scale changes, or paragraphs and headings stop sharing a rhythm.
+ * Floor on the line advance, used when the embedder has no text measurement
+ * to ask: an embedder that has one gets the font's own line height instead,
+ * which is the case for every real renderer.
  */
 #define HTML_LINE_H_BASE	18
 
@@ -62,24 +121,32 @@ $space %export html_node_form, html_form_submit_url
 #define HTML_MARGIN_LEFT	16
 
 /*
- * LibG's font is a 5x7 bitmap advanced 6px per glyph at scale 1, and LibG steps
- * its own wrapped text by (7 + 2) * scale.  Kept here as named constants: if
- * LibG ever changes glyph metrics, every width in this file is wrong and the
- * symptom is text overrunning the right margin, while a wrong leading shows as
- * consecutive lines drawn through each other.  These must track
- * LIBG_FONT_HEIGHT and the +2 in libg.c's text stepping.
+ * The bitmap face LibG falls back to when no TrueType font is loaded: one
+ * fixed 5x7 cell, drawn as a square block of whole cells, so a size in pixels
+ * becomes round(px / 7) cells.  LibHtml repeats that rule - and only that
+ * rule - so a layout built with no embedder measurer still agrees with what
+ * the renderer paints.
  */
 #define HTML_GLYPH_ADVANCE	6
 #define HTML_GLYPH_HEIGHT	7
 #define HTML_GLYPH_LEADING	2
 
+/*
+ * <small>, <sub> and <sup> take the inherited size down to 0.8em and <big>
+ * takes it up to 1.2em, as a browser does, so the relative tags keep their
+ * meaning whatever the parent size is.  The floor keeps a deeply nested
+ * <small> from disappearing.
+ */
+#define HTML_FONT_PX_MIN	6
+
 /* Matches the parser's ceiling; the walk below is recursive. */
 #define HTML_LAYOUT_MAX_DEPTH	128
 
-/* Table geometry.  Columns are divided evenly - no content measuring pass. */
+/* Bounded intrinsic table sizing, including nested tables and colspans. */
 #define HTML_TABLE_MAX_COLS	32
-#define HTML_TABLE_CELL_PAD	6
-#define HTML_TABLE_MIN_COL	48
+#define HTML_TABLE_CELL_PAD	1
+#define HTML_TABLE_SPACING	2
+#define HTML_TABLE_MAX_DIM	32768
 
 /*
  * <center> is laid out left-aligned then shifted, so it needs a bound on how
@@ -88,8 +155,8 @@ $space %export html_node_form, html_form_submit_url
 #define HTML_CENTER_MAX_LINES	512
 #define HTML_CENTER_MAX_ROWS	64
 
-/* Sub/sup baseline shift, in pixels at the current scale's line box. */
-#define HTML_SUBSUP_SHIFT	3
+/* <sub>/<sup> move the glyphs a quarter of the parent em off the baseline. */
+#define HTML_SUBSUP_SHIFT_DIV	4
 
 #define HTML_LIST_MAX_DEPTH	16
 
@@ -137,7 +204,8 @@ typedef struct html_style_state {
 	const char	*href;
 	int32_t		indent_x;
 	int32_t		voffset;
-	uint32_t	scale;
+	int32_t		font_px;
+	int32_t line_px, line_scale;
 	uint32_t	color;
 	uint32_t	mark_color;
 	int		bold;
@@ -145,13 +213,20 @@ typedef struct html_style_state {
 	int		strike;
 	int		marked;
 	int		is_pre;
+	int		text_align;
+	int		nowrap;
 } html_style_state_t;
 
 typedef struct html_layout_ctx {
 	html_layout_t		*layout;
+	html_profile_fn		profile;
+	void			*profile_user;
+	const html_node_t *source_node;
 	const void		*css_sheet;
 	html_image_size_fn	 image_size;
 	void			*image_size_user;
+	html_text_measure_fn	 text_measure;
+	void			*text_measure_user;
 	/* Ordered-list state, one entry per nesting level. */
 	int32_t		list_index[HTML_LIST_MAX_DEPTH];
 	int		list_ordered[HTML_LIST_MAX_DEPTH];
@@ -180,8 +255,61 @@ typedef struct html_layout_ctx {
 	int		list_depth;
 } html_layout_ctx_t;
 
+typedef struct html_layout_range {
+	html_layout_line_t *line, *line_end;
+	html_link_box_t *link, *link_end;
+	html_ctrl_box_t *ctrl, *ctrl_end;
+	html_layout_box_t *box, *box_end;
+} html_layout_range_t;
+
+typedef struct html_table_geometry {
+	int32_t min[HTML_TABLE_MAX_COLS], pref[HTML_TABLE_MAX_COLS];
+	int32_t width[HTML_TABLE_MAX_COLS];
+	int32_t pad, spacing_x, spacing_y, border;
+	int cols;
+} html_table_geometry_t;
+
+typedef struct html_intrinsic {
+	int32_t min, pref, line, word;
+	int space;
+} html_intrinsic_t;
+
 static void	html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 		    html_style_state_t cur_style);
+static void
+html_layout_apply_css(html_style_state_t *,
+    const css_computed_t *);
+static void
+html_layout_compute_css(html_layout_ctx_t *,
+    const html_node_t *, css_computed_t *);
+
+static void *
+html_layout_alloc(html_layout_ctx_t *ctx, size_t size)
+{
+	void *memory;
+
+	if (ctx->profile != NULL)
+		ctx->profile(ctx->profile_user, HTML_PROFILE_ALLOC, 1, size);
+	memory = malloc(size);
+	if (ctx->profile != NULL)
+		ctx->profile(ctx->profile_user, HTML_PROFILE_ALLOC, 0, size);
+	return (memory);
+}
+
+static char *
+html_layout_copy(html_layout_ctx_t *ctx, const char *text)
+{
+	char *copy;
+	size_t length;
+
+	length = strlen(text) + 1;
+	if (ctx->profile != NULL)
+		ctx->profile(ctx->profile_user, HTML_PROFILE_ALLOC, 1, length);
+	copy = strdup(text);
+	if (ctx->profile != NULL)
+		ctx->profile(ctx->profile_user, HTML_PROFILE_ALLOC, 0, length);
+	return (copy);
+}
 
 /*
  * Every append below goes through the layout's tail pointer.  Walking from
@@ -198,7 +326,7 @@ html_layout_add_box(html_layout_ctx_t *ctx, int32_t x, int32_t y, int32_t w,
 		return (NULL);
 	}
 
-	box = (html_layout_box_t *)malloc(sizeof(*box));
+	box = html_layout_alloc(ctx, sizeof(*box));
 	if (box == NULL) {
 		return (NULL);
 	}
@@ -209,6 +337,7 @@ html_layout_add_box(html_layout_ctx_t *ctx, int32_t x, int32_t y, int32_t w,
 	box->rect.height = h;
 	box->color = color;
 	box->kind = kind;
+	box->node = ctx->source_node;
 
 	if (ctx->layout->boxes_tail != NULL) {
 		ctx->layout->boxes_tail->next = box;
@@ -235,7 +364,7 @@ html_layout_add_ctrl(html_layout_ctx_t *ctx, const html_node_t *node,
 	if (ctx == NULL || node == NULL || w <= 0 || h <= 0) {
 		return (NULL);
 	}
-	c = (html_ctrl_box_t *)malloc(sizeof(*c));
+	c = html_layout_alloc(ctx, sizeof(*c));
 	if (c == NULL) {
 		return (NULL);
 	}
@@ -274,16 +403,17 @@ html_layout_add_link(html_layout_ctx_t *ctx, const char *href, int32_t x,
 {
 	html_link_box_t	*link;
 
-	link = (html_link_box_t *)malloc(sizeof(*link));
+	link = html_layout_alloc(ctx, sizeof(*link));
 	if (link == NULL) {
 		return;
 	}
 	memset(link, 0, sizeof(*link));
+	link->node = ctx->source_node;
 	link->rect.x = x;
 	link->rect.y = y;
 	link->rect.width = w;
 	link->rect.height = h;
-	link->href = strdup(href);
+	link->href = html_layout_copy(ctx, href);
 	if (link->href == NULL) {
 		free(link);
 		return;
@@ -307,27 +437,28 @@ html_layout_add_line(html_layout_ctx_t *ctx, const char *text, int32_t x,
 		return;
 	}
 
-	line = (html_layout_line_t *)malloc(sizeof(*line));
+	line = html_layout_alloc(ctx, sizeof(*line));
 	if (line == NULL) {
 		return;
 	}
 	memset(line, 0, sizeof(*line));
-	line->text = strdup(text);
+	line->text = html_layout_copy(ctx, text);
 	if (line->text == NULL) {
 		free(line);
 		return;
 	}
+	line->node = ctx->source_node;
 	line->x = x;
 	line->y = y + style->voffset;
 	line->width = w;
 	line->height = h;
-	line->scale = style->scale;
+	line->font_px = style->font_px;
 	line->color = style->color;
 	line->bold = style->bold;
 	line->underline = style->underline;
 	line->strike = style->strike;
 	if (style->href != NULL) {
-		line->href = strdup(style->href);
+		line->href = html_layout_copy(ctx, style->href);
 	}
 
 	if (ctx->layout->lines_tail != NULL) {
@@ -360,35 +491,122 @@ html_layout_add_line(html_layout_ctx_t *ctx, const char *text, int32_t x,
 }
 
 /*
- * Line advance for a scale, taken from the font's own metrics rather than a
- * table of buckets.  LibG draws a glyph HTML_GLYPH_HEIGHT * scale tall and
- * steps its own multi-line text by (HTML_GLYPH_HEIGHT + 2) * scale, so that is
- * the smallest advance that cannot overlap.
- *
- * The old three-bucket table approximated this and drifted: it returned 28 for
- * every scale >= 4, which is exactly the glyph height at scale 4 (leading zero,
- * glyphs touching) and 7px short of it at scale 5.  A CSS font-size of 32-36px
- * maps to scale 5, so any page styling its heading in that range - Google's own
- * error pages among them - drew the second line of a wrapped heading through
- * the first.
- *
- * Body text keeps HTML_LINE_H_BASE: at scale 1 the 5x7 cell is far shorter than
- * the line, and that extra leading is what makes a paragraph readable instead
- * of cramped.  From scale 3 up the font metric is larger anyway and wins.
+ * How many bitmap cells tall a size in pixels is drawn, which is what LibG
+ * itself does with the same face.  Kept in step with libg_bitmap_cells().
  */
 static int32_t
-html_layout_line_h(uint32_t scale)
+html_layout_cells(int32_t font_px)
+{
+	int32_t	cells;
+
+	cells = (font_px + HTML_GLYPH_HEIGHT / 2) / HTML_GLYPH_HEIGHT;
+	if (cells < 1) {
+		cells = 1;
+	}
+	return (cells);
+}
+
+/* The inherited size at 0.8em, floored so nested <small> stays legible. */
+static int32_t
+html_layout_font_smaller(int32_t font_px)
+{
+	int32_t	next;
+
+	next = font_px - font_px / 5;
+	if (next < HTML_FONT_PX_MIN) {
+		next = HTML_FONT_PX_MIN;
+	}
+	return (next);
+}
+
+/* The inherited size at 1.2em. */
+static int32_t
+html_layout_font_larger(int32_t font_px)
+{
+	return (font_px + font_px / 5);
+}
+
+/*
+ * Line advance for a font size, taken from the font's own metrics rather than
+ * a table of buckets.  A bitmap glyph is HTML_GLYPH_HEIGHT cells tall and LibG
+ * steps its own multi-line text by (HTML_GLYPH_HEIGHT + 2) cells, so that is
+ * the smallest advance that cannot overlap.
+ *
+ * Body text keeps HTML_LINE_H_BASE: at the base size the 5x7 cell is far
+ * shorter than the line, and that extra leading is what makes a paragraph
+ * readable instead of cramped.  At heading sizes the font metric is larger
+ * anyway and wins.
+ */
+static int32_t
+html_layout_line_h(int32_t font_px)
 {
 	int32_t	advance;
 
-	if (scale == 0) {
-		scale = 1;
+	if (font_px < 1) {
+		font_px = HTML_FONT_PX_BASE;
 	}
-	advance = (HTML_GLYPH_HEIGHT + HTML_GLYPH_LEADING) * (int32_t)scale;
+	advance = (HTML_GLYPH_HEIGHT + HTML_GLYPH_LEADING) *
+	    html_layout_cells(font_px);
 	if (advance < HTML_LINE_H_BASE) {
 		advance = HTML_LINE_H_BASE;
 	}
 	return (advance);
+}
+
+/*
+ * The width of a run of text.  It goes through the embedder's measurer when
+ * there is one, because the renderer draws with a real font and a layout
+ * built on a guessed advance puts the next word on top of the last one.  The
+ * fixed advance stays as the fallback: a document can be laid out with no
+ * renderer at all, and a host that cannot measure a string must not stop the
+ * page from being laid out.
+ */
+static int32_t
+html_layout_text_w(const html_layout_ctx_t *ctx, const char *text,
+    int32_t font_px)
+{
+	html_text_metrics_t	m;
+
+	if (ctx != NULL && ctx->text_measure != NULL && text != NULL &&
+	    ctx->text_measure(ctx->text_measure_user, text, font_px, &m) == 0 &&
+	    m.width > 0) {
+		return (m.width);
+	}
+	if (font_px < 1) {
+		font_px = HTML_FONT_PX_BASE;
+	}
+	return ((int32_t)strlen(text) * html_layout_cells(font_px) *
+	    HTML_GLYPH_ADVANCE);
+}
+
+/*
+ * The line height for a font size, measured through the same host hook: a
+ * whose glyphs are taller than the constant would otherwise have its lines
+ * drawn over each other.
+ */
+static int32_t
+html_layout_text_h(const html_layout_ctx_t *ctx, int32_t font_px)
+{
+	html_text_metrics_t	m;
+
+	if (ctx != NULL && ctx->text_measure != NULL &&
+	    ctx->text_measure(ctx->text_measure_user, "Xg", font_px, &m) == 0 &&
+	    m.height > 0) {
+		return (m.height);
+	}
+	return (html_layout_line_h(font_px));
+}
+
+static int32_t
+html_layout_style_h(const html_layout_ctx_t *ctx,
+		    const html_style_state_t *style)
+{
+	int32_t height;
+
+	height = style->line_scale > 0
+		     ? style->font_px * style->line_scale / 1000
+		     : style->line_px;
+	return (height > 0 ? height : html_layout_text_h(ctx, style->font_px));
 }
 
 /*
@@ -451,8 +669,8 @@ html_layout_format_pre(html_layout_ctx_t *ctx, const char *text,
 	int32_t		advance, th, col, tw;
 	size_t		n;
 
-	advance = (int32_t)style->scale * HTML_GLYPH_ADVANCE;
-	th = html_layout_line_h(style->scale);
+	advance = html_layout_text_w(ctx, "M", style->font_px);
+	th = html_layout_style_h(ctx, style);
 	p = text;
 	col = 0;
 	n = 0;
@@ -509,7 +727,7 @@ html_layout_format_text(html_layout_ctx_t *ctx, const char *text,
 {
 	char		word[256];
 	const char	*p, *start;
-	int32_t		advance, th, space_w, space_h, tw, sp;
+	int32_t		advance, th, space_w, tw, sp;
 	size_t		wlen, take;
 
 	if (ctx == NULL || text == NULL || text[0] == '\0') {
@@ -522,12 +740,17 @@ html_layout_format_text(html_layout_ctx_t *ctx, const char *text,
 		return;
 	}
 
-	advance = (int32_t)style->scale * HTML_GLYPH_ADVANCE;
-	libgMeasureText(" ", style->scale, &space_w, &space_h);
+	/*
+	 * The space is measured like any other text: the host draws with a
+	 * real font, so a width guessed here would leave the line short of
+	 * what is on screen and the next word written over it.
+	 */
+	advance = html_layout_text_w(ctx, "M", style->font_px);
+	space_w = html_layout_text_w(ctx, " ", style->font_px);
 	if (space_w <= 0) {
 		space_w = advance;
 	}
-	th = html_layout_line_h(style->scale);
+	th = html_layout_style_h(ctx, style);
 
 	p = text;
 	while (*p != '\0') {
@@ -565,7 +788,7 @@ html_layout_format_text(html_layout_ctx_t *ctx, const char *text,
 			}
 			memcpy(word, start, take);
 			word[take] = '\0';
-			tw = (int32_t)take * advance;
+			tw = html_layout_text_w(ctx, word, style->font_px);
 
 			/*
 			 * The owed space counts against the line width, and the
@@ -574,7 +797,7 @@ html_layout_format_text(html_layout_ctx_t *ctx, const char *text,
 			 */
 			sp = (ctx->owed_space != 0 && ctx->at_line_start == 0) ?
 			    space_w : 0;
-			if (!ctx->at_line_start &&
+			if (!style->nowrap && !ctx->at_line_start &&
 			    ctx->cursor_x + sp + tw > ctx->max_width) {
 				html_layout_new_line(ctx, th);
 				sp = 0;
@@ -649,8 +872,8 @@ html_layout_list_marker(html_layout_ctx_t *ctx,
 		snprintf(buf, sizeof(buf), "%s", bullets[which]);
 	}
 
-	th = html_layout_line_h(marker.scale);
-	tw = (int32_t)strlen(buf) * (int32_t)marker.scale * HTML_GLYPH_ADVANCE;
+	th = html_layout_style_h(ctx, &marker);
+	tw = html_layout_text_w(ctx, buf, marker.font_px);
 
 	html_layout_flush_space(ctx);
 	/*
@@ -668,139 +891,201 @@ html_layout_list_marker(html_layout_ctx_t *ctx,
 	ctx->at_line_start = 0;
 }
 
-/*
- * <center>, align=center and text-align:center are resolved after the fact: the
- * block is laid out left-aligned, then every line it produced is moved so its
- * row's midpoint sits at the midpoint of [left, right).  Rows are keyed by y,
- * which is why the row table is bounded - a pathological block just stays
- * left-aligned instead of costing O(n^2).
- *
- * The shift is computed from the row's current extent, not from its right edge,
- * so running this twice over the same rows is a no-op.  That matters because
- * text-align inherits: a centred wrapper marks every nested block centred too,
- * and the old "shift right by half the slack" form applied at each level, which
- * walked the content towards the right edge one nesting level at a time.
- */
+/* Ranges let table cells move their content without moving adjacent cells. */
 static void
-html_layout_center_range(html_layout_line_t *first,
-    html_link_box_t *first_link, html_ctrl_box_t *first_ctrl, int32_t left,
-    int32_t right)
+html_layout_range_mark(html_layout_ctx_t *ctx, html_layout_range_t *range)
 {
-	int32_t			row_y[HTML_CENTER_MAX_ROWS];
-	int32_t			row_min[HTML_CENTER_MAX_ROWS];
-	int32_t			row_shift[HTML_CENTER_MAX_ROWS];
-	html_layout_line_t	*line;
-	html_link_box_t		*link;
-	html_ctrl_box_t		*ctrl;
-	int32_t			end;
-	int			rows, i, seen;
+	range->line = ctx->layout->lines_tail;
+	range->link = ctx->layout->links_tail;
+	range->ctrl = ctx->layout->ctrls_tail;
+	range->box = ctx->layout->boxes_tail;
+}
 
-	if (right - left <= 0) {
-		return;
-	}
-	if (first == NULL && first_ctrl == NULL) {
-		return;
-	}
+static void
+html_layout_range_finish(html_layout_ctx_t *ctx, html_layout_range_t *range)
+{
+	range->line_end = ctx->layout->lines_tail;
+	range->link_end = ctx->layout->links_tail;
+	range->ctrl_end = ctx->layout->ctrls_tail;
+	range->box_end = ctx->layout->boxes_tail;
+	range->line = range->line ? range->line->next : ctx->layout->lines;
+	range->link = range->link ? range->link->next : ctx->layout->links;
+	range->ctrl = range->ctrl ? range->ctrl->next : ctx->layout->ctrls;
+	range->box = range->box ? range->box->next : ctx->layout->boxes;
+}
 
+static void
+html_layout_range_shift(const html_layout_range_t *range, int32_t dy)
+{
+	html_layout_line_t *line;
+	html_link_box_t *link;
+	html_ctrl_box_t *ctrl;
+	html_layout_box_t *box;
+
+	for (line = range->line; line != NULL; line = line->next) {
+		line->y += dy;
+		if (line == range->line_end)
+			break;
+	}
+	for (link = range->link; link != NULL; link = link->next) {
+		link->rect.y += dy;
+		if (link == range->link_end)
+			break;
+	}
+	for (ctrl = range->ctrl; ctrl != NULL; ctrl = ctrl->next) {
+		ctrl->rect.y += dy;
+		if (ctrl == range->ctrl_end)
+			break;
+	}
+	for (box = range->box; box != NULL; box = box->next) {
+		box->rect.y += dy;
+		if (box == range->box_end)
+			break;
+	}
+}
+
+/* A table is positioned as a box, never by centering each of its words. */
+static int
+html_layout_range_nested_table(const html_node_t *node,
+    const html_node_t *scope)
+{
+	for (; node != NULL && node != scope; node = node->parent) {
+		if (node->tag == HTML_TAG_TABLE)
+			return (1);
+	}
+	return (0);
+}
+
+static int
+html_layout_align_row(int32_t *ys, int32_t *mins, int32_t *maxs, int *rows,
+    int32_t y, int32_t x, int32_t width)
+{
+	int i;
+
+	for (i = 0; i < *rows; i++) {
+		if (ys[i] == y)
+			break;
+	}
+	if (i == *rows) {
+		if (*rows == HTML_CENTER_MAX_ROWS)
+			return (-1);
+		ys[i] = y;
+		mins[i] = x;
+		maxs[i] = x + width;
+		(*rows)++;
+	} else {
+		if (x < mins[i])
+			mins[i] = x;
+		if (x + width > maxs[i])
+			maxs[i] = x + width;
+	}
+	return (0);
+}
+
+static void
+html_layout_center_range(const html_layout_range_t *range,
+    const html_node_t *scope, int32_t left, int32_t right, int align)
+{
+	int32_t ys[HTML_CENTER_MAX_ROWS], mins[HTML_CENTER_MAX_ROWS];
+	int32_t maxs[HTML_CENTER_MAX_ROWS], shifts[HTML_CENTER_MAX_ROWS];
+	html_layout_line_t *line;
+	html_link_box_t *link;
+	html_ctrl_box_t *ctrl;
+	html_layout_box_t *box;
+	int rows, seen, i;
+
+	if (align == CSS_ALIGN_LEFT || right <= left)
+		return;
 	rows = 0;
 	seen = 0;
-	for (line = first; line != NULL; line = line->next) {
-		if (++seen > HTML_CENTER_MAX_LINES) {
-			return;
-		}
-		end = line->x + line->width;
-		for (i = 0; i < rows; i++) {
-			if (row_y[i] == line->y) {
-				break;
-			}
-		}
-		if (i == rows) {
-			if (rows == HTML_CENTER_MAX_ROWS) {
+	for (line = range->line; line != NULL; line = line->next) {
+		if (!html_layout_range_nested_table(line->node, scope)) {
+			if (++seen > HTML_CENTER_MAX_LINES ||
+			    html_layout_align_row(ys, mins, maxs, &rows,
+			    line->y, line->x, line->width) != 0)
 				return;
-			}
-			row_y[rows] = line->y;
-			row_min[rows] = line->x;
-			row_shift[rows] = end;
-			rows++;
-		} else {
-			if (end > row_shift[i]) {
-				row_shift[i] = end;
-			}
-			if (line->x < row_min[i]) {
-				row_min[i] = line->x;
-			}
 		}
+		if (line == range->line_end)
+			break;
 	}
-
-	/*
-	 * Controls contribute their own rows.  A centred block containing only
-	 * a button produces no text line at all, so without this pass its row
-	 * is unknown and the button stays hard left while its caption centres.
-	 */
-	for (ctrl = first_ctrl; ctrl != NULL; ctrl = ctrl->next) {
-		if (++seen > HTML_CENTER_MAX_LINES) {
-			return;
-		}
-		end = ctrl->rect.x + ctrl->rect.width;
-		for (i = 0; i < rows; i++) {
-			if (row_y[i] == ctrl->rect.y) {
-				break;
-			}
-		}
-		if (i == rows) {
-			if (rows == HTML_CENTER_MAX_ROWS) {
+	for (ctrl = range->ctrl; ctrl != NULL; ctrl = ctrl->next) {
+		if (!html_layout_range_nested_table(ctrl->node, scope)) {
+			if (++seen > HTML_CENTER_MAX_LINES ||
+			    html_layout_align_row(ys, mins, maxs, &rows,
+			    ctrl->rect.y, ctrl->rect.x, ctrl->rect.width) != 0)
 				return;
-			}
-			row_y[rows] = ctrl->rect.y;
-			row_min[rows] = ctrl->rect.x;
-			row_shift[rows] = end;
-			rows++;
-		} else {
-			if (end > row_shift[i]) {
-				row_shift[i] = end;
-			}
-			if (ctrl->rect.x < row_min[i]) {
-				row_min[i] = ctrl->rect.x;
-			}
 		}
+		if (ctrl == range->ctrl_end)
+			break;
 	}
-
-	/*
-	 * row_min/row_shift hold the row's extent; convert to the delta that
-	 * puts its midpoint on the container's.  Clamped at 0 so a row wider
-	 * than the container stays put rather than sliding off to the left,
-	 * where its start would be unreachable - there is no horizontal scroll.
-	 */
+	for (box = range->box; box != NULL; box = box->next) {
+		if ((box->kind == HTML_BOX_IMAGE ||
+		    (box->node != NULL && box->node->tag == HTML_TAG_IMG)) &&
+		    !html_layout_range_nested_table(box->node, scope)) {
+			if (++seen > HTML_CENTER_MAX_LINES ||
+			    html_layout_align_row(ys, mins, maxs, &rows,
+			    box->rect.y, box->rect.x, box->rect.width) != 0)
+				return;
+		}
+		if (box == range->box_end)
+			break;
+	}
 	for (i = 0; i < rows; i++) {
-		int32_t	delta = ((left + right) - (row_min[i] +
-			    row_shift[i])) / 2;
-
-		row_shift[i] = (delta > 0) ? delta : 0;
+		shifts[i] = align == CSS_ALIGN_RIGHT ? right - maxs[i] :
+		    (left + right - mins[i] - maxs[i]) / 2;
+		if (maxs[i] - mins[i] > right - left)
+			shifts[i] = 0;
 	}
-
-	for (line = first; line != NULL; line = line->next) {
-		for (i = 0; i < rows; i++) {
-			if (row_y[i] == line->y) {
-				line->x += row_shift[i];
-				break;
+	for (line = range->line; line != NULL; line = line->next) {
+		if (!html_layout_range_nested_table(line->node, scope)) {
+			for (i = 0; i < rows; i++) {
+				if (ys[i] == line->y) {
+					line->x += shifts[i];
+					break;
+				}
 			}
 		}
+		if (line == range->line_end)
+			break;
 	}
-	for (link = first_link; link != NULL; link = link->next) {
-		for (i = 0; i < rows; i++) {
-			if (row_y[i] == link->rect.y) {
-				link->rect.x += row_shift[i];
-				break;
+	for (link = range->link; link != NULL; link = link->next) {
+		if (!html_layout_range_nested_table(link->node, scope)) {
+			for (i = 0; i < rows; i++) {
+				if (ys[i] == link->rect.y) {
+					link->rect.x += shifts[i];
+					break;
+				}
 			}
 		}
+		if (link == range->link_end)
+			break;
 	}
-	for (ctrl = first_ctrl; ctrl != NULL; ctrl = ctrl->next) {
-		for (i = 0; i < rows; i++) {
-			if (row_y[i] == ctrl->rect.y) {
-				ctrl->rect.x += row_shift[i];
-				break;
+	for (ctrl = range->ctrl; ctrl != NULL; ctrl = ctrl->next) {
+		if (!html_layout_range_nested_table(ctrl->node, scope)) {
+			for (i = 0; i < rows; i++) {
+				if (ys[i] == ctrl->rect.y) {
+					ctrl->rect.x += shifts[i];
+					break;
+				}
 			}
 		}
+		if (ctrl == range->ctrl_end)
+			break;
+	}
+	for (box = range->box; box != NULL; box = box->next) {
+		if (box->node != NULL &&
+		    (box->node->tag == HTML_TAG_IMG ||
+		    box->node->tag == HTML_TAG_SVG) &&
+		    !html_layout_range_nested_table(box->node, scope)) {
+			for (i = 0; i < rows; i++) {
+				if (ys[i] == box->rect.y) {
+					box->rect.x += shifts[i];
+					break;
+				}
+			}
+		}
+		if (box == range->box_end)
+			break;
 	}
 }
 
@@ -914,8 +1199,17 @@ html_layout_control(html_layout_ctx_t *ctx, const html_node_t *node,
 	if (cc != NULL && (cc->set & CSS_PROP_COLOR) != 0) {
 		inner.color = cc->color;
 	}
+	/*
+	 * Controls are reached from inside the tag switch, before the cascade
+	 * is folded into the style state, so the font size has to be taken
+	 * from the computed set here or a field's text would keep the size of
+	 * the block around it.
+	 */
+	if (cc != NULL && (cc->set & CSS_PROP_FONT_SIZE) != 0) {
+		inner.font_px = cc->font_px;
+	}
 
-	line_h = html_layout_line_h(inner.scale);
+	line_h = html_layout_style_h(ctx, &inner);
 	avail = ctx->max_width - ctx->margin_left;
 	if (avail < HTML_CTRL_MIN_W) {
 		avail = HTML_CTRL_MIN_W;
@@ -949,8 +1243,7 @@ html_layout_control(html_layout_ctx_t *ctx, const html_node_t *node,
 		pt = 0;
 		pb = 0;
 	} else if (label != NULL) {
-		text_w = (int32_t)strlen(label) * (int32_t)inner.scale *
-		    HTML_GLYPH_ADVANCE;
+		text_w = html_layout_text_w(ctx, label, inner.font_px);
 	} else {
 		const char	*sz = html_node_get_attr(node, "size");
 
@@ -962,8 +1255,8 @@ html_layout_control(html_layout_ctx_t *ctx, const html_node_t *node,
 				nchars = (size_t)v;
 			}
 		}
-		text_w = (int32_t)nchars * (int32_t)inner.scale *
-		    HTML_GLYPH_ADVANCE;
+		text_w = html_layout_text_w(ctx, "M", inner.font_px) *
+		    (int32_t)nchars;
 	}
 
 	box_w = text_w + pl + pr + 2 * bw;
@@ -1016,7 +1309,7 @@ html_layout_control(html_layout_ctx_t *ctx, const html_node_t *node,
 	 */
 	{
 		int32_t	sp = (ctx->owed_space != 0 && ctx->at_line_start == 0) ?
-			    (int32_t)inner.scale * HTML_GLYPH_ADVANCE : 0;
+			    html_layout_text_w(ctx, " ", inner.font_px) : 0;
 
 		if (ctx->at_line_start == 0 &&
 		    ctx->cursor_x + sp + box_w > ctx->max_width) {
@@ -1038,7 +1331,7 @@ html_layout_control(html_layout_ctx_t *ctx, const html_node_t *node,
 	}
 
 	ctrl->kind = kind;
-	ctrl->scale = inner.scale;
+	ctrl->font_px = inner.font_px;
 	ctrl->fg = inner.color;
 	ctrl->pad_left = pl + bw;
 	ctrl->pad_top = pt + bw;
@@ -1046,7 +1339,7 @@ html_layout_control(html_layout_ctx_t *ctx, const html_node_t *node,
 	ctrl->disabled = (html_node_get_attr(node, "disabled") != NULL);
 	ctrl->password = (type != NULL && strcasecmp(type, "password") == 0);
 	if (label != NULL) {
-		ctrl->label = strdup(label);
+		ctrl->label = html_layout_copy(ctx, label);
 	}
 
 	/*
@@ -1103,258 +1396,760 @@ html_layout_children(html_layout_ctx_t *ctx, const html_node_t *node,
 	}
 }
 
-/*
- * Widest row wins the column count.  There is no content-measuring pass, so
- * columns are equal width; colspan is honoured only as a width multiplier.
- */
-static int
-html_layout_table_cols(const html_node_t *table)
+/* Iterate direct rows and row groups without descending into nested tables. */
+static const html_node_t *
+html_layout_table_next_row(const html_node_t *table, const html_node_t *row)
 {
-	const html_node_t	*sec, *row, *cell;
-	int			max, n, span;
+	const html_node_t *sec, *next;
 
-	max = 0;
-	for (sec = table->first_child; sec != NULL; sec = sec->next_sibling) {
-		for (row = sec; row != NULL; row = NULL) {
-			const html_node_t *rows;
-
-			if (sec->tag == HTML_TAG_TR) {
-				rows = sec;
-			} else if (sec->tag == HTML_TAG_THEAD ||
-			    sec->tag == HTML_TAG_TBODY ||
-			    sec->tag == HTML_TAG_TFOOT) {
-				rows = sec->first_child;
-			} else {
-				break;
-			}
-			for (; rows != NULL; rows = rows->next_sibling) {
-				if (rows->tag != HTML_TAG_TR) {
-					continue;
-				}
-				n = 0;
-				for (cell = rows->first_child; cell != NULL;
-				    cell = cell->next_sibling) {
-					if (cell->tag != HTML_TAG_TD &&
-					    cell->tag != HTML_TAG_TH) {
-						continue;
-					}
-					span = html_layout_span_attr(cell,
-					    "colspan", HTML_TABLE_MAX_COLS);
-					n += (span > 0) ? span : 1;
-				}
-				if (n > max) {
-					max = n;
-				}
-				if (sec->tag == HTML_TAG_TR) {
-					break;
-				}
-			}
+	sec = row == NULL ? table->first_child : row->next_sibling;
+	if (row != NULL && row->parent != table) {
+		for (next = sec; next != NULL; next = next->next_sibling) {
+			if (next->tag == HTML_TAG_TR)
+				return (next);
 		}
-		if (max >= HTML_TABLE_MAX_COLS) {
-			max = HTML_TABLE_MAX_COLS;
-			break;
+		sec = row->parent->next_sibling;
+	}
+	for (; sec != NULL; sec = sec->next_sibling) {
+		if (sec->tag == HTML_TAG_TR)
+			return (sec);
+		if (sec->tag != HTML_TAG_THEAD && sec->tag != HTML_TAG_TBODY &&
+		    sec->tag != HTML_TAG_TFOOT)
+			continue;
+		for (next = sec->first_child; next != NULL;
+		    next = next->next_sibling) {
+			if (next->tag == HTML_TAG_TR)
+				return (next);
 		}
 	}
-	return (max);
+	return (NULL);
 }
 
-/*
- * Lays out one cell inside a fixed rectangle and returns the y it ended at.
- * Saving and restoring the whole cursor block is what makes nested tables
- * work: the recursion sees a narrower canvas and nothing else.
- */
+static int32_t
+html_layout_table_attr(const html_node_t *node, const char *key,
+    int32_t fallback)
+{
+	const char *value;
+	int32_t n;
+
+	value = html_node_get_attr(node, key);
+	if (value == NULL)
+		return (fallback);
+	n = atoi(value);
+	if (n < 0)
+		n = 0;
+	if (n > HTML_TABLE_MAX_DIM)
+		n = HTML_TABLE_MAX_DIM;
+	return (n);
+}
+
+static int32_t
+html_layout_table_length(int32_t value, int pct, int32_t avail)
+{
+	int64_t result;
+
+	result = pct ? (int64_t)value * avail / 100 : value;
+	if (result < 0)
+		result = 0;
+	if (result > HTML_TABLE_MAX_DIM)
+		result = HTML_TABLE_MAX_DIM;
+	return ((int32_t)result);
+}
+
+static void
+html_layout_table_geometry(const html_node_t *node, const css_computed_t *cc,
+    html_table_geometry_t *geo)
+{
+	memset(geo, 0, sizeof(*geo));
+	geo->pad = html_layout_table_attr(node, "cellpadding",
+	    HTML_TABLE_CELL_PAD);
+	geo->spacing_x = html_layout_table_attr(node, "cellspacing",
+	    HTML_TABLE_SPACING);
+	geo->spacing_y = geo->spacing_x;
+	geo->border = html_layout_table_attr(node, "border", 0);
+	if (cc->set & CSS_PROP_BORDER)
+		geo->border = cc->border_width;
+	if (cc->set & CSS_PROP_BORDER_SPACING) {
+		geo->spacing_x = cc->border_spacing_x;
+		geo->spacing_y = cc->border_spacing_y;
+	}
+	if ((cc->set & CSS_PROP_BORDER_COLLAPSE) && cc->border_collapse) {
+		geo->spacing_x = 0;
+		geo->spacing_y = 0;
+	}
+}
+
+static void
+html_layout_table_cell_style(const html_node_t *cell, html_style_state_t *style,
+    const css_computed_t *cc)
+{
+	if (cell->tag == HTML_TAG_TH) {
+		style->bold = 1;
+		style->text_align = CSS_ALIGN_CENTER;
+	}
+	if (html_node_get_attr(cell, "nowrap") != NULL)
+		style->nowrap = 1;
+	html_layout_apply_css(style, cc);
+}
+
+static void
+html_layout_table_cell_edges(const css_computed_t *cc,
+    const html_table_geometry_t *geo, int32_t *edges, int32_t *border)
+{
+	edges[0] = geo->pad;
+	edges[1] = geo->pad;
+	edges[2] = geo->pad;
+	edges[3] = geo->pad;
+	if (cc->set & CSS_PROP_PADDING) {
+		edges[0] = cc->pad_top;
+		edges[1] = cc->pad_right;
+		edges[2] = cc->pad_bottom;
+		edges[3] = cc->pad_left;
+	}
+	*border = geo->border > 0 ? 1 : 0;
+	if (cc->set & CSS_PROP_BORDER)
+		*border = cc->border_width;
+}
+
+/* Intrinsic measuring emits no layout objects and reuses the CSS cache. */
+static void
+html_layout_intrinsic_break(html_intrinsic_t *size)
+{
+	if (size->line > size->pref)
+		size->pref = size->line;
+	if (size->word > size->min)
+		size->min = size->word;
+	size->line = 0;
+	size->word = 0;
+	size->space = 0;
+}
+
+static void
+html_layout_intrinsic_text(html_layout_ctx_t *ctx, const char *text,
+    const html_style_state_t *style, html_intrinsic_t *size)
+{
+	char word[256];
+	const char *p;
+	size_t n;
+	int32_t width;
+
+	if (text == NULL)
+		return;
+	for (p = text; *p != '\0';) {
+		if (isspace((unsigned char)*p)) {
+			if (style->is_pre && *p == '\n')
+				html_layout_intrinsic_break(size);
+			else if (size->line > 0)
+				size->space = 1;
+			if (size->word > size->min)
+				size->min = size->word;
+			size->word = 0;
+			p++;
+			continue;
+		}
+		n = 0;
+		while (*p != '\0' && !isspace((unsigned char)*p) &&
+		    n < sizeof(word) - 1)
+			word[n++] = *p++;
+		word[n] = '\0';
+		width = html_layout_text_w(ctx, word, style->font_px);
+		if (size->space) {
+			size->line += html_layout_text_w(ctx, " ",
+			    style->font_px);
+			size->space = 0;
+		}
+		size->line += width;
+		size->word += width;
+		if (size->line > HTML_TABLE_MAX_DIM)
+			size->line = HTML_TABLE_MAX_DIM;
+		if (size->word > HTML_TABLE_MAX_DIM)
+			size->word = HTML_TABLE_MAX_DIM;
+		if ((style->nowrap || style->is_pre) && size->line > size->min)
+			size->min = size->line;
+	}
+}
+
+static void
+html_layout_intrinsic_node(html_layout_ctx_t *,
+    const html_node_t *, html_style_state_t, html_intrinsic_t *, int);
+static void
+html_layout_table_measure(html_layout_ctx_t *,
+    const html_node_t *, html_style_state_t, html_table_geometry_t *,
+    int32_t, int);
+
+static void
+html_layout_intrinsic_node(html_layout_ctx_t *ctx, const html_node_t *node,
+    html_style_state_t style, html_intrinsic_t *size, int depth)
+{
+	html_table_geometry_t geo;
+	html_intrinsic_t child_size;
+	css_computed_t cc;
+	const html_node_t *child;
+	const char *src, *label, *type;
+	int32_t width, height, extra, minimum;
+	int block, i;
+
+	if (depth >= HTML_LAYOUT_MAX_DEPTH ||
+	    html_node_get_attr(node, "hidden") != NULL)
+		return;
+	if (node->tag == HTML_TAG_TEXT) {
+		html_layout_intrinsic_text(ctx, node->text, &style, size);
+		return;
+	}
+	if (node->tag == HTML_TAG_HEAD || node->tag == HTML_TAG_SCRIPT ||
+	    node->tag == HTML_TAG_STYLE || node->tag == HTML_TAG_TEMPLATE)
+		return;
+	html_layout_compute_css(ctx, node, &cc);
+	if (cc.display_none)
+		return;
+	if (node->tag == HTML_TAG_B || node->tag == HTML_TAG_STRONG)
+		style.bold = 1;
+	if (node->tag == HTML_TAG_SMALL)
+		style.font_px = html_layout_font_smaller(style.font_px);
+	if (node->tag == HTML_TAG_PRE)
+		style.is_pre = 1;
+	html_layout_apply_css(&style, &cc);
+	if (node->tag == HTML_TAG_BR) {
+		html_layout_intrinsic_break(size);
+		return;
+	}
+	if (node->tag == HTML_TAG_TABLE) {
+		html_layout_intrinsic_break(size);
+		html_layout_table_geometry(node, &cc, &geo);
+		style.text_align = CSS_ALIGN_LEFT;
+		html_layout_table_measure(ctx, node, style, &geo, 0, depth + 1);
+		width = 2 * geo.border + (geo.cols + 1) * geo.spacing_x;
+		minimum = width;
+		for (i = 0; i < geo.cols; i++) {
+			width += geo.pref[i];
+			minimum += geo.min[i];
+		}
+		if ((cc.set & CSS_PROP_WIDTH) && !cc.width_pct &&
+		    cc.width > width)
+			width = cc.width;
+		if ((cc.set & CSS_PROP_MIN_WIDTH) && !cc.min_width_pct &&
+		    cc.min_width > minimum)
+			minimum = cc.min_width;
+		if (minimum > size->min)
+			size->min = minimum;
+		if (width > size->pref)
+			size->pref = width;
+		return;
+	}
+	if (node->tag == HTML_TAG_IMG || node->tag == HTML_TAG_SVG) {
+		width = html_layout_table_attr(node, "width", 0);
+		height = html_layout_table_attr(node, "height", 0);
+		src = html_node_get_attr(node, "src");
+		if (width == 0 && src != NULL && ctx->image_size != NULL)
+			(void)ctx->image_size(ctx->image_size_user, src,
+			    &width, &height);
+		if (width <= 0)
+			width = 64;
+		if ((cc.set & CSS_PROP_WIDTH) && !cc.width_pct)
+			width = cc.width;
+		extra = (cc.set & CSS_PROP_BORDER) ? 2 * cc.border_width : 0;
+		size->line += width + extra;
+		if (size->line > HTML_TABLE_MAX_DIM)
+			size->line = HTML_TABLE_MAX_DIM;
+		if (width + extra > size->min)
+			size->min = width + extra;
+		return;
+	}
+	if (node->tag == HTML_TAG_INPUT || node->tag == HTML_TAG_BUTTON ||
+	    node->tag == HTML_TAG_TEXTAREA) {
+		type = html_node_get_attr(node, "type");
+		if (type != NULL && strcasecmp(type, "hidden") == 0)
+			return;
+		label = html_node_get_attr(node, "value");
+		if (type != NULL && (strcasecmp(type, "checkbox") == 0 ||
+		    strcasecmp(type, "radio") == 0)) {
+			width = HTML_CTRL_TICK_W;
+		} else if (node->tag == HTML_TAG_BUTTON || (type != NULL &&
+		    (strcasecmp(type, "submit") == 0 ||
+		    strcasecmp(type, "button") == 0 ||
+		    strcasecmp(type, "reset") == 0))) {
+			width = label == NULL ? HTML_CTRL_MIN_W :
+			    html_layout_text_w(ctx, label, style.font_px);
+		} else {
+			width = html_layout_table_attr(node,
+			    node->tag == HTML_TAG_TEXTAREA ? "cols" : "size",
+			    HTML_CTRL_DEFAULT_COLS);
+			width *= html_layout_text_w(ctx, "M", style.font_px);
+		}
+		if ((cc.set & CSS_PROP_WIDTH) && !cc.width_pct)
+			width = cc.width;
+		extra = (cc.set & CSS_PROP_PADDING) ?
+		    cc.pad_left + cc.pad_right : 2 * HTML_CTRL_PAD_X;
+		extra += (cc.set & CSS_PROP_BORDER) ? 2 * cc.border_width : 2;
+		size->line += width + extra;
+		if (size->line > HTML_TABLE_MAX_DIM)
+			size->line = HTML_TABLE_MAX_DIM;
+		if (width + extra > size->min)
+			size->min = width + extra;
+		return;
+	}
+	block = node->tag == HTML_TAG_DIV || node->tag == HTML_TAG_P ||
+	    node->tag == HTML_TAG_CENTER || node->tag == HTML_TAG_PRE ||
+	    node->tag == HTML_TAG_UL || node->tag == HTML_TAG_LI ||
+	    node->tag == HTML_TAG_FORM;
+	if (cc.set & CSS_PROP_DISPLAY)
+		block = cc.display == 1;
+	memset(&child_size, 0, sizeof(child_size));
+	if (block)
+		html_layout_intrinsic_break(size);
+	for (child = node->first_child; child != NULL;
+	    child = child->next_sibling) {
+		html_layout_intrinsic_node(ctx, child, style,
+		    block ? &child_size : size, depth + 1);
+	}
+	if (block) {
+		html_layout_intrinsic_break(&child_size);
+		extra = (cc.set & CSS_PROP_PADDING) ?
+		    cc.pad_left + cc.pad_right : 0;
+		if (cc.set & CSS_PROP_BORDER)
+			extra += 2 * cc.border_width;
+		width = child_size.pref + extra;
+		minimum = child_size.min + extra;
+		if ((cc.set & CSS_PROP_WIDTH) && !cc.width_pct) {
+			if (cc.width + extra > width)
+				width = cc.width + extra;
+			if (cc.width + extra > minimum)
+				minimum = cc.width + extra;
+		}
+		if (minimum > size->min)
+			size->min = minimum;
+		if (width > size->pref)
+			size->pref = width;
+	}
+}
+
+/* Span deficits favor flexible columns over narrow utility columns. */
+static void
+html_layout_table_grow(int32_t *values, const int32_t *weights,
+    int col, int span, int32_t target)
+{
+	int64_t weight, total_weight;
+	int32_t total, missing, add;
+	int i;
+
+	total = 0;
+	total_weight = 0;
+	for (i = col; i < col + span; i++) {
+		total += values[i];
+		total_weight += weights[i] > 0 ? weights[i] : 1;
+	}
+	missing = target - total;
+	if (missing <= 0)
+		return;
+	for (i = col; i < col + span; i++) {
+		weight = weights[i] > 0 ? weights[i] : 1;
+		add = (int32_t)((int64_t)missing * weight / total_weight);
+		values[i] += add;
+		missing -= add;
+		total_weight -= weight;
+	}
+}
+
+static void
+html_layout_table_measure(html_layout_ctx_t *ctx, const html_node_t *table,
+    html_style_state_t style, html_table_geometry_t *geo, int32_t avail,
+    int depth)
+{
+	css_computed_t cc;
+	html_intrinsic_t size;
+	html_style_state_t row_style, cell_style;
+	const html_node_t *row, *cell, *child;
+	int32_t edges[4], border, extra, min, pref, requested;
+	int col, span, pass;
+
+	for (pass = 0; pass < 2; pass++) {
+		row = NULL;
+		while ((row = html_layout_table_next_row(table, row)) != NULL) {
+			if (row->parent != table) {
+				html_layout_compute_css(ctx, row->parent, &cc);
+				if (cc.display_none)
+					continue;
+			}
+			html_layout_compute_css(ctx, row, &cc);
+			if (cc.display_none)
+				continue;
+			row_style = style;
+			html_layout_apply_css(&row_style, &cc);
+			col = 0;
+			for (cell = row->first_child; cell != NULL &&
+			    col < HTML_TABLE_MAX_COLS;
+			    cell = cell->next_sibling) {
+				if (cell->tag != HTML_TAG_TD &&
+				    cell->tag != HTML_TAG_TH)
+					continue;
+				html_layout_compute_css(ctx, cell, &cc);
+				if (cc.display_none)
+					continue;
+				span = html_layout_span_attr(cell, "colspan",
+				    HTML_TABLE_MAX_COLS - col);
+				if (span < 1)
+					span = 1;
+				if (col + span > geo->cols)
+					geo->cols = col + span;
+				if ((pass == 0 && span != 1) ||
+				    (pass == 1 && span == 1)) {
+					col += span;
+					continue;
+				}
+				cell_style = row_style;
+				html_layout_table_cell_style(cell, &cell_style,
+				    &cc);
+				memset(&size, 0, sizeof(size));
+				for (child = cell->first_child; child != NULL;
+				    child = child->next_sibling) {
+					html_layout_intrinsic_node(ctx, child,
+					    cell_style, &size, depth + 1);
+				}
+				html_layout_intrinsic_break(&size);
+				html_layout_table_cell_edges(&cc, geo, edges,
+				    &border);
+				extra = edges[1] + edges[3] + 2 * border;
+				min = size.min + extra;
+				pref = size.pref + extra;
+				if (cc.set & CSS_PROP_WIDTH) {
+					requested = html_layout_table_length(
+					    cc.width, cc.width_pct, avail);
+					requested += extra;
+					if (requested > pref)
+						pref = requested;
+				}
+				if (cc.set & CSS_PROP_MIN_WIDTH) {
+					requested = html_layout_table_length(
+					    cc.min_width, cc.min_width_pct,
+					    avail) + extra;
+					if (requested > min)
+						min = requested;
+				}
+				if (min < 1)
+					min = 1;
+				if (min > HTML_TABLE_MAX_DIM)
+					min = HTML_TABLE_MAX_DIM;
+				if (pref < min)
+					pref = min;
+				if (pref > HTML_TABLE_MAX_DIM)
+					pref = HTML_TABLE_MAX_DIM;
+				min -= (span - 1) * geo->spacing_x;
+				pref -= (span - 1) * geo->spacing_x;
+				html_layout_table_grow(geo->min, geo->pref,
+				    col, span, min);
+				html_layout_table_grow(geo->pref, geo->pref,
+				    col, span, pref);
+				col += span;
+			}
+		}
+	}
+}
+
+static int32_t
+html_layout_table_widths(html_table_geometry_t *geo, const css_computed_t *cc,
+    int32_t avail)
+{
+	int64_t flex;
+	int32_t min, pref, overhead, target, spare, room, add, weight;
+	int i, widest;
+
+	overhead = 2 * geo->border + (geo->cols + 1) * geo->spacing_x;
+	if (cc->set & CSS_PROP_PADDING)
+		overhead += cc->pad_left + cc->pad_right;
+	min = 0;
+	pref = 0;
+	widest = 0;
+	for (i = 0; i < geo->cols; i++) {
+		if (geo->pref[i] < geo->min[i])
+			geo->pref[i] = geo->min[i];
+		min += geo->min[i];
+		pref += geo->pref[i];
+		if (geo->pref[i] > geo->pref[widest])
+			widest = i;
+	}
+	target = pref + overhead;
+	if (target > avail)
+		target = avail;
+	if (cc->set & CSS_PROP_WIDTH)
+		target = html_layout_table_length(cc->width, cc->width_pct,
+		    avail);
+	if (cc->set & CSS_PROP_MAX_WIDTH) {
+		room = html_layout_table_length(cc->max_width,
+		    cc->max_width_pct, avail);
+		if (target > room)
+			target = room;
+	}
+	if (cc->set & CSS_PROP_MIN_WIDTH) {
+		room = html_layout_table_length(cc->min_width,
+		    cc->min_width_pct, avail);
+		if (target < room)
+			target = room;
+	}
+	if (target < min + overhead)
+		target = min + overhead;
+	spare = target - overhead - min;
+	room = pref - min;
+	for (i = 0; i < geo->cols; i++) {
+		geo->width[i] = geo->min[i];
+		weight = geo->pref[i] - geo->min[i];
+		add = room > 0 ? (int32_t)((int64_t)spare * weight / room) : 0;
+		if (add > weight)
+			add = weight;
+		geo->width[i] += add;
+		spare -= add;
+		room -= weight;
+	}
+	/* Wrappable text columns receive the remaining space. */
+	flex = 0;
+	for (i = 0; i < geo->cols; i++)
+		flex += geo->pref[i] - geo->min[i];
+	if (flex == 0) {
+		geo->width[widest] += spare;
+	} else {
+		for (i = 0; i < geo->cols; i++) {
+			weight = geo->pref[i] - geo->min[i];
+			add = flex > 0 ?
+			    (int32_t)((int64_t)spare * weight / flex) : 0;
+			geo->width[i] += add;
+			spare -= add;
+			flex -= weight;
+		}
+	}
+	return (target);
+}
+
 static int32_t
 html_layout_table_cells(html_layout_ctx_t *ctx, const html_node_t *cell,
-    html_style_state_t style, int32_t x, int32_t y, int32_t w)
+    html_style_state_t style, const css_computed_t *cc,
+    const html_table_geometry_t *geo, int32_t x, int32_t y, int32_t w,
+    html_layout_range_t *range)
 {
-	int32_t	save_max, save_x, save_y, save_line_h, save_margin;
-	int32_t	save_pending, bottom;
-	int	save_at_start, save_owed;
+	html_layout_ctx_t saved;
+	int32_t edges[4], border, bottom, height;
 
-	save_max = ctx->max_width;
-	save_x = ctx->cursor_x;
-	save_y = ctx->cursor_y;
-	save_line_h = ctx->line_h;
-	save_margin = ctx->margin_left;
-	save_pending = ctx->pending_space;
-	save_at_start = ctx->at_line_start;
-	save_owed = ctx->owed_space;
-
-	ctx->margin_left = x + HTML_TABLE_CELL_PAD;
-	ctx->max_width = x + w - HTML_TABLE_CELL_PAD;
+	saved = *ctx;
+	html_layout_table_cell_edges(cc, geo, edges, &border);
+	ctx->margin_left = x + edges[3] + border;
+	ctx->max_width = x + w - edges[1] - border;
+	if (ctx->max_width <= ctx->margin_left)
+		ctx->max_width = ctx->margin_left + 1;
 	ctx->cursor_x = ctx->margin_left;
-	ctx->cursor_y = y + HTML_TABLE_CELL_PAD;
+	ctx->cursor_y = y + edges[0] + border;
 	ctx->line_h = 0;
 	ctx->pending_space = 0;
 	ctx->at_line_start = 1;
 	ctx->owed_space = 0;
-
 	style.indent_x = ctx->margin_left;
-	if (cell->tag == HTML_TAG_TH) {
-		style.bold = 1;
-	}
+	html_layout_table_cell_style(cell, &style, cc);
+	html_layout_range_mark(ctx, range);
+	ctx->depth++;
 	html_layout_children(ctx, cell, style);
-
+	ctx->depth--;
+	html_layout_range_finish(ctx, range);
+	html_layout_center_range(range, cell, style.indent_x, ctx->max_width,
+	    style.text_align);
 	bottom = ctx->cursor_y;
-	if (!ctx->at_line_start) {
-		bottom += (ctx->line_h > 0) ? ctx->line_h : HTML_LINE_H_BASE;
-	}
-	bottom += HTML_TABLE_CELL_PAD;
-
-	ctx->max_width = save_max;
-	ctx->cursor_x = save_x;
-	ctx->cursor_y = save_y;
-	ctx->line_h = save_line_h;
-	ctx->margin_left = save_margin;
-	ctx->pending_space = save_pending;
-	ctx->at_line_start = save_at_start;
-	ctx->owed_space = save_owed;
-
+	if (!ctx->at_line_start)
+		bottom += ctx->line_h > 0 ? ctx->line_h :
+		    html_layout_style_h(ctx, &style);
+	bottom += edges[2] + border;
+	height = (cc->set & CSS_PROP_HEIGHT) && !cc->height_pct ?
+	    cc->height : 0;
+	if (height + y > bottom)
+		bottom = height + y;
+	*ctx = saved;
 	return (bottom);
 }
 
 static int32_t
 html_layout_table_row(html_layout_ctx_t *ctx, const html_node_t *row,
-    html_style_state_t style, int32_t left, int32_t col_w, int32_t top)
+    html_style_state_t style, const html_table_geometry_t *geo,
+    int32_t left, int32_t top, int32_t width)
 {
-	const html_node_t	*cell;
-	int32_t			x, w, bottom, cell_bottom;
-	int			col, span;
+	html_layout_range_t ranges[HTML_TABLE_MAX_COLS];
+	html_layout_box_t *fills[HTML_TABLE_MAX_COLS];
+	html_layout_box_t *frames[HTML_TABLE_MAX_COLS], *row_fill;
+	const html_node_t *cell, *saved_source;
+	css_computed_t cc;
+	int32_t bottoms[HTML_TABLE_MAX_COLS], edges[4];
+	int32_t x, w, bottom, border, height, dy;
+	int aligns[HTML_TABLE_MAX_COLS];
+	int col, span, i, count;
 
-	bottom = top;
-	x = left;
-	col = 0;
-	for (cell = row->first_child; cell != NULL;
-	    cell = cell->next_sibling) {
-		if (cell->tag != HTML_TAG_TD && cell->tag != HTML_TAG_TH) {
-			continue;
-		}
-		if (col >= HTML_TABLE_MAX_COLS) {
-			break;
-		}
-		span = html_layout_span_attr(cell, "colspan",
-		    HTML_TABLE_MAX_COLS - col);
-		if (span < 1) {
-			span = 1;
-		}
-		w = col_w * span;
-		cell_bottom = html_layout_table_cells(ctx, cell, style, x, top,
-		    w);
-		if (cell_bottom > bottom) {
-			bottom = cell_bottom;
-		}
-		x += w;
-		col += span;
+	if (row->parent != NULL && row->parent->tag != HTML_TAG_TABLE) {
+		html_layout_compute_css(ctx, row->parent, &cc);
+		if (cc.display_none)
+			return (top);
 	}
-
-	if (col == 0) {
+	html_layout_compute_css(ctx, row, &cc);
+	if (cc.display_none)
 		return (top);
-	}
-	if (bottom - top < HTML_LINE_H_BASE) {
-		bottom = top + HTML_LINE_H_BASE;
-	}
-
-	/*
-	 * Borders are a second pass because a cell's height is not known until
-	 * every cell in the row has been laid out.  Recomputing x is cheaper
-	 * than carrying an array of rects.
-	 */
+	html_layout_apply_css(&style, &cc);
+	saved_source = ctx->source_node;
+	ctx->source_node = row;
+	row_fill = NULL;
+	if ((cc.set & CSS_PROP_BGCOLOR) && (cc.bgcolor >> 24))
+		row_fill = html_layout_add_box(ctx, left, top, width, 0,
+		    cc.bgcolor, HTML_BOX_FILL);
+	height = (cc.set & CSS_PROP_HEIGHT) && !cc.height_pct ? cc.height : 0;
+	bottom = top + height;
 	x = left;
 	col = 0;
-	for (cell = row->first_child; cell != NULL;
+	count = 0;
+	for (cell = row->first_child; cell != NULL && col < geo->cols;
 	    cell = cell->next_sibling) {
-		if (cell->tag != HTML_TAG_TD && cell->tag != HTML_TAG_TH) {
+		if (cell->tag != HTML_TAG_TD && cell->tag != HTML_TAG_TH)
 			continue;
-		}
-		if (col >= HTML_TABLE_MAX_COLS) {
-			break;
-		}
-		span = html_layout_span_attr(cell, "colspan",
-		    HTML_TABLE_MAX_COLS - col);
-		if (span < 1) {
+		html_layout_compute_css(ctx, cell, &cc);
+		if (cc.display_none)
+			continue;
+		span = html_layout_span_attr(cell, "colspan", geo->cols - col);
+		if (span < 1)
 			span = 1;
-		}
-		w = col_w * span;
-		html_layout_add_box(ctx, x, top, w, bottom - top,
-		    HTML_COLOR_CELL_BORDER, HTML_BOX_STROKE);
-		x += w;
+		w = (span - 1) * geo->spacing_x;
+		for (i = col; i < col + span; i++)
+			w += geo->width[i];
+		ctx->source_node = cell;
+		fills[count] = NULL;
+		frames[count] = NULL;
+		if ((cc.set & CSS_PROP_BGCOLOR) && (cc.bgcolor >> 24))
+			fills[count] = html_layout_add_box(ctx, x, top, w, 0,
+			    cc.bgcolor, HTML_BOX_FILL);
+		html_layout_table_cell_edges(&cc, geo, edges, &border);
+		if (border > 0)
+			frames[count] = html_layout_add_box(ctx, x, top, w, 0,
+			    (cc.set & CSS_PROP_BORDER_COLOR) ? cc.border_color :
+			    HTML_COLOR_CELL_BORDER, HTML_BOX_STROKE);
+		bottoms[count] = html_layout_table_cells(ctx, cell, style,
+		    &cc, geo, x, top, w, &ranges[count]);
+		aligns[count] = cc.vertical_align;
+		if (bottoms[count] > bottom)
+			bottom = bottoms[count];
+		count++;
+		x += w + geo->spacing_x;
 		col += span;
 	}
+	for (i = 0; i < count; i++) {
+		dy = bottom - bottoms[i];
+		if (aligns[i] == CSS_VALIGN_TOP)
+			dy = 0;
+		else if (aligns[i] != CSS_VALIGN_BOTTOM)
+			dy /= 2;
+		if (dy != 0)
+			html_layout_range_shift(&ranges[i], dy);
+		if (fills[i] != NULL)
+			fills[i]->rect.height = bottom - top;
+		if (frames[i] != NULL)
+			frames[i]->rect.height = bottom - top;
+	}
+	if (row_fill != NULL)
+		row_fill->rect.height = bottom - top;
+	ctx->source_node = saved_source;
 	return (bottom);
 }
 
 static void
 html_layout_table(html_layout_ctx_t *ctx, const html_node_t *table,
-    html_style_state_t style)
+    html_style_state_t style, const css_computed_t *cc, int align)
 {
-	const html_node_t	*sec, *row;
-	int32_t			left, avail, col_w, y;
-	int			cols;
+	html_table_geometry_t geo;
+	html_style_state_t cap_style;
+	html_layout_box_t *fill, *frame;
+	const html_node_t *row, *caption;
+	int32_t left, avail, width, top, y, pad_top, pad_bottom;
+	int32_t pad_left, pad_right, saved_margin, saved_max, bottom;
 
-	cols = html_layout_table_cols(table);
-	if (cols <= 0) {
-		/* No rows: treat it as a plain block so text is not lost. */
+	html_layout_table_geometry(table, cc, &geo);
+	avail = ctx->max_width - style.indent_x;
+	if ((cc->set & CSS_PROP_MARGIN_LEFT) && cc->margin_left >= 0)
+		avail -= cc->margin_left;
+	if ((cc->set & CSS_PROP_MARGIN_RIGHT) && cc->margin_right >= 0)
+		avail -= cc->margin_right;
+	html_layout_table_measure(ctx, table, style, &geo, avail, ctx->depth);
+	if (geo.cols == 0) {
 		html_layout_children(ctx, table, style);
 		return;
 	}
-
-	if (!ctx->at_line_start) {
+	if (!ctx->at_line_start)
 		html_layout_new_line(ctx, 0);
-	}
 	html_layout_flush_space(ctx);
-
+	width = html_layout_table_widths(&geo, cc, avail);
 	left = style.indent_x;
-	avail = ctx->max_width - left;
-	col_w = (cols > 0) ? avail / cols : avail;
-	if (col_w < HTML_TABLE_MIN_COL) {
-		/* Overflow to the right rather than crushing the columns. */
-		col_w = HTML_TABLE_MIN_COL;
+	if ((cc->set & CSS_PROP_MARGIN_LEFT) && cc->margin_left >= 0)
+		left += cc->margin_left;
+	if ((cc->set & CSS_PROP_MARGIN_LEFT) && cc->margin_left == -1)
+		align = (cc->set & CSS_PROP_MARGIN_RIGHT) &&
+		    cc->margin_right == -1 ? CSS_ALIGN_CENTER : CSS_ALIGN_RIGHT;
+	if (width < avail && align != CSS_ALIGN_LEFT)
+		left += align == CSS_ALIGN_CENTER ? (avail - width) / 2 :
+		    avail - width;
+	saved_margin = ctx->margin_left;
+	saved_max = ctx->max_width;
+	for (caption = table->first_child; caption != NULL;
+	    caption = caption->next_sibling) {
+		if (caption->tag != HTML_TAG_CAPTION)
+			continue;
+		ctx->margin_left = left;
+		ctx->cursor_x = left;
+		ctx->max_width = left + width;
+		cap_style = style;
+		cap_style.indent_x = left;
+		cap_style.text_align = CSS_ALIGN_CENTER;
+		html_layout_node(ctx, caption, cap_style);
+		if (!ctx->at_line_start)
+			html_layout_new_line(ctx, 0);
 	}
-
-	y = ctx->cursor_y;
-	for (sec = table->first_child; sec != NULL; sec = sec->next_sibling) {
-		if (sec->tag == HTML_TAG_CAPTION) {
-			html_style_state_t cap = style;
-			cap.bold = 1;
-			ctx->cursor_y = y;
-			ctx->cursor_x = left;
-			ctx->margin_left = left;
-			ctx->at_line_start = 1;
-			ctx->owed_space = 0;
-			html_layout_children(ctx, sec, cap);
-			if (!ctx->at_line_start) {
-				html_layout_new_line(ctx, 0);
-			}
-			y = ctx->cursor_y;
-			continue;
-		}
-		if (sec->tag == HTML_TAG_TR) {
-			y = html_layout_table_row(ctx, sec, style, left, col_w,
-			    y);
-			continue;
-		}
-		if (sec->tag != HTML_TAG_THEAD && sec->tag != HTML_TAG_TBODY &&
-		    sec->tag != HTML_TAG_TFOOT) {
-			continue;
-		}
-		for (row = sec->first_child; row != NULL;
-		    row = row->next_sibling) {
-			if (row->tag != HTML_TAG_TR) {
-				continue;
-			}
-			y = html_layout_table_row(ctx, row, style, left, col_w,
-			    y);
-		}
+	ctx->max_width = saved_max;
+	ctx->margin_left = saved_margin;
+	pad_top = 0;
+	pad_bottom = 0;
+	pad_left = 0;
+	pad_right = 0;
+	if (cc->set & CSS_PROP_PADDING) {
+		pad_top = cc->pad_top;
+		pad_bottom = cc->pad_bottom;
+		pad_left = cc->pad_left;
+		pad_right = cc->pad_right;
 	}
-
+	top = ctx->cursor_y;
+	fill = NULL;
+	frame = NULL;
+	if ((cc->set & CSS_PROP_BGCOLOR) && (cc->bgcolor >> 24))
+		fill = html_layout_add_box(ctx, left, top, width, 0,
+		    cc->bgcolor, HTML_BOX_FILL);
+	if (geo.border > 0)
+		frame = html_layout_add_box(ctx, left, top, width, 0,
+		    (cc->set & CSS_PROP_BORDER_COLOR) ? cc->border_color :
+		    HTML_COLOR_CELL_BORDER, HTML_BOX_STROKE);
+	y = top + geo.border + pad_top + geo.spacing_y;
+	style.indent_x = left + geo.border + pad_left + geo.spacing_x;
+	row = NULL;
+	while ((row = html_layout_table_next_row(table, row)) != NULL) {
+		bottom = html_layout_table_row(ctx, row, style, &geo,
+		    style.indent_x, y, width - 2 * geo.border - pad_left -
+		    pad_right - 2 * geo.spacing_x);
+		if (bottom > y)
+			y = bottom + geo.spacing_y;
+	}
+	y += geo.border + pad_bottom;
+	if ((cc->set & CSS_PROP_HEIGHT) && !cc->height_pct &&
+	    y - top < cc->height)
+		y = top + cc->height;
+	if (fill != NULL)
+		fill->rect.height = y - top;
+	if (frame != NULL)
+		frame->rect.height = y - top;
+	ctx->margin_left = saved_margin;
 	ctx->cursor_y = y;
-	ctx->cursor_x = ctx->margin_left;
+	ctx->cursor_x = saved_margin;
 	ctx->line_h = 0;
 	ctx->at_line_start = 1;
 	ctx->owed_space = 0;
-	if (y > ctx->layout->content_height) {
+	ctx->pending_space = 0;
+	if (y > ctx->layout->content_height)
 		ctx->layout->content_height = y;
-	}
+	if (left + width > ctx->layout->content_width)
+		ctx->layout->content_width = left + width;
 }
 
 #define HTML_SVG_DEF_W		300
@@ -1404,7 +2199,7 @@ html_layout_svg_box(html_layout_ctx_t *ctx, const html_node_t *node,
 	    HTML_COLOR_MUTED, HTML_BOX_IMAGE);
 	if (box != NULL) {
 		src = (node->text != NULL) ? node->text : "";
-		box->ref = strdup(src);
+		box->ref = html_layout_copy(ctx, src);
 	}
 
 	ctx->cursor_y += h + 6;
@@ -1419,7 +2214,7 @@ html_layout_svg_box(html_layout_ctx_t *ctx, const html_node_t *node,
 
 static void
 html_layout_img_box(html_layout_ctx_t *ctx, const html_node_t *node,
-    const html_style_state_t *style)
+    const html_style_state_t *style, const css_computed_t *cc)
 {
 	html_layout_box_t	*box;
 	const char		*src;
@@ -1428,7 +2223,10 @@ html_layout_img_box(html_layout_ctx_t *ctx, const html_node_t *node,
 	int32_t			 avail;
 	int32_t			 w, h;
 	int32_t			 sp;
+	int32_t border, outer_w, outer_h, pad_left, pad_right;
+	int32_t pad_top, pad_bottom;
 	int			 have_nat;
+	int block;
 
 	src = html_node_get_attr(node, "src");
 	if (src == NULL || src[0] == '\0') {
@@ -1445,6 +2243,23 @@ html_layout_img_box(html_layout_ctx_t *ctx, const html_node_t *node,
 
 	w = html_layout_len_attr(html_node_get_attr(node, "width"));
 	h = html_layout_len_attr(html_node_get_attr(node, "height"));
+	avail = ctx->max_width - style->indent_x;
+	if (cc->set & CSS_PROP_WIDTH)
+		w = html_layout_table_length(cc->width, cc->width_pct, avail);
+	if ((cc->set & CSS_PROP_HEIGHT) && !cc->height_pct)
+		h = cc->height;
+	border = (cc->set & CSS_PROP_BORDER) ? cc->border_width : 0;
+	pad_left = 0;
+	pad_right = 0;
+	pad_top = 0;
+	pad_bottom = 0;
+	if (cc->set & CSS_PROP_PADDING) {
+		pad_left = cc->pad_left;
+		pad_right = cc->pad_right;
+		pad_top = cc->pad_top;
+		pad_bottom = cc->pad_bottom;
+	}
+	block = (cc->set & CSS_PROP_DISPLAY) && cc->display == 1;
 
 	nat_w = 0;
 	nat_h = 0;
@@ -1478,7 +2293,7 @@ html_layout_img_box(html_layout_ctx_t *ctx, const html_node_t *node,
 		h = HTML_IMG_DEF_H;
 	}
 
-	avail = ctx->max_width - style->indent_x;
+	avail -= 2 * border + pad_left + pad_right;
 	if (avail < HTML_IMG_GAP + 1) {
 		avail = HTML_IMG_GAP + 1;
 	}
@@ -1496,9 +2311,14 @@ html_layout_img_box(html_layout_ctx_t *ctx, const html_node_t *node,
 		h = HTML_SVG_MAX_DIM;
 	}
 
+	outer_w = w + 2 * border + pad_left + pad_right;
+	outer_h = h + 2 * border + pad_top + pad_bottom;
+	if (block && !ctx->at_line_start)
+		html_layout_new_line(ctx, 0);
 	sp = (ctx->owed_space != 0 && ctx->at_line_start == 0) ?
-	    (int32_t)style->scale * HTML_GLYPH_ADVANCE : 0;
-	if (ctx->at_line_start == 0 && ctx->cursor_x + sp + w >
+	    html_layout_text_w(ctx, " ", style->font_px) : 0;
+	if (!style->nowrap && ctx->at_line_start == 0 &&
+	    ctx->cursor_x + sp + outer_w >
 	    ctx->max_width) {
 		html_layout_new_line(ctx, ctx->line_h);
 		sp = 0;
@@ -1506,23 +2326,31 @@ html_layout_img_box(html_layout_ctx_t *ctx, const html_node_t *node,
 	ctx->cursor_x += sp;
 	ctx->owed_space = 0;
 	html_layout_flush_space(ctx);
+	if (border > 0)
+		html_layout_add_box(ctx, ctx->cursor_x, ctx->cursor_y,
+		    outer_w, outer_h,
+		    (cc->set & CSS_PROP_BORDER_COLOR) ? cc->border_color :
+		    style->color, HTML_BOX_STROKE);
 
-	box = html_layout_add_box(ctx, ctx->cursor_x, ctx->cursor_y, w, h,
+	box = html_layout_add_box(ctx, ctx->cursor_x + border + pad_left,
+	    ctx->cursor_y + border + pad_top, w, h,
 	    HTML_COLOR_MUTED, HTML_BOX_IMAGE);
 	if (box != NULL) {
-		box->ref = strdup(src);
+		box->ref = html_layout_copy(ctx, src);
 	}
 
 	if (style->href != NULL) {
 		html_layout_add_link(ctx, style->href, ctx->cursor_x,
-		    ctx->cursor_y, w, h);
+		    ctx->cursor_y, outer_w, outer_h);
 	}
 
-	ctx->cursor_x += w + HTML_GLYPH_ADVANCE;
+	ctx->cursor_x += outer_w;
 	ctx->at_line_start = 0;
-	if (h + HTML_IMG_GAP > ctx->line_h) {
-		ctx->line_h = h + HTML_IMG_GAP;
+	if (outer_h + (block ? 0 : HTML_IMG_GAP) > ctx->line_h) {
+		ctx->line_h = outer_h + (block ? 0 : HTML_IMG_GAP);
 	}
+	if (block)
+		html_layout_new_line(ctx, 0);
 }
 
 static const char *
@@ -1569,15 +2397,99 @@ static const css_node_iface_t html_css_iface = {
 	css_iface_prev
 };
 
+/* Author CSS overrides HTML presentation hints. */
+static void
+html_layout_compute_css(html_layout_ctx_t *ctx, const html_node_t *node,
+    css_computed_t *cc)
+{
+	const char *value;
+	char declaration[96];
+	int32_t length;
+	int result;
+
+	memset(cc, 0, sizeof(*cc));
+	result = -1;
+	if (ctx->css_sheet != NULL) {
+		if (ctx->profile != NULL)
+			ctx->profile(ctx->profile_user, HTML_PROFILE_CSS_MATCH,
+			    1, 1);
+		result = css_compute_cached((css_sheet_t *)ctx->css_sheet,
+		    &html_css_iface, node, cc);
+		if (ctx->profile != NULL)
+			ctx->profile(ctx->profile_user, HTML_PROFILE_CSS_MATCH,
+			    0, 1);
+	}
+	if (result != 0) {
+		value = html_node_get_attr(node, "style");
+		if (value != NULL)
+			(void)css_apply_declarations(cc, value,
+			    HTML_FONT_PX_BASE, HTML_FONT_PX_BASE);
+	}
+	value = html_node_get_attr(node, "bgcolor");
+	if (!(cc->set & CSS_PROP_BGCOLOR) && value != NULL &&
+	    strlen(value) < 64 && strchr(value, ';') == NULL) {
+		snprintf(declaration, sizeof(declaration),
+		    "background-color:%s", value);
+		(void)css_apply_declarations(cc, declaration,
+		    HTML_FONT_PX_BASE, HTML_FONT_PX_BASE);
+	}
+	value = html_node_get_attr(node, "width");
+	if (!(cc->set & CSS_PROP_WIDTH) && value != NULL) {
+		length = html_layout_table_attr(node, "width", 0);
+		cc->width = length;
+		cc->width_pct = strchr(value, '%') != NULL;
+		cc->set |= CSS_PROP_WIDTH;
+	}
+	value = html_node_get_attr(node, "height");
+	if (!(cc->set & CSS_PROP_HEIGHT) && value != NULL) {
+		cc->height = html_layout_table_attr(node, "height", 0);
+		cc->height_pct = strchr(value, '%') != NULL;
+		cc->set |= CSS_PROP_HEIGHT;
+	}
+	value = html_node_get_attr(node, "align");
+	if (!(cc->set & CSS_PROP_TEXT_ALIGN) && value != NULL) {
+		if (strcasecmp(value, "center") == 0)
+			cc->text_align = CSS_ALIGN_CENTER;
+		else if (strcasecmp(value, "right") == 0)
+			cc->text_align = CSS_ALIGN_RIGHT;
+		else
+			cc->text_align = CSS_ALIGN_LEFT;
+		cc->set |= CSS_PROP_TEXT_ALIGN;
+	}
+	value = html_node_get_attr(node, "valign");
+	if (value == NULL && (node->tag == HTML_TAG_TD ||
+	    node->tag == HTML_TAG_TH) && node->parent != NULL)
+		value = html_node_get_attr(node->parent, "valign");
+	if (!(cc->set & CSS_PROP_VERTICAL_ALIGN) && value != NULL) {
+		if (strcasecmp(value, "top") == 0)
+			cc->vertical_align = CSS_VALIGN_TOP;
+		else if (strcasecmp(value, "bottom") == 0)
+			cc->vertical_align = CSS_VALIGN_BOTTOM;
+		else
+			cc->vertical_align = CSS_VALIGN_MIDDLE;
+		cc->set |= CSS_PROP_VERTICAL_ALIGN;
+	}
+	if (html_node_get_attr(node, "hidden") != NULL)
+		cc->display_none = 1;
+}
+
 static void
 html_layout_apply_css(html_style_state_t *style, const css_computed_t *cc)
 {
 	if ((cc->set & CSS_PROP_COLOR) != 0) {
 		style->color = cc->color;
 	}
-	if ((cc->set & CSS_PROP_SCALE) != 0 && cc->font_scale >= 1 &&
-	    cc->font_scale <= 6) {
-		style->scale = (uint32_t)cc->font_scale;
+	/*
+	 * The size is already a bounded length in pixels by the time it gets
+	 * here, so it is taken as declared - that is the whole point of the
+	 * layout speaking pixels.
+	 */
+	if ((cc->set & CSS_PROP_FONT_SIZE) != 0) {
+		style->font_px = cc->font_px;
+	}
+	if ((cc->set & CSS_PROP_LINE_HEIGHT) != 0) {
+		style->line_px = cc->line_px;
+		style->line_scale = cc->line_scale;
 	}
 	if ((cc->set & CSS_PROP_BOLD) != 0) {
 		style->bold = cc->bold;
@@ -1588,6 +2500,10 @@ html_layout_apply_css(html_style_state_t *style, const css_computed_t *cc)
 	if ((cc->set & CSS_PROP_STRIKE) != 0) {
 		style->strike = cc->strike;
 	}
+	if (cc->set & CSS_PROP_TEXT_ALIGN)
+		style->text_align = cc->text_align;
+	if (cc->set & CSS_PROP_WHITE_SPACE)
+		style->nowrap = cc->nowrap;
 }
 
 static void
@@ -1598,41 +2514,55 @@ html_layout_apply_css_block(html_layout_ctx_t *ctx, const html_node_t *node,
 	if ((cc->set & CSS_PROP_BGCOLOR) != 0 &&
 	    ctx->layout->has_page_bg == 0 &&
 	    (node->tag == HTML_TAG_BODY || node->tag == HTML_TAG_HTML)) {
-		ctx->layout->page_bg = cc->bgcolor | 0xff000000u;
+		ctx->layout->page_bg = cc->bgcolor;
 		ctx->layout->has_page_bg = 1;
 	}
-	if ((cc->set & CSS_PROP_ALIGN_CENTER) != 0 && cc->align_center != 0) {
-		*centered = 1;
-	}
-	if ((cc->set & CSS_PROP_MARGIN_TOP) != 0 &&
-	    cc->margin_top > *space_before) {
+	if (cc->set & CSS_PROP_TEXT_ALIGN)
+		*centered = cc->text_align;
+	if ((cc->set & CSS_PROP_MARGIN_TOP) != 0 && cc->margin_top >= 0) {
 		*space_before = cc->margin_top;
 	}
-	if ((cc->set & CSS_PROP_MARGIN_BOTTOM) != 0 &&
-	    cc->margin_bottom > *space_after) {
+	if ((cc->set & CSS_PROP_MARGIN_BOTTOM) != 0 && cc->margin_bottom >= 0) {
 		*space_after = cc->margin_bottom;
 	}
 }
 
 static void
+html_layout_node_content(html_layout_ctx_t *ctx, const html_node_t *node,
+			 html_style_state_t cur_style);
+
+static void
 html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
     html_style_state_t cur_style)
 {
+	const html_node_t *saved;
+
+	saved = ctx->source_node;
+	ctx->source_node = node;
+	html_layout_node_content(ctx, node, cur_style);
+	ctx->source_node = saved;
+}
+
+static void
+html_layout_node_content(html_layout_ctx_t *ctx, const html_node_t *node,
+			 html_style_state_t cur_style)
+{
 	html_style_state_t	style;
-	html_layout_line_t	*mark_line;
-	html_link_box_t		*mark_link;
-	html_ctrl_box_t		*mark_ctrl;
-	html_layout_box_t	*bg_box;
+	html_layout_range_t range;
+	html_layout_box_t *bg_box, *border_box;
 	const char		*attr;
 	css_computed_t		cc;
 	int32_t			space_before, space_after, quote_top;
 	int32_t			box_w, box_h, saved_max_width;
+	int32_t pad_left, pad_right, pad_top, pad_bottom;
+	int32_t border, outer_x, outer_w, limit, margin_right;
 	uint32_t		css_bg_color;
 	int			have_css;
 	int			css_bg;
 	int			is_block, is_table, centered, pushed_list;
 
-	if (node == NULL || ctx->depth >= HTML_LAYOUT_MAX_DEPTH) {
+	if (node == NULL || ctx->depth >= HTML_LAYOUT_MAX_DEPTH ||
+	    html_node_get_attr(node, "hidden") != NULL) {
 		return;
 	}
 
@@ -1641,29 +2571,18 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 		return;
 	}
 
-	have_css = 0;
 	css_bg = 0;
 	css_bg_color = 0;
-	if (ctx->css_sheet != NULL &&
-	    css_compute((const css_sheet_t *)ctx->css_sheet,
-	    &html_css_iface, node, &cc) == 0) {
-		/*
-		 * The value matters, not just the bit: the bit is set by any
-		 * `display` declaration at all.  Testing it alone dropped every
-		 * element carrying `display: block` or `display: flex`, which on
-		 * a stylesheet-driven page is most of the document.
-		 */
-		if ((cc.set & CSS_PROP_DISPLAY_NONE) != 0 &&
-		    cc.display_none != 0) {
-			return;
-		}
-		have_css = 1;
-	}
+	html_layout_compute_css(ctx, node, &cc);
+	/* The display value matters: the bit also marks block and flex. */
+	if (cc.display_none)
+		return;
+	have_css = 1;
 
 	style = cur_style;
 	is_block = 0;
 	is_table = 0;
-	centered = 0;
+	centered = cur_style.text_align;
 	pushed_list = 0;
 	space_before = 0;
 	space_after = 0;
@@ -1696,7 +2615,8 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 
 	case HTML_TAG_BR:
 		html_layout_flush_space(ctx);
-		html_layout_new_line(ctx, html_layout_line_h(style.scale));
+		html_layout_new_line(ctx, html_layout_text_h(ctx,
+		    style.font_px));
 		return;
 
 	case HTML_TAG_HR:
@@ -1716,8 +2636,8 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 		return;
 
 	case HTML_TAG_IMG:
-	
-		html_layout_img_box(ctx, node, &style);
+		html_layout_apply_css(&style, &cc);
+		html_layout_img_box(ctx, node, &style, &cc);
 		return;
 
 	case HTML_TAG_SVG:
@@ -1733,14 +2653,14 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 
 	case HTML_TAG_H1:
 		is_block = 1;
-		style.scale = HTML_SCALE_H1;
+		style.font_px = HTML_FONT_PX_H1;
 		style.bold = 1;
 		space_before = 14;
 		space_after = 12;
 		break;
 	case HTML_TAG_H2:
 		is_block = 1;
-		style.scale = HTML_SCALE_H2;
+		style.font_px = HTML_FONT_PX_H2;
 		style.bold = 1;
 		space_before = 12;
 		space_after = 10;
@@ -1750,7 +2670,7 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 	case HTML_TAG_H5:
 	case HTML_TAG_H6:
 		is_block = 1;
-		style.scale = HTML_SCALE_H3;
+		style.font_px = HTML_FONT_PX_H3;
 		style.bold = 1;
 		space_before = 10;
 		space_after = 8;
@@ -1850,8 +2770,6 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 
 	case HTML_TAG_TABLE:
 		is_table = 1;
-		space_before = 6;
-		space_after = 6;
 		break;
 	case HTML_TAG_TR:
 	case HTML_TAG_THEAD:
@@ -1875,7 +2793,8 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 
 	case HTML_TAG_CENTER:
 		is_block = 1;
-		centered = 1;
+		centered = CSS_ALIGN_CENTER;
+		style.text_align = CSS_ALIGN_CENTER;
 		break;
 
 	case HTML_TAG_A:
@@ -1910,20 +2829,18 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 		style.mark_color = HTML_COLOR_MARK;
 		break;
 	case HTML_TAG_SMALL:
-		style.scale = HTML_SCALE_SMALL;
+		style.font_px = html_layout_font_smaller(style.font_px);
 		break;
 	case HTML_TAG_BIG:
-		if (style.scale < HTML_SCALE_H1) {
-			style.scale++;
-		}
+		style.font_px = html_layout_font_larger(style.font_px);
 		break;
 	case HTML_TAG_SUB:
-		style.scale = HTML_SCALE_SMALL;
-		style.voffset += HTML_SUBSUP_SHIFT;
+		style.voffset += style.font_px / HTML_SUBSUP_SHIFT_DIV;
+		style.font_px = html_layout_font_smaller(style.font_px);
 		break;
 	case HTML_TAG_SUP:
-		style.scale = HTML_SCALE_SMALL;
-		style.voffset -= HTML_SUBSUP_SHIFT;
+		style.voffset -= style.font_px / HTML_SUBSUP_SHIFT_DIV;
+		style.font_px = html_layout_font_smaller(style.font_px);
 		break;
 	case HTML_TAG_CODE:
 	case HTML_TAG_KBD:
@@ -1943,20 +2860,19 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 	}
 
 	if (have_css != 0) {
+		if ((cc.set & CSS_PROP_DISPLAY) != 0) {
+			is_block = cc.display == 1;
+		}
 		html_layout_apply_css(&style, &cc);
 		html_layout_apply_css_block(ctx, node, &cc, &space_before,
 		    &space_after, &centered);
 	}
 
-	attr = html_node_get_attr(node, "align");
-	if (attr != NULL && strcasecmp(attr, "center") == 0) {
-		centered = 1;
-	}
-
 	if (have_css != 0 && (cc.set & CSS_PROP_BGCOLOR) != 0 &&
-	    node->tag != HTML_TAG_BODY && node->tag != HTML_TAG_HTML) {
+	    node->tag != HTML_TAG_BODY && node->tag != HTML_TAG_HTML &&
+	    (cc.bgcolor >> 24) != 0) {
 		css_bg = 1;
-		css_bg_color = cc.bgcolor | 0xff000000u;
+		css_bg_color = cc.bgcolor;
 	}
 
 	box_w = 0;
@@ -1979,10 +2895,73 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 		}
 	}
 
+	pad_left = 0;
+	pad_right = 0;
+	pad_top = 0;
+	pad_bottom = 0;
+	border = 0;
+	margin_right = 0;
+	if (is_block && !is_table && have_css) {
+		if (cc.set & CSS_PROP_PADDING) {
+			pad_left = cc.pad_left;
+			pad_right = cc.pad_right;
+			pad_top = cc.pad_top;
+			pad_bottom = cc.pad_bottom;
+		}
+		if (cc.set & CSS_PROP_BORDER)
+			border = cc.border_width;
+		if ((cc.set & CSS_PROP_MARGIN_LEFT) && cc.margin_left >= 0) {
+			style.indent_x += cc.margin_left;
+		}
+		if ((cc.set & CSS_PROP_MARGIN_RIGHT) && cc.margin_right >= 0) {
+			margin_right = cc.margin_right;
+		}
+		if (cc.set & CSS_PROP_MAX_WIDTH) {
+			limit = cc.max_width_pct
+				    ? (ctx->max_width - style.indent_x) *
+					  cc.max_width / 100
+				    : cc.max_width;
+			if (box_w == 0 || box_w > limit)
+				box_w = limit;
+		}
+		if (cc.set & CSS_PROP_MIN_WIDTH) {
+			limit = html_layout_table_length(cc.min_width,
+			    cc.min_width_pct, ctx->max_width - style.indent_x);
+			if (box_w < limit)
+				box_w = limit;
+		}
+		if (box_w > 0 && cc.border_box &&
+		    (cc.set & CSS_PROP_BOX_SIZING)) {
+			box_w -= pad_left + pad_right + 2 * border;
+			if (box_w < 1)
+				box_w = 1;
+		}
+		if (box_w > 0 && (cc.set & CSS_PROP_MARGIN_LEFT) &&
+		    cc.margin_left == -1) {
+			limit = ctx->max_width - style.indent_x - box_w -
+				pad_left - pad_right - 2 * border -
+				margin_right;
+			if (limit > 0)
+				style.indent_x +=
+				    (cc.set & CSS_PROP_MARGIN_RIGHT) &&
+					    cc.margin_right == -1
+					? limit / 2
+					: limit;
+		}
+	}
+	outer_x = style.indent_x;
+	outer_w = box_w > 0 ? box_w + pad_left + pad_right + 2 * border
+			    : ctx->max_width - outer_x - margin_right;
+	if (outer_w < 1)
+		outer_w = 1;
+
 	if (is_table) {
 		html_layout_block_space(ctx, space_before);
 		ctx->depth++;
-		html_layout_table(ctx, node, style);
+		style.text_align = CSS_ALIGN_LEFT;
+		html_layout_table(ctx, node, style, &cc,
+		    (cc.set & CSS_PROP_TEXT_ALIGN) ? cc.text_align :
+		    cur_style.text_align);
 		ctx->depth--;
 		html_layout_block_space(ctx, space_after);
 		return;
@@ -2009,29 +2988,42 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 		html_layout_flush_space(ctx);
 	}
 	quote_top = ctx->cursor_y;
-	mark_line = ctx->layout->lines_tail;
-	mark_link = ctx->layout->links_tail;
-	mark_ctrl = ctx->layout->ctrls_tail;
 
 	bg_box = NULL;
 	if (css_bg != 0) {
-		int32_t	bw = (box_w > 0) ? box_w :
-			    ctx->max_width - style.indent_x;
+		int32_t bw = outer_w;
 
 		if (bw > 0) {
-			bg_box = html_layout_add_box(ctx, style.indent_x,
-			    quote_top, bw, 0, css_bg_color, HTML_BOX_FILL);
+			bg_box =
+			    html_layout_add_box(ctx, outer_x, quote_top, bw, 0,
+						css_bg_color, HTML_BOX_FILL);
 		}
 	}
 
-
+	border_box = NULL;
+	if (border > 0) {
+		border_box = html_layout_add_box(
+		    ctx, outer_x, quote_top, outer_w, 0,
+		    (cc.set & CSS_PROP_BORDER_COLOR) ? cc.border_color
+						     : style.color,
+		    HTML_BOX_STROKE);
+	}
+	style.indent_x += pad_left + border;
+	if (is_block) {
+		ctx->margin_left = style.indent_x;
+		ctx->cursor_x = style.indent_x;
+		ctx->cursor_y += pad_top + border;
+	}
 	saved_max_width = ctx->max_width;
+	ctx->max_width -= pad_right + border + margin_right;
 	if (box_w > 0 && style.indent_x + box_w < ctx->max_width) {
 		ctx->max_width = style.indent_x + box_w;
 	}
 
 	ctx->depth++;
+	html_layout_range_mark(ctx, &range);
 	html_layout_children(ctx, node, style);
+	html_layout_range_finish(ctx, &range);
 	ctx->depth--;
 
 	ctx->max_width = saved_max_width;
@@ -2050,6 +3042,14 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 		}
 	}
 
+	if (is_block) {
+		ctx->cursor_y += pad_bottom + border;
+		if (ctx->cursor_y > ctx->layout->content_height) {
+			ctx->layout->content_height = ctx->cursor_y;
+		}
+	}
+	if (border_box != NULL)
+		border_box->rect.height = ctx->cursor_y - quote_top;
 	if (bg_box != NULL) {
 		bg_box->rect.height = (box_h > 0) ? box_h :
 		    ctx->cursor_y - quote_top;
@@ -2061,16 +3061,9 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 		}
 	}
 
-	if (centered) {
-		html_layout_center_range(
-		    (mark_line != NULL) ? mark_line->next :
-		    ctx->layout->lines,
-		    (mark_link != NULL) ? mark_link->next :
-		    ctx->layout->links,
-		    (mark_ctrl != NULL) ? mark_ctrl->next :
-		    ctx->layout->ctrls,
-		    style.indent_x, ctx->max_width);
-	}
+	if (centered && is_block)
+		html_layout_center_range(&range, node, style.indent_x,
+		    ctx->max_width, centered);
 
 	if (node->tag == HTML_TAG_BLOCKQUOTE && ctx->cursor_y > quote_top) {
 		int32_t bar_x = style.indent_x - HTML_INDENT_STEP / 2;
@@ -2092,16 +3085,67 @@ html_layout_node(html_layout_ctx_t *ctx, const html_node_t *node,
 	}
 }
 
+/*
+ * The width a run of text was laid out at.  A caret or a selection drawn by
+ * the embedder has to be placed with the same measurement the layout used,
+ * or it lands beside the character the user clicked.
+ */
+int
+html_layout_text_metrics(const html_layout_t *layout, const char *text,
+    int32_t font_px, html_text_metrics_t *out)
+{
+	if (layout == NULL || text == NULL || out == NULL) {
+		return (-1);
+	}
+	memset(out, 0, sizeof(*out));
+	if (layout->text_measure != NULL &&
+	    layout->text_measure(layout->text_measure_user, text, font_px,
+	    out) == 0 && out->width > 0) {
+		return (0);
+	}
+	/*
+	 * No host measurer, or one that could not answer: the fixed advance
+	 * is still a usable answer, and a layout that refused to measure
+	 * would fail to build at all.
+	 */
+	out->width = html_layout_text_w(NULL, text, font_px);
+	out->height = html_layout_line_h(font_px);
+	return (0);
+}
+
+int32_t
+html_layout_text_width(const html_layout_t *layout, const char *text,
+    int32_t font_px)
+{
+	html_text_metrics_t	m;
+
+	if (html_layout_text_metrics(layout, text, font_px, &m) != 0) {
+		return (0);
+	}
+	return (m.width);
+}
+
 html_layout_t *
 html_layout_create(html_doc_t *doc, int32_t viewport_w, int32_t viewport_h)
 {
 	return (html_layout_create_ex(doc, viewport_w, viewport_h, NULL,
-	    NULL));
+	    NULL, NULL, NULL));
 }
 
 html_layout_t *
 html_layout_create_ex(html_doc_t *doc, int32_t viewport_w, int32_t viewport_h,
-    html_image_size_fn size, void *size_user)
+    html_image_size_fn size, void *size_user, html_text_measure_fn measure,
+    void *measure_user)
+{
+	return (html_layout_create_profiled(doc, viewport_w, viewport_h,
+	    size, size_user, measure, measure_user, NULL, NULL));
+}
+
+html_layout_t *
+html_layout_create_profiled(html_doc_t *doc, int32_t viewport_w,
+    int32_t viewport_h, html_image_size_fn size, void *size_user,
+    html_text_measure_fn measure, void *measure_user,
+    html_profile_fn profile, void *profile_user)
 {
 	html_layout_t		*layout;
 	html_layout_ctx_t	ctx;
@@ -2113,11 +3157,11 @@ html_layout_create_ex(html_doc_t *doc, int32_t viewport_w, int32_t viewport_h,
 		return (NULL);
 	}
 	max_width = viewport_w;
-	if (max_width < 100) {
-		max_width = 600;
+	if (max_width < 1) {
+		max_width = 1;
 	}
-	if (viewport_h < 100) {
-		viewport_h = 800;
+	if (viewport_h < 1) {
+		viewport_h = 1;
 	}
 
 	layout = (html_layout_t *)malloc(sizeof(html_layout_t));
@@ -2125,19 +3169,33 @@ html_layout_create_ex(html_doc_t *doc, int32_t viewport_w, int32_t viewport_h,
 		return (NULL);
 	}
 	memset(layout, 0, sizeof(html_layout_t));
+	layout->text_measure = measure;
+	layout->text_measure_user = measure_user;
 
 	memset(&ctx, 0, sizeof(ctx));
 	ctx.layout = layout;
+	ctx.profile = profile;
+	ctx.profile_user = profile_user;
 	ctx.image_size = size;
 	ctx.image_size_user = size_user;
+	ctx.text_measure = measure;
+	ctx.text_measure_user = measure_user;
 	ctx.max_width = max_width - HTML_MARGIN_LEFT / 2;
 	ctx.cursor_x = HTML_MARGIN_LEFT;
 	ctx.cursor_y = HTML_MARGIN_LEFT;
 	ctx.margin_left = HTML_MARGIN_LEFT;
 	ctx.at_line_start = 1;
 
-	if (doc->stylesheet != NULL) {
-		css_sheet_t	*sheet = NULL;
+	{
+		css_sheet_t	*sheet;
+		size_t		css_bytes;
+
+		sheet = NULL;
+		css_bytes = doc->stylesheet != NULL ?
+		    strlen(doc->stylesheet) : 0;
+		if (profile != NULL)
+			profile(profile_user, HTML_PROFILE_CSS_PARSE, 1,
+			    css_bytes);
 
 		/*
 		 * The real viewport goes in so @media queries resolve against
@@ -2145,15 +3203,19 @@ html_layout_create_ex(html_doc_t *doc, int32_t viewport_w, int32_t viewport_h,
 		 * the wrong width here is worse than having no media support:
 		 * the narrow-screen rules would win on a wide window.
 		 */
-		if (css_parse_ex(doc->stylesheet, max_width, viewport_h,
-		    &sheet) == 0 && sheet != NULL) {
+		if (css_parse_ex(doc->stylesheet != NULL ? doc->stylesheet : "",
+				 max_width, viewport_h, &sheet) == 0 &&
+		    sheet != NULL) {
 			layout->css_sheet = sheet;
 			ctx.css_sheet = sheet;
 		}
+		if (profile != NULL)
+			profile(profile_user, HTML_PROFILE_CSS_PARSE, 0,
+			    css_bytes);
 	}
 
 	memset(&initial_style, 0, sizeof(initial_style));
-	initial_style.scale = HTML_SCALE_BASE;
+	initial_style.font_px = HTML_FONT_PX_BASE;
 	initial_style.color = HTML_COLOR_TEXT;
 	initial_style.mark_color = HTML_COLOR_MARK;
 	initial_style.indent_x = HTML_MARGIN_LEFT;
@@ -2163,6 +3225,8 @@ html_layout_create_ex(html_doc_t *doc, int32_t viewport_w, int32_t viewport_h,
 	 * what a fragment without <html>/<body> parses to.  Searching only the
 	 * root's children is enough - the parser never nests body deeper.
 	 */
+	if (profile != NULL)
+		profile(profile_user, HTML_PROFILE_TREE, 1, 0);
 	body_node = html_node_find(doc->root, HTML_TAG_BODY);
 	if (body_node == NULL) {
 		body_node = doc->root;
@@ -2180,6 +3244,8 @@ html_layout_create_ex(html_doc_t *doc, int32_t viewport_w, int32_t viewport_h,
 	if (layout->content_width < max_width) {
 		layout->content_width = max_width;
 	}
+	if (profile != NULL)
+		profile(profile_user, HTML_PROFILE_TREE, 0, 0);
 	return (layout);
 }
 
@@ -2535,4 +3601,39 @@ html_form_submit_url(const html_node_t *form, const html_node_t *submitter,
 		out[used] = '\0';
 	}
 	return (0);
+}
+
+const html_node_t *
+html_layout_node_at(const html_layout_t *layout, int32_t x, int32_t y)
+{
+	const html_node_t *node;
+	html_ctrl_box_t *ctrl;
+	const html_layout_line_t *line;
+	const html_layout_box_t *box;
+
+	if (layout == NULL)
+		return (NULL);
+	ctrl = html_layout_ctrl_at(layout, x, y);
+	if (ctrl != NULL)
+		return (ctrl->node);
+	node = NULL;
+	for (line = layout->lines; line; line = line->next) {
+		if (x >= line->x && x < line->x + line->width && y >= line->y &&
+		    y < line->y + line->height) {
+			node = line->node;
+		}
+	}
+	if (node == NULL) {
+		for (box = layout->boxes; box; box = box->next) {
+			if (x >= box->rect.x &&
+			    x < box->rect.x + box->rect.width &&
+			    y >= box->rect.y &&
+			    y < box->rect.y + box->rect.height) {
+				node = box->node;
+			}
+		}
+	}
+	if (node != NULL && node->tag == HTML_TAG_TEXT)
+		node = node->parent;
+	return (node);
 }

@@ -34,62 +34,97 @@ $define %type s32 as 32 bit signed
 $define %type int as 32 bit signed
 $define %type entity_id as 64 bit packed archetype/generation/index
 $define %type process as struct with process control block
-$define %type pipe as struct with pipe ring buffer
+$define %type pipe as ring buffer, endpoint counts and readiness subscriptions
 $define %type net_endpoint as native network endpoint state
 $define %type ipc_endpoint as native IPC endpoint state
 $define %type vnode as VFS vnode
 
-$define %func entity_io_release_pipe as procedure with args entity id
-$define %func entity_io_release_file as procedure with args entity id
-$define %func entity_io_release_net as procedure with args entity id
-$define %func entity_io_release_ipc as procedure with args entity id
-$define %func entity_io_release_reg as procedure with args entity id
+$define %func entity_io_ptr as function with args entity_id_t id, u32 index
+$define %func entity_io_set_ptr as function with args entity_id_t id, u32 index,
+	void *ptr
+$define %func entity_io_release_pipe as procedure with args entity_id_t id
+$define %func entity_io_release_file as procedure with args entity_id_t id
+$define %func entity_io_release_net as procedure with args entity_id_t id
+$define %func entity_io_release_ipc as procedure with args entity_id_t id
+$define %func entity_io_release_reg as procedure with args entity_id_t id
+$define %func entity_io_vnode_read as function with args entity_id_t id, void
+	*buf, u64 count, u64 offset
+$define %func entity_io_vnode_write as function with args entity_id_t id, const
+	void *buf, u64 count, u64 offset
+$define %func entity_io_vnode_seek as function with args entity_id_t id, s64
+	offset, int whence, s64 *result
+$define %func entity_io_vnode_ioctl as function with args entity_id_t id, u64
+	cmd, void *arg
+$define %func entity_io_vnode_stat as function with args entity_id_t id, u64
+	*size
+$define %func entity_io_pipe_read as function with args entity_id_t id, void
+	*buf, u64 count, u64 offset
+$define %func entity_io_pipe_write as function with args entity_id_t id, const
+	void *buf, u64 count, u64 offset
+$define %func entity_io_pipe_ioctl as function with args entity_id_t id, u64
+	cmd, void *arg
+$define %func entity_io_pipe_seek as function with args entity_id_t id, s64
+	offset, int whence, s64 *result
+$define %func entity_io_pipe_stat as function with args entity_id_t id, u64
+	*size
+$define %func entity_io_nb_read as function with args entity_id_t id, void *buf,
+	u64 count, u64 offset
+$define %func entity_io_nb_write as function with args entity_id_t id, const
+	void *buf, u64 count, u64 offset
+$define %func entity_io_nb_ioctl as function with args entity_id_t id, u64 cmd,
+	void *arg
+$define %func entity_io_nb_stat as function with args entity_id_t id, u64 *size
 $define %func entity_io_init as procedure with args void
-$define %func entity_io_create_raw as function with args archetype, flags
-$define %func entity_io_attach as function with args entity id, access
-$define %func entity_io_open_id as function with args entity id, access
-$define %func entity_io_ptr as function with args entity id, index
-$define %func entity_io_set_ptr as function with args entity id, index, pointer
-$define %func entity_io_i32 as function with args entity id, index, s32 *
-$define %func entity_io_set_i32 as function with args entity id, index, s32
-$define %func entity_io_vnode_read as function with args entity id, buffer, count, offset
-$define %func entity_io_vnode_write as function with args entity id, buffer, count, offset
-$define %func entity_io_vnode_seek as function with args entity id, offset, whence, result
-$define %func entity_io_vnode_ioctl as function with args entity id, command, argument
-$define %func entity_io_vnode_stat as function with args entity id, size
-$define %func entity_io_pipe_read as function with args entity id, buffer, count, offset
-$define %func entity_io_pipe_write as function with args entity id, buffer, count, offset
-$define %func entity_io_pipe_seek as function with args entity id, offset, whence, result
-$define %func entity_io_pipe_ioctl as function with args entity id, command, argument
-$define %func entity_io_pipe_stat as function with args entity id, size
-$define %func entity_io_nb_read as function with args entity id, buffer, count, offset
-$define %func entity_io_nb_write as function with args entity id, buffer, count, offset
-$define %func entity_io_nb_ioctl as function with args entity id, command, argument
-$define %func entity_io_nb_stat as function with args entity id, size
-$define %func entity_io_read as function with args entity id, buffer, count
-$define %func entity_io_write as function with args entity id, buffer, count
-$define %func entity_io_seek as function with args entity id, offset, whence, result
-$define %func entity_io_ioctl as function with args entity id, command, argument
+$define %func entity_io_create_raw as function with args u16 arch, u32 flags
+$define %func entity_io_attach as function with args entity_id_t id, u32 access
+$define %func entity_io_open_id as function with args entity_id_t id, u32 access
+$define %func entity_io_i32 as function with args entity_id_t id, u32 index, s32
+	*value
+$define %func entity_io_set_i32 as function with args entity_id_t id, u32 index,
+	s32 value
+$define %func entity_io_read as function with args entity_id_t id, void *buf,
+	u64 count
+$define %func entity_io_write as function with args entity_id_t id, const void
+	*buf, u64 count
+$define %func entity_io_seek as function with args entity_id_t id, s64 offset,
+	int whence, s64 *new_offset
+$define %func entity_io_ioctl as function with args entity_id_t id, u64 command,
+	void *argument
 
 */
 
 /* !SPACE!
 
-$space %internal entity_io_release_pipe, entity_io_release_file
-$space %internal entity_io_release_net, entity_io_release_ipc
+$space %export entity_io_ptr
+$space %export entity_io_set_ptr
+$space %internal entity_io_release_pipe
+$space %internal entity_io_release_file
+$space %internal entity_io_release_net
+$space %internal entity_io_release_ipc
 $space %internal entity_io_release_reg
-$space %internal entity_io_vnode_read, entity_io_vnode_write
-$space %internal entity_io_vnode_seek, entity_io_vnode_ioctl
+$space %internal entity_io_vnode_read
+$space %internal entity_io_vnode_write
+$space %internal entity_io_vnode_seek
+$space %internal entity_io_vnode_ioctl
 $space %internal entity_io_vnode_stat
-$space %internal entity_io_pipe_read, entity_io_pipe_write
-$space %internal entity_io_pipe_seek, entity_io_pipe_ioctl
+$space %internal entity_io_pipe_read
+$space %internal entity_io_pipe_write
+$space %internal entity_io_pipe_ioctl
+$space %internal entity_io_pipe_seek
 $space %internal entity_io_pipe_stat
-$space %internal entity_io_nb_read, entity_io_nb_write
-$space %internal entity_io_nb_ioctl, entity_io_nb_stat
-$space %export entity_io_init, entity_io_create_raw, entity_io_attach
-$space %export entity_io_open_id, entity_io_ptr, entity_io_set_ptr
-$space %export entity_io_i32, entity_io_set_i32
-$space %export entity_io_read, entity_io_write, entity_io_seek
+$space %internal entity_io_nb_read
+$space %internal entity_io_nb_write
+$space %internal entity_io_nb_ioctl
+$space %internal entity_io_nb_stat
+$space %export entity_io_init
+$space %export entity_io_create_raw
+$space %export entity_io_attach
+$space %export entity_io_open_id
+$space %export entity_io_i32
+$space %export entity_io_set_i32
+$space %export entity_io_read
+$space %export entity_io_write
+$space %export entity_io_seek
 $space %export entity_io_ioctl
 
 */
@@ -97,7 +132,8 @@ $space %export entity_io_ioctl
 #include <kernel/api/api.h>
 #include <kernel/api/errno.h>
 #include <kernel/api/shm.h>
-#include <kernel/console/terminal.h>
+#include <kernel/io/io.h>
+#include <kernel/io/pipe.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/entity/entity.h>
@@ -108,27 +144,15 @@ $space %export entity_io_ioctl
 #include <mm/kmem.h>
 #include <mlibc/mlibc.h>
 
-void	*entity_io_ptr(entity_id_t id, u32 index);
-int	entity_io_set_ptr(entity_id_t id, u32 index, void *ptr);
+void *
+entity_io_ptr(entity_id_t id, u32 index);
+int
+entity_io_set_ptr(entity_id_t id, u32 index, void *ptr);
 
 static void
 entity_io_release_pipe(entity_id_t id)
 {
-	pipe_t	*p;
-
-	p = (pipe_t *)entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
-	if (!p) {
-		return;
-	}
-	if (p->readers > 0) {
-		p->readers--;
-	}
-	if (p->writers > 0) {
-		p->writers--;
-	}
-	if (p->readers == 0 && p->writers == 0) {
-		kmem_free(p);
-	}
+	io_pipe_release(id);
 }
 
 static void
@@ -148,17 +172,6 @@ entity_io_release_file(entity_id_t id)
 }
 
 static void
-entity_io_release_pty(entity_id_t id)
-{
-	vnode_t	*vn;
-
-	vn = (vnode_t *)entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
-	if (vn) {
-		vnode_release(vn);
-	}
-}
-
-static void
 entity_io_release_net(entity_id_t id)
 {
 	net_endpoint_t	*ep;
@@ -174,8 +187,7 @@ entity_io_release_ipc(entity_id_t id)
 {
 	ipc_endpoint_t	*endpoint;
 
-	endpoint = (ipc_endpoint_t *)entity_io_ptr(id,
-	    ENTITY_IO_PTR_BACKING);
+	endpoint = (ipc_endpoint_t *)entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
 	if (endpoint) {
 		ipc_endpoint_release(endpoint);
 	}
@@ -205,27 +217,15 @@ entity_io_vnode_read(entity_id_t id, void *buf, u64 count, u64 offset)
 }
 
 static int
-entity_io_vnode_write(entity_id_t id, const void *buf, u64 count,
-    u64 offset)
+entity_io_vnode_write(entity_id_t id, const void *buf, u64 count, u64 offset)
 {
-	posix_stat_t	st;
 	vnode_t		*vn;
-	s32		flags;
-	int		ret;
 
 	vn = (vnode_t *)entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
 	if (vn == NULL) {
 		return (-API_ERR_BAD_HANDLE);
 	}
-	ret = entity_io_i32(id, ENTITY_IO_I32_FLAGS, &flags);
-	if (ret != 0) {
-		return (ret);
-	}
-	if (flags & API_OPEN_APPEND) {
-		if (vnode_stat(vn, &st) == 0) {
-			offset = (u64)st.st_size;
-		}
-	}
+	/* The I/O provider resolves append before committing this offset. */
 	return (vnode_write(vn, buf, count, offset));
 }
 
@@ -243,7 +243,7 @@ entity_io_vnode_seek(entity_id_t id, s64 offset, int whence, s64 *result)
 		return (-API_ERR_BAD_HANDLE);
 	}
 	if (entity_arch(id) == ENTITY_ARCH_VNODE &&
-	    (vn->name[0] == '\0' || strcmp(vn->name, "fb0") != 0)) {
+		(vn->name[0] == '\0' || strcmp(vn->name, "fb0") != 0)) {
 		return (-API_ERR_NOT_SEEKABLE);
 	}
 	ret = entity_get_data(id, ENTITY_IO_DATA_OFFSET, &cur);
@@ -317,8 +317,7 @@ entity_io_pipe_read(entity_id_t id, void *buf, u64 count, u64 offset)
 }
 
 static int
-entity_io_pipe_write(entity_id_t id, const void *buf, u64 count,
-    u64 offset)
+entity_io_pipe_write(entity_id_t id, const void *buf, u64 count, u64 offset)
 {
 	pipe_t	*p;
 
@@ -419,32 +418,21 @@ static const entity_io_ops_t entity_io_nb_ops = {
 void
 entity_io_init(void)
 {
-	entity_arch_release_register(ENTITY_ARCH_FILE,
-	    entity_io_release_file);
-	entity_arch_release_register(ENTITY_ARCH_VNODE,
-	    entity_io_release_file);
-	entity_arch_release_register(ENTITY_ARCH_PIPE,
-	    entity_io_release_pipe);
-	entity_arch_release_register(ENTITY_ARCH_NET,
-	    entity_io_release_net);
-	entity_arch_release_register(ENTITY_ARCH_IPC,
-	    entity_io_release_ipc);
-	entity_arch_release_register(ENTITY_ARCH_REG,
-	    entity_io_release_reg);
-	entity_arch_release_register(ENTITY_ARCH_KQUEUE,
-	    kqueue_entity_release);
+	entity_arch_release_register(ENTITY_ARCH_FILE, entity_io_release_file);
+	entity_arch_release_register(ENTITY_ARCH_VNODE, entity_io_release_file);
+	entity_arch_release_register(ENTITY_ARCH_PIPE, entity_io_release_pipe);
+	entity_arch_release_register(ENTITY_ARCH_NET, entity_io_release_net);
+	entity_arch_release_register(ENTITY_ARCH_IPC, entity_io_release_ipc);
+	entity_arch_release_register(ENTITY_ARCH_REG, entity_io_release_reg);
+	entity_arch_release_register(ENTITY_ARCH_KQUEUE, kqueue_entity_release);
 	entity_arch_release_register(ENTITY_ARCH_TRACE,
-	    api_trace_entity_release);
-	entity_arch_release_register(ENTITY_ARCH_PTY,
-	    entity_io_release_pty);
+		api_trace_entity_release);
 	shm_init();
-	terminal_entity_register_all();
 	entity_arch_io_register(ENTITY_ARCH_FILE, &entity_io_file_ops);
 	entity_arch_io_register(ENTITY_ARCH_VNODE, &entity_io_vnode_ops);
 	entity_arch_io_register(ENTITY_ARCH_PIPE, &entity_io_pipe_ops);
-	entity_arch_io_register(ENTITY_ARCH_NB_INTERFACE,
-	    &entity_io_nb_ops);
-	entity_arch_io_register(ENTITY_ARCH_PTY, &entity_io_vnode_ops);
+	entity_arch_io_register(ENTITY_ARCH_NB_INTERFACE, &entity_io_nb_ops);
+	io_init();
 	newbus_entity_init();
 }
 
@@ -461,8 +449,8 @@ entity_io_create_raw(u16 arch, u32 flags)
 	euid = proc ? proc->euid : 0;
 	egid = proc ? proc->egid : 0;
 	kusr = proc ? proc->kusr_auth : 0;
-	return (entity_create(arch, flags, proc ? proc->pid : 0,
-	    uid, gid, euid, egid, kusr));
+	return (entity_create(arch, flags, proc ? proc->pid : 0, uid, gid, euid,
+		egid, kusr));
 }
 
 int
@@ -521,110 +509,66 @@ entity_io_set_i32(entity_id_t id, u32 index, s32 value)
 int
 entity_io_read(entity_id_t id, void *buf, u64 count)
 {
-	const entity_io_ops_t	*ops;
-	u64			offset;
-	int			n, ret;
+	io_request_t request;
 
-	ops = entity_arch_io_get(entity_arch(id));
-	if (ops == NULL || ops->read == NULL) {
-		return (-API_ERR_NOT_SUPPORTED);
-	}
-	ret = entity_get_data(id, ENTITY_IO_DATA_OFFSET, &offset);
-	if (ret != 0) {
-		return (ret);
-	}
-	n = ops->read(id, buf, count, offset);
-	if (n > 0) {
-		entity_set_data(id, ENTITY_IO_DATA_OFFSET,
-		    offset + (u64)n);
-	}
-	return (n);
+	(void)io_request_init(&request, IO_OP_READ, buf, count, 0, -1);
+	request.access = ENTITY_ACCESS_READ;
+	return ((int)io_entity_request(id, &request));
 }
 
 int
 entity_io_write(entity_id_t id, const void *buf, u64 count)
 {
-	const entity_io_ops_t	*ops;
-	u64			offset;
-	int			n, ret;
+	io_request_t request;
 
-	ops = entity_arch_io_get(entity_arch(id));
-	if (ops == NULL || ops->write == NULL) {
-		return (-API_ERR_NOT_SUPPORTED);
-	}
-	ret = entity_get_data(id, ENTITY_IO_DATA_OFFSET, &offset);
-	if (ret != 0) {
-		return (ret);
-	}
-	n = ops->write(id, buf, count, offset);
-	if (n > 0) {
-		entity_set_data(id, ENTITY_IO_DATA_OFFSET,
-		    offset + (u64)n);
-	}
-	return (n);
+	(void)io_request_init(&request, IO_OP_WRITE, (void *)buf, count, 0, -1);
+	request.access = ENTITY_ACCESS_WRITE;
+	return ((int)io_entity_request(id, &request));
 }
 
 int
 entity_io_seek(entity_id_t id, s64 offset, int whence, s64 *new_offset)
 {
-	const entity_io_ops_t	*ops;
-	u64			cur;
-	u64			size;
-	s64			value;
-	int			ret;
+	io_request_t request;
+	s64 result;
 
 	if (new_offset == NULL) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	ops = entity_arch_io_get(entity_arch(id));
-	if (ops == NULL) {
-		return (-API_ERR_NOT_SUPPORTED);
+	(void)io_request_init(&request, IO_OP_SEEK, NULL, 0, 0, -1);
+	request.offset = (u64)offset;
+	request.command = (u64)whence;
+	result = io_entity_request(id, &request);
+	if (result < 0) {
+		return ((int)result);
 	}
-	ret = entity_get_data(id, ENTITY_IO_DATA_OFFSET, &cur);
-	if (ret != 0) {
-		return (ret);
-	}
-	if (ops->seek != NULL) {
-		ret = ops->seek(id, offset, whence, &value);
-		if (ret != 0) {
-			return (ret);
-		}
-	} else {
-		value = 0;
-		switch (whence) {
-		case API_SEEK_SET:
-			value = offset;
-			break;
-		case API_SEEK_CUR:
-			value = (s64)cur + offset;
-			break;
-		case API_SEEK_END:
-			if (ops->stat == NULL ||
-			    ops->stat(id, &size) != 0) {
-				return (-API_ERR_NOT_SUPPORTED);
-			}
-			value = (s64)size + offset;
-			break;
-		default:
-			return (-API_ERR_BAD_VALUE);
-		}
-	}
-	if (value < 0) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	entity_set_data(id, ENTITY_IO_DATA_OFFSET, (u64)value);
-	*new_offset = value;
+	*new_offset = result;
 	return (0);
 }
 
 int
-entity_io_ioctl(entity_id_t id, u64 cmd, void *arg)
+entity_io_ioctl(entity_id_t id, u64 command, void *argument)
 {
-	const entity_io_ops_t	*ops;
+	io_request_t request;
+	const io_provider_t *provider;
+	const entity_io_ops_t *legacy;
+	u32 direction, size;
 
-	ops = entity_arch_io_get(entity_arch(id));
-	if (ops == NULL || ops->ioctl == NULL) {
-		return (-API_ERR_NOT_SUPPORTED);
+	provider = io_provider_get(entity_arch(id));
+	if (provider != NULL && provider->control_size != NULL) {
+		direction = 0;
+		size = provider->control_size(id, command, &direction);
+		if (size == IO_CONTROL_UNSUPPORTED) {
+			return (-API_ERR_NOT_SUPPORTED);
+		}
+		(void)io_request_init(&request, IO_OP_CONTROL, argument, size,
+			0, -1);
+		request.command = command;
+		request.access = ENTITY_ACCESS_DEFAULT;
+		return ((int)io_entity_request(id, &request));
 	}
-	return (ops->ioctl(id, cmd, arg));
+	legacy = entity_arch_io_get(entity_arch(id));
+	return (legacy != NULL && legacy->ioctl != NULL
+			? legacy->ioctl(id, command, argument)
+			: -API_ERR_NOT_SUPPORTED);
 }

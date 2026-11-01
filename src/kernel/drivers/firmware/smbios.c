@@ -32,19 +32,22 @@ $define %func sm_checksum_ok as function with args const u8 *, u32
 $define %func sm_parse_v3 as function with args const u8 *, u32, fw_smbios_t *
 $define %func sm_parse_v2 as function with args const u8 *, u32, fw_smbios_t *
 $define %func fw_smbios_parse as function with args const void *, u32, fw_smbios_t *
-$define %func fw_smbios_string as function with args const u8 *, const u8 *, u8
-$define %func fw_smbios_bios_vendor as function with args const fw_smbios_t *, char *, u32
+$define %func fw_smbios_record as function with args const fw_smbios_t *, u8, u32
+$define %func fw_smbios_read_string as function with args const fw_smbios_t *,
+	u8, u32, u8, char *, u32
 
 */
 
 /* !SPACE!
 
-$space %internal sm_checksum_ok, sm_parse_v3, sm_parse_v2, fw_smbios_string
-$space %export fw_smbios_parse, fw_smbios_bios_vendor
+$space %internal sm_checksum_ok, sm_parse_v3, sm_parse_v2
+$space %export fw_smbios_parse
+$space %export fw_smbios_record, fw_smbios_read_string
 
 */
 
 #include <kernel/drivers/firmware/firmware.h>
+#include <mm/vm/pmap.h>
 #include <mlibc/mlibc.h>
 
 
@@ -64,14 +67,85 @@ $space %export fw_smbios_parse, fw_smbios_bios_vendor
 
 #define	SM_LEN_MIN		24
 #define	SM_LEN_MAX		64
-#define	SM_ADDR_LIMIT		0x100000000ULL
 
-#define	SM_TYPE_BIOS_INFO	0
-#define	SM_TYPE_END		127
-#define	SM_HDR_LEN_MIN		4
-#define	SM_T0_HDR_MIN		5
-#define	SM_T0_VENDOR_OFF	4
 
+const u8 *
+fw_smbios_record(const fw_smbios_t *sm, u8 type, u32 instance)
+{
+	const u8 *record, *end, *next;
+
+	if (sm == NULL || sm->table == 0 || sm->table_length < 4) {
+		return (NULL);
+	}
+	record = pmap_direct_map(sm->table, sm->table_length);
+	if (record == NULL) {
+		return (NULL);
+	}
+	end = record + sm->table_length;
+	while ((size_t)(end - record) >= 4) {
+		if (record[1] < 4 || (size_t)(end - record) < record[1]) {
+			return (NULL);
+		}
+		next = record + record[1];
+		while ((size_t)(end - next) >= 2 && (next[0] != 0 || next[1] != 0)) {
+			next++;
+		}
+		if ((size_t)(end - next) < 2) {
+			return (NULL);
+		}
+		if (record[0] == type && instance-- == 0) {
+			return (record);
+		}
+		if (record[0] == 127) {
+			break;
+		}
+		record = next + 2;
+	}
+	return (NULL);
+}
+
+int
+fw_smbios_read_string(const fw_smbios_t *sm, u8 type, u32 instance,
+    u8 offset, char *buf, u32 size)
+{
+	const u8 *record, *text, *end;
+	u32 index, length;
+
+	record = fw_smbios_record(sm, type, instance);
+	if (record == NULL || offset >= record[1] || record[offset] == 0 ||
+	    buf == NULL || size == 0) {
+		return (-1);
+	}
+	index = record[offset];
+	text = record + record[1];
+	end = (const u8 *)pmap_direct_map(sm->table, sm->table_length) +
+	    sm->table_length;
+	while (index > 1 && text < end && *text != 0) {
+		while (text < end && *text != 0) {
+			text++;
+		}
+		if (text < end) {
+			text++;
+		}
+		index--;
+	}
+	if (text >= end || index != 1 || *text == 0) {
+		return (-1);
+	}
+	length = 0;
+	while (text + length < end && text[length] != 0) {
+		if (length + 1 >= size) {
+			return (-1);
+		}
+		buf[length] = text[length];
+		length++;
+	}
+	if (text + length >= end) {
+		return (-1);
+	}
+	buf[length] = '\0';
+	return ((int)length);
+}
 
 static int
 sm_checksum_ok(const u8 *p, u32 len)
@@ -95,10 +169,10 @@ sm_parse_v3(const u8 *p, u32 size, fw_smbios_t *out)
 	u32	len;
 
 	len = p[SM3_LENGTH_OFF];
-	if (len > size || !sm_checksum_ok(p, len)) {
+	if (len < SM3_NOMINAL_LEN || len > size || !sm_checksum_ok(p, len)) {
 		return (-1);
 	}
-	out->entry = (u64)(unsigned long)p;
+	out->entry = (u64)p - DMAP_BASE;
 	out->table = *(const u64 *)(p + SM3_TABLE_ADDR_OFF);
 	out->table_length = *(const u32 *)(p + SM3_TABLE_MAX_OFF);
 
@@ -114,10 +188,10 @@ sm_parse_v2(const u8 *p, u32 size, fw_smbios_t *out)
 	u32	len;
 
 	len = p[SM2_LENGTH_OFF];
-	if (len > size || !sm_checksum_ok(p, len)) {
+	if (len < SM2_NOMINAL_LEN || len > size || !sm_checksum_ok(p, len)) {
 		return (-1);
 	}
-	out->entry = (u64)(unsigned long)p;
+	out->entry = (u64)p - DMAP_BASE;
 	out->table = (u64)*(const u32 *)(p + SM2_TABLE_ADDR_OFF);
 	out->table_length = *(const u16 *)(p + SM2_TABLE_LEN_OFF);
 	out->structures = *(const u16 *)(p + SM2_STRUCT_COUNT_OFF);
@@ -138,91 +212,21 @@ fw_smbios_parse(const void *anchor, u32 size, fw_smbios_t *out)
 		return (-1);
 	}
 	p = (const u8 *)anchor;
+	if (pmap_direct_map((u64)p - DMAP_BASE, size) != p) {
+		return (-1);
+	}
 	memset(&tmp, 0, sizeof(tmp));
 
 	if (memcmp(p, "_SM3_", 5) == 0) {
 		ret = sm_parse_v3(p, size, &tmp);
-	} else if (memcmp(p, "_SM_", 4) == 0) {
+	} else if (size >= SM2_NOMINAL_LEN && memcmp(p, "_SM_", 4) == 0) {
 		ret = sm_parse_v2(p, size, &tmp);
 	} else {
 		return (-1);
 	}
-	if (ret != 0) {
+	if (ret != 0 || pmap_direct_map(tmp.table, tmp.table_length) == NULL) {
 		return (-1);
 	}
 	*out = tmp;
 	return (0);
-}
-
-static const char *
-fw_smbios_string(const u8 *str_section, const u8 *table_end, u8 str_num)
-{
-	const u8	*curr;
-	u8		idx;
-
-	if (str_section >= table_end || str_num == 0) {
-		return (NULL);
-	}
-	curr = str_section;
-	idx = 1;
-	while (curr < table_end && *curr != '\0') {
-		if (idx == str_num) {
-			return ((const char *)curr);
-		}
-		while (curr < table_end && *curr != '\0') {
-			curr++;
-		}
-		if (curr < table_end && *curr == '\0') {
-			curr++;
-			idx++;
-		}
-	}
-	return (NULL);
-}
-
-int
-fw_smbios_bios_vendor(const fw_smbios_t *sm, char *out_vendor, u32 max_len)
-{
-	const u8	*curr;
-	const u8	*end;
-	const char	*vstr;
-	u8		type, len, v_idx;
-
-	if (sm == NULL || sm->table == 0 || sm->table >= SM_ADDR_LIMIT ||
-	    sm->table_length == 0 || out_vendor == NULL || max_len == 0) {
-		return (-1);
-	}
-	curr = (const u8 *)(unsigned long)sm->table;
-	end = curr + sm->table_length;
-
-	while (curr + SM_HDR_LEN_MIN <= end) {
-		type = curr[0];
-		len = curr[1];
-
-		if (type == SM_TYPE_END) {
-			break;
-		}
-		if (len < SM_HDR_LEN_MIN || curr + len > end) {
-			break;
-		}
-		if (type == SM_TYPE_BIOS_INFO) {
-			if (len >= SM_T0_HDR_MIN) {
-				v_idx = curr[SM_T0_VENDOR_OFF];
-				vstr = fw_smbios_string(curr + len, end,
-				    v_idx);
-				if (vstr != NULL && vstr[0] != '\0') {
-					strncpy(out_vendor, vstr, max_len - 1);
-					out_vendor[max_len - 1] = '\0';
-					return (0);
-				}
-			}
-		}
-
-		curr += len;
-		while (curr + 1 < end && (curr[0] != '\0' || curr[1] != '\0')) {
-			curr++;
-		}
-		curr += 2;
-	}
-	return (-1);
 }

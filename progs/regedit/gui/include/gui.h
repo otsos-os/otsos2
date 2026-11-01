@@ -1,29 +1,3 @@
-/*
- * Copyright (c) 2026, otsos team
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice,
- *    this list of conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice,
- *    this list of conditions and the following disclaimer in the documentation
- *    and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
- * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
- * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
- * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
- * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGE.
- */
-
 /* !DEFINES!
 
 $define %type uint32_t as 32 bit unsigned
@@ -58,7 +32,8 @@ $define %func rg_status_error as procedure with args rg_state *, what, code
 $define %func rg_clamp_view as procedure with args rg_state *, rg_layout *
 $define %func rg_draw as procedure with args rg_state *
 $define %func rg_dispatch as procedure with args rg_state *, sprot_event *
-$define %func rg_key_char as function with args uint32_t, uint32_t
+$define %func rg_dialog_input_text as procedure with args rg_state_t *,
+	const char *, size_t
 $define %func rg_choice_count as function with args int
 $define %func rg_choice_item as function with args int, int
 $define %func rg_choice_hint as function with args int, int
@@ -87,7 +62,7 @@ $space %export rg_row_rect, rg_crumb_last, rg_hot_update, rg_draw_hot
 $space %export rg_window_open, rg_window_close, rg_window_resize
 $space %export rg_window_present, rg_now_ms
 $space %export rg_reload, rg_status, rg_status_fmt, rg_status_error
-$space %export rg_clamp_view, rg_draw, rg_dispatch, rg_key_char
+$space %export rg_clamp_view, rg_draw, rg_dispatch, rg_dialog_input_text
 $space %export rg_choice_count, rg_choice_item, rg_choice_hint
 $space %export rg_dialog_open, rg_dialog_key, rg_dialog_click
 $space %export rg_dialog_accept, rg_dialog_cancel
@@ -96,6 +71,32 @@ $space %export rg_act_delete, rg_act_commit_delete
 $space %export rg_act_write, rg_act_new_key, rg_act_notify
 
 */
+
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
 
 #ifndef PROGS_REGEDIT_GUI_H
 #define PROGS_REGEDIT_GUI_H
@@ -107,17 +108,25 @@ $space %export rg_act_write, rg_act_new_key, rg_act_notify
 #include <sprot/sprot.h>
 #include <stddef.h>
 #include <stdint.h>
-#define RG_TEXT_SCALE		2
-#define RG_GLYPH_W		(LIBG_FONT_ADVANCE * RG_TEXT_SCALE)
-#define RG_GLYPH_H		(LIBG_FONT_HEIGHT * RG_TEXT_SCALE)
-#define RG_ROW_H		(RG_GLYPH_H + 8)
 #define RG_PAD			8
+#define RG_GUTTER		6
+#define RG_SCROLL_W		10
+
+/*
+ * Text geometry is owned by LibG, not by this application.  These aliases
+ * read the metrics the library resolved from the live font, so a change of
+ * font or size moves the layout with it instead of leaving rows sized for a
+ * font that is no longer in use.  rg_metrics_init() snapshots them once at
+ * startup; nothing here is a hard-coded pixel count.
+ */
+#define RG_GLYPH_W		(rg_metrics.cell_w)
+#define RG_GLYPH_H		(rg_metrics.cap_height)
+#define RG_ROW_H		(rg_metrics.row_height)
 #define RG_HEADER_H		(RG_GLYPH_H + 14)
 #define RG_CRUMB_H		(RG_GLYPH_H + 12)
 #define RG_TOOLBAR_H		(RG_GLYPH_H + 16)
 #define RG_COLUMN_H		(RG_GLYPH_H + 10)
 #define RG_STATUS_H		(RG_GLYPH_H + 12)
-#define RG_SCROLL_W		10
 #define RG_PANE_SHARE		36
 #define RG_PANE_MIN		160
 #define RG_DEFAULT_W		960
@@ -153,8 +162,10 @@ $space %export rg_act_write, rg_act_new_key, rg_act_notify
 #define RG_ACT_NOTIFY		5
 #define RG_ACT_DELETE_KEY	6
 #define RG_ACT_DELETE_VALUE	7
+#define RG_ACT_STORE		8
 #define RG_CHOICE_TYPE		0
 #define RG_CHOICE_CONSUMER	1
+#define RG_CHOICE_STORE		2
 #define RG_DLG_HIT_NONE		0
 #define RG_DLG_HIT_OK		1
 #define RG_DLG_HIT_CANCEL	2
@@ -171,6 +182,18 @@ typedef enum rg_focus {
 	RG_FOCUS_KEYS = 0,
 	RG_FOCUS_VALUES = 1
 } rg_focus_t;
+
+/*
+ * A cached copy of the text metrics LibG resolved for this context.  It holds
+ * library values only -- no application-side estimate of glyph size.
+ */
+typedef struct rg_metrics {
+	int32_t	cell_w;		/* representative advance, from LibG */
+	int32_t	cap_height;	/* inked line height, from LibG */
+	int32_t	row_height;	/* full list-row height, from LibG */
+} rg_metrics_t;
+
+extern rg_metrics_t	rg_metrics;
 
 typedef struct rg_dialog {
 	uint32_t	type;
@@ -255,6 +278,12 @@ typedef struct rg_state {
 } rg_state_t;
 
 void		rg_layout_compute(rg_state_t *st, rg_layout_t *out);
+/*
+ * Snapshot the library-resolved text metrics the RG_*_H aliases read.  Call
+ * once after the libg context exists and before any layout or draw, otherwise
+ * the window is laid out for a font that is not the one being rendered.
+ */
+void		rg_metrics_init(libg_context_t *ctx);
 const char	*rg_button_label(int id);
 int		rg_rect_hit(libg_rect_t rect, int32_t x, int32_t y);
 int	rg_row_count(const rg_state_t *st, int pane);
@@ -277,7 +306,8 @@ void	rg_clamp_view(rg_state_t *st, const rg_layout_t *lay);
 void	rg_draw(rg_state_t *st);
 void	rg_draw_hot(rg_state_t *st);
 void	rg_dispatch(rg_state_t *st, const sprot_event_t *ev);
-uint32_t	rg_key_char(uint32_t key, uint32_t mods);
+void
+rg_dialog_input_text(rg_state_t *st, const char *text, size_t size);
 int		rg_choice_count(int kind);
 const char	*rg_choice_item(int kind, int index);
 const char	*rg_choice_hint(int kind, int index);

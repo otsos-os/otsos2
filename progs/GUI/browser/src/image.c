@@ -280,6 +280,47 @@ browser_image_document(browser_state_t *st, const void *data, size_t len)
 	return (out);
 }
 
+/*
+ * Text metrics for the layout.  LibG owns the font, so the answer comes from
+ * LibG; the layout asks for every word, which is why this is a plain
+ * forwarder and nothing more.
+ */
+int
+browser_text_measure(void *userdata, const char *text, int32_t font_px,
+    html_text_metrics_t *out)
+{
+	browser_state_t		*st;
+	libg_context_t		*ctx;
+	libg_text_metrics_t	tm;
+	uint64_t		start;
+
+	st = (browser_state_t *)userdata;
+	ctx = (st != NULL) ? st->ui : NULL;
+
+	/*
+	 * Reported as failure rather than as a zero size, so LibHtml falls
+	 * back to its own fixed advance instead of laying every word out with
+	 * a width of zero.  That is the difference between an ugly page and a
+	 * page of overlapping text.
+	 */
+	if (ctx == NULL || text == NULL || out == NULL) {
+		return (-1);
+	}
+	start = browser_log_enabled && st->render_debug.active ?
+	    browser_debug_now() : 0;
+	memset(&tm, 0, sizeof(tm));
+	libgTextMetrics(ctx, font_px, &tm);
+	libgMeasureText(ctx, text, font_px, &out->width, &out->height);
+	if (out->height <= 0) {
+		out->height = tm.line_height;
+	}
+	out->ascent = tm.ascent;
+	out->descent = tm.descent;
+	out->cap_height = tm.cap_height;
+	browser_debug_text(st, start);
+	return ((out->width > 0) ? 0 : -1);
+}
+
 int
 browser_image_size(void *userdata, const char *ref, int32_t *out_w,
     int32_t *out_h)

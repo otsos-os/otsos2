@@ -29,10 +29,10 @@
 #include <kernel/other/restrict.h>
 #include <kernel/useraddr.h>
 #include <mlibc/mlibc.h>
+#include <mm/kmem.h>
 
 #define	API_FS_LISTDIR_BATCH	32
 #define	API_FS_LISTDIR_MAX	4096U
-#define	API_FS_PATH_MAX		256
 
 static int
 copy_user_path(const char *path, char *out, int *use_cwd)
@@ -95,7 +95,7 @@ copy_dirent_to_user(struct api_dirent *dst, const vfs_dirent_t *src)
 	int	i;
 
 	memset(dst, 0, sizeof(*dst));
-	for (i = 0; i < 31 && src->name[i] != '\0'; i++) {
+	for (i = 0; i < API_FS_NAME_MAX - 1 && src->name[i] != '\0'; i++) {
 		dst->name[i] = src->name[i];
 	}
 	dst->name[i] = '\0';
@@ -107,7 +107,7 @@ int
 api_fs_listdir_at(const char *path, u32 offset, struct api_dirent *buf,
     u32 max_entries)
 {
-	vfs_dirent_t	entries[API_FS_LISTDIR_BATCH];
+	vfs_dirent_t	*entries;
 	vnode_t		*vn;
 	size_t		user_size;
 	u32		listed, count, want, i;
@@ -152,6 +152,11 @@ api_fs_listdir_at(const char *path, u32 offset, struct api_dirent *buf,
 		vnode_release(vn);
 		return (-API_ERR_NOT_DIR);
 	}
+	entries = kmem_alloc(API_FS_LISTDIR_BATCH * sizeof(*entries));
+	if (entries == NULL) {
+		vnode_release(vn);
+		return (-API_ERR_NO_MEMORY);
+	}
 
 	listed = 0;
 	while (listed < max_entries) {
@@ -163,11 +168,13 @@ api_fs_listdir_at(const char *path, u32 offset, struct api_dirent *buf,
 		count = 0;
 
 		if (offset > 0xFFFFFFFFU - listed) {
+			kmem_free(entries);
 			vnode_release(vn);
 			return (-API_ERR_BAD_VALUE);
 		}
 		ret = vnode_listdir(vn, offset + listed, entries, want, &count);
 		if (ret != 0) {
+			kmem_free(entries);
 			vnode_release(vn);
 			return (ret);
 		}
@@ -184,6 +191,7 @@ api_fs_listdir_at(const char *path, u32 offset, struct api_dirent *buf,
 		listed += count;
 	}
 
+	kmem_free(entries);
 	vnode_release(vn);
 	return ((int)listed);
 }

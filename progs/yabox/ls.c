@@ -49,7 +49,7 @@ ls_path(const char *path, int header)
 	n = fsListdir(path, entries, YBX_DIRENT_MAX);
 	if (n < 0) {
 		code = errno;
-		if (fsStat(path, &st) == 0 && st.type != API_FS_TYPE_DIR) {
+		if (fsStat(path, &st, 0) == 0 && st.type != API_FS_TYPE_DIR) {
 			printf("%s\n", show);
 			return (0);
 		}

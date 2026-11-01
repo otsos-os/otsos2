@@ -33,15 +33,17 @@ $define %type int as 32 bit signed
 $define %type bootpack_t as tar-backed boot payload
 $define %type bootpack_file_t as file entry inside boot payload
 $define %type mb2_builder_t as mutable multiboot2 info builder
+$define %type mb2_framebuffer_t as RGB framebuffer geometry and channel bit
+	ranges
 $define %type mb2_mmap_entry_t as multiboot2 memory map entry
 $define %type module_ctx_t as module loading context
 $define %type cfsr_volume_t as mounted read-only ChainFS volume
 $define %type cfsr_entry_t as ChainFS file table entry
 $define %type gptr_part_t as located GPT partition range
 
-$define %func align_up as function with args u32, u32
 $define %func add_memory_map as function with args mb2_builder_t *
-$define %func load_module as function with args const bootpack_file_t *, const char *, module_ctx_t *
+$define %func load_module as function with args const bootpack_file_t *, const
+	char *, module_ctx_t *
 $define %func module_cb as function with args const bootpack_file_t *, void *
 $define %func panic as procedure with args const char *
 $define %func cfs_disk_read as function with args void *, u64, u32, void *
@@ -319,9 +321,9 @@ cfs_load_cmseed(mb2_builder_t *mb)
 static int
 live_load_kernel(u64 *entry)
 {
-	bios_layout_t	*layout;
 	bootpack_file_t	kernel;
 	u64		kernel_end;
+	bios_layout_t	*layout;
 	u32		pack_sectors;
 
 	bios_disk_select(bios_boot_info.boot_drive);
@@ -455,6 +457,8 @@ bios_main(void)
 	fb.height = bios_boot_info.fb_height;
 	fb.bpp = bios_boot_info.fb_bpp;
 	fb.type = bios_boot_info.fb_type;
+	bl_memcpy(fb.color_info, bios_boot_info.fb_color_info,
+	    sizeof(fb.color_info));
 	if (mb2_add_framebuffer(&mb, &fb) != 0) {
 		panic("mb2 framebuffer tag failed");
 	}

@@ -215,7 +215,7 @@ profile_resolve_path(const char *cmd, char *out, size_t out_size)
 	if (cmd[0] == '/' || cmd[0] == '.') {
 		return (ybx_copy_path(out, out_size, cmd));
 	}
-	prefix = "/bin/";
+	prefix = "/usr/bin/";
 	plen = strlen(prefix);
 	clen = strlen(cmd);
 	if (plen + clen + 1 > out_size) {

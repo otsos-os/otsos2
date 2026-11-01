@@ -1,10 +1,32 @@
 /*
+ * BSD 2-Clause License
+ *
  * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 #include <kernel/api/api.h>
 #include <kernel/api/errno.h>
-#include <kernel/console/terminal.h>
 #include <kernel/drivers/video/drm/auth.h>
 #include <kernel/drivers/video/drm/drm.h>
 #include <kernel/drivers/video/drm/gem.h>
@@ -16,298 +38,486 @@
 #include <kernel/drivers/video/drm/rapi/rapi.h>
 #include <kernel/process.h>
 #include <kernel/useraddr.h>
-#include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
-static int drm_op_info(struct api_drm_info *out) {
-  if (!out) return -API_ERR_INVAL;
-  memset(out, 0, sizeof(*out));
-  out->available = drm_is_ready() ? 1 : 0;
-  if (!drm_is_ready()) return 0;
-  out->width = drm_crtc_get_width();
-  out->height = drm_crtc_get_height();
-  out->pitch = drm_crtc_get_pitch();
-  out->bpp = drm_crtc_get_bpp();
-  const char *name = drm_driver_get_selected_name();
-  if (name) {
-    u32 i;
-    for (i = 0; i < 31 && name[i]; i++) out->driver_name[i] = name[i];
-    out->driver_name[i] = '\0';
-  }
-  return 0;
-}
-
-static int drm_op_gem_create(struct api_drm_gem_create *arg) {
-  if (!arg) return -API_ERR_INVAL;
-  drm_handle_t h = drm_gem_create(arg->size);
-  if (h == 0) return -API_ERR_NOMEM;
-  arg->handle = h;
-  return 0;
-}
-
-static int drm_op_gem_close(u32 handle) {
-  int rc = drm_gem_close(handle);
-  return (rc == DRM_OK) ? 0 : -API_ERR_INVAL;
-}
-
-static int drm_op_gem_map(struct api_drm_gem_map *arg) {
-  if (!arg) return -API_ERR_INVAL;
-  void *ptr = drm_gem_vaddr(arg->handle);
-  if (!ptr) return -API_ERR_NOT_FOUND;
-  arg->vaddr = (u64)ptr;
-  arg->size = drm_gem_size(arg->handle);
-  return 0;
-}
-
-static int drm_op_fb_create(struct api_drm_fb_create *arg) {
-  if (!arg) return -API_ERR_INVAL;
-  drm_id_t id = drm_framebuffer_create(arg->gem_handle, arg->width,
-                                       arg->height, arg->pitch, arg->bpp);
-  if (id == DRM_ID_NONE) return -API_ERR_NOMEM;
-  arg->fb_id = id;
-  return 0;
-}
-
-static int drm_op_fb_destroy(u32 fb_id) {
-  int rc = drm_framebuffer_destroy(fb_id);
-  if (rc == DRM_ERR_BUSY) return -API_ERR_BUSY;
-  if (rc != DRM_OK) return -API_ERR_INVAL;
-  return 0;
-}
-
-static int drm_op_get_objects(struct api_drm_objects *out) {
-  if (!out) return -API_ERR_INVAL;
-  drm_plane_t *p = drm_plane_get_primary();
-  drm_plane_t *cursor = drm_plane_get_cursor();
-  drm_crtc_t *c = drm_crtc_get_primary();
-  drm_connector_t *conn = drm_connector_get_primary();
-  out->primary_plane_id = p ? p->id : 0;
-  out->cursor_plane_id = cursor ? cursor->id : 0;
-  out->crtc_id = c ? c->id : 0;
-  out->connector_id = conn ? conn->id : 0;
-  return 0;
-}
-
-static int drm_op_atomic_commit(struct api_drm_atomic_commit *arg) {
-  if (!arg || !arg->reqs || arg->count == 0) return -API_ERR_INVAL;
-
-  /* Translate userspace array to kernel array. */
-  drm_atomic_req_t *reqs =
-      (drm_atomic_req_t *)kmem_alloc(sizeof(drm_atomic_req_t) * arg->count);
-  if (!reqs) return -API_ERR_NOMEM;
-  for (u32 i = 0; i < arg->count; i++) {
-    reqs[i].obj_id = arg->reqs[i].obj_id;
-    reqs[i].prop_id = arg->reqs[i].prop_id;
-    reqs[i].value = arg->reqs[i].value;
-  }
-
-  int rc = drm_atomic_commit(reqs, arg->count, arg->flags);
-  kmem_free(reqs);
-
-  switch (rc) {
-  case DRM_OK:         return 0;
-  case DRM_ERR_PERM:   return -API_ERR_PERM;
-  case DRM_ERR_NOENT:  return -API_ERR_NOT_FOUND;
-  case DRM_ERR_BUSY:   return -API_ERR_BUSY;
-  case DRM_ERR_RANGE:  return -API_ERR_INVAL;
-  default:             return -API_ERR_INVAL;
-  }
-}
-
-static int drm_op_rapi_clear(struct api_drm_rapi_rect *a) {
-  if (!a) return -API_ERR_INVAL;
-  drm_gem_buffer_t *buf = drm_gem_lookup(a->handle);
-  if (!buf) return -API_ERR_NOT_FOUND;
-  int rc = rapi_clear(buf, a->pitch, a->bpp, a->color);
-  return (rc == DRM_OK) ? 0 : -API_ERR_INVAL;
-}
-
-static int drm_op_rapi_put_pixel(struct api_drm_rapi_pixel *a) {
-  if (!a) return -API_ERR_INVAL;
-  drm_gem_buffer_t *buf = drm_gem_lookup(a->handle);
-  if (!buf) return -API_ERR_NOT_FOUND;
-  int rc = rapi_put_pixel(buf, a->pitch, a->bpp, a->x, a->y, a->color);
-  return (rc == DRM_OK) ? 0 : -API_ERR_INVAL;
-}
-
-static int drm_op_rapi_fill_rect(struct api_drm_rapi_rect *a) {
-  if (!a) return -API_ERR_INVAL;
-  drm_gem_buffer_t *buf = drm_gem_lookup(a->handle);
-  if (!buf) return -API_ERR_NOT_FOUND;
-  rapi_rect_t r = {a->x, a->y, a->width, a->height};
-  int rc = rapi_fill_rect(buf, a->pitch, a->bpp, r, a->color);
-  return (rc == DRM_OK) ? 0 : -API_ERR_INVAL;
-}
-
-static int drm_op_rapi_glyph(struct api_drm_rapi_glyph *a) {
-  if (!a) return -API_ERR_INVAL;
-  drm_gem_buffer_t *buf = drm_gem_lookup(a->handle);
-  if (!buf) return -API_ERR_NOT_FOUND;
-  int rc = rapi_glyph(buf, a->pitch, a->bpp, a->x, a->y, a->c, a->fg, a->bg);
-  return (rc == DRM_OK) ? 0 : -API_ERR_INVAL;
-}
-
-static int drm_op_rapi_scroll(struct api_drm_rapi_scroll *a) {
-  if (!a) return -API_ERR_INVAL;
-  drm_gem_buffer_t *buf = drm_gem_lookup(a->handle);
-  if (!buf) return -API_ERR_NOT_FOUND;
-  int rc = rapi_scroll_up(buf, a->pitch, a->bpp, a->lines, a->bg);
-  return (rc == DRM_OK) ? 0 : -API_ERR_INVAL;
-}
-
-static int drm_op_rapi_blit(struct api_drm_rapi_blit *a) {
-  if (!a) return -API_ERR_INVAL;
-  drm_gem_buffer_t *src = drm_gem_lookup(a->src_handle);
-  drm_gem_buffer_t *dst = drm_gem_lookup(a->dst_handle);
-  if (!src || !dst) return -API_ERR_NOT_FOUND;
-  rapi_rect_t sr = {a->sx, a->sy, a->sw, a->sh};
-  int rc = rapi_blit(src, a->src_pitch, a->bpp, sr, dst, a->dst_pitch, a->dx,
-                     a->dy);
-  return (rc == DRM_OK) ? 0 : -API_ERR_INVAL;
-}
-
 static int
-drm_op_driver_list(struct api_drm_driver_list *arg)
+drm_api_result(int result)
 {
-	u32	count, i, active_idx;
-
-	if (!arg) {
-		return (-API_ERR_INVAL);
-	}
-	if (!is_user_address(arg->entries,
-	    arg->max_entries * sizeof(struct api_drm_driver_entry))) {
-		return (-API_ERR_BAD_ADDR);
-	}
-
-	count = drm_driver_available_count();
-	active_idx = (u32)drm_driver_get_selected_index();
-
-	arg->count = 0;
-	for (i = 0; i < count && i < arg->max_entries; i++) {
-		const drm_driver_t	*drv;
-		struct api_drm_driver_entry	*e;
-
-		drv = drm_driver_available_get(i);
-		if (!drv) {
-			continue;
-		}
-
-		e = &arg->entries[i];
-		e->id = i;
-		e->active = (drv == drm_driver_get_selected()) ? 1 : 0;
-		memset(e->name, 0, sizeof(e->name));
-		if (drv->name) {
-			u32	j;
-
-			for (j = 0; j < 31 && drv->name[j]; j++) {
-				e->name[j] = drv->name[j];
-			}
-			e->name[j] = '\0';
-		}
-		arg->count++;
-	}
-
-	return (0);
-}
-
-static int
-drm_op_driver_switch(struct api_drm_driver_switch *arg)
-{
-	const drm_driver_t	*drv;
-	int			rc;
-
-	if (!arg) {
-		return (-API_ERR_INVAL);
-	}
-
-	drv = drm_driver_available_get(arg->id);
-	if (!drv) {
+	switch (result) {
+	case DRM_OK:
+		return (0);
+	case DRM_ERR_NOMEM:
+		return (-API_ERR_NOMEM);
+	case DRM_ERR_NOENT:
 		return (-API_ERR_NOT_FOUND);
+	case DRM_ERR_BUSY:
+		return (-API_ERR_BUSY);
+	case DRM_ERR_PERM:
+		return (-API_ERR_PERM);
+	case DRM_ERR_NODEV:
+		return (-API_ERR_NODEV);
+	default:
+		return (-API_ERR_INVAL);
 	}
+}
 
-	if (drv == drm_driver_get_selected()) {
+static int
+drm_user_range(void *pointer, u64 length, int write)
+{
+	return (pointer != NULL && is_user_address(pointer, length) &&
+		user_range_fault_in(pointer, length, write));
+}
+
+static u64
+drm_argument_size(u64 operation)
+{
+	switch (operation) {
+	case DRM_OP_INFO:
+		return (sizeof(struct api_drm_info));
+	case DRM_OP_GEM_CREATE:
+		return (sizeof(struct api_drm_gem_create));
+	case DRM_OP_GEM_MAP:
+		return (sizeof(struct api_drm_gem_map));
+	case DRM_OP_FB_CREATE:
+		return (sizeof(struct api_drm_fb_create));
+	case DRM_OP_GET_OBJECTS:
+		return (sizeof(struct api_drm_objects));
+	case DRM_OP_ATOMIC_COMMIT:
+		return (sizeof(struct api_drm_atomic_commit));
+	case DRM_OP_RAPI_CLEAR:
+	case DRM_OP_RAPI_FILL_RECT:
+		return (sizeof(struct api_drm_rapi_rect));
+	case DRM_OP_RAPI_PUT_PIXEL:
+		return (sizeof(struct api_drm_rapi_pixel));
+	case DRM_OP_RAPI_GLYPH:
+		return (sizeof(struct api_drm_rapi_glyph));
+	case DRM_OP_RAPI_SCROLL:
+		return (sizeof(struct api_drm_rapi_scroll));
+	case DRM_OP_RAPI_BLIT:
+		return (sizeof(struct api_drm_rapi_blit));
+	case DRM_OP_DRIVER_SWITCH:
+		return (sizeof(struct api_drm_driver_switch));
+	case DRM_OP_DRIVER_LIST:
+		return (sizeof(struct api_drm_driver_list));
+	case DRM_OP_GET_MODES:
+		return (sizeof(struct api_drm_modes));
+	case DRM_OP_SET_MODE:
+		return (sizeof(struct api_drm_set_mode));
+	default:
 		return (0);
 	}
+}
 
-	drivers_log("[DRM] switching to driver '%s'\n",
-	    drv->name ? drv->name : "?");
+static int
+drm_argument_write(u64 operation)
+{
+	return (operation == DRM_OP_INFO || operation == DRM_OP_GEM_CREATE ||
+		operation == DRM_OP_GEM_MAP || operation == DRM_OP_FB_CREATE ||
+		operation == DRM_OP_GET_OBJECTS ||
+		operation == DRM_OP_DRIVER_LIST ||
+		operation == DRM_OP_GET_MODES);
+}
 
-	rc = drm_reinit(drv, NULL);
-	if (rc != 0) {
-		return (-API_ERR_NODEV);
+static int
+drm_op_info(struct api_drm_info *out)
+{
+	struct api_drm_info info;
+	const char *name;
+	u32 i;
+
+	memset(&info, 0, sizeof(info));
+	info.available = drm_is_ready();
+	if (info.available) {
+		info.width = drm_crtc_get_width();
+		info.height = drm_crtc_get_height();
+		info.pitch = drm_crtc_get_pitch();
+		info.bpp = drm_crtc_get_bpp();
+		info.generation = drm_mode_generation();
+		info.capabilities =
+			drm_mode_capable() ? API_DRM_CAP_MODESET : 0;
+		name = drm_driver_get_selected_name();
+		if (name != NULL) {
+			for (i = 0; i < sizeof(info.driver_name) - 1 && name[i];
+				i++) {
+				info.driver_name[i] = name[i];
+			}
+		}
 	}
-
-	terminal_reinit();
-
+	memcpy(out, &info, sizeof(info));
 	return (0);
 }
 
-int api_drm_call(u64 op, void *arg) {
-  if (!drm_is_ready() && op != DRM_OP_INFO) {
-    return -API_ERR_NODEV;
-  }
+static int
+drm_op_gem_create(struct api_drm_gem_create *out)
+{
+	struct api_drm_gem_create arg;
+	drm_handle_t handle;
 
-  process_t *proc = process_current();
-  int is_kusr = proc_has_privilege(proc);
+	memcpy(&arg, out, sizeof(arg));
+	handle = drm_gem_create(arg.size);
+	if (handle == 0) {
+		return (-API_ERR_NOMEM);
+	}
+	arg.handle = handle;
+	memcpy(out, &arg, sizeof(arg));
+	return (0);
+}
 
-  /*
-   * Permission model:
-   *   Everyone: INFO, GEM_CREATE/CLOSE, FB_CREATE/DESTROY, GET_OBJECTS,
-   *             RAPI_*, ATOMIC_COMMIT page-flip (only FB_ID/damage props).
-   *   kusr only: GEM_MAP (raw kernel address — dangerous),
-   *              ATOMIC_COMMIT modeset (anything that changes CRTC/connector
-   *              state), DRIVER_SWITCH.
-   *
-   * The DRM core itself enforces the modeset master check: the kernel holds
-   * DRM master during boot, so userspace can only page-flip unless it
-   * explicitly acquires master.
-   */
+static int
+drm_op_gem_map(struct api_drm_gem_map *out)
+{
+	struct api_drm_gem_map arg;
+	void *address;
 
-  switch (op) {
-  case DRM_OP_INFO:
-    return drm_op_info((struct api_drm_info *)arg);
+	memcpy(&arg, out, sizeof(arg));
+	address = drm_gem_vaddr(arg.handle);
+	if (address == NULL) {
+		return (-API_ERR_NOT_FOUND);
+	}
+	arg.vaddr = (u64)address;
+	arg.size = drm_gem_size(arg.handle);
+	memcpy(out, &arg, sizeof(arg));
+	return (0);
+}
 
-  case DRM_OP_GEM_CREATE:
-    return drm_op_gem_create((struct api_drm_gem_create *)arg);
-  case DRM_OP_GEM_CLOSE:
-    return drm_op_gem_close((u32)(u64)arg);
+static int
+drm_op_fb_create(struct api_drm_fb_create *out)
+{
+	struct api_drm_fb_create arg;
+	drm_id_t id;
 
-  case DRM_OP_FB_CREATE:
-    return drm_op_fb_create((struct api_drm_fb_create *)arg);
-  case DRM_OP_FB_DESTROY:
-    return drm_op_fb_destroy((u32)(u64)arg);
-  case DRM_OP_GET_OBJECTS:
-    return drm_op_get_objects((struct api_drm_objects *)arg);
+	memcpy(&arg, out, sizeof(arg));
+	id = drm_framebuffer_create(arg.gem_handle, arg.width, arg.height,
+		arg.pitch, arg.bpp);
+	if (id == DRM_ID_NONE) {
+		return (-API_ERR_INVAL);
+	}
+	arg.fb_id = id;
+	memcpy(out, &arg, sizeof(arg));
+	return (0);
+}
 
-  case DRM_OP_DRIVER_LIST:
-    return drm_op_driver_list((struct api_drm_driver_list *)arg);
+static int
+drm_op_get_objects(struct api_drm_objects *out)
+{
+	struct api_drm_objects objects;
+	drm_plane_t *primary, *cursor;
+	drm_crtc_t *crtc;
+	drm_connector_t *connector;
 
-  case DRM_OP_RAPI_CLEAR:
-    return drm_op_rapi_clear((struct api_drm_rapi_rect *)arg);
-  case DRM_OP_RAPI_PUT_PIXEL:
-    return drm_op_rapi_put_pixel((struct api_drm_rapi_pixel *)arg);
-  case DRM_OP_RAPI_FILL_RECT:
-    return drm_op_rapi_fill_rect((struct api_drm_rapi_rect *)arg);
-  case DRM_OP_RAPI_GLYPH:
-    return drm_op_rapi_glyph((struct api_drm_rapi_glyph *)arg);
-  case DRM_OP_RAPI_SCROLL:
-    return drm_op_rapi_scroll((struct api_drm_rapi_scroll *)arg);
-  case DRM_OP_RAPI_BLIT:
-    return drm_op_rapi_blit((struct api_drm_rapi_blit *)arg);
+	primary = drm_plane_get_primary();
+	cursor = drm_plane_get_cursor();
+	crtc = drm_crtc_get_primary();
+	connector = drm_connector_get_primary();
+	memset(&objects, 0, sizeof(objects));
+	objects.primary_plane_id = primary != NULL ? primary->id : 0;
+	objects.cursor_plane_id = cursor != NULL ? cursor->id : 0;
+	objects.crtc_id = crtc != NULL ? crtc->id : 0;
+	objects.connector_id = connector != NULL ? connector->id : 0;
+	memcpy(out, &objects, sizeof(objects));
+	return (0);
+}
 
-  case DRM_OP_ATOMIC_COMMIT:
-    return drm_op_atomic_commit((struct api_drm_atomic_commit *)arg);
+static int
+drm_op_atomic_commit(struct api_drm_atomic_commit *input)
+{
+	struct api_drm_atomic_commit arg;
+	drm_atomic_req_t *requests;
+	u64 bytes;
+	u32 i;
+	int rc;
 
-  /* --- kusr only beyond this point --- */
-  case DRM_OP_GEM_MAP:
-    if (!is_kusr) return -API_ERR_PERM;
-    return drm_op_gem_map((struct api_drm_gem_map *)arg);
+	memcpy(&arg, input, sizeof(arg));
+	bytes = (u64)arg.count * sizeof(*arg.reqs);
+	if (arg.count == 0 || !drm_user_range(arg.reqs, bytes, 0)) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	requests = kmem_alloc((u64)arg.count * sizeof(*requests));
+	if (requests == NULL) {
+		return (-API_ERR_NOMEM);
+	}
+	for (i = 0; i < arg.count; i++) {
+		requests[i].obj_id = arg.reqs[i].obj_id;
+		requests[i].prop_id = arg.reqs[i].prop_id;
+		requests[i].value = arg.reqs[i].value;
+	}
+	rc = drm_atomic_commit(requests, arg.count, arg.flags);
+	kmem_free(requests);
+	return (drm_api_result(rc));
+}
 
-  case DRM_OP_DRIVER_SWITCH:
-    if (!is_kusr) return -API_ERR_PERM;
-    return drm_op_driver_switch((struct api_drm_driver_switch *)arg);
+static int
+drm_op_rapi_rect(struct api_drm_rapi_rect *input, int clear)
+{
+	struct api_drm_rapi_rect arg;
+	rapi_rect_t rect;
+	drm_gem_buffer_t *buffer;
 
-  default:
-    return -API_ERR_INVAL;
-  }
+	memcpy(&arg, input, sizeof(arg));
+	buffer = drm_gem_lookup(arg.handle);
+	if (buffer == NULL) {
+		return (-API_ERR_NOT_FOUND);
+	}
+	if (clear) {
+		return (drm_api_result(
+			rapi_clear(buffer, arg.pitch, arg.bpp, arg.color)));
+	}
+	rect.x = arg.x;
+	rect.y = arg.y;
+	rect.width = arg.width;
+	rect.height = arg.height;
+	return (drm_api_result(
+		rapi_fill_rect(buffer, arg.pitch, arg.bpp, rect, arg.color)));
+}
+
+static int
+drm_op_rapi_pixel(struct api_drm_rapi_pixel *input)
+{
+	struct api_drm_rapi_pixel arg;
+	drm_gem_buffer_t *buffer;
+
+	memcpy(&arg, input, sizeof(arg));
+	buffer = drm_gem_lookup(arg.handle);
+	return (buffer == NULL
+			? -API_ERR_NOT_FOUND
+			: drm_api_result(rapi_put_pixel(buffer, arg.pitch,
+				  arg.bpp, arg.x, arg.y, arg.color)));
+}
+
+static int
+drm_op_rapi_glyph(struct api_drm_rapi_glyph *input)
+{
+	struct api_drm_rapi_glyph arg;
+	drm_gem_buffer_t *buffer;
+
+	memcpy(&arg, input, sizeof(arg));
+	buffer = drm_gem_lookup(arg.handle);
+	return (buffer == NULL
+			? -API_ERR_NOT_FOUND
+			: drm_api_result(rapi_glyph(buffer, arg.pitch, arg.bpp,
+				  arg.x, arg.y, arg.c, arg.fg, arg.bg)));
+}
+
+static int
+drm_op_rapi_scroll(struct api_drm_rapi_scroll *input)
+{
+	struct api_drm_rapi_scroll arg;
+	drm_gem_buffer_t *buffer;
+
+	memcpy(&arg, input, sizeof(arg));
+	buffer = drm_gem_lookup(arg.handle);
+	return (buffer == NULL
+			? -API_ERR_NOT_FOUND
+			: drm_api_result(rapi_scroll_up(buffer, arg.pitch,
+				  arg.bpp, arg.lines, arg.bg)));
+}
+
+static int
+drm_op_rapi_blit(struct api_drm_rapi_blit *input)
+{
+	struct api_drm_rapi_blit arg;
+	rapi_rect_t rect;
+	drm_gem_buffer_t *source, *destination;
+
+	memcpy(&arg, input, sizeof(arg));
+	source = drm_gem_lookup(arg.src_handle);
+	destination = drm_gem_lookup(arg.dst_handle);
+	if (source == NULL || destination == NULL) {
+		return (-API_ERR_NOT_FOUND);
+	}
+	rect.x = arg.sx;
+	rect.y = arg.sy;
+	rect.width = arg.sw;
+	rect.height = arg.sh;
+	return (drm_api_result(rapi_blit(source, arg.src_pitch, arg.bpp, rect,
+		destination, arg.dst_pitch, arg.dx, arg.dy)));
+}
+
+static int
+drm_op_get_modes(struct api_drm_modes *out)
+{
+	drm_mode_t list[DRM_KMS_MAX_MODES];
+	struct api_drm_modes arg;
+	struct api_drm_mode *entry;
+	u32 count, i, n;
+	int rc;
+
+	memcpy(&arg, out, sizeof(arg));
+	if (arg.max_entries == 0 || arg.entries == NULL) {
+		return (-API_ERR_INVAL);
+	}
+	rc = drm_mode_get_list(list, DRM_KMS_MAX_MODES, &count);
+	if (rc != DRM_OK) {
+		return (drm_api_result(rc));
+	}
+	n = count < arg.max_entries ? count : arg.max_entries;
+	if (n != 0 && !drm_user_range(arg.entries,
+			      (u64)n * sizeof(*arg.entries), 1)) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	arg.count = n;
+	arg.current = 0;
+	arg.preferred = 0;
+	for (i = 0; i < n; i++) {
+		entry = &arg.entries[i];
+		entry->width = list[i].width;
+		entry->height = list[i].height;
+		entry->refresh = list[i].refresh;
+		entry->flags = 0;
+		if ((list[i].flags & DRM_MODE_F_CURRENT) != 0) {
+			entry->flags |= API_DRM_MODE_CURRENT;
+			arg.current = i;
+		}
+		if ((list[i].flags & DRM_MODE_F_PREFERRED) != 0) {
+			entry->flags |= API_DRM_MODE_PREFERRED;
+			arg.preferred = i;
+		}
+		if ((list[i].flags & DRM_MODE_F_EDID) != 0) {
+			entry->flags |= API_DRM_MODE_EDID;
+		}
+	}
+	arg.generation = drm_mode_generation();
+	memcpy(out, &arg, sizeof(arg));
+	return (0);
+}
+
+static int
+drm_op_set_mode(struct api_drm_set_mode *input)
+{
+	struct api_drm_set_mode	 arg;
+
+	memcpy(&arg, input, sizeof(arg));
+	return (drm_api_result(drm_mode_set(arg.width, arg.height)));
+}
+
+static int
+drm_op_driver_list(struct api_drm_driver_list *out)
+{
+	struct api_drm_driver_list arg;
+	const drm_driver_t *driver;
+	struct api_drm_driver_entry *entry;
+	u32 count, i, j;
+
+	memcpy(&arg, out, sizeof(arg));
+	count = drm_driver_available_count();
+	if (count > arg.max_entries) {
+		count = arg.max_entries;
+	}
+	if (count != 0 && !drm_user_range(arg.entries,
+				  (u64)count * sizeof(*arg.entries), 1)) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	arg.count = 0;
+	for (i = 0; i < count; i++) {
+		driver = drm_driver_available_get(i);
+		if (driver == NULL) {
+			continue;
+		}
+		entry = &arg.entries[i];
+		memset(entry, 0, sizeof(*entry));
+		entry->id = i;
+		entry->active = driver == drm_driver_get_selected();
+		if (driver->name != NULL) {
+			for (j = 0;
+				j < sizeof(entry->name) - 1 && driver->name[j];
+				j++) {
+				entry->name[j] = driver->name[j];
+			}
+		}
+		arg.count++;
+	}
+	memcpy(out, &arg, sizeof(arg));
+	return (0);
+}
+
+static int
+drm_op_driver_switch(struct api_drm_driver_switch *input)
+{
+	const drm_driver_t *driver;
+	struct api_drm_driver_switch arg;
+
+	memcpy(&arg, input, sizeof(arg));
+	driver = drm_driver_available_get(arg.id);
+	if (driver == NULL) {
+		return (-API_ERR_NOT_FOUND);
+	}
+	if (driver == drm_driver_get_selected()) {
+		return (0);
+	}
+	return (drm_api_result(drm_reinit(driver, NULL)));
+}
+
+int
+api_drm_call(u64 operation, void *argument)
+{
+	process_t *process;
+	u64 size;
+	int privileged;
+
+	if (!drm_is_ready() && operation != DRM_OP_INFO) {
+		return (-API_ERR_NODEV);
+	}
+	process = process_current();
+	privileged = proc_has_privilege(process);
+	if ((operation == DRM_OP_GEM_MAP || operation == DRM_OP_DRIVER_SWITCH ||
+		    operation == DRM_OP_SET_MODE) &&
+		!privileged) {
+		return (-API_ERR_PERM);
+	}
+	if ((operation == DRM_OP_ATOMIC_COMMIT ||
+		    operation == DRM_OP_DRIVER_SWITCH ||
+		    operation == DRM_OP_SET_MODE) &&
+		drm_auth_kernel_is_held()) {
+		return (-API_ERR_BUSY);
+	}
+	if (operation == DRM_OP_GEM_CLOSE) {
+		return (drm_api_result(drm_gem_close((u32)(u64)argument)));
+	}
+	if (operation == DRM_OP_FB_DESTROY) {
+		return (drm_api_result(
+			drm_framebuffer_destroy((u32)(u64)argument)));
+	}
+	size = drm_argument_size(operation);
+	if (size == 0) {
+		return (-API_ERR_INVAL);
+	}
+	if (!drm_user_range(argument, size, drm_argument_write(operation))) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	switch (operation) {
+	case DRM_OP_INFO:
+		return (drm_op_info(argument));
+	case DRM_OP_GEM_CREATE:
+		return (drm_op_gem_create(argument));
+	case DRM_OP_GEM_MAP:
+		return (drm_op_gem_map(argument));
+	case DRM_OP_FB_CREATE:
+		return (drm_op_fb_create(argument));
+	case DRM_OP_GET_OBJECTS:
+		return (drm_op_get_objects(argument));
+	case DRM_OP_ATOMIC_COMMIT:
+		return (drm_op_atomic_commit(argument));
+	case DRM_OP_RAPI_CLEAR:
+		return (drm_op_rapi_rect(argument, 1));
+	case DRM_OP_RAPI_FILL_RECT:
+		return (drm_op_rapi_rect(argument, 0));
+	case DRM_OP_RAPI_PUT_PIXEL:
+		return (drm_op_rapi_pixel(argument));
+	case DRM_OP_RAPI_GLYPH:
+		return (drm_op_rapi_glyph(argument));
+	case DRM_OP_RAPI_SCROLL:
+		return (drm_op_rapi_scroll(argument));
+	case DRM_OP_RAPI_BLIT:
+		return (drm_op_rapi_blit(argument));
+	case DRM_OP_DRIVER_SWITCH:
+		return (drm_op_driver_switch(argument));
+	case DRM_OP_DRIVER_LIST:
+		return (drm_op_driver_list(argument));
+	case DRM_OP_GET_MODES:
+		return (drm_op_get_modes(argument));
+	case DRM_OP_SET_MODE:
+		return (drm_op_set_mode(argument));
+	default:
+		return (-API_ERR_INVAL);
+	}
 }

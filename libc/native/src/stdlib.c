@@ -296,12 +296,12 @@ system(const char *command)
 		return (1);
 	}
 
-	argv[0] = "/bin/sh";
+	argv[0] = "/usr/bin/sh";
 	argv[1] = "-c";
 	argv[2] = command;
 	argv[3] = NULL;
 
-	pid = procSpawnNative("/bin/sh", (char *const *)argv, NULL);
+	pid = procSpawnNative("/usr/bin/sh", (char *const *)argv, NULL);
 	if (pid < 0) {
 		return (-1);
 	}

@@ -50,7 +50,7 @@ $space %export libgScrollbar, libgScrollbarThickness
 
 #include "libg_int.h"
 
-#define LIBG_SCROLL_THICK		16
+#define LIBG_SCROLL_THICK		12
 #define LIBG_SCROLL_ARROW		16
 #define LIBG_SCROLL_THUMB_MIN		18
 #define LIBG_SCROLL_ARROWS_MIN		64
@@ -168,8 +168,8 @@ libg_scroll_arrow(libg_context_t *ctx, uint32_t id, libg_rect_t rect, int axis,
 	} else if (inside) {
 		fill = ctx->style.control_hot;
 	}
-	libgFillRect(ctx, rect, fill);
-	libgStrokeRect(ctx, rect, ctx->style.panel_border);
+	libgFillRoundRect(ctx, rect, 4, fill);
+	libgStrokeRoundRect(ctx, rect, 4, ctx->theme.stroke);
 
 	half = 4;
 	cx = rect.x + rect.width / 2;
@@ -224,7 +224,7 @@ libgScrollbar(libg_context_t *ctx, uint32_t id, libg_rect_t rect, int axis,
 	mouse = (axis == LIBG_SCROLL_HORIZONTAL) ? ctx->mouse_x : ctx->mouse_y;
 	held = (ctx->mouse_buttons & LIBG_MOUSE_LEFT) != 0;
 
-	libgFillRect(ctx, rect, ctx->style.panel);
+	libgFillRoundRect(ctx, rect, 6, ctx->theme.card);
 	if (axis == LIBG_SCROLL_HORIZONTAL) {
 		libgLine(ctx, rect.x, rect.y, rect.x + rect.width, rect.y,
 		    ctx->style.panel_border);
@@ -315,8 +315,8 @@ libgScrollbar(libg_context_t *ctx, uint32_t id, libg_rect_t rect, int axis,
 		} else if (ctx->hot_id == id) {
 			fill = ctx->style.control_hot;
 		}
-		libgFillRect(ctx, part, fill);
-		libgStrokeRect(ctx, part, ctx->style.panel_border);
+		libgFillRoundRect(ctx, part, 6, fill);
+		libgStrokeRoundRect(ctx, part, 6, ctx->theme.stroke);
 	}
 
 	if (ctx->active_id == id ||

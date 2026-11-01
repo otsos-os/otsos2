@@ -26,20 +26,25 @@
 
 /* !DEFINES!
 
+$define %type int as console read status and prompt acceptance
 $define %type size_t as native object size
-$define %type api_key_event as native keyboard event
+$define %type api_key_event as a key decoded from the console stream
 $define %type rt_state as regedit tui global state
 
-$define %func rt_prompt_line as procedure with args rt_state *, label, text
-$define %func rt_prompt as function with args rt_state *, label, char *, size_t
-$define %func rt_confirm as function with args rt_state *, const char *
+$define %func rt_prompt_line as procedure with args rt_state_t *st, const char
+	*label, const char *text
+$define %func rt_prompt as function with args rt_state_t *st, const char *label,
+	char *out, size_t size
+$define %func rt_confirm as function with args rt_state_t *st, const char
+	*question
 
 */
 
 /* !SPACE!
 
 $space %internal rt_prompt_line
-$space %export rt_prompt, rt_confirm
+$space %export rt_prompt
+$space %export rt_confirm
 
 */
 
@@ -85,7 +90,9 @@ rt_prompt(rt_state_t *st, const char *label, char *out, size_t size)
 	for (;;) {
 		rt_draw(st);
 		rt_prompt_line(st, label, out);
-		rt_key_read(&ev);
+		if (rt_key_read(&ev) <= 0) {
+			return (0);
+		}
 		if (ev.key == RT_KEY_ESC) {
 			rt_status(st, "Cancelled");
 			return (0);
@@ -118,7 +125,9 @@ rt_confirm(rt_state_t *st, const char *question)
 	for (;;) {
 		rt_draw(st);
 		rt_prompt_line(st, label, "");
-		rt_key_read(&ev);
+		if (rt_key_read(&ev) <= 0) {
+			return (0);
+		}
 		if (ev.key == RT_KEY_ESC) {
 			rt_status(st, "Cancelled");
 			return (0);

@@ -37,6 +37,7 @@
 #define BOOT_INFO_FB_HEIGHT	24
 #define BOOT_INFO_FB_BPP	28
 #define BOOT_INFO_FB_TYPE	32
+#define BOOT_INFO_FB_COLOR_INFO	36
 #define BIOS_E820_MAX		64
 
 stage2_entry:
@@ -167,11 +168,12 @@ vbe_loop:
 	movw	(%si), %cx
 	cmpw	$0xffff, %cx
 	je	vbe_fallback
-	movw	%cx, vbe_mode_tmp
 	pushw	%ds
 	pushw	%si
 	xorw	%ax, %ax
 	movw	%ax, %es
+	movw	%ax, %ds
+	movw	%cx, vbe_mode_tmp
 	movw	$0x5600, %di
 	movw	$0x4f01, %ax
 	int	$0x10
@@ -187,6 +189,8 @@ vbe_loop:
 	jne	vbe_next
 	cmpb	$32, 0x5619
 	jne	vbe_next
+	cmpb	$6, 0x561b
+	jne	vbe_next
 
 	movw	vbe_mode_tmp, %bx
 	orw	$0x4000, %bx
@@ -194,19 +198,8 @@ vbe_loop:
 	int	$0x10
 	cmpw	$0x004f, %ax
 	jne	vbe_next
-	movl	0x5628, %eax
-	movl	%eax, bios_boot_info + BOOT_INFO_FB_ADDR
-	movzwl	0x5610, %eax
-	movl	%eax, bios_boot_info + BOOT_INFO_FB_PITCH
-	movzwl	0x5612, %eax
-	movl	%eax, bios_boot_info + BOOT_INFO_FB_WIDTH
-	movzwl	0x5614, %eax
-	movl	%eax, bios_boot_info + BOOT_INFO_FB_HEIGHT
-	movzbl	0x5619, %eax
-	movl	%eax, bios_boot_info + BOOT_INFO_FB_BPP
-	movl	$1, bios_boot_info + BOOT_INFO_FB_TYPE
 	addw	$4, %sp
-	jmp	vbe_done
+	jmp	vbe_save_mode
 
 vbe_next:
 	popw	%si
@@ -229,11 +222,21 @@ vbe_fallback:
 	jne	vbe_done
 	cmpb	$32, 0x5619
 	jne	vbe_done
+	cmpb	$6, 0x561b
+	jne	vbe_done
+	movw	0x5600, %ax
+	andw	$0x0091, %ax
+	cmpw	$0x0091, %ax
+	jne	vbe_done
 	movw	$0x4f02, %ax
 	movw	vbe_mode_tmp, %bx
 	int	$0x10
 	cmpw	$0x004f, %ax
 	jne	vbe_done
+
+vbe_save_mode:
+	xorw	%ax, %ax
+	movw	%ax, %ds
 	movl	0x5628, %eax
 	movl	%eax, bios_boot_info + BOOT_INFO_FB_ADDR
 	movzwl	0x5610, %eax
@@ -245,6 +248,27 @@ vbe_fallback:
 	movzbl	0x5619, %eax
 	movl	%eax, bios_boot_info + BOOT_INFO_FB_BPP
 	movl	$1, bios_boot_info + BOOT_INFO_FB_TYPE
+	/* VBE 3.0 describes the linear pitch and channel layout separately. */
+	movw	$0x561f, %si
+	cmpw	$0x0300, 0x5004
+	jb	1f
+	movzwl	0x5632, %eax
+	movl	%eax, bios_boot_info + BOOT_INFO_FB_PITCH
+	movw	$0x5636, %si
+1:
+	/* VBE size/position pairs become Multiboot position/size pairs. */
+	movb	1(%si), %al
+	movb	%al, bios_boot_info + BOOT_INFO_FB_COLOR_INFO
+	movb	0(%si), %al
+	movb	%al, bios_boot_info + BOOT_INFO_FB_COLOR_INFO + 1
+	movb	3(%si), %al
+	movb	%al, bios_boot_info + BOOT_INFO_FB_COLOR_INFO + 2
+	movb	2(%si), %al
+	movb	%al, bios_boot_info + BOOT_INFO_FB_COLOR_INFO + 3
+	movb	5(%si), %al
+	movb	%al, bios_boot_info + BOOT_INFO_FB_COLOR_INFO + 4
+	movb	4(%si), %al
+	movb	%al, bios_boot_info + BOOT_INFO_FB_COLOR_INFO + 5
 
 vbe_done:
 	popw	%ds
@@ -446,6 +470,7 @@ bios_boot_info:
 	.long	0
 	.long	0
 	.long	0
+	.space	8
 
 	.align 8
 	.global bios_mmap_count

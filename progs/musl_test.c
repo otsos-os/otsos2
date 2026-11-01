@@ -135,7 +135,7 @@ main(int argc, char *argv[])
 	{
 		pid_t	child;
 		int	status;
-		char	*args[] = { "/bin/musl_test", "exec_child", NULL };
+		char	*args[] = { "/usr/bin/musl_test", "exec_child", NULL };
 		char	*envp[] = { NULL };
 
 		child = fork();
@@ -145,7 +145,7 @@ main(int argc, char *argv[])
 		}
 		if (child == 0) {
 			printf("fork: child pid=%d\n", getpid());
-			execve("/bin/musl_test", args, envp);
+			execve("/usr/bin/musl_test", args, envp);
 			printf("fork: execve failed\n");
 			return (1);
 		}

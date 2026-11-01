@@ -5,7 +5,7 @@
  * modification, are permitted provided that the following conditions are met:
  *
  * 1. Redistributions of source code must retain the above copyright notice,
- *    this list of conditions and the following disclaimer.
+ * this list of conditions and the following disclaimer.
  *
  * 2. Redistributions in binary form must reproduce the above copyright notice,
  *    this list of conditions and the following disclaimer in the documentation
@@ -26,52 +26,32 @@
 
 /* !DEFINES!
 
-$define %type char as 8 bit signed
-$define %type u8 as 8 bit unsigned
-$define %type u32 as 32 bit unsigned
-$define %type int as 32 bit signed
-
-$define %func console_init as procedure with args void
 $define %func console_early_init as procedure with args void
-$define %func console_is_initialized as function with args void
-$define %func console_reinit as procedure with args void
-$define %func console_putchar as procedure with args char
-$define %func console_puts as procedure with args const char *
-$define %func printf as procedure with args const char *, ...
-$define %func clear_scr as procedure with args void
-$define %func console_set_color as procedure with args u8
-$define %func console_color_rgb as function with args u8
-$define %func console_put_entry_at as procedure with args char, u8, int, int
-$define %func console_get_width as function with args void
-$define %func console_get_height as function with args void
+$define %func console_putchar as procedure with args char c
+$define %func console_puts as procedure with args const char *s
+$define %func printf as procedure with args const char *fmt, ...
 
 */
 
 /* !SPACE!
 
-$space %export console_init, console_early_init
-$space %export console_is_initialized, console_reinit
-$space %export console_putchar, console_puts, printf, clear_scr
-$space %export console_set_color, console_color_rgb, console_put_entry_at
-$space %export console_get_width, console_get_height
+$space %export console_early_init
+$space %export console_putchar
+$space %export console_puts
+$space %export printf
 
 */
 
 #ifndef KERNEL_CONSOLE_CONSOLE_H
 #define KERNEL_CONSOLE_CONSOLE_H
 
-#include <mlibc/mlibc.h>
-void	console_init(void);
-void	console_early_init(void);
-int	console_is_initialized(void);
-void	console_reinit(void);
-void	console_putchar(char c);
-void	console_puts(const char *s);
-void	printf(const char *fmt, ...);
-void	clear_scr(void);
-void	console_set_color(u8 color);
-u32	console_color_rgb(u8 attr);
-void	console_put_entry_at(char c, u8 color, int x, int y);
-int	console_get_width(void);
-int	console_get_height(void);
+void
+console_early_init(void);
+void
+console_putchar(char c);
+void
+console_puts(const char *s);
+void
+printf(const char *fmt, ...);
+
 #endif

@@ -41,6 +41,10 @@ $define %func usb_bulk_submit as function with args usb_device_t *, endpoint, vo
 $define %func usb_interrupt_submit as function with args usb_device_t *, endpoint, void *, u32, callback, void *
 $define %func usb_set_interface as function with args usb_device_t *, u8, u8
 $define %func usb_interface_get as function with args device_t
+$define %func usb_controller_count as function with args void
+$define %func usb_controller_get as function with args u32
+$define %func usb_device_string as function with args usb_device_t *, u8,
+	char *, u32
 $define %func usb_log_printf as function with args const char *, ...
 $define %func usb_log_flush as procedure with args void
 
@@ -53,6 +57,7 @@ $space %export usb_control_transfer, usb_bulk_transfer, usb_interrupt_submit
 $space %export usb_bulk_submit
 $space %export usb_set_interface
 $space %export usb_interface_get
+$space %export usb_controller_count, usb_controller_get, usb_device_string
 $space %export usb_log_printf, usb_log_flush
 
 */
@@ -153,6 +158,7 @@ typedef struct usb_controller_ops {
 } usb_controller_ops_t;
 
 typedef struct usb_device {
+	u64			id;
 	struct usb_controller	*controller;
 	device_t		bus_device;
 	u8			address;
@@ -167,10 +173,14 @@ typedef struct usb_device {
 	u8			device_subclass;
 	u8			device_protocol;
 	u8			interface_count;
+	u8			descriptor[18];
+	u8			*config_descriptor;
+	u32			config_length;
 	usb_interface_t	interfaces[USB_MAX_INTERFACES];
 } usb_device_t;
 
 typedef struct usb_controller {
+	struct usb_controller		*next;
 	const usb_controller_ops_t	*ops;
 	void				*priv;
 	device_t				bus_device;
@@ -180,6 +190,7 @@ typedef struct usb_controller {
 	u8				retry_ticks[USB_MAX_PORTS];
 	u8				fail_count[USB_MAX_PORTS];
 	u8				port_count;
+	u32				id;
 } usb_controller_t;
 
 int	usb_controller_init(usb_controller_t *controller,
@@ -199,6 +210,9 @@ int	usb_interrupt_submit(usb_device_t *dev, usb_endpoint_t *ep,
 int	usb_set_interface(usb_device_t *dev, u8 interface_number,
 	    u8 alternate);
 usb_interface_t	*usb_interface_get(device_t dev);
+u32		usb_controller_count(void);
+usb_controller_t *usb_controller_get(u32 index);
+int		usb_device_string(usb_device_t *dev, u8 index, char *buf, u32 size);
 int		usb_log_printf(const char *fmt, ...);
 void		usb_log_flush(void);
 

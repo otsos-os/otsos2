@@ -73,7 +73,7 @@ newbus_config_policy_enabled(void)
 	if (!cm_is_initialized()) {
 		return (0);
 	}
-	return (cm_get_bool_default(NEWBUS_CONFIG_HIVE, "Newbus",
+	return (cm_get_bool_default(0, NEWBUS_CONFIG_HIVE, "Newbus",
 	    "PolicyEnabled", 1));
 }
 
@@ -83,7 +83,7 @@ newbus_config_bool(const char *key, const char *value, int default_val)
 	if (!cm_is_initialized() || !newbus_config_policy_enabled()) {
 		return (default_val ? 1 : 0);
 	}
-	return (cm_get_bool_default(NEWBUS_CONFIG_HIVE, key, value,
+	return (cm_get_bool_default(0, NEWBUS_CONFIG_HIVE, key, value,
 	    default_val));
 }
 
@@ -238,7 +238,7 @@ newbus_config_driver_get_u32(const char *driver_name, const char *value,
 	    driver_name) != 0) {
 		return (default_val);
 	}
-	return (cm_get_u32_default(NEWBUS_CONFIG_HIVE, key, value,
+	return (cm_get_u32_default(0, NEWBUS_CONFIG_HIVE, key, value,
 	    default_val));
 }
 
@@ -259,6 +259,6 @@ newbus_config_driver_get_string(const char *driver_name, const char *value,
 		out[out_size - 1] = '\0';
 		return (0);
 	}
-	return (cm_get_string_default(NEWBUS_CONFIG_HIVE, key, value,
+	return (cm_get_string_default(0, NEWBUS_CONFIG_HIVE, key, value,
 	    out, out_size, default_val));
 }

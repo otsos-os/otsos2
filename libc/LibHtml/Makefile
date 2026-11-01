@@ -18,7 +18,7 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 LIB = lib/libhtml.a
 SRC = src/html_parser.c src/html_layout.c src/html_render.c
 OBJ = $(SRC:src/%.c=build/%.o)
-HDR = include/html.h
+HDR = include/html.h $(LIBCSS_DIR)/include/css.h
 
 .PHONY: all clean
 

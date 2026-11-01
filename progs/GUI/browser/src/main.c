@@ -1,18 +1,52 @@
 /* !DEFINES!
 
+$define %type FILE as buffered diagnostics over an entity I/O handle
 $define %type browser_main as application entry point
-$define %func main as start with args int, char **, char **
+
+$define %func browser_present_cb as function with args void *userdata, const
+	struct srapi_region *region
+$define %func browser_wait_surface as function with args sprot_connection_t
+	*conn, sprot_surface_t *surface
+$define %func main as start with args int argc, char **argv, char **envp
 
 */
 
 /* !SPACE!
 
-$space %internal browser_present_cb, browser_wait_surface
+$space %internal browser_present_cb
+$space %internal browser_wait_surface
 $space %export main
 
 */
 
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
+
 #include <browser.h>
+#include <web_api.h>
 #include <errno.h>
 #include <native.h>
 #include <stdio.h>
@@ -35,11 +69,12 @@ browser_present_cb(void *userdata, const struct srapi_region *region)
 	}
 	if (region != NULL) {
 		if (sprot_damage(surface, (int32_t)region->x,
-		    (int32_t)region->y, region->width, region->height) != 0) {
+			    (int32_t)region->y, region->width,
+			    region->height) != 0) {
 			return (-1);
 		}
 	} else if (sprot_damage(surface, 0, 0, sprot_surface_width(surface),
-	    sprot_surface_height(surface)) != 0) {
+			   sprot_surface_height(surface)) != 0) {
 		return (-1);
 	}
 	return (sprot_commit(surface));
@@ -63,7 +98,7 @@ browser_wait_surface(sprot_connection_t *conn, sprot_surface_t *surface)
 			continue;
 		}
 		if (event.kind == SPROT_EVENT_SURFACE_CREATED &&
-		    sprot_surface_id(surface) != 0) {
+			sprot_surface_id(surface) != 0) {
 			return (0);
 		}
 		if (event.kind == SPROT_EVENT_DISCONNECT) {
@@ -79,16 +114,33 @@ main(int argc, char **argv, char **envp)
 	browser_state_t	st;
 	sprot_event_t	event;
 	libg_style_t	style;
+	sprot_window_options_t window_options;
 	const char	*start_url;
-	int		ret, burst;
+	int		ret, burst, i, options;
 
 	(void)envp;
 	personality(0);
 
-	start_url = BROWSER_DEFAULT_URL;
-	if (argc >= 2 && argv[1] != NULL && argv[1][0] != '\0') {
-		start_url = argv[1];
+	start_url = NULL;
+	options = 1;
+	browser_log_enabled = 0;
+	for (i = 1; i < argc; i++) {
+		if (argv[i] == NULL || argv[i][0] == '\0')
+			continue;
+		if (options && strcmp(argv[i], "-log") == 0) {
+			browser_log_enabled = 1;
+		} else if (options && strcmp(argv[i], "--") == 0) {
+			options = 0;
+		} else if ((options && argv[i][0] == '-') ||
+			   start_url != NULL) {
+			fputs("Usage: browser [-log] [--] [URL]\n", stderr);
+			return (1);
+		} else {
+			start_url = argv[i];
+		}
 	}
+	if (start_url == NULL)
+		start_url = BROWSER_DEFAULT_URL;
 
 	memset(&st, 0, sizeof(st));
 	st.width = BROWSER_DEF_W;
@@ -98,21 +150,28 @@ main(int argc, char **argv, char **envp)
 
 	st.conn = sprot_connect(SPROT_DEFAULT_SERVICE);
 	if (st.conn == NULL) {
-		termPrint("browser: cannot connect to SWM / Sprot service\n");
+		fputs("browser: cannot connect to SWM / Sprot service\n",
+			stderr);
 		return (1);
 	}
 
 	st.surface = sprot_create_surface(st.conn, st.width, st.height);
-	if (st.surface == NULL || browser_wait_surface(st.conn, st.surface) != 0) {
-		termPrint("browser: cannot create surface\n");
+	if (st.surface == NULL ||
+		browser_wait_surface(st.conn, st.surface) != 0) {
+		fputs("browser: cannot create surface\n", stderr);
 		sprot_disconnect(st.conn);
 		return (1);
 	}
 
-	if (sprot_set_role(st.surface, SPROT_SURFACE_ROLE_TOPLEVEL, 0, 70, 45) != 0 ||
-	    sprot_set_title(st.surface, "Dillo: Web Browser") != 0 ||
-	    sprot_set_visible(st.surface, 1) != 0) {
-		termPrint("browser: failed to configure window surface\n");
+	sprot_window_options_init(&window_options);
+	window_options.min_width = 320;
+	window_options.min_height = 200;
+	if (sprot_set_role(st.surface, SPROT_SURFACE_ROLE_TOPLEVEL, 0, 70,
+		    45) != 0 ||
+		sprot_set_window_options(st.surface, &window_options) != 0 ||
+		sprot_set_title(st.surface, "Dillo: Web Browser") != 0 ||
+		sprot_set_visible(st.surface, 1) != 0) {
+		fputs("browser: failed to configure window surface\n", stderr);
 		sprot_destroy_surface(st.surface);
 		sprot_disconnect(st.conn);
 		return (1);
@@ -120,11 +179,11 @@ main(int argc, char **argv, char **envp)
 
 	libgDefaultStyle(&style);
 	style.background = 0xFFEDEAE6;
-	ret = libgCreateForTarget(sprot_surface_pixels(st.surface),
-	    st.width, st.height, sprot_surface_stride(st.surface),
-	    browser_present_cb, st.surface, &style, &st.ui);
+	ret = libgCreateForTarget(sprot_surface_pixels(st.surface), st.width,
+		st.height, sprot_surface_stride(st.surface), browser_present_cb,
+		st.surface, &style, &st.ui);
 	if (ret != LIBG_OK || st.ui == NULL) {
-		termPrint("browser: LibG initialization failed\n");
+		fputs("browser: LibG initialization failed\n", stderr);
 		sprot_destroy_surface(st.surface);
 		sprot_disconnect(st.conn);
 		return (1);
@@ -133,19 +192,21 @@ main(int argc, char **argv, char **envp)
 	browser_ui_init(&st);
 	st.kq = eventKqueue();
 	if (st.kq < 0) {
-		termPrint("browser: cannot open kqueue\n");
+		fputs("browser: cannot open kqueue\n", stderr);
 		libgDestroy(st.ui);
 		sprot_destroy_surface(st.surface);
 		sprot_disconnect(st.conn);
 		return (1);
 	}
 	browser_loader_init(&st.loader, st.kq);
+	browser_images_init(&st);
 	browser_navigate(&st, start_url);
 	browser_draw(&st);
 
 	burst = 0;
 	while (st.running) {
-		ret = sprot_poll_event(st.conn, &event, st.dirty_flags ? 0 : 20);
+		ret = sprot_poll_event(st.conn, &event,
+			st.dirty_flags ? 0 : 20);
 		if (ret < 0) {
 			st.running = 0;
 			break;
@@ -158,6 +219,10 @@ main(int argc, char **argv, char **envp)
 			}
 		}
 		burst = 0;
+		browser_apply_resize(&st);
+		if (!st.running) {
+			break;
+		}
 
 		/*
 		 * Advance the in-flight load once per pass; it arms the
@@ -170,6 +235,8 @@ main(int argc, char **argv, char **envp)
 		}
 	}
 
+	browser_images_abort(&st);
+	browser_web_free(&st);
 	if (st.layout != NULL) {
 		html_layout_free(st.layout);
 	}

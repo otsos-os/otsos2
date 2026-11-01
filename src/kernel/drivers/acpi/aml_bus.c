@@ -61,11 +61,14 @@ aml_bus_identify(driver_t *driver, device_t parent)
 static int
 aml_bus_probe(device_t dev)
 {
+	u32	cursor;
+
 	(void)dev;
 	if (!acpi_is_initialized()) {
 		return (-1);
 	}
-	if (acpi_find_table("DSDT") == NULL &&
+	cursor = 0;
+	if (acpi_table_next("DSDT", &cursor) == NULL &&
 	    acpi_get_fadt() == NULL) {
 		return (-1);
 	}

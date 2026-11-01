@@ -26,18 +26,23 @@
 
 /* !DEFINES!
 
-$define %type api_key_event as native keyboard event
+$define %type api_con_mode as saved console byte processing settings
+$define %type api_key_event as a key decoded from the console stream
 $define %type rt_state as regedit tui global state
 
-$define %func rt_start_path as function with args rt_state *, const char *
-$define %func rt_run as procedure with args rt_state *
-$define %func rt_main as function with args const char *
+$define %func rt_start_path as function with args rt_state_t *st, const char
+	*text
+$define %func rt_run as procedure with args rt_state_t *st
+$define %func rt_store_select_screen as function with args rt_state_t *st
+$define %func rt_main as function with args const char *path
 
 */
 
 /* !SPACE!
 
-$space %internal rt_start_path, rt_run
+$space %internal rt_start_path
+$space %internal rt_run
+$space %internal rt_store_select_screen
 $space %export rt_main
 
 */
@@ -48,6 +53,9 @@ $space %export rt_main
 #include <regedit/regedit.h>
 #include <string.h>
 #include "tui.h"
+
+#define RT_STORE_COLOR_HEADER	36
+#define RT_STORE_COLOR_SELECT	92
 
 static rt_state_t	rt_state;
 
@@ -76,7 +84,7 @@ rt_run(rt_state_t *st)
 	rt_reload(st);
 	if (st->path.hive[0] != '\0' && !st->loaded) {
 		rt_status_fmt(st, "%s: %s", st->path.hive,
-		    re_error(errno != 0 ? errno : ENOENT));
+			re_error(errno != 0 ? errno : ENOENT));
 		re_path_reset(&st->path);
 		rt_reload(st);
 	}
@@ -85,21 +93,105 @@ rt_run(rt_state_t *st)
 	}
 	while (!st->quit) {
 		rt_draw(st);
-		rt_key_read(&ev);
+		if (rt_key_read(&ev) <= 0) {
+			st->quit = 1;
+			break;
+		}
 		rt_dispatch(st, &ev);
 	}
 	rt_screen_reset();
 	rt_screen_clear();
 }
 
+static int
+rt_store_select_screen(rt_state_t *st)
+{
+	struct api_key_event	ev;
+	const char		*items[2];
+	int			sel;
+	int			row;
+
+	if (re_store_decided()) {
+		return (0);
+	}
+	items[0] = "System    /conf/registry.hpk";
+	items[1] = "Userspace /usr/conf/registry.hpk";
+	sel = 0;
+	row = 0;
+	rt_screen_clear();
+	for (;;) {
+		rt_screen_home();
+		rt_screen_color(RT_STORE_COLOR_HEADER);
+		rt_screen_put(" regedit - select registry store\r\n");
+		rt_screen_reset();
+		rt_screen_put("\r\n");
+		for (row = 0; row < 2; row++) {
+			if (row == sel) {
+				rt_screen_color(RT_STORE_COLOR_SELECT);
+				rt_screen_put(" > ");
+			} else {
+				rt_screen_put("   ");
+			}
+			rt_screen_put(items[row]);
+			rt_screen_put("\r\n");
+			rt_screen_reset();
+		}
+		rt_screen_put("\r\nUp/Down choose, Enter confirm, Q quit\r\n");
+		if (rt_key_read(&ev) <= 0) {
+			st->quit = 1;
+			break;
+		}
+		if (ev.key == RT_KEY_UP) {
+			if (sel > 0) {
+				sel--;
+			}
+			continue;
+		}
+		if (ev.key == RT_KEY_DOWN) {
+			if (sel < 1) {
+				sel++;
+			}
+			continue;
+		}
+		if (ev.key == RT_KEY_ENTER || ev.key == RT_KEY_KP_ENTER) {
+			break;
+		}
+		if (ev.ch == 'q' || ev.ch == 'Q') {
+			st->quit = 1;
+			break;
+		}
+	}
+	if (st->quit) {
+		rt_screen_reset();
+		rt_screen_clear();
+		return (-1);
+	}
+	re_store_select(sel == 0 ? 0 : 1);
+	rt_screen_reset();
+	rt_screen_clear();
+	return (0);
+}
+
 int
 rt_main(const char *path)
 {
+	struct api_con_mode saved;
+	int input;
+
+	input = ioGetStandard(IO_STANDARD_INPUT);
+	if (conEnterRaw(input, &saved) < 0) {
+		return (RG_UNAVAILABLE);
+	}
 	memset(&rt_state, 0, sizeof(rt_state));
 	rt_state.rows = RT_ROWS_MIN;
 	rt_state.cols = RT_COLS_MIN;
-	inputFlush();
+	(void)conFlush(input, CON_FLUSH_INPUT);
+	if (rt_store_select_screen(&rt_state) != 0) {
+		(void)conRestoreMode(input, &saved);
+		return (RG_OK);
+	}
 	(void)rt_start_path(&rt_state, path);
 	rt_run(&rt_state);
+	(void)conRestoreMode(input, &saved);
 	return (RG_OK);
 }

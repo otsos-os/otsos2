@@ -58,7 +58,7 @@ copy_user_path(const char *path, char *out)
 	}
 
 	len = 0;
-	while (len < 255) {
+	while (len < API_FS_PATH_MAX - 1) {
 		if (!is_user_address(path + len, 1)) {
 			return (-API_ERR_BAD_ADDR);
 		}
@@ -79,8 +79,8 @@ copy_user_path(const char *path, char *out)
 int
 api_data_dir(u32 op, const char *path, const char *newpath)
 {
-	char	kpath[256];
-	char	knewpath[256];
+	char	kpath[API_FS_PATH_MAX];
+	char	knewpath[API_FS_PATH_MAX];
 	int	ret;
 
 	ret = copy_user_path(path, kpath);

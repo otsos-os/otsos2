@@ -1,7 +1,52 @@
+/* !DEFINES!
+$define %func convert_scancode_to_doom as function with args scancode
+$define %func queue_key_event as procedure with args pressed, key
+$define %func compute_fit as procedure with args width, height
+$define %func clear_surface as procedure with args void
+$define %func scale_row as procedure with args destination, source, x_step
+$define %func blit_scaled as procedure with args destination, stride
+$define %func resize_surface as function with args width, height
+$define %func poll_sprot_events as procedure with args timeout_ms
+$define %func cleanup_sprot as procedure with args void
+$define %func wait_surface_ready as function with args connection, surface
+$define %func DG_Init as procedure with args void
+$define %func DG_DrawFrame as procedure with args void
+$define %func DG_SleepMs as procedure with args milliseconds
+$define %func DG_GetTicksMs as function with args void
+$define %func DG_GetKey as function with args pressed, key
+$define %func DG_SetWindowTitle as procedure with args title
+$define %func main as start with args argc, argv
+*/
+/* !SPACE!
+$space %internal convert_scancode_to_doom, queue_key_event, compute_fit
+$space %internal clear_surface, scale_row, blit_scaled, resize_surface
+$space %internal poll_sprot_events, cleanup_sprot, wait_surface_ready
+$space %export DG_Init, DG_DrawFrame, DG_SleepMs, DG_GetTicksMs, DG_GetKey
+$space %export DG_SetWindowTitle, main
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
- * SWM / Sprot platform backend for DoomGeneric (Native otsos ABI)
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
  */
 
 #include "doomgeneric/doomgeneric/doomkeys.h"
@@ -259,14 +304,18 @@ blit_scaled(uint32_t *dst, uint32_t dst_stride_px)
 static int
 resize_surface(uint32_t width, uint32_t height)
 {
+	void *pixels;
+
 	if (s_surface == NULL || width == 0 || height == 0) {
 		return (-1);
 	}
-	if (width == s_surface_w && height == s_surface_h) {
-		return (0);
-	}
+	pixels = sprot_surface_pixels(s_surface);
 	if (sprot_resize_surface(s_surface, width, height) != 0) {
 		return (-1);
+	}
+	if (width == s_surface_w && height == s_surface_h &&
+	    pixels == sprot_surface_pixels(s_surface)) {
+		return (0);
 	}
 
 	s_surface_w = sprot_surface_width(s_surface);

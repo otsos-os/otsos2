@@ -77,7 +77,16 @@ const Mb2Framebuffer = extern struct {
 	height: u32,
 	bpp: u32,
 	type: u32,
+	color_info: [6]u8,
 };
+
+comptime {
+	if (@sizeOf(Mb2Framebuffer) != 40 or
+		@offsetOf(Mb2Framebuffer, "color_info") != 28)
+	{
+		@compileError("UEFI framebuffer ABI mismatch");
+	}
+}
 
 const Mb2MmapEntry = extern struct {
 	base_addr: u64,
@@ -94,12 +103,23 @@ const ModuleCtx = struct {
 const CfsrEntry = extern struct {
 	status: u8,
 	type: u8,
-	name: [30]u8,
-	size: u32 align(1),
+	flags: u16 align(1),
+	name: [256]u8,
+	size: u64 align(1),
 	start_block: u32 align(1),
 	parent_block: u32 align(1),
+	inode: u64 align(1),
 	nlink: u32 align(1),
-	reserved: [12]u8,
+	mode: u32 align(1),
+	uid: u32 align(1),
+	gid: u32 align(1),
+	atime: i64 align(1),
+	mtime: i64 align(1),
+	ctime: i64 align(1),
+	atime_nsec: u32 align(1),
+	mtime_nsec: u32 align(1),
+	ctime_nsec: u32 align(1),
+	reserved: [48]u8,
 };
 
 const CfsrVolume = extern struct {
@@ -471,22 +491,25 @@ fn loadCfsKernel(bs: *BootServices) !CfsBoot {
 	if (cfsr_lookup(&cfs_vol, CFS_KERNEL_PATH, &file) != 0) {
 		return BootError.KernelNotFound;
 	}
-	if (file.type != CFSR_TYPE_FILE or file.size == 0) {
+	if (file.type != CFSR_TYPE_FILE or file.size == 0 or
+		file.size > std.math.maxInt(u32))
+	{
 		return BootError.KernelNotFound;
 	}
-	const addr = try stagePages(bs, file.size);
+	const size: u32 = @intCast(file.size);
+	const addr = try stagePages(bs, size);
 	var got: u32 = 0;
-	if (cfsr_read(&cfs_vol, &file, @ptrFromInt(addr), file.size, &got) != 0 or
-		got != file.size)
+	if (cfsr_read(&cfs_vol, &file, @ptrFromInt(addr), size, &got) != 0 or
+		got != size)
 	{
 		return BootError.FileReadFailed;
 	}
 	puts("[UEFI] chainfs kernel ");
-	puthex(file.size);
+	puthex(size);
 	puts(" bytes\n");
 	return .{
 		.stage = addr,
-		.size = file.size,
+		.size = size,
 	};
 }
 
@@ -497,27 +520,30 @@ fn loadCfsCmseed(bs: *BootServices, mb: *Mb2Builder) !void {
 	if (cfsr_lookup(&cfs_vol, CFS_CMSEED_PATH, &file) != 0) {
 		return BootError.ModuleLoadFailed;
 	}
-	if (file.type != CFSR_TYPE_FILE or file.size == 0) {
+	if (file.type != CFSR_TYPE_FILE or file.size == 0 or
+		file.size > std.math.maxInt(u32))
+	{
 		return BootError.ModuleLoadFailed;
 	}
 
-	const addr = try stagePages(bs, file.size);
+	const size: u32 = @intCast(file.size);
+	const addr = try stagePages(bs, size);
 	var got: u32 = 0;
-	if (cfsr_read(&cfs_vol, &file, @ptrFromInt(addr), file.size,
-		&got) != 0 or got != file.size)
+	if (cfsr_read(&cfs_vol, &file, @ptrFromInt(addr), size,
+		&got) != 0 or got != size)
 	{
 		return BootError.FileReadFailed;
 	}
-	if (addr + file.size > std.math.maxInt(u32)) {
+	if (addr > std.math.maxInt(u32) - @as(usize, size)) {
 		return BootError.ModuleLoadFailed;
 	}
-	if (mb2_add_module(mb, @intCast(addr), @intCast(addr + file.size),
+	if (mb2_add_module(mb, @intCast(addr), @intCast(addr + size),
 		CFS_CMSEED_NAME) != 0)
 	{
 		return BootError.ModuleLoadFailed;
 	}
 	puts("[UEFI] module cmseed ");
-	puthex(file.size);
+	puthex(size);
 	puts(" bytes\n");
 }
 
@@ -567,6 +593,18 @@ fn readBootpack(bs: *BootServices, root: *File) !FileImage {
 	};
 }
 
+fn framebufferChannel(mask: u32) ![2]u8 {
+	if (mask == 0) {
+		return BootError.GopUnavailable;
+	}
+	const position: u5 = @intCast(@ctz(mask));
+	const channel = mask >> position;
+	if ((channel & (channel +% 1)) != 0) {
+		return BootError.GopUnavailable;
+	}
+	return .{ @intCast(position), @intCast(@popCount(channel)) };
+}
+
 fn setupFramebuffer(bs: *BootServices) !Mb2Framebuffer {
 	const gop = (try bs.locateProtocol(GraphicsOutput, null)) orelse {
 		return BootError.GopUnavailable;
@@ -575,13 +613,65 @@ fn setupFramebuffer(bs: *BootServices) !Mb2Framebuffer {
 
 	const mode = gop.mode;
 	const info = mode.info;
+	var masks: GraphicsOutput.PixelBitmask = undefined;
+	switch (info.pixel_format) {
+		.red_green_blue_reserved_8_bit_per_color => {
+			masks = .{
+				.red_mask = 0x000000ff,
+				.green_mask = 0x0000ff00,
+				.blue_mask = 0x00ff0000,
+				.reserved_mask = 0xff000000,
+			};
+		},
+		.blue_green_red_reserved_8_bit_per_color => {
+			masks = .{
+				.red_mask = 0x00ff0000,
+				.green_mask = 0x0000ff00,
+				.blue_mask = 0x000000ff,
+				.reserved_mask = 0xff000000,
+			};
+		},
+		.bit_mask => masks = info.pixel_information,
+		.blt_only => return BootError.GopUnavailable,
+	}
+	const red = try framebufferChannel(masks.red_mask);
+	const green = try framebufferChannel(masks.green_mask);
+	const blue = try framebufferChannel(masks.blue_mask);
+	const colors = masks.red_mask | masks.green_mask | masks.blue_mask;
+	if ((masks.red_mask & masks.green_mask) != 0 or
+		(masks.red_mask & masks.blue_mask) != 0 or
+		(masks.green_mask & masks.blue_mask) != 0 or
+		(colors & masks.reserved_mask) != 0)
+	{
+		return BootError.GopUnavailable;
+	}
+	const bits: u32 = 32 - @as(u32, @clz(colors | masks.reserved_mask));
+	const bytes_per_pixel = (bits + 7) / 8;
+	const pitch = @as(u64, info.pixels_per_scan_line) * bytes_per_pixel;
+	if (bytes_per_pixel < 2 or bytes_per_pixel > 4 or
+		pitch > std.math.maxInt(u32) or mode.frame_buffer_base == 0 or
+		info.horizontal_resolution == 0 or
+		info.vertical_resolution == 0 or
+		info.pixels_per_scan_line < info.horizontal_resolution)
+	{
+		return BootError.GopUnavailable;
+	}
+	const size = pitch * info.vertical_resolution;
+	if (size > mode.frame_buffer_size or
+		mode.frame_buffer_base > std.math.maxInt(u64) - size)
+	{
+		return BootError.GopUnavailable;
+	}
 	return .{
 		.addr = mode.frame_buffer_base,
-		.pitch = info.pixels_per_scan_line * 4,
+		.pitch = @intCast(pitch),
 		.width = info.horizontal_resolution,
 		.height = info.vertical_resolution,
-		.bpp = 32,
+		.bpp = bytes_per_pixel * 8,
 		.type = 1,
+		.color_info = .{
+			red[0], red[1], green[0], green[1], blue[0], blue[1],
+		},
 	};
 }
 

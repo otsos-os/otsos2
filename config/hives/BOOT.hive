@@ -28,199 +28,272 @@ hive BOOT @access(read=user, add=kusr, edit=kusr) {
 	}
 
 	key Modules.init {
-		string Dest = "/bin/init"
+		string Dest = "/usr/bin/init"
 	}
 
 	key Modules.yes {
-		string Dest = "/bin/yes"
+		string Dest = "/usr/bin/yes"
 	}
 
 	key Modules.fetch {
-		string Dest = "/bin/fetch"
+		string Dest = "/usr/bin/fetch"
+	}
+
+	key Modules.dpkg-deb {
+		string Dest = "/usr/bin/dpkg-deb"
+	}
+	key Modules.apt-cache {
+		string Dest = "/usr/bin/apt-cache"
+	}
+	key Modules.apt {
+		string Dest = "/usr/bin/apt"
+	}
+	key Modules.dcerts {
+		string Dest = "/usr/bin/dcerts"
 	}
 
 	key Modules.sh {
-		string Dest = "/bin/sh"
+		string Dest = "/usr/bin/sh"
 	}
 
 	key Modules.ls {
-		string Dest = "/bin/ls"
+		string Dest = "/usr/bin/ls"
 	}
 
 	key Modules.cat {
-		string Dest = "/bin/cat"
+		string Dest = "/usr/bin/cat"
 	}
 
 	key Modules.touch {
-		string Dest = "/bin/touch"
+		string Dest = "/usr/bin/touch"
 	}
 
 	key Modules.pwd {
-		string Dest = "/bin/pwd"
+		string Dest = "/usr/bin/pwd"
 	}
 
 	key Modules.whoami {
-		string Dest = "/bin/whoami"
+		string Dest = "/usr/bin/whoami"
 	}
 
 	key Modules.rm {
-		string Dest = "/bin/rm"
+		string Dest = "/usr/bin/rm"
 	}
 
 	key Modules.mkdir {
-		string Dest = "/bin/mkdir"
+		string Dest = "/usr/bin/mkdir"
 	}
 
 	key Modules.rmdir {
-		string Dest = "/bin/rmdir"
+		string Dest = "/usr/bin/rmdir"
 	}
 
 	key Modules.cp {
-		string Dest = "/bin/cp"
+		string Dest = "/usr/bin/cp"
 	}
 
 	key Modules.mv {
-		string Dest = "/bin/mv"
+		string Dest = "/usr/bin/mv"
 	}
 
 	key Modules.mmod {
-		string Dest = "/bin/mmod"
+		string Dest = "/usr/bin/mmod"
 	}
 
 	key Modules.unzip {
-		string Dest = "/bin/unzip"
+		string Dest = "/usr/bin/unzip"
 	}
 
 	key Modules.profile {
-		string Dest = "/bin/profile"
+		string Dest = "/usr/bin/profile"
 	}
 
 	key Modules.lse {
-		string Dest = "/bin/lse"
+		string Dest = "/usr/bin/lse"
 	}
 
 	key Modules.ecat {
-		string Dest = "/bin/ecat"
+		string Dest = "/usr/bin/ecat"
 	}
 
 	key Modules.wavplay {
-		string Dest = "/bin/wavplay"
+		string Dest = "/usr/bin/wavplay"
 	}
 
 	key Modules.oven {
-		string Dest = "/bin/oven"
+		string Dest = "/usr/bin/oven"
 	}
 
 	key Modules.regedit {
-		string Dest = "/bin/regedit"
+		string Dest = "/usr/bin/regedit"
 	}
 
 	key Modules.install {
-		string Dest = "/bin/install"
+		string Dest = "/usr/bin/install"
 	}
 
 	key Modules.cursord {
-		string Dest = "/bin/cursord"
+		string Dest = "/usr/bin/cursord"
 	}
 
 	key Modules.srapi_demo {
-		string Dest = "/bin/srapi_demo"
+		string Dest = "/usr/bin/srapi_demo"
 	}
 
 	key Modules.swm {
-		string Dest = "/bin/swm"
+		string Dest = "/usr/bin/swm"
 	}
 
 	key Modules.de {
-		string Dest = "/bin/de"
+		string Dest = "/usr/bin/de"
 	}
 
 	key Modules.term {
-		string Dest = "/bin/term"
+		string Dest = "/usr/bin/term"
 	}
 
 	key Modules.browser {
-		string Dest = "/bin/browser"
+		string Dest = "/usr/bin/browser"
+	}
+
+	key Modules.fm {
+		string Dest = "/usr/bin/fm"
+	}
+
+	key Modules.fm-so {
+		string Dest = "/usr/lib/fm.so"
+	}
+
+	key Modules.pv {
+		string Dest = "/usr/bin/pv"
+	}
+
+	key Modules.notepad {
+		string Dest = "/usr/bin/notepad"
+	}
+
+	key Modules.notepad-ui {
+		string Dest = "/usr/share/notepad/notepad.xml"
+	}
+
+	key Modules.settings {
+		string Dest = "/usr/bin/settings"
+	}
+
+	key Modules.settings-ui {
+		string Dest = "/usr/share/settings/settings.xml"
+	}
+
+	key Modules.keymap-us {
+		string Dest = "/usr/share/keymaps/us.kmap"
+	}
+
+	key Modules.keymap-ru {
+		string Dest = "/usr/share/keymaps/ru.kmap"
+	}
+
+	key Modules.keymap-ua {
+		string Dest = "/usr/share/keymaps/ua.kmap"
+	}
+
+	key Modules.about {
+		string Dest = "/usr/bin/about"
+	}
+
+	key Modules.about-ui {
+		string Dest = "/usr/share/about/about.xml"
+	}
+
+	key Modules.icon-settings-svg {
+		string Dest = "/usr/icons/programs/settings.svg"
+	}
+
+	key Modules.icon-about-svg {
+		string Dest = "/usr/icons/programs/about.svg"
+	}
+
+	key Modules.tclient-ui {
+		string Dest = "/usr/share/tclient/tclient.xml"
 	}
 
 	key Modules.tclient {
-		string Dest = "/bin/tclient"
+		string Dest = "/usr/bin/tclient"
 	}
 
 	key Modules.udp_echo {
-		string Dest = "/bin/udp_echo"
+		string Dest = "/usr/bin/udp_echo"
 	}
 
 	key Modules.tcp_echo {
-		string Dest = "/bin/tcp_echo"
+		string Dest = "/usr/bin/tcp_echo"
 	}
 
 	key Modules.send {
-		string Dest = "/bin/send"
+		string Dest = "/usr/bin/send"
 	}
 
 	key Modules.ssh {
-		string Dest = "/bin/ssh"
+		string Dest = "/usr/bin/ssh"
 	}
 	
 	key Modules.dhcpc {
-		string Dest = "/bin/dhcpc"
+		string Dest = "/usr/bin/dhcpc"
 	}
 
 	key Modules.dhcpd {
-		string Dest = "/bin/dhcpd"
+		string Dest = "/usr/bin/dhcpd"
 	}
 
 	key Modules.powerd {
-		string Dest = "/bin/powerd"
+		string Dest = "/usr/bin/powerd"
 	}
 
 	key Modules.posix_hello {
-		string Dest = "/bin/posix_hello"
+		string Dest = "/usr/bin/posix_hello"
 	}
 
 	key Modules.as {
-		string Dest = "/bin/as"
+		string Dest = "/usr/bin/as"
 	}
 
 	key Modules.ld {
-		string Dest = "/bin/ld"
+		string Dest = "/usr/bin/ld"
 	}
 
 	key Modules.musl_test {
-		string Dest = "/bin/musl_test"
+		string Dest = "/usr/bin/musl_test"
 	}
 
 	key Modules.lua {
-		string Dest = "/bin/lua"
+		string Dest = "/usr/bin/lua"
 	}
 
-	key Modules.python {
-		string Dest = "/bin/python"
-	}
+	#key Modules.python {
+	#	string Dest = "/usr/bin/python"
+	#}
 
-	key Modules.python-stdlib {
-		string Dest = "/usr/local/lib/python314.zip"
-	}
+	#key Modules.python-stdlib {
+	#	string Dest = "/usr/local/lib/python314.zip"
+	#}
 
 	key Modules.ld-musl {
-		string Dest = "/lib/ld-musl-x86_64.so.1"
+		string Dest = "/usr/lib/ld-musl-x86_64.so.1"
 	}
 
 	key Modules.drld {
-		string Dest = "/lib/drld"
+		string Dest = "/usr/lib/drld"
 	}
 
 	key Modules.native-so {
-		string Dest = "/lib/native.so"
+		string Dest = "/usr/lib/native.so"
 	}
 
 	key Modules.hello-driver {
-		string Dest = "/lib/modules/hello-driver.kofo"
+		string Dest = "/usr/lib/modules/hello-driver.kofo"
 	}
 
 	key Modules.doom {
-		string Dest = "/bin/doom"
+		string Dest = "/usr/bin/doom"
 	}
 
 	key Modules.doom-wad {
@@ -229,6 +302,58 @@ hive BOOT @access(read=user, add=kusr, edit=kusr) {
 
 	key Modules.test-wav {
 		string Dest = "/usr/share/music/test.wav"
+	}
+
+	key Modules.google-sans {
+		string Dest = "/usr/fonts/Google_Sans/Google_Sans/static/GoogleSans-Regular.ttf"
+	}
+
+	key Modules.ucmseed {
+		string Dest = "/usr/conf/registry.hpk"
+	}
+
+	key Modules.icon-term-svg {
+		string Dest = "/usr/icons/programs/term.svg"
+	}
+
+	key Modules.icon-term-png {
+		string Dest = "/usr/icons/programs/term.png"
+	}
+
+	key Modules.icon-regedit-svg {
+		string Dest = "/usr/icons/programs/regedit.svg"
+	}
+
+	key Modules.icon-regedit-png {
+		string Dest = "/usr/icons/programs/regedit.png"
+	}
+
+	key Modules.icon-browser-svg {
+		string Dest = "/usr/icons/programs/browser.svg"
+	}
+
+	key Modules.icon-browser-png {
+		string Dest = "/usr/icons/programs/browser.png"
+	}
+
+	key Modules.icon-tclient-svg {
+		string Dest = "/usr/icons/programs/tclient.svg"
+	}
+
+	key Modules.icon-tclient-png {
+		string Dest = "/usr/icons/programs/tclient.png"
+	}
+
+	key Modules.icon-fm-svg {
+		string Dest = "/usr/icons/programs/fm.svg"
+	}
+
+	key Modules.icon-pv-svg {
+		string Dest = "/usr/icons/programs/pv.svg"
+	}
+
+	key Modules.icon-notepad-svg {
+		string Dest = "/usr/icons/programs/notepad.svg"
 	}
 }
 

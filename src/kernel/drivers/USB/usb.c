@@ -41,6 +41,10 @@ $define %func usb_bulk_submit as function with args usb_device_t *, endpoint, vo
 $define %func usb_interrupt_submit as function with args usb_device_t *, endpoint, void *, u32, callback, void *
 $define %func usb_set_interface as function with args usb_device_t *, u8, u8
 $define %func usb_interface_get as function with args device_t
+$define %func usb_controller_count as function with args void
+$define %func usb_controller_get as function with args u32
+$define %func usb_device_string as function with args usb_device_t *, u8,
+	char *, u32
 $define %func usb_log_printf as function with args const char *, ...
 $define %func usb_log_flush as procedure with args void
 $define %func usb_logflush_identify as procedure with args driver_t *, device_t
@@ -60,6 +64,7 @@ $space %export usb_control_transfer, usb_bulk_transfer, usb_interrupt_submit
 $space %export usb_bulk_submit
 $space %export usb_set_interface
 $space %export usb_interface_get
+$space %export usb_controller_count, usb_controller_get, usb_device_string
 $space %export usb_log_printf, usb_log_flush
 $space %internal usb_logflush_identify, usb_logflush_attach
 $space %internal usb_defer_reprobe, usb_reprobe_work, usb_reprobe_init
@@ -82,6 +87,98 @@ static u32		usb_log_len;
 static volatile int	usb_reprobe_pending;
 static volatile int	usb_log_dirty;
 static void		*usb_reprobe_cookie;
+static usb_controller_t *usb_controllers;
+static u32 usb_next_controller_id = 1;
+static u64 usb_next_device_id = 1;
+
+u32
+usb_controller_count(void)
+{
+	usb_controller_t *controller;
+	u32 count;
+
+	count = 0;
+	for (controller = usb_controllers; controller != NULL;
+	    controller = controller->next) {
+		count++;
+	}
+	return (count);
+}
+
+usb_controller_t *
+usb_controller_get(u32 index)
+{
+	usb_controller_t *controller;
+
+	controller = usb_controllers;
+	while (controller != NULL && index-- != 0) {
+		controller = controller->next;
+	}
+	return (controller);
+}
+
+int
+usb_device_string(usb_device_t *dev, u8 index, char *buf, u32 size)
+{
+	usb_setup_t setup;
+	u8 descriptor[256];
+	u32 position, output, codepoint, low, bytes;
+
+	if (dev == NULL || index == 0 || buf == NULL || size == 0) {
+		return (-1);
+	}
+	memset(&setup, 0, sizeof(setup));
+	memset(descriptor, 0, sizeof(descriptor));
+	setup.bmRequestType = USB_DIR_IN | USB_REQ_TYPE_STANDARD | USB_RECIP_DEVICE;
+	setup.bRequest = USB_REQ_GET_DESCRIPTOR;
+	setup.wValue = 3U << 8;
+	setup.wLength = 4;
+	if (usb_control_transfer(dev, &setup, descriptor, 4, 1000) != 0 ||
+	    descriptor[0] < 4 || descriptor[1] != 3) {
+		return (-1);
+	}
+	setup.wIndex = descriptor[2] | ((u16)descriptor[3] << 8);
+	setup.wValue |= index;
+	setup.wLength = 255;
+	memset(descriptor, 0, sizeof(descriptor));
+	if (usb_control_transfer(dev, &setup, descriptor, 255, 1000) != 0 ||
+	    descriptor[0] < 2 || descriptor[1] != 3 || (descriptor[0] & 1)) {
+		return (-1);
+	}
+	output = 0;
+	for (position = 2; position + 1 < descriptor[0]; position += 2) {
+		codepoint = descriptor[position] | ((u32)descriptor[position + 1] << 8);
+		if (codepoint >= 0xd800 && codepoint <= 0xdbff) {
+			if (position + 3 >= descriptor[0]) {
+				return (-1);
+			}
+			low = descriptor[position + 2] | ((u32)descriptor[position + 3] << 8);
+			if (low < 0xdc00 || low > 0xdfff) {
+				return (-1);
+			}
+			codepoint = 0x10000 + ((codepoint - 0xd800) << 10) + low - 0xdc00;
+			position += 2;
+		} else if (codepoint >= 0xdc00 && codepoint <= 0xdfff) {
+			return (-1);
+		}
+		bytes = codepoint < 0x80 ? 1 : (codepoint < 0x800 ? 2 :
+		    (codepoint < 0x10000 ? 3 : 4));
+		if (output + bytes >= size) {
+			return (-1);
+		}
+		if (bytes == 1) {
+			buf[output++] = codepoint;
+		} else {
+			buf[output++] = (bytes == 2 ? 0xc0 : (bytes == 3 ? 0xe0 : 0xf0)) |
+			    (codepoint >> (6 * (bytes - 1)));
+			while (--bytes != 0) {
+				buf[output++] = 0x80 | ((codepoint >> (6 * (bytes - 1))) & 0x3f);
+			}
+		}
+	}
+	buf[output] = '\0';
+	return ((int)output);
+}
 
 static void	usb_defer_reprobe(void);
 static void	usb_reprobe_work(void *arg);
@@ -401,11 +498,13 @@ usb_enumerate_port(usb_controller_t *controller, u8 port, u8 speed)
 	    device_desc.device_subclass, device_desc.device_protocol,
 	    device_desc.max_packet_size0, device_desc.vendor_id,
 	    device_desc.product_id, device_desc.bcd_device);
+	dev->id = usb_next_device_id++;
 	dev->vendor_id = device_desc.vendor_id;
 	dev->product_id = device_desc.product_id;
 	dev->device_class = device_desc.device_class;
 	dev->device_subclass = device_desc.device_subclass;
 	dev->device_protocol = device_desc.device_protocol;
+	memcpy(dev->descriptor, &device_desc, sizeof(device_desc));
 	memset(&config, 0, sizeof(config));
 	setup.wValue = USB_DESC_CONFIGURATION << 8;
 	setup.wLength = sizeof(config);
@@ -486,7 +585,8 @@ usb_enumerate_port(usb_controller_t *controller, u8 port, u8 speed)
 		}
 	}
 	controller->ports[port - 1] = dev;
-	kmem_free(config_data);
+	dev->config_descriptor = config_data;
+	dev->config_length = total_length;
 	usb_defer_reprobe();
 	return (0);
 }
@@ -512,6 +612,9 @@ usb_controller_init(usb_controller_t *controller,
 	controller->bus_device = bus_device;
 	controller->port_count = port_count;
 	controller->port_done = 0;
+	controller->id = usb_next_controller_id++;
+	controller->next = usb_controllers;
+	usb_controllers = controller;
 	return (0);
 }
 
@@ -560,6 +663,7 @@ usb_controller_scan(usb_controller_t *controller)
 			(void)controller->ops->remove_device(
 			    controller->priv,
 			    old);
+			kmem_free(old->config_descriptor);
 			kmem_free(old);
 			controller->port_done &= ~mask;
 			speed = 0;
@@ -596,12 +700,21 @@ void
 usb_controller_fini(usb_controller_t *controller)
 {
 	usb_device_t	*dev;
+	usb_controller_t **link;
 	device_t	child, next;
 	u8		port;
 
 	if (controller == NULL) {
 		return;
 	}
+	link = &usb_controllers;
+	while (*link != NULL && *link != controller) {
+		link = &(*link)->next;
+	}
+	if (*link != NULL) {
+		*link = controller->next;
+	}
+	controller->next = NULL;
 	for (child = device_get_child(controller->bus_device); child != NULL;
 	    child = next) {
 		next = device_get_next(child);
@@ -613,6 +726,7 @@ usb_controller_fini(usb_controller_t *controller)
 			continue;
 		}
 		(void)controller->ops->remove_device(controller->priv, dev);
+		kmem_free(dev->config_descriptor);
 		kmem_free(dev);
 		controller->ports[port] = NULL;
 	}

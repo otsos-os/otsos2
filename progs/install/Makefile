@@ -16,7 +16,7 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 	-Iinclude -I$(NATIVE_DIR)/include -I$(LIBTUI_DIR)/include \
 	-I$(LIBDISK_DIR)/include -I$(KERNEL_INC)
 LDFLAGS ?= -m elf_x86_64 -pie --oformat=elf64-x86-64 -nostdlib \
-	-dynamic-linker /lib/drld --export-dynamic
+	-dynamic-linker /usr/lib/drld --export-dynamic
 
 NATIVE_CRT0 = $(NATIVE_DIR)/lib/crt0.o
 NATIVE_SO = $(NATIVE_DIR)/lib/native.so

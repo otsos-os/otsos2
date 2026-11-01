@@ -29,9 +29,14 @@
 
 #include <mlibc/mlibc.h>
 
-void kusr_init(void);
-int kusr_cm_update(u32 flags);
-int kusr_is_authenticated(void);
-void kusr_set_authenticated(int auth);
+/* Returns zero only after existing credentials or first-boot setup. */
+int
+kusr_init(void);
+int
+kusr_cm_update(u32 flags);
+int
+kusr_is_authenticated(void);
+void
+kusr_set_authenticated(int auth);
 
 #endif

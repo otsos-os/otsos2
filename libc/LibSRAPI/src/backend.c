@@ -19,6 +19,7 @@ $space %export srapi_backend_unbind
  * Copyright (c) 2026, otsos team
  */
 
+#include <errno.h>
 #include <native.h>
 #include <srapi.h>
 #include <stdint.h>
@@ -144,7 +145,7 @@ srapi_backend_present(srapi_device_t *device, srapi_image_t *image)
 	count++;
 
 	if (drmAtomicCommit(reqs, count, 0) != 0) {
-		return (SRAPI_ERR_DRIVER);
+		return (errno == EBUSY ? SRAPI_ERR_BUSY : SRAPI_ERR_DRIVER);
 	}
 	image->dirty_valid = 0;
 	return (SRAPI_OK);

@@ -42,6 +42,7 @@ $space %export bios_find_rsdp, bios_find_smbios
 
 #include <kernel/drivers/firmware/bios/legacy.h>
 #include <kernel/drivers/firmware/firmware.h>
+#include <mm/vm/pmap.h>
 #include <mlibc/mlibc.h>
 
 
@@ -58,11 +59,13 @@ $space %export bios_find_rsdp, bios_find_smbios
 static const void *
 scan_rsdp(u64 start, u64 end)
 {
+	const void *data;
 	u64	addr;
 
 	for (addr = start; addr + 20 <= end; addr += BIOS_SCAN_STRIDE) {
-		if (fw_rsdp_checksum_ok((const void *)addr)) {
-			return ((const void *)addr);
+		data = pmap_direct_map(addr, 20);
+		if (fw_rsdp_checksum_ok(data)) {
+			return (data);
 		}
 	}
 	return (NULL);
@@ -72,13 +75,15 @@ static const void *
 scan_smbios(u64 start, u64 end)
 {
 	fw_smbios_t	probe;
+	const void	*data;
 	u64		addr;
 
 	for (addr = start; addr + BIOS_SMBIOS_MIN <= end;
 	    addr += BIOS_SCAN_STRIDE) {
-		if (fw_smbios_parse((const void *)addr,
+		data = pmap_direct_map(addr, end - addr);
+		if (fw_smbios_parse(data,
 		    (u32)(end - addr), &probe) == 0) {
-			return ((const void *)addr);
+			return (data);
 		}
 	}
 	return (NULL);
@@ -91,7 +96,8 @@ bios_find_rsdp(void)
 	const void	*found;
 	u64		ebda;
 
-	ebda = (u64)*(const u16 *)BIOS_EBDA_SEG_PTR << 4;
+	ebda = (u64)*(const u16 *)pmap_direct_map(BIOS_EBDA_SEG_PTR,
+	    sizeof(u16)) << 4;
 	if (ebda >= BIOS_EBDA_MIN && ebda < BIOS_EBDA_MAX) {
 		found = scan_rsdp(ebda, ebda + BIOS_EBDA_SCAN_BYTES);
 		if (found != NULL) {

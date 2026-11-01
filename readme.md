@@ -10,10 +10,7 @@ Simple [amd64](https://www.amd.com/content/dam/amd/en/documents/processor-tech-d
 
 It have **own kernel** writen from scratch that inspired by FreeBSD
 
-it has its own DOD-ish syscall/API surface: `termWrite`, `termRead`,
-`dataOpen`, `dataClose`, `procSpawn`, `procKill`, `drmCall`, and more.
 
-terminal I/O goes through `term*` calls, not device nodes.
 
 
 there are only 2 test lines: my pc (ASUS TUF Gaming FX706LI-H7010) and qemu.
@@ -21,7 +18,7 @@ there are only 2 test lines: my pc (ASUS TUF Gaming FX706LI-H7010) and qemu.
 ---
 
 ### Disclaimer
-> THis OS is **govno code** and licensed by [BSD 2 clause](https://opensource.org/license/bsd-2-clause)
+> THis OS licensed by [BSD 2 clause](https://opensource.org/license/bsd-2-clause)
 
 ### Where all possibilities in readme?
 There is not, i dont want to make readme full of every detail describing what's in here. If someone is interested in something, they should read the code.

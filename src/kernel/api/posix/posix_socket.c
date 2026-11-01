@@ -39,79 +39,142 @@ $define %type unix_sock_t as AF_UNIX socket state
 $define %type net_endpoint_t as native IPv4 network endpoint
 $define %type net_endpoint_addr_t as native IPv4 endpoint address
 $define %type posix_socket_t as POSIX socket wrapper over UNIX or IPv4
+$define %type event_source_t as resource-owned readiness subscriptions
+$define %type event_watch_t as one readiness consumer subscription
 $define %type posix_sockaddr_in_t as Linux sockaddr_in layout
 $define %type posix_msghdr_t as Linux x86_64 msghdr layout
 
-$define %func posix_net_ret as function with args int
-$define %func posix_socket_from_vnode as function with args vnode_t *
-$define %func posix_socket_from_fd as function with args int, posix_fd_t **
-$define %func posix_socket_alloc as function with args int, int, int
-$define %func posix_socket_free as procedure with args posix_socket_t *
-$define %func posix_socket_vnode as function with args posix_socket_t *
-$define %func posix_socket_install as function with args socket, flags
-$define %func posix_socket_uninstall as procedure with args int
-$define %func posix_sockaddr_in_from_user as function with args user addr
-$define %func posix_sockaddr_in_to_user as function with args inet addr
-$define %func posix_sockaddr_un_from_user as function with args user addr
-$define %func posix_sockaddr_un_to_user as function with args UNIX addr
-$define %func posix_socket_open_unix as function with args domain tuple
-$define %func posix_socket_open_inet as function with args domain tuple
-$define %func posix_socket as function with args Linux socket tuple
-$define %func posix_bind as function with args socket, address
-$define %func posix_connect as function with args socket, address
-$define %func posix_listen as function with args socket, backlog
-$define %func posix_accept_common as function with args socket address flags
-$define %func posix_accept as function with args socket, address
-$define %func posix_accept4 as function with args socket, address, flags
-$define %func posix_socket_send_data as function with args socket message
-$define %func posix_socket_recv_data as function with args socket message
-$define %func posix_sendto as function with args socket, buffer, address
-$define %func posix_recvfrom as function with args socket, buffer, address
-$define %func posix_sendmsg as function with args socket, msghdr
-$define %func posix_recvmsg as function with args socket, msghdr
-$define %func posix_shutdown as function with args socket, how
-$define %func posix_getname_common as function with args socket, address
-$define %func posix_getsockname as function with args socket, address
-$define %func posix_getpeername as function with args socket, address
-$define %func posix_socketpair as function with args domain, type, sv
-$define %func posix_setsockopt as function with args socket, option
-$define %func posix_copy_sockopt_int as function with args option, value
-$define %func posix_getsockopt as function with args socket, option
-$define %func posix_socket_read as function with args vnode, buffer
-$define %func posix_socket_write as function with args vnode, buffer
-$define %func posix_socket_close as procedure with args vnode_t *
-$define %func posix_socket_hold as procedure with args vnode_t *
-$define %func posix_socket_set_nonblock as procedure with args vnode_t *, int
-$define %func posix_socket_fd_status as function with args vnode_t *
-$define %func posix_socket_fd_readable as function with args vnode_t *
-$define %func posix_socket_fd_writable as function with args vnode_t *
+$define %func posix_net_ret as function with args int ret
+$define %func posix_socket_from_vnode as function with args vnode_t *vn
+$define %func posix_socket_from_fd as function with args int fd, posix_fd_t
+	**out_pfd
+$define %func posix_socket_alloc as function with args int kind, int domain, int
+	type, int protocol
+$define %func posix_socket_free as procedure with args posix_socket_t *sock
+$define %func posix_socket_poll as function with args vnode_t *vn, event_watch_t
+	*waiter
+$define %func posix_socket_vnode as function with args posix_socket_t *sock
+$define %func posix_socket_install as function with args posix_socket_t *sock,
+	int flags, int cloexec
+$define %func posix_socket_uninstall as procedure with args int fd
+$define %func posix_sockaddr_in_from_user as function with args u64 addr_u, u64
+	addrlen_u, net_endpoint_addr_t *addr
+$define %func posix_sockaddr_in_to_user as function with args const
+	net_endpoint_addr_t *addr, u64 addr_u, socklen_t *addrlen
+$define %func posix_sockaddr_un_from_user as function with args u64 addr_u, u64
+	addrlen_u, struct sockaddr_un *sun
+$define %func posix_sockaddr_un_to_user as function with args unix_sock_t
+	*local, u64 addr_u, socklen_t *addrlen
+$define %func posix_socket_open_unix as function with args int domain, int type,
+	int protocol, int flags, int cloexec
+$define %func posix_socket_open_inet as function with args int domain, int type,
+	int protocol, int flags, int cloexec
+$define %func posix_socket as function with args u64 domain_u, u64 type_u, u64
+	protocol_u, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_bind as function with args u64 sockfd_u, u64 addr_u, u64
+	addrlen_u, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_connect as function with args u64 sockfd_u, u64 addr_u, u64
+	addrlen_u, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_listen as function with args u64 sockfd_u, u64 backlog_u,
+	u64 a3, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_accept_common as function with args u64 sockfd_u, u64
+	addr_u, u64 addrlen_u, u64 flags_u
+$define %func posix_accept as function with args u64 sockfd_u, u64 addr_u, u64
+	addrlen_u, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_accept4 as function with args u64 sockfd_u, u64 addr_u, u64
+	addrlen_u, u64 flags_u, u64 a5, u64 a6, registers_t *regs
+$define %func posix_socket_send_data as function with args posix_socket_t *sock,
+	const void *buf, u32 len, int flags, u64 dest_addr_u, u64 addrlen_u, int
+	nonblock
+$define %func posix_socket_recv_data as function with args posix_socket_t *sock,
+	void *buf, u32 len, int flags, u64 src_addr_u, socklen_t *addrlen
+$define %func posix_sendto as function with args u64 sockfd_u, u64 buf_u, u64
+	len_u, u64 flags_u, u64 dest_addr_u, u64 addrlen_u, registers_t *regs
+$define %func posix_recvfrom as function with args u64 sockfd_u, u64 buf_u, u64
+	len_u, u64 flags_u, u64 src_addr_u, u64 addrlen_u, registers_t *regs
+$define %func posix_sendmsg as function with args u64 sockfd_u, u64 msg_u, u64
+	flags_u, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_recvmsg as function with args u64 sockfd_u, u64 msg_u, u64
+	flags_u, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_shutdown as function with args u64 sockfd_u, u64 how_u, u64
+	a3, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_getname_common as function with args u64 sockfd_u, u64
+	addr_u, u64 addrlen_u, int peer
+$define %func posix_getsockname as function with args u64 sockfd_u, u64 addr_u,
+	u64 addrlen_u, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_getpeername as function with args u64 sockfd_u, u64 addr_u,
+	u64 addrlen_u, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_socketpair as function with args u64 domain_u, u64 type_u,
+	u64 protocol_u, u64 sv_u, u64 a5, u64 a6, registers_t *regs
+$define %func posix_setsockopt as function with args u64 sockfd_u, u64 level_u,
+	u64 optname_u, u64 optval_u, u64 optlen_u, u64 a6, registers_t *regs
+$define %func posix_copy_sockopt_int as function with args u64 optval_u, u64
+	optlen_u, int val
+$define %func posix_getsockopt as function with args u64 sockfd_u, u64 level_u,
+	u64 optname_u, u64 optval_u, u64 optlen_u, u64 a6, registers_t *regs
+$define %func posix_socket_read as function with args vnode_t *vn, void *buf,
+	u32 count, int nonblock
+$define %func posix_socket_write as function with args vnode_t *vn, const void
+	*buf, u32 count, int nonblock
+$define %func posix_socket_request as function with args vnode_t *vnode,
+	io_request_t *request
+$define %func posix_socket_vnode_closed as procedure with args vnode_t *vnode
+$define %func posix_socket_close as procedure with args vnode_t *vn
+$define %func posix_socket_set_nonblock as procedure with args vnode_t *vn, int
+	nonblock
+$define %func posix_socket_fd_status as function with args vnode_t *vn
+$define %func posix_socket_fd_readable as function with args vnode_t *vn
+$define %func posix_socket_fd_writable as function with args vnode_t *vn
 
 */
 
 /* !SPACE!
 
-$space %internal posix_net_ret, posix_socket_from_vnode
-$space %internal posix_socket_from_fd, posix_socket_alloc
-$space %internal posix_socket_free, posix_socket_vnode
-$space %internal posix_socket_install, posix_socket_uninstall
+$space %internal posix_net_ret
+$space %internal posix_socket_from_vnode
+$space %internal posix_socket_from_fd
+$space %internal posix_socket_alloc
+$space %internal posix_socket_free
+$space %internal posix_socket_poll
+$space %internal posix_socket_vnode
+$space %internal posix_socket_install
+$space %internal posix_socket_uninstall
 $space %internal posix_sockaddr_in_from_user
 $space %internal posix_sockaddr_in_to_user
 $space %internal posix_sockaddr_un_from_user
 $space %internal posix_sockaddr_un_to_user
-$space %internal posix_socket_open_unix, posix_socket_open_inet
-$space %internal posix_socket_send_data, posix_socket_recv_data
-$space %internal posix_accept_common, posix_getname_common
+$space %internal posix_socket_open_unix
+$space %internal posix_socket_open_inet
+$space %export posix_socket
+$space %export posix_bind
+$space %export posix_connect
+$space %export posix_listen
+$space %internal posix_accept_common
+$space %export posix_accept
+$space %export posix_accept4
+$space %internal posix_socket_send_data
+$space %internal posix_socket_recv_data
+$space %export posix_sendto
+$space %export posix_recvfrom
+$space %export posix_sendmsg
+$space %export posix_recvmsg
+$space %export posix_shutdown
+$space %internal posix_getname_common
+$space %export posix_getsockname
+$space %export posix_getpeername
+$space %export posix_socketpair
+$space %export posix_setsockopt
 $space %internal posix_copy_sockopt_int
-$space %export posix_socket, posix_bind, posix_connect
-$space %export posix_listen, posix_accept, posix_accept4
-$space %export posix_sendto, posix_recvfrom, posix_sendmsg, posix_recvmsg
-$space %export posix_shutdown, posix_getsockname, posix_getpeername
-$space %export posix_socketpair, posix_setsockopt, posix_getsockopt
-$space %export posix_socket_read, posix_socket_write
-$space %export posix_socket_close, posix_socket_hold
+$space %export posix_getsockopt
+$space %export posix_socket_read
+$space %export posix_socket_write
+$space %export posix_socket_request
+$space %export posix_socket_vnode_closed
+$space %export posix_socket_close
 $space %export posix_socket_set_nonblock
 $space %export posix_socket_fd_status
-$space %export posix_socket_fd_readable, posix_socket_fd_writable
+$space %export posix_socket_fd_readable
+$space %export posix_socket_fd_writable
 
 */
 
@@ -121,6 +184,8 @@ $space %export posix_socket_fd_readable, posix_socket_fd_writable
 #include <kernel/api/api.h>
 #include <kernel/drivers/net/unix_sock.h>
 #include <kernel/entity/entity.h>
+#include <kernel/event/event.h>
+#include <kernel/io/io.h>
 #include <kernel/net/endpoint.h>
 #include <kernel/process.h>
 #include <kernel/useraddr.h>
@@ -161,7 +226,6 @@ typedef struct posix_socket {
 	int		domain;
 	int		type;
 	int		protocol;
-	int		refcount;
 	int		so_error;
 	int		reuseaddr;
 	int		broadcast;
@@ -170,6 +234,7 @@ typedef struct posix_socket {
 	int		listening;
 	int		shut_rd;
 	int		shut_wr;
+	volatile u32 closed;
 	union {
 		unix_sock_t	*local;
 		net_endpoint_t	*inet;
@@ -279,7 +344,6 @@ posix_socket_alloc(int kind, int domain, int type, int protocol)
 	sock->domain = domain;
 	sock->type = type;
 	sock->protocol = protocol;
-	sock->refcount = 1;
 	sock->so_error = POSIX_SOCKET_ERR_NONE;
 	return (sock);
 }
@@ -301,6 +365,9 @@ posix_socket_free(posix_socket_t *sock)
 	kmem_free(sock);
 }
 
+static u32
+posix_socket_poll(vnode_t *, event_watch_t *);
+
 static vnode_t *
 posix_socket_vnode(posix_socket_t *sock)
 {
@@ -320,53 +387,46 @@ posix_socket_vnode(posix_socket_t *sock)
 	vn->readdir_fn = NULL;
 	vn->ioctl_fn = NULL;
 	vn->readlink_fn = NULL;
+	vn->release_fn = posix_socket_close;
+	vn->poll_fn = posix_socket_poll;
 	return (vn);
 }
 
 static int
 posix_socket_install(posix_socket_t *sock, int flags, int cloexec)
 {
+	posix_fd_t prepared;
 	struct process	*proc;
 	vnode_t		*vn;
-	int		fd;
+	int fd, error;
 
 	proc = process_current();
 	if (!proc) {
 		return (-POSIX_EFAULT);
 	}
 
-	fd = posix_alloc_fd(proc);
-	if (fd < 0) {
-		return (fd);
-	}
-
 	vn = posix_socket_vnode(sock);
 	if (!vn) {
-		proc->posix_fds[fd].used = 0;
 		return (-POSIX_ENOMEM);
 	}
 
-	proc->posix_fds[fd].used = 1;
-	proc->posix_fds[fd].cloexec = cloexec ? 1 : 0;
-	proc->posix_fds[fd].flags = POSIX_O_RDWR | flags;
-	proc->posix_fds[fd].offset = 0;
-	proc->posix_fds[fd].vnode = vn;
-	{
-		entity_id_t	id;
-
-		id = entity_io_create_raw(ENTITY_ARCH_FILE, 0);
-		if (id == 0) {
-			proc->posix_fds[fd].used = 0;
-			proc->posix_fds[fd].vnode = NULL;
-			vnode_release(vn);
-			return (-POSIX_ENOMEM);
-		}
-		entity_io_set_ptr(id, ENTITY_IO_PTR_BACKING, vn);
-		entity_io_set_ptr(id, ENTITY_IO_PTR_PATH, NULL);
-		entity_set_data(id, ENTITY_IO_DATA_OFFSET, 0);
-		entity_io_set_i32(id, ENTITY_IO_I32_FLAGS,
-		    POSIX_O_RDWR);
-		proc->posix_fds[fd].entity = (u64)id;
+	memset(&prepared, 0, sizeof(prepared));
+	prepared.used = 1;
+	prepared.cloexec = cloexec != 0;
+	prepared.flags = POSIX_O_RDWR | flags;
+	prepared.vnode = vn;
+	prepared.entity = posix_file_install(vn, prepared.flags);
+	if (prepared.entity == 0) {
+		/* Caller releases sock on failure; vnode must not do it twice. */
+		vn->release_fn = NULL;
+		vnode_release(vn);
+		return (-POSIX_ENOMEM);
+	}
+	error = posix_fd_publish(proc, &prepared, 1, &fd);
+	if (error != 0) {
+		vn->release_fn = NULL;
+		posix_fd_release(proc, &prepared);
+		return (error);
 	}
 	return (fd);
 }
@@ -385,28 +445,12 @@ posix_socket_uninstall(int fd)
 	if (!pfd) {
 		return;
 	}
-	if (pfd->vnode) {
-		if (pfd->vnode->type == VSOCK) {
-			posix_socket_close(pfd->vnode);
-		}
-	}
-	if (pfd->entity != 0) {
-		entity_release((entity_id_t)pfd->entity);
-		pfd->entity = 0;
-	} else if (pfd->vnode) {
-		vnode_release(pfd->vnode);
-	}
-	pfd->used = 0;
-	pfd->cloexec = 0;
-	pfd->flags = 0;
-	pfd->offset = 0;
-	pfd->vnode = NULL;
-	pfd->entity = 0;
+	posix_fd_release(proc, pfd);
 }
 
 static int
 posix_sockaddr_in_from_user(u64 addr_u, u64 addrlen_u,
-    net_endpoint_addr_t *addr)
+	net_endpoint_addr_t *addr)
 {
 	posix_sockaddr_in_t	sin;
 	u64			need;
@@ -419,7 +463,7 @@ posix_sockaddr_in_from_user(u64 addr_u, u64 addrlen_u,
 		return (-POSIX_EINVAL);
 	}
 	if (!is_user_address((void *)addr_u, need) ||
-	    !user_range_fault_in((void *)addr_u, need, 0)) {
+		!user_range_fault_in((void *)addr_u, need, 0)) {
 		return (-POSIX_EFAULT);
 	}
 
@@ -438,7 +482,7 @@ posix_sockaddr_in_from_user(u64 addr_u, u64 addrlen_u,
 
 static int
 posix_sockaddr_in_to_user(const net_endpoint_addr_t *addr, u64 addr_u,
-    socklen_t *addrlen)
+	socklen_t *addrlen)
 {
 	posix_sockaddr_in_t	sin;
 	socklen_t		ulen;
@@ -454,7 +498,7 @@ posix_sockaddr_in_to_user(const net_endpoint_addr_t *addr, u64 addr_u,
 		ulen = sizeof(sin);
 	}
 	if (!is_user_address((void *)addr_u, ulen) ||
-	    !user_range_fault_in((void *)addr_u, ulen, 1)) {
+		!user_range_fault_in((void *)addr_u, ulen, 1)) {
 		return (-POSIX_EFAULT);
 	}
 
@@ -470,8 +514,7 @@ posix_sockaddr_in_to_user(const net_endpoint_addr_t *addr, u64 addr_u,
 }
 
 static int
-posix_sockaddr_un_from_user(u64 addr_u, u64 addrlen_u,
-    struct sockaddr_un *sun)
+posix_sockaddr_un_from_user(u64 addr_u, u64 addrlen_u, struct sockaddr_un *sun)
 {
 	u64	copy_len;
 
@@ -482,7 +525,7 @@ posix_sockaddr_un_from_user(u64 addr_u, u64 addrlen_u,
 		return (-POSIX_EINVAL);
 	}
 	if (!is_user_address((void *)addr_u, addrlen_u) ||
-	    !user_range_fault_in((void *)addr_u, addrlen_u, 0)) {
+		!user_range_fault_in((void *)addr_u, addrlen_u, 0)) {
 		return (-POSIX_EFAULT);
 	}
 
@@ -499,8 +542,7 @@ posix_sockaddr_un_from_user(u64 addr_u, u64 addrlen_u,
 }
 
 static int
-posix_sockaddr_un_to_user(unix_sock_t *local, u64 addr_u,
-    socklen_t *addrlen)
+posix_sockaddr_un_to_user(unix_sock_t *local, u64 addr_u, socklen_t *addrlen)
 {
 	struct sockaddr_un	sun;
 	socklen_t		ulen;
@@ -519,7 +561,7 @@ posix_sockaddr_un_to_user(unix_sock_t *local, u64 addr_u,
 		ulen = sizeof(sun);
 	}
 	if (!is_user_address((void *)addr_u, ulen) ||
-	    !user_range_fault_in((void *)addr_u, ulen, 1)) {
+		!user_range_fault_in((void *)addr_u, ulen, 1)) {
 		return (-POSIX_EFAULT);
 	}
 
@@ -539,7 +581,7 @@ posix_sockaddr_un_to_user(unix_sock_t *local, u64 addr_u,
 
 static int
 posix_socket_open_unix(int domain, int type, int protocol, int flags,
-    int cloexec)
+	int cloexec)
 {
 	posix_socket_t	*sock;
 	unix_sock_t	*local;
@@ -554,8 +596,7 @@ posix_socket_open_unix(int domain, int type, int protocol, int flags,
 		return (-POSIX_ENOMEM);
 	}
 
-	sock = posix_socket_alloc(POSIX_SOCKET_UNIX, domain, type,
-	    protocol);
+	sock = posix_socket_alloc(POSIX_SOCKET_UNIX, domain, type, protocol);
 	if (!sock) {
 		unix_sock_put(local);
 		return (-POSIX_ENOMEM);
@@ -563,7 +604,7 @@ posix_socket_open_unix(int domain, int type, int protocol, int flags,
 	sock->u.local = local;
 
 	fd = posix_socket_install(sock,
-	    (flags & SOCK_NONBLOCK) ? POSIX_O_NONBLOCK : 0, cloexec);
+		(flags & SOCK_NONBLOCK) ? POSIX_O_NONBLOCK : 0, cloexec);
 	if (fd < 0) {
 		posix_socket_free(sock);
 		return (fd);
@@ -573,7 +614,7 @@ posix_socket_open_unix(int domain, int type, int protocol, int flags,
 
 static int
 posix_socket_open_inet(int domain, int type, int protocol, int flags,
-    int cloexec)
+	int cloexec)
 {
 	posix_socket_t	*sock;
 	net_endpoint_t	*ep;
@@ -610,8 +651,7 @@ posix_socket_open_inet(int domain, int type, int protocol, int flags,
 		return (-POSIX_ENOMEM);
 	}
 
-	sock = posix_socket_alloc(POSIX_SOCKET_INET, domain, type,
-	    protocol);
+	sock = posix_socket_alloc(POSIX_SOCKET_INET, domain, type, protocol);
 	if (!sock) {
 		net_endpoint_close(ep);
 		return (-POSIX_ENOMEM);
@@ -619,7 +659,7 @@ posix_socket_open_inet(int domain, int type, int protocol, int flags,
 	sock->u.inet = ep;
 
 	fd = posix_socket_install(sock,
-	    (flags & SOCK_NONBLOCK) ? POSIX_O_NONBLOCK : 0, cloexec);
+		(flags & SOCK_NONBLOCK) ? POSIX_O_NONBLOCK : 0, cloexec);
 	if (fd < 0) {
 		posix_socket_free(sock);
 		return (fd);
@@ -628,8 +668,8 @@ posix_socket_open_inet(int domain, int type, int protocol, int flags,
 }
 
 s64
-posix_socket(u64 domain_u, u64 type_u, u64 protocol_u, u64 a4, u64 a5,
-    u64 a6, registers_t *regs)
+posix_socket(u64 domain_u, u64 type_u, u64 protocol_u, u64 a4, u64 a5, u64 a6,
+	registers_t *regs)
 {
 	int	domain, type, protocol;
 	int	flags, cloexec;
@@ -647,20 +687,19 @@ posix_socket(u64 domain_u, u64 type_u, u64 protocol_u, u64 a4, u64 a5,
 	cloexec = (flags & SOCK_CLOEXEC) ? 1 : 0;
 
 	if (domain == AF_INET) {
-		return ((s64)posix_socket_open_inet(domain, type,
-		    protocol, flags, cloexec));
+		return ((s64)posix_socket_open_inet(domain, type, protocol,
+			flags, cloexec));
 	}
-	if (domain == AF_UNIX || domain == AF_LOCAL ||
-	    domain == AF_UNSPEC) {
-		return ((s64)posix_socket_open_unix(domain, type,
-		    protocol, flags, cloexec));
+	if (domain == AF_UNIX || domain == AF_LOCAL || domain == AF_UNSPEC) {
+		return ((s64)posix_socket_open_unix(domain, type, protocol,
+			flags, cloexec));
 	}
 	return (-POSIX_EAFNOSUPPORT);
 }
 
 s64
-posix_bind(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5,
-    u64 a6, registers_t *regs)
+posix_bind(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5, u64 a6,
+	registers_t *regs)
 {
 	net_endpoint_addr_t	addr;
 	struct sockaddr_un	sun;
@@ -696,8 +735,8 @@ posix_bind(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5,
 }
 
 s64
-posix_connect(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5,
-    u64 a6, registers_t *regs)
+posix_connect(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5, u64 a6,
+	registers_t *regs)
 {
 	net_endpoint_addr_t	addr;
 	struct sockaddr_un	sun;
@@ -738,8 +777,8 @@ posix_connect(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5,
 }
 
 s64
-posix_listen(u64 sockfd_u, u64 backlog_u, u64 a3, u64 a4, u64 a5,
-    u64 a6, registers_t *regs)
+posix_listen(u64 sockfd_u, u64 backlog_u, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs)
 {
 	posix_socket_t	*sock;
 	int		ret;
@@ -796,16 +835,15 @@ posix_accept_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u)
 	}
 	if (addrlen_u) {
 		if (!is_user_address((void *)addrlen_u, sizeof(ulen)) ||
-		    !user_range_fault_in((void *)addrlen_u,
-		    sizeof(ulen), 1)) {
+			!user_range_fault_in((void *)addrlen_u, sizeof(ulen),
+				1)) {
 			return (-POSIX_EFAULT);
 		}
 		memcpy(&ulen, (void *)addrlen_u, sizeof(ulen));
 	}
 
 	msg_flags = 0;
-	if ((pfd->flags & POSIX_O_NONBLOCK) ||
-	    (flags_u & SOCK_NONBLOCK)) {
+	if ((pfd->flags & POSIX_O_NONBLOCK) || (flags_u & SOCK_NONBLOCK)) {
 		msg_flags |= NET_ENDPOINT_MSG_NONBLOCK;
 	}
 	fd_flags = (flags_u & SOCK_NONBLOCK) ? POSIX_O_NONBLOCK : 0;
@@ -814,12 +852,12 @@ posix_accept_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u)
 	if (sock->kind == POSIX_SOCKET_INET) {
 		child_ep = NULL;
 		ret = net_endpoint_accept(sock->u.inet, &child_ep,
-		    addr_u ? &inet_addr : NULL, msg_flags);
+			addr_u ? &inet_addr : NULL, msg_flags);
 		if (ret != 0) {
 			return (posix_net_ret(ret));
 		}
-		child_sock = posix_socket_alloc(POSIX_SOCKET_INET,
-		    AF_INET, SOCK_STREAM, IPPROTO_TCP);
+		child_sock = posix_socket_alloc(POSIX_SOCKET_INET, AF_INET,
+			SOCK_STREAM, IPPROTO_TCP);
 		if (!child_sock) {
 			net_endpoint_close(child_ep);
 			return (-POSIX_ENOMEM);
@@ -832,7 +870,7 @@ posix_accept_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u)
 		}
 		if (addr_u && addrlen_u) {
 			ret = posix_sockaddr_in_to_user(&inet_addr, addr_u,
-			    &ulen);
+				&ulen);
 			if (ret != 0) {
 				posix_socket_uninstall(fd);
 				return ((s64)ret);
@@ -842,13 +880,12 @@ posix_accept_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u)
 		return ((s64)fd);
 	}
 
-	child_unix = unix_sock_accept_dequeue(sock->u.local,
-	    msg_flags ? 1 : 0);
+	child_unix = unix_sock_accept_dequeue(sock->u.local, msg_flags ? 1 : 0);
 	if (!child_unix) {
 		return (msg_flags ? -POSIX_EAGAIN : -POSIX_EINVAL);
 	}
-	child_sock = posix_socket_alloc(POSIX_SOCKET_UNIX, AF_UNIX,
-	    sock->type, sock->protocol);
+	child_sock = posix_socket_alloc(POSIX_SOCKET_UNIX, AF_UNIX, sock->type,
+		sock->protocol);
 	if (!child_sock) {
 		unix_sock_put(child_unix);
 		return (-POSIX_ENOMEM);
@@ -860,8 +897,9 @@ posix_accept_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u)
 		return ((s64)fd);
 	}
 	if (addr_u && addrlen_u) {
-		ret = posix_sockaddr_un_to_user(child_unix->peer ?
-		    child_unix->peer : child_unix, addr_u, &ulen);
+		ret = posix_sockaddr_un_to_user(
+			child_unix->peer ? child_unix->peer : child_unix,
+			addr_u, &ulen);
 		if (ret != 0) {
 			posix_socket_uninstall(fd);
 			return ((s64)ret);
@@ -872,8 +910,8 @@ posix_accept_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u)
 }
 
 s64
-posix_accept(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5,
-    u64 a6, registers_t *regs)
+posix_accept(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5, u64 a6,
+	registers_t *regs)
 {
 	(void)a4;
 	(void)a5;
@@ -883,8 +921,8 @@ posix_accept(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5,
 }
 
 s64
-posix_accept4(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u,
-    u64 a5, u64 a6, registers_t *regs)
+posix_accept4(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u, u64 a5,
+	u64 a6, registers_t *regs)
 {
 	(void)a5;
 	(void)a6;
@@ -894,7 +932,7 @@ posix_accept4(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u,
 
 static s64
 posix_socket_send_data(posix_socket_t *sock, const void *buf, u32 len,
-    int flags, u64 dest_addr_u, u64 addrlen_u, int nonblock)
+	int flags, u64 dest_addr_u, u64 addrlen_u, int nonblock)
 {
 	net_endpoint_addr_t	addr;
 	struct sockaddr_un	sun;
@@ -925,26 +963,25 @@ posix_socket_send_data(posix_socket_t *sock, const void *buf, u32 len,
 			if (dest_addr_u != 0) {
 				return (-POSIX_EISCONN);
 			}
-			return ((s64)unix_sock_stream_write(sock->u.local,
-			    buf, len, nonblock || (flags & MSG_DONTWAIT)));
+			return ((s64)unix_sock_stream_write(sock->u.local, buf,
+				len, nonblock || (flags & MSG_DONTWAIT)));
 		}
 		if (!dest_addr_u) {
 			if (!sock->u.local->peer) {
 				return (-POSIX_EDESTADDRREQ);
 			}
-			return ((s64)unix_sock_dgram_sendto(sock->u.local,
-			    buf, len, sock->u.local->peer->bound_path));
+			return ((s64)unix_sock_dgram_sendto(sock->u.local, buf,
+				len, sock->u.local->peer->bound_path));
 		}
-		ret = posix_sockaddr_un_from_user(dest_addr_u,
-		    addrlen_u, &sun);
+		ret = posix_sockaddr_un_from_user(dest_addr_u, addrlen_u, &sun);
 		if (ret != 0) {
 			return ((s64)ret);
 		}
 		if (sun.sun_path[0] == '\0') {
 			return (-POSIX_EDESTADDRREQ);
 		}
-		return ((s64)unix_sock_dgram_sendto(sock->u.local, buf,
-		    len, sun.sun_path));
+		return ((s64)unix_sock_dgram_sendto(sock->u.local, buf, len,
+			sun.sun_path));
 	}
 
 	msg_flags = 0;
@@ -954,8 +991,8 @@ posix_socket_send_data(posix_socket_t *sock, const void *buf, u32 len,
 
 	addrp = NULL;
 	if (dest_addr_u) {
-		ret = posix_sockaddr_in_from_user(dest_addr_u,
-		    addrlen_u, &addr);
+		ret = posix_sockaddr_in_from_user(dest_addr_u, addrlen_u,
+			&addr);
 		if (ret != 0) {
 			return ((s64)ret);
 		}
@@ -965,10 +1002,9 @@ posix_socket_send_data(posix_socket_t *sock, const void *buf, u32 len,
 		addrp = &addr;
 	}
 
-	ret = net_endpoint_send(sock->u.inet, (const u8 *)buf, len,
-	    addrp, msg_flags);
-	if (ret == -API_ERR_BAD_VALUE && sock->type == SOCK_DGRAM &&
-	    !addrp) {
+	ret = net_endpoint_send(sock->u.inet, (const u8 *)buf, len, addrp,
+		msg_flags);
+	if (ret == -API_ERR_BAD_VALUE && sock->type == SOCK_DGRAM && !addrp) {
 		return (-POSIX_EDESTADDRREQ);
 	}
 	if (ret < 0) {
@@ -978,8 +1014,8 @@ posix_socket_send_data(posix_socket_t *sock, const void *buf, u32 len,
 }
 
 static s64
-posix_socket_recv_data(posix_socket_t *sock, void *buf, u32 len,
-    int flags, u64 src_addr_u, socklen_t *addrlen)
+posix_socket_recv_data(posix_socket_t *sock, void *buf, u32 len, int flags,
+	u64 src_addr_u, socklen_t *addrlen)
 {
 	net_endpoint_addr_t	addr;
 	u32			msg_flags, out_flags;
@@ -1002,12 +1038,12 @@ posix_socket_recv_data(posix_socket_t *sock, void *buf, u32 len,
 
 	if (sock->kind == POSIX_SOCKET_UNIX) {
 		if (sock->type == SOCK_STREAM) {
-			return ((s64)unix_sock_stream_read(sock->u.local,
-			    buf, len, flags & MSG_DONTWAIT));
+			return ((s64)unix_sock_stream_read(sock->u.local, buf,
+				len, flags & MSG_DONTWAIT));
 		}
 		from_len = sizeof(from_path);
 		ret = unix_sock_dgram_recvfrom(sock->u.local, buf, len,
-		    from_path, &from_len, flags & MSG_DONTWAIT);
+			from_path, &from_len, flags & MSG_DONTWAIT);
 		if (ret < 0) {
 			return ((s64)ret);
 		}
@@ -1020,8 +1056,8 @@ posix_socket_recv_data(posix_socket_t *sock, void *buf, u32 len,
 				ulen = sizeof(sun);
 			}
 			if (!is_user_address((void *)src_addr_u, ulen) ||
-			    !user_range_fault_in((void *)src_addr_u,
-			    ulen, 1)) {
+				!user_range_fault_in((void *)src_addr_u, ulen,
+					1)) {
 				return (-POSIX_EFAULT);
 			}
 			memset(&sun, 0, sizeof(sun));
@@ -1031,7 +1067,7 @@ posix_socket_recv_data(posix_socket_t *sock, void *buf, u32 len,
 			}
 			if (ulen != 0) {
 				memcpy((void *)src_addr_u, &sun,
-				    (unsigned long)ulen);
+					(unsigned long)ulen);
 			}
 			*addrlen = sizeof(sun);
 		}
@@ -1044,14 +1080,13 @@ posix_socket_recv_data(posix_socket_t *sock, void *buf, u32 len,
 	}
 	out_flags = 0;
 	ret = net_endpoint_recv(sock->u.inet, (u8 *)buf, len,
-	    src_addr_u ? &addr : NULL, msg_flags, &out_flags);
+		src_addr_u ? &addr : NULL, msg_flags, &out_flags);
 	if (ret < 0) {
 		sock->so_error = (int)-posix_net_ret(ret);
 		return (posix_net_ret(ret));
 	}
 	if (src_addr_u && addrlen) {
-		ret = posix_sockaddr_in_to_user(&addr, src_addr_u,
-		    addrlen);
+		ret = posix_sockaddr_in_to_user(&addr, src_addr_u, addrlen);
 		if (ret != 0) {
 			return ((s64)ret);
 		}
@@ -1061,8 +1096,8 @@ posix_socket_recv_data(posix_socket_t *sock, void *buf, u32 len,
 }
 
 s64
-posix_sendto(u64 sockfd_u, u64 buf_u, u64 len_u, u64 flags_u,
-    u64 dest_addr_u, u64 addrlen_u, registers_t *regs)
+posix_sendto(u64 sockfd_u, u64 buf_u, u64 len_u, u64 flags_u, u64 dest_addr_u,
+	u64 addrlen_u, registers_t *regs)
 {
 	posix_socket_t	*sock;
 	posix_fd_t	*pfd;
@@ -1081,23 +1116,23 @@ posix_sendto(u64 sockfd_u, u64 buf_u, u64 len_u, u64 flags_u,
 	len = (u32)len_u;
 	buf = (const void *)buf_u;
 	if (len != 0 && (!is_user_address(buf, len) ||
-	    !user_range_fault_in(buf, len, 0))) {
+				!user_range_fault_in(buf, len, 0))) {
 		return (-POSIX_EFAULT);
 	}
 	return (posix_socket_send_data(sock, buf, len, (int)flags_u,
-	    dest_addr_u, addrlen_u,
-	    (pfd->flags & POSIX_O_NONBLOCK) ? 1 : 0));
+		dest_addr_u, addrlen_u,
+		(pfd->flags & POSIX_O_NONBLOCK) ? 1 : 0));
 }
 
 s64
-posix_recvfrom(u64 sockfd_u, u64 buf_u, u64 len_u, u64 flags_u,
-    u64 src_addr_u, u64 addrlen_u, registers_t *regs)
+posix_recvfrom(u64 sockfd_u, u64 buf_u, u64 len_u, u64 flags_u, u64 src_addr_u,
+	u64 addrlen_u, registers_t *regs)
 {
 	posix_socket_t	*sock;
 	posix_fd_t	*pfd;
-	socklen_t	ulen;
 	void		*buf;
 	s64		ret;
+	socklen_t	ulen;
 	u32		len;
 
 	(void)regs;
@@ -1112,27 +1147,26 @@ posix_recvfrom(u64 sockfd_u, u64 buf_u, u64 len_u, u64 flags_u,
 	len = (u32)len_u;
 	buf = (void *)buf_u;
 	if (len != 0 && (!is_user_address(buf, len) ||
-	    !user_range_fault_in(buf, len, 1))) {
+				!user_range_fault_in(buf, len, 1))) {
 		return (-POSIX_EFAULT);
 	}
 
 	if (!src_addr_u) {
-		flags_u |= (pfd->flags & POSIX_O_NONBLOCK) ?
-		    MSG_DONTWAIT : 0;
-		return (posix_socket_recv_data(sock, buf, len,
-		    (int)flags_u, 0, NULL));
+		flags_u |= (pfd->flags & POSIX_O_NONBLOCK) ? MSG_DONTWAIT : 0;
+		return (posix_socket_recv_data(sock, buf, len, (int)flags_u, 0,
+			NULL));
 	}
 	if (!addrlen_u) {
 		return (-POSIX_EFAULT);
 	}
 	if (!is_user_address((void *)addrlen_u, sizeof(ulen)) ||
-	    !user_range_fault_in((void *)addrlen_u, sizeof(ulen), 1)) {
+		!user_range_fault_in((void *)addrlen_u, sizeof(ulen), 1)) {
 		return (-POSIX_EFAULT);
 	}
 	memcpy(&ulen, (void *)addrlen_u, sizeof(ulen));
 	flags_u |= (pfd->flags & POSIX_O_NONBLOCK) ? MSG_DONTWAIT : 0;
-	ret = posix_socket_recv_data(sock, buf, len, (int)flags_u,
-	    src_addr_u, &ulen);
+	ret = posix_socket_recv_data(sock, buf, len, (int)flags_u, src_addr_u,
+		&ulen);
 	if (ret >= 0) {
 		memcpy((void *)addrlen_u, &ulen, sizeof(ulen));
 	}
@@ -1140,8 +1174,8 @@ posix_recvfrom(u64 sockfd_u, u64 buf_u, u64 len_u, u64 flags_u,
 }
 
 s64
-posix_sendmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5,
-    u64 a6, registers_t *regs)
+posix_sendmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5, u64 a6,
+	registers_t *regs)
 {
 	posix_msghdr_t		msg;
 	struct posix_iovec	iov;
@@ -1158,7 +1192,7 @@ posix_sendmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5,
 		return (-POSIX_EBADF);
 	}
 	if (!msg_u || !is_user_address((void *)msg_u, sizeof(msg)) ||
-	    !user_range_fault_in((void *)msg_u, sizeof(msg), 0)) {
+		!user_range_fault_in((void *)msg_u, sizeof(msg), 0)) {
 		return (-POSIX_EFAULT);
 	}
 	memcpy(&msg, (void *)msg_u, sizeof(msg));
@@ -1166,34 +1200,33 @@ posix_sendmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5,
 		return (-POSIX_EINVAL);
 	}
 	if (!is_user_address(msg.msg_iov, sizeof(iov)) ||
-	    !user_range_fault_in(msg.msg_iov, sizeof(iov), 0)) {
+		!user_range_fault_in(msg.msg_iov, sizeof(iov), 0)) {
 		return (-POSIX_EFAULT);
 	}
 	memcpy(&iov, msg.msg_iov, sizeof(iov));
 	if (iov.iov_len > 0xFFFFFFFFu) {
 		return (-POSIX_EMSGSIZE);
 	}
-	if (iov.iov_len != 0 && (!is_user_address(iov.iov_base,
-	    iov.iov_len) || !user_range_fault_in(iov.iov_base,
-	    iov.iov_len, 0))) {
+	if (iov.iov_len != 0 &&
+		(!is_user_address(iov.iov_base, iov.iov_len) ||
+			!user_range_fault_in(iov.iov_base, iov.iov_len, 0))) {
 		return (-POSIX_EFAULT);
 	}
 	flags_u |= (pfd->flags & POSIX_O_NONBLOCK) ? MSG_DONTWAIT : 0;
-	return (posix_socket_send_data(sock, iov.iov_base,
-	    (u32)iov.iov_len, (int)flags_u, (u64)msg.msg_name,
-	    (u64)msg.msg_namelen, 0));
+	return (posix_socket_send_data(sock, iov.iov_base, (u32)iov.iov_len,
+		(int)flags_u, (u64)msg.msg_name, (u64)msg.msg_namelen, 0));
 }
 
 s64
-posix_recvmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5,
-    u64 a6, registers_t *regs)
+posix_recvmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5, u64 a6,
+	registers_t *regs)
 {
 	posix_msghdr_t		msg;
 	struct posix_iovec	iov;
 	posix_socket_t		*sock;
 	posix_fd_t		*pfd;
-	socklen_t		namelen;
 	s64			ret;
+	socklen_t		namelen;
 
 	(void)a4;
 	(void)a5;
@@ -1205,7 +1238,7 @@ posix_recvmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5,
 		return (-POSIX_EBADF);
 	}
 	if (!msg_u || !is_user_address((void *)msg_u, sizeof(msg)) ||
-	    !user_range_fault_in((void *)msg_u, sizeof(msg), 1)) {
+		!user_range_fault_in((void *)msg_u, sizeof(msg), 1)) {
 		return (-POSIX_EFAULT);
 	}
 	memcpy(&msg, (void *)msg_u, sizeof(msg));
@@ -1213,24 +1246,24 @@ posix_recvmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5,
 		return (-POSIX_EINVAL);
 	}
 	if (!is_user_address(msg.msg_iov, sizeof(iov)) ||
-	    !user_range_fault_in(msg.msg_iov, sizeof(iov), 0)) {
+		!user_range_fault_in(msg.msg_iov, sizeof(iov), 0)) {
 		return (-POSIX_EFAULT);
 	}
 	memcpy(&iov, msg.msg_iov, sizeof(iov));
 	if (iov.iov_len > 0xFFFFFFFFu) {
 		return (-POSIX_EMSGSIZE);
 	}
-	if (iov.iov_len != 0 && (!is_user_address(iov.iov_base,
-	    iov.iov_len) || !user_range_fault_in(iov.iov_base,
-	    iov.iov_len, 1))) {
+	if (iov.iov_len != 0 &&
+		(!is_user_address(iov.iov_base, iov.iov_len) ||
+			!user_range_fault_in(iov.iov_base, iov.iov_len, 1))) {
 		return (-POSIX_EFAULT);
 	}
 
 	namelen = msg.msg_namelen;
 	flags_u |= (pfd->flags & POSIX_O_NONBLOCK) ? MSG_DONTWAIT : 0;
-	ret = posix_socket_recv_data(sock, iov.iov_base,
-	    (u32)iov.iov_len, (int)flags_u, (u64)msg.msg_name,
-	    msg.msg_name ? &namelen : NULL);
+	ret = posix_socket_recv_data(sock, iov.iov_base, (u32)iov.iov_len,
+		(int)flags_u, (u64)msg.msg_name,
+		msg.msg_name ? &namelen : NULL);
 	if (ret >= 0) {
 		msg.msg_namelen = namelen;
 		msg.msg_flags = 0;
@@ -1240,8 +1273,8 @@ posix_recvmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5,
 }
 
 s64
-posix_shutdown(u64 sockfd_u, u64 how_u, u64 a3, u64 a4, u64 a5,
-    u64 a6, registers_t *regs)
+posix_shutdown(u64 sockfd_u, u64 how_u, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs)
 {
 	posix_socket_t	*sock;
 	int		how;
@@ -1292,7 +1325,7 @@ posix_getname_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, int peer)
 		return (-POSIX_EINVAL);
 	}
 	if (!is_user_address((void *)addrlen_u, sizeof(ulen)) ||
-	    !user_range_fault_in((void *)addrlen_u, sizeof(ulen), 1)) {
+		!user_range_fault_in((void *)addrlen_u, sizeof(ulen), 1)) {
 		return (-POSIX_EFAULT);
 	}
 	memcpy(&ulen, (void *)addrlen_u, sizeof(ulen));
@@ -1311,8 +1344,9 @@ posix_getname_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, int peer)
 		if (peer && !sock->u.local->peer) {
 			return (-POSIX_ENOTCONN);
 		}
-		ret = posix_sockaddr_un_to_user(peer ?
-		    sock->u.local->peer : sock->u.local, addr_u, &ulen);
+		ret = posix_sockaddr_un_to_user(peer ? sock->u.local->peer
+						     : sock->u.local,
+			addr_u, &ulen);
 	}
 	if (ret != 0) {
 		return ((s64)ret);
@@ -1322,8 +1356,8 @@ posix_getname_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, int peer)
 }
 
 s64
-posix_getsockname(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4,
-    u64 a5, u64 a6, registers_t *regs)
+posix_getsockname(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5,
+	u64 a6, registers_t *regs)
 {
 	(void)a4;
 	(void)a5;
@@ -1333,8 +1367,8 @@ posix_getsockname(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4,
 }
 
 s64
-posix_getpeername(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4,
-    u64 a5, u64 a6, registers_t *regs)
+posix_getpeername(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5,
+	u64 a6, registers_t *regs)
 {
 	(void)a4;
 	(void)a5;
@@ -1344,8 +1378,8 @@ posix_getpeername(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4,
 }
 
 s64
-posix_socketpair(u64 domain_u, u64 type_u, u64 protocol_u, u64 sv_u,
-    u64 a5, u64 a6, registers_t *regs)
+posix_socketpair(u64 domain_u, u64 type_u, u64 protocol_u, u64 sv_u, u64 a5,
+	u64 a6, registers_t *regs)
 {
 	posix_socket_t	*a_sock, *b_sock;
 	unix_sock_t	*a_unix, *b_unix;
@@ -1366,8 +1400,7 @@ posix_socketpair(u64 domain_u, u64 type_u, u64 protocol_u, u64 sv_u,
 	fd_flags = (flags & SOCK_NONBLOCK) ? POSIX_O_NONBLOCK : 0;
 	cloexec = (flags & SOCK_CLOEXEC) ? 1 : 0;
 
-	if (domain != AF_UNIX && domain != AF_LOCAL &&
-	    domain != AF_UNSPEC) {
+	if (domain != AF_UNIX && domain != AF_LOCAL && domain != AF_UNSPEC) {
 		return (-POSIX_EAFNOSUPPORT);
 	}
 	if (type != SOCK_STREAM && type != SOCK_DGRAM) {
@@ -1376,7 +1409,7 @@ posix_socketpair(u64 domain_u, u64 type_u, u64 protocol_u, u64 sv_u,
 
 	sv = (int *)sv_u;
 	if (!sv || !is_user_address(sv, sizeof(int) * 2) ||
-	    !user_range_fault_in(sv, sizeof(int) * 2, 1)) {
+		!user_range_fault_in(sv, sizeof(int) * 2, 1)) {
 		return (-POSIX_EFAULT);
 	}
 
@@ -1393,10 +1426,8 @@ posix_socketpair(u64 domain_u, u64 type_u, u64 protocol_u, u64 sv_u,
 	}
 	unix_sock_pair(a_unix, b_unix);
 
-	a_sock = posix_socket_alloc(POSIX_SOCKET_UNIX, domain, type,
-	    protocol);
-	b_sock = posix_socket_alloc(POSIX_SOCKET_UNIX, domain, type,
-	    protocol);
+	a_sock = posix_socket_alloc(POSIX_SOCKET_UNIX, domain, type, protocol);
+	b_sock = posix_socket_alloc(POSIX_SOCKET_UNIX, domain, type, protocol);
 	if (!a_sock || !b_sock) {
 		if (a_sock) {
 			posix_socket_free(a_sock);
@@ -1431,7 +1462,7 @@ posix_socketpair(u64 domain_u, u64 type_u, u64 protocol_u, u64 sv_u,
 
 s64
 posix_setsockopt(u64 sockfd_u, u64 level_u, u64 optname_u, u64 optval_u,
-    u64 optlen_u, u64 a6, registers_t *regs)
+	u64 optlen_u, u64 a6, registers_t *regs)
 {
 	posix_socket_t	*sock;
 	int		level, optname, val;
@@ -1447,9 +1478,10 @@ posix_setsockopt(u64 sockfd_u, u64 level_u, u64 optname_u, u64 optval_u,
 	optname = (int)optname_u;
 	val = 0;
 	if (optlen_u >= sizeof(int)) {
-		if (!optval_u || !is_user_address((void *)optval_u,
-		    sizeof(int)) || !user_range_fault_in((void *)optval_u,
-		    sizeof(int), 0)) {
+		if (!optval_u ||
+			!is_user_address((void *)optval_u, sizeof(int)) ||
+			!user_range_fault_in((void *)optval_u, sizeof(int),
+				0)) {
 			return (-POSIX_EFAULT);
 		}
 		memcpy(&val, (void *)optval_u, sizeof(val));
@@ -1478,7 +1510,7 @@ posix_setsockopt(u64 sockfd_u, u64 level_u, u64 optname_u, u64 optval_u,
 		}
 	}
 	if (level == IPPROTO_TCP && optname == TCP_NODELAY &&
-	    sock->kind == POSIX_SOCKET_INET && sock->type == SOCK_STREAM) {
+		sock->kind == POSIX_SOCKET_INET && sock->type == SOCK_STREAM) {
 		return (0);
 	}
 	return (-POSIX_ENOPROTOOPT);
@@ -1493,7 +1525,7 @@ posix_copy_sockopt_int(u64 optval_u, u64 optlen_u, int val)
 		return (-POSIX_EINVAL);
 	}
 	if (!is_user_address((void *)optlen_u, sizeof(len)) ||
-	    !user_range_fault_in((void *)optlen_u, sizeof(len), 1)) {
+		!user_range_fault_in((void *)optlen_u, sizeof(len), 1)) {
 		return (-POSIX_EFAULT);
 	}
 	memcpy(&len, (void *)optlen_u, sizeof(len));
@@ -1501,7 +1533,7 @@ posix_copy_sockopt_int(u64 optval_u, u64 optlen_u, int val)
 		len = sizeof(val);
 	}
 	if (!is_user_address((void *)optval_u, len) ||
-	    !user_range_fault_in((void *)optval_u, len, 1)) {
+		!user_range_fault_in((void *)optval_u, len, 1)) {
 		return (-POSIX_EFAULT);
 	}
 	if (len != 0) {
@@ -1514,7 +1546,7 @@ posix_copy_sockopt_int(u64 optval_u, u64 optlen_u, int val)
 
 s64
 posix_getsockopt(u64 sockfd_u, u64 level_u, u64 optname_u, u64 optval_u,
-    u64 optlen_u, u64 a6, registers_t *regs)
+	u64 optlen_u, u64 a6, registers_t *regs)
 {
 	posix_socket_t	*sock;
 	int		level, optname, val;
@@ -1565,13 +1597,11 @@ posix_getsockopt(u64 sockfd_u, u64 level_u, u64 optname_u, u64 optval_u,
 		default:
 			return (-POSIX_ENOPROTOOPT);
 		}
-		return ((s64)posix_copy_sockopt_int(optval_u,
-		    optlen_u, val));
+		return ((s64)posix_copy_sockopt_int(optval_u, optlen_u, val));
 	}
 	if (level == IPPROTO_TCP && optname == TCP_NODELAY &&
-	    sock->kind == POSIX_SOCKET_INET && sock->type == SOCK_STREAM) {
-		return ((s64)posix_copy_sockopt_int(optval_u,
-		    optlen_u, 0));
+		sock->kind == POSIX_SOCKET_INET && sock->type == SOCK_STREAM) {
+		return ((s64)posix_copy_sockopt_int(optval_u, optlen_u, 0));
 	}
 	return (-POSIX_ENOPROTOOPT);
 }
@@ -1587,7 +1617,7 @@ posix_socket_read(vnode_t *vn, void *buf, u32 count, int nonblock)
 		return (-POSIX_EBADF);
 	}
 	ret = posix_socket_recv_data(sock, buf, count,
-	    nonblock ? MSG_DONTWAIT : 0, 0, NULL);
+		nonblock ? MSG_DONTWAIT : 0, 0, NULL);
 	return ((int)ret);
 }
 
@@ -1602,8 +1632,81 @@ posix_socket_write(vnode_t *vn, const void *buf, u32 count, int nonblock)
 		return (-POSIX_EBADF);
 	}
 	ret = posix_socket_send_data(sock, buf, count,
-	    nonblock ? MSG_DONTWAIT : 0, 0, 0, nonblock);
+		nonblock ? MSG_DONTWAIT : 0, 0, 0, nonblock);
 	return ((int)ret);
+}
+
+s64
+posix_socket_request(vnode_t *vnode, io_request_t *request)
+{
+	posix_socket_t *sock;
+	void *channel;
+	s64 result;
+	int error;
+
+	sock = posix_socket_from_vnode(vnode);
+	if (sock == NULL || request == NULL ||
+		(request->operation != IO_OP_READ &&
+			request->operation != IO_OP_WRITE)) {
+		return (-POSIX_EBADF);
+	}
+	if (request->count > 0x7FFFFFFF || (request->flags & IO_F_OFFSET)) {
+		return (-POSIX_ESPIPE);
+	}
+	request->closed = &sock->closed;
+	channel =
+		sock->kind == POSIX_SOCKET_UNIX
+			? (request->operation == IO_OP_READ
+					  ? (void *)&sock->u.local->read_wait
+					  : (void *)&sock->u.local->write_wait)
+			: (void *)sock->u.inet;
+	for (;;) {
+		event_lock();
+		error = io_request_check(request);
+		if (error != 0) {
+			event_unlock();
+			return (error);
+		}
+		if (request->operation == IO_OP_READ) {
+			result = posix_socket_read(vnode, request->buffer,
+				(u32)request->count, 1);
+		} else {
+			result = posix_socket_write(vnode, request->buffer,
+				(u32)request->count, 1);
+		}
+		if (result != -POSIX_EAGAIN) {
+			event_unlock();
+			return (result);
+		}
+		error = io_request_sleep(request, channel, NULL);
+		if (error != 0) {
+			return (error);
+		}
+	}
+}
+
+void
+posix_socket_vnode_closed(vnode_t *vnode)
+{
+	posix_socket_t *sock;
+
+	sock = posix_socket_from_vnode(vnode);
+	if (sock == NULL ||
+		__atomic_exchange_n(&sock->closed, 1, __ATOMIC_ACQ_REL)) {
+		return;
+	}
+	io_closed_notify(&sock->closed);
+	event_lock();
+	sock->shut_rd = sock->shut_wr = 1;
+	if (sock->kind == POSIX_SOCKET_UNIX) {
+		unix_sock_shutdown(sock->u.local, SHUT_RDWR);
+		proc_wakeup(&sock->u.local->read_wait);
+		proc_wakeup(&sock->u.local->write_wait);
+	} else {
+		(void)net_endpoint_close(sock->u.inet);
+		proc_wakeup(sock->u.inet);
+	}
+	event_unlock();
 }
 
 void
@@ -1615,25 +1718,9 @@ posix_socket_close(vnode_t *vn)
 	if (!sock) {
 		return;
 	}
-	if (sock->refcount > 0) {
-		sock->refcount--;
-	}
-	if (sock->refcount == 0) {
-		vn->data = NULL;
-		posix_socket_free(sock);
-	}
-}
-
-void
-posix_socket_hold(vnode_t *vn)
-{
-	posix_socket_t	*sock;
-
-	sock = posix_socket_from_vnode(vn);
-	if (!sock) {
-		return;
-	}
-	sock->refcount++;
+	posix_socket_vnode_closed(vn);
+	vn->data = NULL;
+	posix_socket_free(sock);
 }
 
 void
@@ -1654,6 +1741,8 @@ short
 posix_socket_fd_status(vnode_t *vn)
 {
 	posix_socket_t	*sock;
+	u32		net_error;
+	u32		net_state;
 	short		status;
 
 	status = 0;
@@ -1668,6 +1757,21 @@ posix_socket_fd_status(vnode_t *vn)
 		if (sock->so_error != 0) {
 			status |= POSIX_POLLERR;
 		}
+		net_error = 0;
+		net_state = NET_ENDPOINT_STATE_CLOSED;
+		(void)net_endpoint_get_state(sock->u.inet, &net_state,
+			&net_error);
+		if (net_error != 0) {
+			status |= POSIX_POLLERR;
+		}
+		if (net_state == NET_ENDPOINT_STATE_PEER_CLOSED) {
+			status |= POSIX_POLLRDHUP;
+		}
+		if (sock->shut_rd)
+			status |= POSIX_POLLRDHUP;
+		if (net_state == NET_ENDPOINT_STATE_CLOSED) {
+			status |= POSIX_POLLHUP | POSIX_POLLRDHUP;
+		}
 		return (status);
 	}
 	if (!sock->u.local || sock->u.local->state == UNIX_SOCK_FREE) {
@@ -1680,9 +1784,21 @@ posix_socket_fd_status(vnode_t *vn)
 		status |= POSIX_POLLHUP;
 	}
 	if (sock->u.local->type == SOCK_STREAM && sock->u.local->peer &&
-	    sock->u.local->peer->state == UNIX_SOCK_CLOSED) {
-		status |= POSIX_POLLHUP;
+		sock->u.local->peer->state == UNIX_SOCK_CLOSED) {
+		status |= POSIX_POLLHUP | POSIX_POLLRDHUP;
 	}
+	if (sock->u.local->type == SOCK_STREAM && sock->u.local->peer &&
+		sock->u.local->peer->shut_wr) {
+		status |= POSIX_POLLRDHUP;
+	}
+	if (sock->u.local->type == SOCK_STREAM &&
+		sock->u.local->state == UNIX_SOCK_CONNECTED &&
+		(!sock->u.local->peer ||
+			sock->u.local->peer->state == UNIX_SOCK_FREE)) {
+		status |= POSIX_POLLHUP | POSIX_POLLRDHUP;
+	}
+	if (sock->u.local->shut_rd)
+		status |= POSIX_POLLRDHUP;
 	return (status);
 }
 
@@ -1708,7 +1824,7 @@ posix_socket_fd_readable(vnode_t *vn)
 		return (sock->u.local->accept_count > 0);
 	}
 	if (sock->u.local->shut_rd ||
-	    sock->u.local->state == UNIX_SOCK_CLOSED) {
+		sock->u.local->state == UNIX_SOCK_CLOSED) {
 		return (1);
 	}
 	if (sock->u.local->type == SOCK_DGRAM) {
@@ -1718,9 +1834,9 @@ posix_socket_fd_readable(vnode_t *vn)
 		return (1);
 	}
 	if (!sock->u.local->peer ||
-	    sock->u.local->peer->state == UNIX_SOCK_FREE ||
-	    sock->u.local->peer->state == UNIX_SOCK_CLOSED ||
-	    sock->u.local->peer->shut_wr) {
+		sock->u.local->peer->state == UNIX_SOCK_FREE ||
+		sock->u.local->peer->state == UNIX_SOCK_CLOSED ||
+		sock->u.local->peer->shut_wr) {
 		return (1);
 	}
 	return (0);
@@ -1743,18 +1859,46 @@ posix_socket_fd_writable(vnode_t *vn)
 		return (net_endpoint_writable(sock->u.inet));
 	}
 	if (!sock->u.local || sock->u.local->state == UNIX_SOCK_FREE ||
-	    sock->u.local->shut_wr) {
+		sock->u.local->shut_wr) {
 		return (0);
 	}
 	if (sock->u.local->type == SOCK_DGRAM) {
 		return (sock->u.local->state != UNIX_SOCK_CLOSED);
 	}
 	if (!sock->u.local->peer ||
-	    sock->u.local->peer->state == UNIX_SOCK_FREE ||
-	    sock->u.local->peer->state == UNIX_SOCK_CLOSED) {
+		sock->u.local->peer->state == UNIX_SOCK_FREE ||
+		sock->u.local->peer->state == UNIX_SOCK_CLOSED) {
 		return (0);
 	}
-	next = (sock->u.local->peer->stream_head + 1) %
-	    UNIX_SOCK_BUF_SIZE;
+	next = (sock->u.local->peer->stream_head + 1) % UNIX_SOCK_BUF_SIZE;
 	return (next != sock->u.local->peer->stream_tail);
+}
+
+static u32
+posix_socket_poll(vnode_t *vn, event_watch_t *waiter)
+{
+	posix_socket_t	*sock;
+	event_source_t	*source;
+	u32		 events;
+
+	sock = posix_socket_from_vnode(vn);
+	if (!sock) {
+		return (EVENT_ERR);
+	}
+	if (sock->kind == POSIX_SOCKET_UNIX) {
+		source = unix_sock_event_source(sock->u.local);
+	} else {
+		source = net_endpoint_event_source(sock->u.inet);
+	}
+	if (waiter != NULL && (!source || event_watch_attach(waiter, source))) {
+		return (EVENT_INVALID);
+	}
+	events = (u32)(u16)posix_socket_fd_status(vn);
+	if (posix_socket_fd_readable(vn)) {
+		events |= EVENT_READ | EVENT_READ_NORMAL;
+	}
+	if (posix_socket_fd_writable(vn)) {
+		events |= EVENT_WRITE | EVENT_WRITE_NORMAL;
+	}
+	return (events);
 }

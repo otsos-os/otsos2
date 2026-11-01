@@ -6,25 +6,50 @@ $define %func svg_sqrt as function with args double
 $define %func svg_atan2 as function with args double, double
 $define %func svg_acos as function with args double
 $define %func svg_strtod as function with args const char *, char **
+$define %func svg_isfinite as function with args double
 
 */
 
 /* !SPACE!
 
-$space %internal svg_fmod_abs, svg_atan_unit, svg_range_reduce
+$space %internal svg_fmod_abs, svg_atan_unit, svg_range_reduce, svg_sin_core
+$space %internal svg_isfinite, svg_sin, svg_cos, svg_sqrt
+$space %internal svg_atan2, svg_acos, svg_strtod
 
 */
 
 #include <svg_int.h>
 
+int
+svg_isfinite(double value)
+{
+	union {
+		double value;
+		uint64_t bits;
+	} number;
+
+	number.value = value;
+	return ((number.bits & 0x7ff0000000000000ULL) !=
+	    0x7ff0000000000000ULL);
+}
+
 static double
 svg_fmod_abs(double x, double period)
 {
-	double	reduced;
+	double reduced, scaled;
 
+	if (!svg_isfinite(x) || !svg_isfinite(period) ||
+	    x < 0.0 || period <= 0.0)
+		return (0.0);
+	/* Binary reduction makes progress even when x - period rounds to x. */
 	reduced = x;
-	while (reduced >= period) {
-		reduced -= period;
+	scaled = period;
+	while (scaled <= x * 0.5)
+		scaled *= 2.0;
+	while (scaled >= period) {
+		if (reduced >= scaled)
+			reduced -= scaled;
+		scaled *= 0.5;
 	}
 	return (reduced);
 }
@@ -100,7 +125,7 @@ svg_sqrt(double x)
 	double	guess;
 	int	i, k;
 
-	if (x <= 0.0) {
+	if (!svg_isfinite(x) || x <= 0.0) {
 		return (0.0);
 	}
 
@@ -132,18 +157,19 @@ static double
 svg_atan_unit(double z)
 {
 	double	z2, term, sum;
-	int	i, negate;
+	int i, reciprocal, sign;
 
-	negate = 0;
+	/* atan is odd; the series reduction below requires a positive input. */
+	sign = z < 0.0 ? -1 : 1;
+	if (sign < 0)
+		z = -z;
+	reciprocal = 0;
 	if (z > 1.0) {
 		z = 1.0 / z;
-		negate = 1;
-	} else if (z < -1.0) {
-		z = 1.0 / z;
-		negate = 1;
+		reciprocal = 1;
 	}
 
-	if (z > 0.5 || z < -0.5) {
+	if (z > 0.5) {
 		double	t = (z - 1.0) / (z + 1.0);
 		z = t;
 		sum = 0.78539816339744831;
@@ -161,15 +187,17 @@ svg_atan_unit(double z)
 			break;
 		}
 	}
-	if (negate != 0) {
+	if (reciprocal != 0) {
 		sum = 1.57079632679489662 - sum;
 	}
-	return (sum);
+	return ((double)sign * sum);
 }
 
 double
 svg_atan2(double y, double x)
 {
+	if (!svg_isfinite(x) || !svg_isfinite(y))
+		return (0.0);
 	if (x == 0.0 && y == 0.0) {
 		return (0.0);
 	}
@@ -200,7 +228,7 @@ double
 svg_strtod(const char *str, char **endptr)
 {
 	const char	*p;
-	double		result, frac;
+	double		result, frac, place;
 	int		negative, seen_digit, seen_exp, exp_negative;
 	int		exp_value;
 
@@ -226,6 +254,7 @@ svg_strtod(const char *str, char **endptr)
 
 	result = 0.0;
 	frac = 0.0;
+	place = 0.1;
 	seen_digit = 0;
 	exp_value = 0;
 	exp_negative = 0;
@@ -239,8 +268,8 @@ svg_strtod(const char *str, char **endptr)
 	if (*p == '.') {
 		p++;
 		while (*p >= '0' && *p <= '9') {
-			frac += (double)(*p - '0');
-			frac *= 0.1;
+			frac += (double)(*p - '0') * place;
+			place *= 0.1;
 			seen_digit = 1;
 			p++;
 		}

@@ -123,6 +123,7 @@ re_hives_load(re_hives_t *out)
 	for (index = 0; index < RE_HIVE_MAX; index++) {
 		memset(&hive, 0, sizeof(hive));
 		hive.index = index;
+		hive.which = re_store_which();
 		ret = regEnumHives(&hive);
 		if (ret < 0) {
 			return (-1);

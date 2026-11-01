@@ -32,7 +32,7 @@
 int
 api_fs_chdir(const char *path)
 {
-	char	kpath[256];
+	char	kpath[API_FS_PATH_MAX];
 	int	len, ret;
 
 	if (!is_user_address(path, 1)) {
@@ -41,7 +41,7 @@ api_fs_chdir(const char *path)
 
 	memset(kpath, 0, sizeof(kpath));
 	len = 0;
-	while (len < 255) {
+	while (len < API_FS_PATH_MAX - 1) {
 		if (!is_user_address(path + len, 1)) {
 			return (-API_ERR_BAD_ADDR);
 		}

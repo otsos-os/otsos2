@@ -35,7 +35,9 @@ $define %type fw_provider_t as one firmware family backend
 
 $define %func fw_handoff as function with args void
 $define %func fw_smbios_parse as function with args const void *, u32, fw_smbios_t *
-$define %func fw_smbios_bios_vendor as function with args const fw_smbios_t *, char *, u32
+$define %func fw_smbios_record as function with args const fw_smbios_t *, u8, u32
+$define %func fw_smbios_read_string as function with args const fw_smbios_t *,
+	u8, u32, u8, char *, u32
 $define %func fw_bind as function with args device_t, provider, desc
 $define %func fw_desc as function with args void
 $define %func fw_origin_name as function with args fw_origin_t
@@ -46,7 +48,8 @@ $define %func fw_rsdp_checksum_ok as function with args const void *
 
 /* !SPACE!
 
-$space %export fw_handoff, fw_smbios_parse, fw_smbios_bios_vendor, fw_rsdp_checksum_ok
+$space %export fw_handoff, fw_smbios_parse, fw_rsdp_checksum_ok
+$space %export fw_smbios_record, fw_smbios_read_string
 $space %export fw_bind, fw_desc, fw_origin_name, fw_entity_attach
 
 */
@@ -70,6 +73,7 @@ typedef enum fw_origin {
 } fw_origin_t;
 
 typedef struct fw_smbios {
+	/* Physical addresses; access bytes through pmap_direct_map(). */
 	u64	entry;
 	u64	table;
 	u32	table_length;
@@ -79,6 +83,7 @@ typedef struct fw_smbios {
 } fw_smbios_t;
 
 typedef struct fw_efi {
+	/* Firmware physical address, not a dereferenceable kernel pointer. */
 	u64	system_table;
 	u32	revision;
 } fw_efi_t;
@@ -96,6 +101,7 @@ typedef struct fw_desc {
 typedef struct fw_handoff {
 	u64		efi_system_table;
 	u64		acpi_rsdp;
+	/* Kernel direct-map pointer into the retained Multiboot information. */
 	const void	*smbios_entry;
 	u32		smbios_size;
 	u8		smbios_major;
@@ -110,10 +116,13 @@ typedef struct fw_provider {
 } fw_provider_t;
 
 const fw_handoff_t	*fw_handoff(void);
+/* anchor is a kernel direct-map pointer; parsed addresses remain physical. */
 int			fw_smbios_parse(const void *anchor, u32 size,
 			    fw_smbios_t *out);
-int			fw_smbios_bios_vendor(const fw_smbios_t *sm,
-			    char *out_vendor, u32 max_len);
+const u8		*fw_smbios_record(const fw_smbios_t *sm, u8 type,
+			    u32 instance);
+int			fw_smbios_read_string(const fw_smbios_t *sm, u8 type,
+			    u32 instance, u8 offset, char *buf, u32 size);
 int			fw_rsdp_checksum_ok(const void *rsdp);
 int			fw_bind(device_t dev, const fw_provider_t *prov,
 			    const fw_desc_t *desc);

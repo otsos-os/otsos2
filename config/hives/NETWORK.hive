@@ -17,7 +17,7 @@ hive NETWORK @access(read=user, add=kusr, edit=kusr) {
 	}
 
 	key DNS {
-		multi_string Servers = []
+		multi_string Servers = ["10.0.2.3"]
 		multi_string Search = []
 	}
 

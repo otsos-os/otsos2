@@ -1,0 +1,42 @@
+# Native package-manager configuration; shared installation needs kusr rights.
+hive packages @access(read=user, add=kusr, edit=kusr) {
+	key repositories.debian {
+		bool Enabled = true
+		string Uri = "https://deb.debian.org/debian"
+		string Suite = "trixie"
+		multi_string Components = ["main"]
+		multi_string Architectures = ["amd64"]
+		multi_string SignedBy = ["debian-archive"]
+	}
+	key repositories.security {
+		bool Enabled = true
+		string Uri = "https://security.debian.org/debian-security"
+		string Suite = "trixie-security"
+		multi_string Components = ["main"]
+		multi_string Architectures = ["amd64"]
+		multi_string SignedBy = ["debian-archive"]
+	}
+	key trust {
+		bool RequireSignature = true
+		bool CheckValidUntil = true
+	}
+	# Each trust.keys.<name> key contains an absolute Keyring path. No key is
+	# implicitly trusted because of its name or download location.
+	key trust.keys {
+	}
+	key trust.keys.debian-archive {
+		string Keyring = "/usr/security/keys/debian-archive-trixie.asc"
+	}
+	key policy {
+		string Architecture = "amd64"
+		bool InstallRecommends = true
+		bool AllowDowngrade = false
+		u32 NetworkTimeoutSeconds = 30
+	}
+	key paths {
+		string State = "/var/lib/pkg"
+		string Lists = "/var/lib/pkg/lists"
+		string Archives = "/var/cache/pkg/archives"
+		string Root = "/"
+	}
+}

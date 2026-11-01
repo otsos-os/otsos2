@@ -31,11 +31,12 @@ $define %type char as 8 bit signed
 $define %type size_t as native object size
 $define %type ssize_t as native signed size
 $define %type va_list as variadic argument cursor
-$define %type api_term_info as native terminal geometry
+$define %type api_con_size as native terminal geometry
 $define %type tui_screen_t as library-wide screen state
 
 $define %func tui_screen as function with args void
-$define %func tui_out as procedure with args const char *, int
+$define %func tui_write_raw as procedure with args const char *text, int len
+$define %func tui_out as procedure with args const char *text, int len
 $define %func tui_flush as procedure with args void
 $define %func tui_resize as procedure with args void
 $define %func tui_init as function with args void
@@ -43,28 +44,43 @@ $define %func tui_fini as procedure with args void
 $define %func tui_rows as function with args void
 $define %func tui_cols as function with args void
 $define %func tui_clear as procedure with args void
-$define %func tui_move as procedure with args int, int
-$define %func tui_attr as procedure with args int
+$define %func tui_move as procedure with args int row, int col
+$define %func tui_attr as procedure with args int sgr
 $define %func tui_attr_reset as procedure with args void
 $define %func tui_erase_line as procedure with args void
-$define %func tui_cursor as procedure with args int
-$define %func tui_put as procedure with args const char *
-$define %func tui_put_n as procedure with args const char *, int
-$define %func tui_putf as procedure with args const char *, args
-$define %func tui_pad as procedure with args char, int
-$define %func tui_field as procedure with args const char *, int
-$define %func tui_field_right as procedure with args const char *, int
+$define %func tui_cursor as procedure with args int visible
+$define %func tui_put as procedure with args const char *text
+$define %func tui_put_n as procedure with args const char *text, int len
+$define %func tui_putf as procedure with args const char *fmt, ...
+$define %func tui_pad as procedure with args char fill, int count
+$define %func tui_field as procedure with args const char *text, int width
+$define %func tui_field_right as procedure with args const char *text, int width
 
 */
 
 /* !SPACE!
 
-$space %export tui_screen, tui_out, tui_flush, tui_resize
-$space %export tui_init, tui_fini, tui_rows, tui_cols
-$space %export tui_clear, tui_move, tui_attr, tui_attr_reset
-$space %export tui_erase_line, tui_cursor
-$space %export tui_put, tui_put_n, tui_putf, tui_pad
-$space %export tui_field, tui_field_right
+$space %export tui_screen
+$space %internal tui_write_raw
+$space %export tui_out
+$space %export tui_flush
+$space %export tui_resize
+$space %export tui_init
+$space %export tui_fini
+$space %export tui_rows
+$space %export tui_cols
+$space %export tui_clear
+$space %export tui_move
+$space %export tui_attr
+$space %export tui_attr_reset
+$space %export tui_erase_line
+$space %export tui_cursor
+$space %export tui_put
+$space %export tui_put_n
+$space %export tui_putf
+$space %export tui_pad
+$space %export tui_field
+$space %export tui_field_right
 
 */
 
@@ -86,7 +102,6 @@ tui_screen(void)
 	return (&tui_state);
 }
 
-
 static void
 tui_write_raw(const char *text, int len)
 {
@@ -94,7 +109,8 @@ tui_write_raw(const char *text, int len)
 
 	done = 0;
 	while (done < (ssize_t)len) {
-		n = termWrite(text + done, (size_t)((ssize_t)len - done));
+		n = entityWrite(ioGetStandard(IO_STANDARD_OUTPUT), text + done,
+			(size_t)((ssize_t)len - done));
 		if (n <= 0) {
 			return;
 		}
@@ -139,17 +155,16 @@ tui_flush(void)
 	sc->pending = 0;
 }
 
-
-
 void
 tui_resize(void)
 {
-	struct api_term_info	info;
+	struct api_con_size info;
 	tui_screen_t		*sc;
 
 	sc = &tui_state;
 	memset(&info, 0, sizeof(info));
-	if (termInfo(&info) == 0 && info.rows >= 6 && info.cols >= 32) {
+	if (conGetSize(ioGetStandard(IO_STANDARD_INPUT), &info) == 0 &&
+		info.rows >= 6 && info.cols >= 32) {
 		sc->rows = (int)info.rows;
 		sc->cols = (int)info.cols;
 		return;
@@ -172,7 +187,6 @@ tui_init(void)
 	tui_flush();
 	return (0);
 }
-
 
 void
 tui_fini(void)
@@ -314,7 +328,6 @@ tui_pad(char fill, int count)
 		count -= n;
 	}
 }
-
 
 void
 tui_field(const char *text, int width)

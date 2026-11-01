@@ -258,24 +258,7 @@ getmicrotime(struct timeval *tv)
 static void
 time_check_sleepers(void)
 {
-	thread_t	*td;
-	u64		now;
-	int		i;
-
-	now = timer_get_ticks();
-	for (i = 0; i < MAX_THREADS; i++) {
-		td = &thread_table[i];
-		if (!td->used || td->state != PROC_STATE_SLEEPING) {
-			continue;
-		}
-		if (td->sleep_target_ticks == 0) {
-			continue;
-		}
-		if (td->sleep_target_ticks <= now) {
-			td->sleep_target_ticks = 0;
-			proc_wakeup_one(td->wait_channel);
-		}
-	}
+	(void)thread_wake_deadlines(timer_get_ticks());
 }
 
 void
@@ -443,7 +426,7 @@ time_init(void)
 		boottime.frac = 0;
 	}
 
-	zone_hours = (int)cm_get_i32_default("SYSTEM", "Time",
+	zone_hours = (int)cm_get_i32_default(0, "SYSTEM", "Time",
 	    "TimezoneOffset", 0);
 	time_zone_offset = (s64)zone_hours * 3600;
 	printk("[TIME] timezone offset: %d hours\n",

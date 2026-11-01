@@ -57,8 +57,7 @@ $space %export filter_timer_ops, filter_timer_tick
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
-static knote_t	*timer_list[MAX_KQUEUES * MAX_KNOTES];
-static int	timer_count;
+static knote_t	*timer_head;
 
 static u64
 compute_timer_ticks(s64 data, u32 fflags)
@@ -94,8 +93,9 @@ filt_timer_attach(knote_t *kn)
 
 	kn->fpriv = timer_get_ticks() + period_ticks;
 
-	if (timer_count < (int)(MAX_KQUEUES * MAX_KNOTES)) {
-		timer_list[timer_count++] = kn;
+	if (kn->timer_next == NULL) {
+		kn->timer_next = timer_head;
+		timer_head = kn;
 	}
 
 	/*printk("[EVFILT_TIMER] attach: ident=%llu "
@@ -107,15 +107,23 @@ filt_timer_attach(knote_t *kn)
 static void
 filt_timer_detach(knote_t *kn)
 {
-	int	i;
+	knote_t	*prev, *cur;
 
-	for (i = 0; i < timer_count; i++) {
-		if (timer_list[i] == kn) {
-			timer_list[i] =
-			    timer_list[--timer_count];
-			return;
-		}
+	prev = NULL;
+	cur = timer_head;
+	while (cur != NULL && cur != kn) {
+		prev = cur;
+		cur = cur->timer_next;
 	}
+	if (cur == NULL) {
+		return;
+	}
+	if (prev != NULL) {
+		prev->timer_next = kn->timer_next;
+	} else {
+		timer_head = kn->timer_next;
+	}
+	kn->timer_next = NULL;
 }
 
 static int
@@ -170,15 +178,13 @@ void
 filter_timer_tick(void)
 {
 	u64	now, period, elapsed, expirations;
-	int	i;
 	knote_t	*kn;
 
 	now = timer_get_ticks();
 
 	event_lock();
-	for (i = 0; i < timer_count; i++) {
-		kn = timer_list[i];
-		if (!kn || !kn->used || kn->disabled) {
+	for (kn = timer_head; kn != NULL; kn = kn->timer_next) {
+		if (!kn->used || kn->disabled) {
 			continue;
 		}
 

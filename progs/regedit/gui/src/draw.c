@@ -77,9 +77,8 @@ $space %export rg_draw, rg_draw_hot
 #include <string.h>
 #include "gui.h"
 
-/* Row insets: text baseline offset inside a row, and the left gutter. */
+/* Row insets: text baseline offset inside a row. */
 #define RG_TEXT_DY		((RG_ROW_H - RG_GLYPH_H) / 2)
-#define RG_GUTTER		6
 
 /* Locked rows and the selection bar are drawn from these, not from style. */
 #define RG_COL_ROW_ALT		0xff1b1f24U
@@ -155,8 +154,8 @@ rg_text_at(libg_context_t *ctx, libg_rect_t rect, const char *text,
 	if (buf[0] == '\0') {
 		return;
 	}
-	libgTextScale(ctx, rect.x, rect.y + (rect.height - RG_GLYPH_H) / 2,
-	    buf, color, RG_TEXT_SCALE);
+	libgTextPx(ctx, rect.x, rect.y + (rect.height - RG_GLYPH_H) / 2,
+	    buf, color, libgFontSize(ctx));
 }
 
 static void
@@ -212,11 +211,11 @@ rg_draw_crumb(rg_state_t *st, int index)
 	last = rg_crumb_last(st);
 	hot = st->hot_zone == RG_HOT_CRUMB && st->hot_index == index;
 	if (index == last) {
-		libgFillRect(st->ui, crumb->rect, st->style.control_active);
+		libgFillRoundRect(st->ui, crumb->rect, 4, st->style.control_active);
 	} else if (hot) {
-		libgFillRect(st->ui, crumb->rect, st->style.control_hot);
+		libgFillRoundRect(st->ui, crumb->rect, 4, st->style.control_hot);
 	} else {
-		libgFillRect(st->ui, crumb->rect, st->style.control);
+		libgFillRoundRect(st->ui, crumb->rect, 4, st->style.control);
 	}
 	color = index == last ? st->style.text :
 	    (hot ? st->style.accent_hot : st->style.text_muted);
@@ -277,8 +276,8 @@ rg_draw_button(rg_state_t *st, const rg_layout_t *lay, int index)
 		fill = (st->buttons & SRAPI_MOUSE_LEFT) != 0 ?
 		    st->style.control_active : st->style.control_hot;
 	}
-	libgFillRect(st->ui, lay->buttons[index], fill);
-	libgStrokeRect(st->ui, lay->buttons[index],
+	libgFillRoundRect(st->ui, lay->buttons[index], 4, fill);
+	libgStrokeRoundRect(st->ui, lay->buttons[index], 4,
 	    hot ? st->style.accent : st->style.panel_border);
 	color = off ? st->style.panel_border : st->style.text;
 	if (index == RG_BTN_DELETE && !off) {
@@ -628,18 +627,31 @@ static void
 rg_draw_field(rg_state_t *st, const rg_layout_t *lay)
 {
 	char		buf[RE_TEXT_MAX];
-	libg_rect_t	rect;
-	int32_t		cx;
-	int		cells, len, caret;
+	libg_rect_t	rect, inner, bar, caret_r;
+	int32_t		cx, avail, prefix;
+	int		len, caret, view, n;
+	size_t		step;
 
 	rect = lay->dlg_field;
-	libgFillRect(st->ui, rect, st->style.field_focus);
-	libgStrokeRect(st->ui, rect, st->style.accent);
+	libgFillRoundRect(st->ui, rect, 4, st->style.field_focus);
+	libgStrokeRoundRect(st->ui, rect, 4, st->style.accent);
 
-	cells = (rect.width - 2 * RG_GUTTER) / RG_GLYPH_W;
-	if (cells < 1) {
-		cells = 1;
+	bar.x = rect.x + 6;
+	bar.y = rect.y + rect.height - 3;
+	bar.width = rect.width - 12;
+	bar.height = 2;
+	libgFillRect(st->ui, bar, st->style.accent);
+
+	inner = rect;
+	inner.x += RG_GUTTER;
+	inner.y += 2;
+	inner.width -= 2 * RG_GUTTER;
+	inner.height -= 4;
+	avail = inner.width;
+	if (avail < 1) {
+		avail = 1;
 	}
+
 	len = (int)strnlen(st->dialog.text, sizeof(st->dialog.text) - 1);
 	caret = st->dialog.caret;
 	if (caret > len) {
@@ -648,28 +660,74 @@ rg_draw_field(rg_state_t *st, const rg_layout_t *lay)
 	if (caret < 0) {
 		caret = 0;
 	}
-	if (st->dialog.view > caret) {
-		st->dialog.view = caret;
+	view = st->dialog.view;
+	if (view > caret) {
+		view = caret;
 	}
-	if (caret - st->dialog.view >= cells) {
-		st->dialog.view = caret - cells + 1;
+	if (view < 0) {
+		view = 0;
 	}
-	if (st->dialog.view > len) {
-		st->dialog.view = len;
-	}
-	if (st->dialog.view < 0) {
-		st->dialog.view = 0;
+	while (view > 0 && (st->dialog.text[view] & 0xC0) == 0x80) {
+		view--;
 	}
 
-	snprintf(buf, sizeof(buf), "%.*s", cells,
-	    st->dialog.text + st->dialog.view);
-	rect.x += RG_GUTTER;
-	rect.width -= 2 * RG_GUTTER;
-	rg_text_at(st->ui, rect, buf, st->style.text, cells);
 
-	cx = rect.x + (caret - st->dialog.view) * RG_GLYPH_W;
-	libgLine(st->ui, cx, rect.y + (rect.height - RG_GLYPH_H) / 2, cx,
-	    rect.y + (rect.height + RG_GLYPH_H) / 2, st->style.accent_hot);
+	while (view < caret) {
+		n = caret - view;
+		if (n >= (int)sizeof(buf)) {
+			n = (int)sizeof(buf) - 1;
+		}
+		memcpy(buf, st->dialog.text + view, (size_t)n);
+		buf[n] = '\0';
+		prefix = 0;
+		cx = 0;
+		libgMeasureText(st->ui, buf, libgFontSize(st->ui), &prefix,
+		    &cx);
+		if (prefix <= avail) {
+			break;
+		}
+		step = libgUtf8Decode(st->dialog.text + view, NULL);
+		if (step == 0) {
+			step = 1;
+		}
+		view += (int)step;
+		if (view > caret) {
+			view = caret;
+		}
+	}
+	st->dialog.view = view;
+	st->dialog.caret = caret;
+
+	n = caret - view;
+	if (n < 0) {
+		n = 0;
+	}
+	if (n >= (int)sizeof(buf)) {
+		n = (int)sizeof(buf) - 1;
+	}
+	memcpy(buf, st->dialog.text + view, (size_t)n);
+	buf[n] = '\0';
+	prefix = 0;
+	cx = 0;
+	libgMeasureText(st->ui, buf, libgFontSize(st->ui), &prefix, &cx);
+
+	libgSetClip(st->ui, inner);
+	libgTextPx(st->ui, inner.x,
+	    inner.y + (inner.height - RG_GLYPH_H) / 2,
+	    st->dialog.text + view, st->style.text, libgFontSize(st->ui));
+	libgClearClip(st->ui);
+
+	caret_r.x = inner.x + prefix;
+	caret_r.y = inner.y + (inner.height - RG_GLYPH_H) / 2;
+	caret_r.width = 2;
+	caret_r.height = RG_GLYPH_H;
+	if (caret_r.x + caret_r.width > inner.x + inner.width) {
+		caret_r.x = inner.x + inner.width - caret_r.width;
+	}
+	if (caret_r.x < inner.x) {
+		caret_r.x = inner.x;
+	}
+	libgFillRect(st->ui, caret_r, st->style.accent_hot);
 }
 
 static void
@@ -718,18 +776,18 @@ rg_draw_dlg_button(rg_state_t *st, const rg_layout_t *lay, int index)
 	    (st->dialog.kind == RG_DLG_CONFIRM ? "Yes" : "OK") :
 	    (st->dialog.kind == RG_DLG_CONFIRM ? "No" : "Cancel");
 	hot = st->hot_zone == (index == 0 ? RG_HOT_DLG_OK : RG_HOT_DLG_CANCEL);
-	libgFillRect(st->ui, rect, hot ? st->style.control_hot :
+	libgFillRoundRect(st->ui, rect, 4, hot ? st->style.control_hot :
 	    st->style.control);
 	color = st->style.text;
 	if (index == 0) {
-		libgStrokeRect(st->ui, rect,
+		libgStrokeRoundRect(st->ui, rect, 4,
 		    st->dialog.kind == RG_DLG_CONFIRM ? st->style.danger :
 		    st->style.accent);
 		if (st->dialog.kind == RG_DLG_CONFIRM) {
 			color = st->style.danger;
 		}
 	} else {
-		libgStrokeRect(st->ui, rect, st->style.panel_border);
+		libgStrokeRoundRect(st->ui, rect, 4, st->style.panel_border);
 	}
 	rect.x += (rect.width - (int32_t)strlen(label) * RG_GLYPH_W) / 2;
 	rg_text_at(st->ui, rect, label, color, (int)strlen(label));
@@ -745,10 +803,11 @@ rg_draw_dialog(rg_state_t *st, const rg_layout_t *lay)
 	shade.y = 0;
 	shade.width = (int32_t)st->width;
 	shade.height = (int32_t)st->height;
-	libgFillRect(st->ui, shade, RG_COL_SHADE);
+	libgAcrylic(st->ui, shade, 0);
 
-	libgFillRect(st->ui, lay->dlg_frame, st->style.panel);
-	libgStrokeRect(st->ui, lay->dlg_frame, st->style.accent);
+	libgElevation(st->ui, lay->dlg_frame, 8, 2);
+	libgFillRoundRect(st->ui, lay->dlg_frame, 8, st->style.panel);
+	libgStrokeRoundRect(st->ui, lay->dlg_frame, 8, st->style.accent);
 
 	rect = lay->dlg_frame;
 	rect.x += RG_PAD;
@@ -761,8 +820,8 @@ rg_draw_dialog(rg_state_t *st, const rg_layout_t *lay)
 	if (st->dialog.kind == RG_DLG_TEXT) {
 		rg_draw_field(st, lay);
 	} else if (st->dialog.kind == RG_DLG_CHOICE) {
-		libgFillRect(st->ui, lay->dlg_field, st->style.field);
-		libgStrokeRect(st->ui, lay->dlg_field,
+		libgFillRoundRect(st->ui, lay->dlg_field, 4, st->style.field);
+		libgStrokeRoundRect(st->ui, lay->dlg_field, 4,
 		    st->style.panel_border);
 		count = rg_choice_count(st->dialog.choice_kind);
 		for (i = 0; i < count; i++) {

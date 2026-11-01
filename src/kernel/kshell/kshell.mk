@@ -36,7 +36,7 @@ KSHELL_OBJ += ../bin/kshell_drm.o
 endif
 
 ../bin/kshell.o: kernel/kshell/kshell.c kernel/kshell/kshell.h \
-    kernel/drivers/console/kms_console.h kernel/cm/cm.h
+    kernel/drivers/video/drm/rapi/kernel_ui.h kernel/cm/cm.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -51,7 +51,7 @@ endif
 	@$(CC) $(CFLAGS) -c $< -o $@
 
 ../bin/kshell_drm.o: kernel/kshell/commands/drm.c kernel/kshell/kshell.h \
-    kernel/console/terminal.h
+    kernel/drivers/video/drm/drm.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 

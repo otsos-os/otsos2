@@ -24,9 +24,8 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include <mlibc/kprintf.h>
+#include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
-#include <lib/com1.h>
 #include <kernel/console/console.h>
 #include <kernel/cm/cm.h>
 #include <stdarg.h>
@@ -53,7 +52,9 @@ struct buf_state {
 static void
 buf_out(void *ctx, char c)
 {
-	struct buf_state	*bs = (struct buf_state *)ctx;
+	struct buf_state *bs;
+
+	bs = ctx;
 
 	if (bs->pos + 1 < bs->size) {
 		bs->buf[bs->pos] = c;
@@ -65,21 +66,13 @@ static void
 serial_out(void *ctx, char c)
 {
 	(void)ctx;
-	com1_write_byte((u8)c);
+	console_putchar(c);
 }
 
 static void
 console_out(void *ctx, char c)
 {
 	(void)ctx;
-	console_putchar(c);
-}
-
-static void
-serial_console_out(void *ctx, char c)
-{
-	(void)ctx;
-	com1_write_byte((u8)c);
 	console_putchar(c);
 }
 
@@ -96,9 +89,11 @@ emit_pad(out_fn out, void *ctx, char pad, int n)
 static int
 u_to_str(u64 val, int base, int upper, char *buf)
 {
-	const char	*digits = upper ?
-	    "0123456789ABCDEF" : "0123456789abcdef";
-	int		n = 0;
+	const char *digits;
+	int n;
+
+	digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+	n = 0;
 
 	if (val == 0) {
 		buf[n++] = '0';
@@ -111,11 +106,9 @@ u_to_str(u64 val, int base, int upper, char *buf)
 	return (n);
 }
 
-
 static void
-emit_num(out_fn out, void *ctx, u64 val, int base, int upper,
-    char sign_char, int width, int precision, int left_align,
-    int zero_pad, int hash)
+emit_num(out_fn out, void *ctx, u64 val, int base, int upper, char sign_char,
+	int width, int precision, int left_align, int zero_pad, int hash)
 {
 	char	digits[32];
 	int	ndig, pre_len, total, pad, i;
@@ -124,7 +117,9 @@ emit_num(out_fn out, void *ctx, u64 val, int base, int upper,
 	ndig = u_to_str(val, base, upper, digits);
 
 	if (precision > ndig) {
-		int	extra = precision - ndig;
+		int extra;
+
+		extra = precision - ndig;
 		for (i = ndig - 1; i >= 0; i--) {
 			digits[i + extra] = digits[i];
 		}
@@ -142,7 +137,7 @@ emit_num(out_fn out, void *ctx, u64 val, int base, int upper,
 		prefix[pre_len++] = '0';
 		prefix[pre_len++] = upper ? 'X' : 'x';
 	} else if (hash && base == 8 &&
-	    (ndig == 0 || digits[ndig - 1] != '0')) {
+		   (ndig == 0 || digits[ndig - 1] != '0')) {
 		prefix[pre_len++] = '0';
 	}
 
@@ -184,24 +179,29 @@ emit_num(out_fn out, void *ctx, u64 val, int base, int upper,
 	}
 }
 
-
 static void
 kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 {
-	const char	*p = fmt;
+	const char *p;
 
+	p = fmt;
 	while (*p) {
+		int left_align, zero_pad, show_sign, space_flag, hash;
+		int width, precision;
+		int lm_long, lm_longlong, lm_size;
+		char conv;
+
 		if (*p != '%') {
 			out(ctx, *p++);
 			continue;
 		}
 
 		p++;
-		int	left_align = 0;
-		int	zero_pad = 0;
-		int	show_sign = 0;
-		int	space_flag = 0;
-		int	hash = 0;
+		left_align = 0;
+		zero_pad = 0;
+		show_sign = 0;
+		space_flag = 0;
+		hash = 0;
 
 		for (;;) {
 			switch (*p) {
@@ -231,7 +231,7 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 			break;
 		}
 
-		int	width = 0;
+		width = 0;
 		if (*p == '*') {
 			width = va_arg(ap, int);
 			if (width < 0) {
@@ -246,7 +246,7 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 			}
 		}
 
-		int	precision = -1;
+		precision = -1;
 		if (*p == '.') {
 			p++;
 			precision = 0;
@@ -255,16 +255,15 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 				p++;
 			} else {
 				while (*p >= '0' && *p <= '9') {
-					precision = precision * 10 +
-					    (*p - '0');
+					precision = precision * 10 + (*p - '0');
 					p++;
 				}
 			}
 		}
 
-		int	lm_long = 0;
-		int	lm_longlong = 0;
-		int	lm_size = 0;
+		lm_long = 0;
+		lm_longlong = 0;
+		lm_size = 0;
 
 		if (*p == 'l') {
 			p++;
@@ -284,7 +283,7 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 			}
 		}
 
-		char	conv = *p;
+		conv = *p;
 		p++;
 
 		switch (conv) {
@@ -293,7 +292,9 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 			break;
 
 		case 'c': {
-			char	c = (char)va_arg(ap, int);
+			char c;
+
+			c = (char)va_arg(ap, int);
 
 			if (!left_align && width > 1) {
 				emit_pad(out, ctx, ' ', width - 1);
@@ -306,8 +307,11 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 		}
 
 		case 's': {
-			const char	*s = va_arg(ap, const char *);
-			int		slen = 0;
+			const char *s;
+			int slen, i;
+
+			s = va_arg(ap, const char *);
+			slen = 0;
 
 			if (!s) {
 				s = "(null)";
@@ -322,7 +326,7 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 			if (!left_align && width > slen) {
 				emit_pad(out, ctx, ' ', width - slen);
 			}
-			for (int i = 0; i < slen; i++) {
+			for (i = 0; i < slen; i++) {
 				out(ctx, s[i]);
 			}
 			if (left_align && width > slen) {
@@ -334,7 +338,9 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 		case 'd':
 		case 'i': {
 			s64	val;
-			char	sign_char = 0;
+			char sign_char;
+
+			sign_char = 0;
 
 			if (lm_longlong) {
 				val = (s64)va_arg(ap, long long);
@@ -355,8 +361,8 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 				sign_char = ' ';
 			}
 
-			emit_num(out, ctx, (u64)val, 10, 0, sign_char,
-			    width, precision, left_align, zero_pad, 0);
+			emit_num(out, ctx, (u64)val, 10, 0, sign_char, width,
+				precision, left_align, zero_pad, 0);
 			break;
 		}
 
@@ -373,8 +379,8 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 				val = (u64)va_arg(ap, unsigned int);
 			}
 
-			emit_num(out, ctx, val, 10, 0, 0, width,
-			    precision, left_align, zero_pad, 0);
+			emit_num(out, ctx, val, 10, 0, 0, width, precision,
+				left_align, zero_pad, 0);
 			break;
 		}
 
@@ -391,8 +397,8 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 				val = (u64)va_arg(ap, unsigned int);
 			}
 
-			emit_num(out, ctx, val, 16, 0, 0, width,
-			    precision, left_align, zero_pad, hash);
+			emit_num(out, ctx, val, 16, 0, 0, width, precision,
+				left_align, zero_pad, hash);
 			break;
 		}
 
@@ -409,8 +415,8 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 				val = (u64)va_arg(ap, unsigned int);
 			}
 
-			emit_num(out, ctx, val, 16, 1, 0, width,
-			    precision, left_align, zero_pad, hash);
+			emit_num(out, ctx, val, 16, 1, 0, width, precision,
+				left_align, zero_pad, hash);
 			break;
 		}
 
@@ -427,25 +433,28 @@ kvprintf_core(const char *fmt, va_list ap, out_fn out, void *ctx)
 				val = (u64)va_arg(ap, unsigned int);
 			}
 
-			emit_num(out, ctx, val, 8, 0, 0, width,
-			    precision, left_align, zero_pad, hash);
+			emit_num(out, ctx, val, 8, 0, 0, width, precision,
+				left_align, zero_pad, hash);
 			break;
 		}
 
 		case 'p': {
-			void	*ptr = va_arg(ap, void *);
-			u64	val = (u64)ptr;
+			char digits[32];
+			void *ptr;
+			u64 val;
+			int ndig, pad, i;
 
+			ptr = va_arg(ap, void *);
+			val = (u64)ptr;
 			out(ctx, '0');
 			out(ctx, 'x');
-			char	digits[32];
-			int	ndig = u_to_str(val, 16, 0, digits);
-			int	pad = 16 - ndig;
+			ndig = u_to_str(val, 16, 0, digits);
+			pad = 16 - ndig;
 			if (pad < 0) {
 				pad = 0;
 			}
 			emit_pad(out, ctx, '0', pad);
-			for (int i = ndig - 1; i >= 0; i--) {
+			for (i = ndig - 1; i >= 0; i--) {
 				out(ctx, digits[i]);
 			}
 			break;
@@ -469,7 +478,9 @@ vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
 	bs.pos = 0;
 	kvprintf_core(fmt, ap, buf_out, &bs);
 	if (size > 0) {
-		int	end = (int)bs.pos;
+		int end;
+
+		end = (int)bs.pos;
 		if (end >= (int)size) {
 			end = (int)size - 1;
 		}
@@ -509,7 +520,7 @@ kprintf(const char *fmt, ...)
 		return;
 	}
 	va_start(ap, fmt);
-	kvprintf_core(fmt, ap, serial_console_out, NULL);
+	kvprintf_core(fmt, ap, serial_out, NULL);
 	va_end(ap);
 }
 
@@ -519,7 +530,7 @@ vkprintf(const char *fmt, va_list ap)
 	if (!log_enabled) {
 		return;
 	}
-	kvprintf_core(fmt, ap, serial_console_out, NULL);
+	kvprintf_core(fmt, ap, serial_out, NULL);
 }
 
 void
@@ -528,14 +539,14 @@ klog(const char *fmt, ...)
 	va_list	ap;
 
 	va_start(ap, fmt);
-	kvprintf_core(fmt, ap, serial_console_out, NULL);
+	kvprintf_core(fmt, ap, serial_out, NULL);
 	va_end(ap);
 }
 
 void
 vklog(const char *fmt, va_list ap)
 {
-	kvprintf_core(fmt, ap, serial_console_out, NULL);
+	kvprintf_core(fmt, ap, serial_out, NULL);
 }
 
 void
@@ -554,6 +565,6 @@ driver_printf(const char *fmt, ...)
 void
 kprintf_init(void)
 {
-	log_enabled = cm_get_bool_default("SYSTEM", "Log", "Enabled", 1);
-	log_drivers = cm_get_bool_default("SYSTEM", "Log", "Drivers", 1);
+	log_enabled = cm_get_bool_default(0, "SYSTEM", "Log", "Enabled", 1);
+	log_drivers = cm_get_bool_default(0, "SYSTEM", "Log", "Drivers", 1);
 }

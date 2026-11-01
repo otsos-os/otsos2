@@ -36,23 +36,43 @@ $define %type ipc_endpoint as native IPC endpoint state
 $define %type api_ipc_message as native IPC message descriptor
 $define %type api_ipc_call as native IPC call descriptor
 
-$define %func ipc_copy_name as function with args const char *, char *
-$define %func ipc_handle_alloc as function with args ipc_endpoint *, u32
-$define %func ipc_handle_get as function with args int
-$define %func api_ipc_create as function with args const char *, u32, u32
-$define %func api_ipc_connect as function with args const char *, u32
-$define %func api_ipc_send as function with args int, api_ipc_message *
-$define %func api_ipc_recv as function with args int, api_ipc_message *, u32
-$define %func api_ipc_call as function with args int, api_ipc_call *
-$define %func api_ipc_ctl as function with args int, u32, void *
+$define %func ipc_copy_name as function with args const char *user, char *name
+$define %func ipc_handle_alloc as function with args ipc_endpoint_t *endpoint,
+	u32 flags
+$define %func ipc_handle_get as function with args int handle
+$define %func ipc_api_begin as function with args io_request_t *frame
+$define %func ipc_reply_drop as procedure with args struct api_ipc_message
+	*message
+$define %func ipc_reply_copy as function with args struct api_ipc_message
+	*message, const void *payload, u32 bytes, void *user_header, u32
+	header_size
+$define %func api_ipc_create as function with args const char *uname, u32 flags,
+	u32 mode
+$define %func api_ipc_connect as function with args const char *uname, u32 flags
+$define %func api_ipc_send as function with args int handle, const struct
+	api_ipc_message *umessage
+$define %func api_ipc_recv as function with args int handle, struct
+	api_ipc_message *umessage, u32 flags
+$define %func api_ipc_call as function with args int handle, struct api_ipc_call
+	*ucall
+$define %func api_ipc_ctl as function with args int handle, u32 op, void *uarg
 
 */
 
 /* !SPACE!
 
-$space %internal ipc_copy_name, ipc_handle_alloc, ipc_handle_get
-$space %export api_ipc_create, api_ipc_connect, api_ipc_send
-$space %export api_ipc_recv, api_ipc_call, api_ipc_ctl
+$space %internal ipc_copy_name
+$space %internal ipc_handle_alloc
+$space %internal ipc_handle_get
+$space %internal ipc_api_begin
+$space %internal ipc_reply_drop
+$space %internal ipc_reply_copy
+$space %export api_ipc_create
+$space %export api_ipc_connect
+$space %export api_ipc_send
+$space %export api_ipc_recv
+$space %export api_ipc_call
+$space %export api_ipc_ctl
 
 */
 
@@ -60,6 +80,7 @@ $space %export api_ipc_recv, api_ipc_call, api_ipc_ctl
 #include <kernel/api/errno.h>
 #include <kernel/entity/entity.h>
 #include <kernel/ipc/ipc.h>
+#include <kernel/io/io.h>
 #include <kernel/process.h>
 #include <kernel/useraddr.h>
 #include <mlibc/mlibc.h>
@@ -99,9 +120,10 @@ ipc_handle_alloc(ipc_endpoint_t *endpoint, u32 flags)
 	if (id == 0) {
 		return (-API_ERR_NO_MEMORY);
 	}
+	/* The entity owns a separate backing reference from the constructor. */
+	ipc_endpoint_retain(endpoint);
 	entity_io_set_ptr(id, ENTITY_IO_PTR_BACKING, endpoint);
-	handle = entity_io_attach(id, ENTITY_ACCESS_READ |
-	    ENTITY_ACCESS_WRITE);
+	handle = entity_io_attach(id, ENTITY_ACCESS_READ | ENTITY_ACCESS_WRITE);
 	if (handle < 0) {
 		entity_destroy(id);
 		return (handle);
@@ -110,7 +132,7 @@ ipc_handle_alloc(ipc_endpoint_t *endpoint, u32 flags)
 		char	name[64];
 
 		snprintf(name, sizeof(name), "/Entity/IPC/%s",
-		    endpoint->service->name);
+			endpoint->service->name);
 		entity_ns_bind(name, id);
 	}
 	(void)flags;
@@ -127,27 +149,68 @@ ipc_handle_get(int handle)
 	int		ret;
 
 	proc = process_current();
-	ret = entity_handle_lookup(proc, handle, &id, &access);
+	ret = entity_handle_pin(proc, handle, &id, &access);
 	if (ret != 0) {
 		return (NULL);
 	}
 	if (entity_arch(id) != ENTITY_ARCH_IPC) {
+		entity_release(id);
 		return (NULL);
 	}
-	endpoint = (ipc_endpoint_t *)entity_io_ptr(id,
-	    ENTITY_IO_PTR_BACKING);
+	endpoint = (ipc_endpoint_t *)entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
 	if (!endpoint) {
+		entity_release(id);
 		return (NULL);
 	}
 	ipc_endpoint_retain(endpoint);
+	entity_release(id);
 	return (endpoint);
+}
+
+static int
+ipc_api_begin(io_request_t *frame)
+{
+	int error;
+
+	error = io_request_init(frame, IO_OP_CONTROL, NULL, 0, 0, -1);
+	return (error != 0 ? error : io_request_begin(frame));
+}
+
+static void
+ipc_reply_drop(struct api_ipc_message *message)
+{
+	u32 i;
+
+	for (i = 0; i < message->handle_count; i++) {
+		(void)entity_handle_free(process_current(),
+			message->handles[i]);
+	}
+	message->handle_count = 0;
+}
+
+static int
+ipc_reply_copy(struct api_ipc_message *message, const void *payload, u32 bytes,
+	void *user_header, u32 header_size)
+{
+	if (!is_user_address(user_header, header_size) ||
+		!user_range_fault_in(user_header, header_size, 1) ||
+		(bytes != 0 && (!is_user_address(message->data, bytes) ||
+				       !user_range_fault_in(message->data,
+					       bytes, 1)))) {
+		ipc_reply_drop(message);
+		return (-API_ERR_BAD_ADDR);
+	}
+	if (bytes != 0) {
+		memcpy(message->data, payload, bytes);
+	}
+	return (0);
 }
 
 int
 api_ipc_create(const char *uname, u32 flags, u32 mode)
 {
-	ipc_endpoint_t	*endpoint;
 	char		name[IPC_NAME_MAX];
+	ipc_endpoint_t	*endpoint;
 	int		error, handle;
 
 	if (!uname || !is_user_address(uname, 1)) {
@@ -162,17 +225,15 @@ api_ipc_create(const char *uname, u32 flags, u32 mode)
 		return (-error);
 	}
 	handle = ipc_handle_alloc(endpoint, flags);
-	if (handle < 0) {
-		ipc_endpoint_release(endpoint);
-	}
+	ipc_endpoint_release(endpoint);
 	return (handle);
 }
 
 int
 api_ipc_connect(const char *uname, u32 flags)
 {
-	ipc_endpoint_t	*endpoint;
 	char		name[IPC_NAME_MAX];
+	ipc_endpoint_t	*endpoint;
 	int		error, handle;
 
 	if (!uname || !is_user_address(uname, 1)) {
@@ -187,54 +248,67 @@ api_ipc_connect(const char *uname, u32 flags)
 		return (-error);
 	}
 	handle = ipc_handle_alloc(endpoint, flags);
-	if (handle < 0) {
-		ipc_endpoint_release(endpoint);
-	}
+	ipc_endpoint_release(endpoint);
 	return (handle);
 }
 
 int
 api_ipc_send(int handle, const struct api_ipc_message *umessage)
 {
+	io_request_t frame;
 	struct api_ipc_message	message;
 	ipc_endpoint_t		*endpoint;
 	int			ret;
 
+	ret = ipc_api_begin(&frame);
+	if (ret != 0) {
+		return (ret);
+	}
 	endpoint = ipc_handle_get(handle);
 	if (!endpoint) {
+		io_request_end(&frame);
 		return (-API_ERR_BAD_HANDLE);
 	}
 	ret = -API_ERR_BAD_ADDR;
 	if (!umessage || !is_user_address(umessage, sizeof(message)) ||
-	    !user_range_fault_in((void *)umessage, sizeof(message), 0)) {
+		!user_range_fault_in((void *)umessage, sizeof(message), 0)) {
 		goto out;
 	}
 	memcpy(&message, umessage, sizeof(message));
 	if (message.length > 0 &&
-	    (!is_user_address(message.data, message.length) ||
-	    !user_range_fault_in(message.data, message.length, 0))) {
+		(!is_user_address(message.data, message.length) ||
+			!user_range_fault_in(message.data, message.length,
+				0))) {
 		goto out;
 	}
 	ret = ipc_endpoint_send(endpoint, &message, message.data);
 out:
 	ipc_endpoint_release(endpoint);
+	io_request_end(&frame);
 	return (ret);
 }
 
 int
 api_ipc_recv(int handle, struct api_ipc_message *umessage, u32 flags)
 {
+	u8 payload[IPC_MAX_PAYLOAD];
+	io_request_t frame;
 	struct api_ipc_message	message;
 	ipc_endpoint_t		*endpoint;
-	int			ret;
+	int ret, error;
 
+	ret = ipc_api_begin(&frame);
+	if (ret != 0) {
+		return (ret);
+	}
 	endpoint = ipc_handle_get(handle);
 	if (!endpoint) {
+		io_request_end(&frame);
 		return (-API_ERR_BAD_HANDLE);
 	}
 	ret = -API_ERR_BAD_ADDR;
 	if (!umessage || !is_user_address(umessage, sizeof(message)) ||
-	    !user_range_fault_in(umessage, sizeof(message), 1)) {
+		!user_range_fault_in(umessage, sizeof(message), 1)) {
 		goto out;
 	}
 	memcpy(&message, umessage, sizeof(message));
@@ -245,39 +319,54 @@ api_ipc_recv(int handle, struct api_ipc_message *umessage, u32 flags)
 		message.handle_capacity = IPC_MAX_HANDLES;
 	}
 	if (message.capacity > 0 &&
-	    (!is_user_address(message.data, message.capacity) ||
-	    !user_range_fault_in(message.data, message.capacity, 1))) {
+		(!is_user_address(message.data, message.capacity) ||
+			!user_range_fault_in(message.data, message.capacity,
+				1))) {
 		goto out;
 	}
-	ret = ipc_endpoint_recv(endpoint, &message, message.data, flags);
+	ret = ipc_endpoint_recv(endpoint, &message, payload, flags);
 	if (ret >= 0) {
-		memcpy(umessage, &message, sizeof(message));
+		error = ipc_reply_copy(&message, payload, (u32)ret, umessage,
+			sizeof(message));
+		if (error == 0) {
+			memcpy(umessage, &message, sizeof(message));
+		} else {
+			ret = error;
+		}
 	}
 out:
 	ipc_endpoint_release(endpoint);
+	io_request_end(&frame);
 	return (ret);
 }
 
 int
 api_ipc_call(int handle, struct api_ipc_call *ucall)
 {
+	u8 payload[IPC_MAX_PAYLOAD];
 	struct api_ipc_call	call;
+	io_request_t frame;
 	ipc_endpoint_t		*endpoint;
-	int			ret;
+	int ret, error;
 
+	ret = ipc_api_begin(&frame);
+	if (ret != 0) {
+		return (ret);
+	}
 	endpoint = ipc_handle_get(handle);
 	if (!endpoint) {
+		io_request_end(&frame);
 		return (-API_ERR_BAD_HANDLE);
 	}
 	ret = -API_ERR_BAD_ADDR;
 	if (!ucall || !is_user_address(ucall, sizeof(call)) ||
-	    !user_range_fault_in(ucall, sizeof(call), 1)) {
+		!user_range_fault_in(ucall, sizeof(call), 1)) {
 		goto out;
 	}
 	memcpy(&call, ucall, sizeof(call));
 	if (call.request.length > IPC_MAX_PAYLOAD ||
-	    call.reply.capacity > IPC_MAX_PAYLOAD ||
-	    call.request.handle_count > IPC_MAX_HANDLES) {
+		call.reply.capacity > IPC_MAX_PAYLOAD ||
+		call.request.handle_count > IPC_MAX_HANDLES) {
 		ret = -API_ERR_TOO_BIG;
 		goto out;
 	}
@@ -285,45 +374,58 @@ api_ipc_call(int handle, struct api_ipc_call *ucall)
 		call.reply.handle_capacity = IPC_MAX_HANDLES;
 	}
 	if (call.request.length > 0 &&
-	    (!is_user_address(call.request.data, call.request.length) ||
-	    !user_range_fault_in(call.request.data,
-	    call.request.length, 0))) {
+		(!is_user_address(call.request.data, call.request.length) ||
+			!user_range_fault_in(call.request.data,
+				call.request.length, 0))) {
 		goto out;
 	}
 	if (call.reply.capacity > 0 &&
-	    (!is_user_address(call.reply.data, call.reply.capacity) ||
-	    !user_range_fault_in(call.reply.data,
-	    call.reply.capacity, 1))) {
+		(!is_user_address(call.reply.data, call.reply.capacity) ||
+			!user_range_fault_in(call.reply.data,
+				call.reply.capacity, 1))) {
 		goto out;
 	}
-	ret = ipc_endpoint_call(endpoint, &call.request,
-	    call.request.data, &call.reply, call.reply.data,
-	    call.timeout_ms);
+	ret = ipc_endpoint_call(endpoint, &call.request, call.request.data,
+		&call.reply, payload, call.timeout_ms);
 	if (ret >= 0) {
-		memcpy(ucall, &call, sizeof(call));
+		error = ipc_reply_copy(&call.reply, payload, (u32)ret, ucall,
+			sizeof(call));
+		if (error == 0) {
+			memcpy(ucall, &call, sizeof(call));
+		} else {
+			ret = error;
+		}
 	}
 out:
 	ipc_endpoint_release(endpoint);
+	io_request_end(&frame);
 	return (ret);
 }
 
 int
 api_ipc_ctl(int handle, u32 op, void *uarg)
 {
+	io_request_t frame;
 	struct api_ipc_info	info;
 	ipc_endpoint_t		*endpoint;
+	u64			peer;
 	u32			mode;
 	int			ret;
 
+	ret = ipc_api_begin(&frame);
+	if (ret != 0) {
+		return (ret);
+	}
 	endpoint = ipc_handle_get(handle);
 	if (!endpoint) {
+		io_request_end(&frame);
 		return (-API_ERR_BAD_HANDLE);
 	}
 	ret = -API_ERR_NOT_SUPPORTED;
 	switch (op) {
 	case IPC_CTL_GET_INFO:
 		if (!uarg || !is_user_address(uarg, sizeof(info)) ||
-		    !user_range_fault_in(uarg, sizeof(info), 1)) {
+			!user_range_fault_in(uarg, sizeof(info), 1)) {
 			ret = -API_ERR_BAD_ADDR;
 			break;
 		}
@@ -334,7 +436,7 @@ api_ipc_ctl(int handle, u32 op, void *uarg)
 		break;
 	case IPC_CTL_SET_MODE:
 		if (!uarg || !is_user_address(uarg, sizeof(mode)) ||
-		    !user_range_fault_in(uarg, sizeof(mode), 0)) {
+			!user_range_fault_in(uarg, sizeof(mode), 0)) {
 			ret = -API_ERR_BAD_ADDR;
 			break;
 		}
@@ -344,9 +446,62 @@ api_ipc_ctl(int handle, u32 op, void *uarg)
 	case IPC_CTL_DISCONNECT:
 		ret = ipc_endpoint_ctl(endpoint, op, NULL);
 		break;
+	case IPC_CTL_DISCONNECT_PEER:
+		if (!uarg || !is_user_address(uarg, sizeof(peer)) ||
+			!user_range_fault_in(uarg, sizeof(peer), 0)) {
+			ret = -API_ERR_BAD_ADDR;
+			break;
+		}
+		memcpy(&peer, uarg, sizeof(peer));
+		ret = ipc_endpoint_ctl(endpoint, op, &peer);
+		break;
+	case IPC_CTL_PEER_LIST: {
+		u64			list[IPC_MAX_SESSIONS];
+		struct api_ipc_peers peers;
+		u32			copy;
+		int			err;
+
+		if (!uarg || !is_user_address(uarg, sizeof(peers)) ||
+			!user_range_fault_in(uarg, sizeof(peers), 1)) {
+			ret = -API_ERR_BAD_ADDR;
+			break;
+		}
+		memcpy(&peers, uarg, sizeof(peers));
+		if (peers.max_peers == 0 ||
+			peers.max_peers > IPC_MAX_SESSIONS) {
+			ret = -API_ERR_BAD_VALUE;
+			break;
+		}
+		if (!peers.peers ||
+			!is_user_address(peers.peers,
+				(u64)peers.max_peers * sizeof(u64))) {
+			ret = -API_ERR_BAD_ADDR;
+			break;
+		}
+		err = ipc_service_peer_list(endpoint, list, peers.max_peers,
+			&peers.count);
+		if (err != 0) {
+			ret = err;
+			break;
+		}
+		copy = peers.count < peers.max_peers ? peers.count
+						     : peers.max_peers;
+		if (copy > 0) {
+			if (!user_range_fault_in(peers.peers,
+				    (u64)copy * sizeof(u64), 1)) {
+				ret = -API_ERR_BAD_ADDR;
+				break;
+			}
+			memcpy(peers.peers, list, (u64)copy * sizeof(u64));
+		}
+		memcpy(uarg, &peers, sizeof(peers));
+		ret = 0;
+		break;
+	}
 	default:
 		break;
 	}
 	ipc_endpoint_release(endpoint);
+	io_request_end(&frame);
 	return (ret);
 }

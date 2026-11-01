@@ -32,60 +32,99 @@ $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
 $define %type spinlock_t as big kernel lock type
 $define %type acpi_madt_local_apic_t as packed struct with local APIC entry
-$define %type acpi_madt_entry_header_t as packed struct with entry type and length
-$define %type smp_cpu_t as per CPU descriptor
+$define %type acpi_madt_entry_header_t as packed struct with entry type and
+length
+$define %type smp_cpu as per CPU descriptor
 $define %type tss_t as struct with task state segment
 $define %type thread_t as struct with per-thread CPU context and state
 
-$define %func smp_init as procedure with args void
+$define %func smp_panic_park as procedure with args u8 apic_id
+$define %func smp_panic_ap_checkpoint as procedure with args u8 cpu_index
+$define %func smp_panic_handle_nmi as function with args void
+$define %func smp_panic_stop_others as function with args void
+$define %func lapic_id_from_entry as function with args acpi_madt_local_apic_t
+*lapic
+$define %func smp_ap_ready_clear as procedure with args void
+$define %func smp_cpu_index_from_lapic as function with args u8 lapic_id
+$define %func smp_cpu_id as function with args void
+$define %func smp_is_bsp as function with args void
+$define %func smp_ap_scheduling_enabled as function with args void
+$define %func smp_sched_cpu_count as function with args void
+$define %func smp_cpu_index as function with args void
+$define %func smp_cpu_count as function with args void
+$define %func smp_tss_current as function with args void
+$define %func smp_tss_register as procedure with args u8 lapic_id, tss_t *tss
 $define %func smp_init_single_cpu as procedure with args void
-$define %func smp_init_bsp as procedure with args void
-$define %func smp_start_ap as procedure with args u8, u8
+$define %func smp_current_thread as function with args void
+$define %func smp_set_current_thread as procedure with args thread_t *td
+$define %func smp_thread_is_current_anywhere as function with args thread_t
+*td
+$define %func smp_ap_started as function with args u8 cpu_index
+$define %func smp_ap_target_index as function with args void
 $define %func smp_lock as procedure with args void
 $define %func smp_unlock as procedure with args void
 $define %func smp_lock_held as function with args void
+$define %func smp_lock_depth as function with args void
 $define %func smp_lock_release_all as function with args void
-$define %func smp_lock_acquire_depth as procedure with args u32
-$define %func smp_cpu_id as function with args void
-$define %func smp_cpu_index as function with args void
-$define %func smp_cpu_count_var as function with args void
-$define %func smp_tss_current as function with args void
-$define %func smp_tss_register as procedure with args u8, tss_t *
-$define %func smp_current_thread as function with args void
-$define %func smp_set_current_thread as procedure with args thread_t *
-$define %func smp_ap_started as function with args u8
-$define %func smp_ap_target_index as function with args void
-$define %func smp_is_bsp as function with args void
-$define %func smp_sched_cpu_count as function with args void
-$define %func smp_ap_scheduling_enabled as function with args void
-$define %func smp_cpu_index_from_lapic as function with args u8
-$define %func smp_ap_count_cb as procedure with args acpi_madt_entry_header_t *, void *
-$define %func smp_ap_list_cb as procedure with args acpi_madt_entry_header_t *, void *
-$define %func ap_main as start with args u8
-$define %func smp_send_init as procedure with args u8
-$define %func smp_send_sipi as procedure with args u8, u8
-$define %func smp_wait_us as procedure with args u32
-$define %func smp_wait_ticks as procedure with args u32
-$define %func smp_trampoline_setup as procedure with args u64, u64, u8
-$define %func smp_ap_ready_clear as procedure with args void
-$define %func smp_ap_park as start with args void
+$define %func smp_lock_acquire_depth as procedure with args u32 depth
+$define %func smp_wait_ticks as procedure with args u32 us
+$define %func smp_wait_us as procedure with args u32 us
+$define %func smp_send_init as procedure with args u8 apic_id
+$define %func smp_send_sipi as procedure with args u8 vector, u8 apic_id
+$define %func smp_trampoline_setup as procedure with args u64 cr3, u64
+stack_top, u8 cpu_index
+$define %func smp_start_ap as procedure with args u8 apic_id, u8 cpu_index
+$define %func smp_ap_count_cb as procedure with args acpi_madt_entry_header_t
+*entry, void *ctx
+$define %func smp_ap_list_cb as procedure with args acpi_madt_entry_header_t
+*entry, void *ctx
+$define %func smp_init_bsp as procedure with args void
+$define %func smp_init as procedure with args void
+$define %func smp_ap_park as procedure with args void
+$define %func ap_main as start with args u8 cpu_index
 
 */
 
 /* !SPACE!
 
-$space %internal smp_init_bsp, smp_start_ap, smp_cpu_index_from_lapic
-$space %internal smp_ap_count_cb, smp_ap_list_cb
-$space %internal smp_send_init, smp_send_sipi, smp_wait_us, smp_wait_ticks
-$space %internal smp_trampoline_setup, smp_ap_ready_clear, smp_ap_park
-$space %export smp_init, smp_init_single_cpu, smp_lock, smp_unlock, smp_lock_held
-$space %export smp_lock_release_all, smp_lock_acquire_depth
-$space %export smp_cpu_id, smp_cpu_index, smp_cpu_count_var
-$space %export smp_tss_current, smp_tss_register
-$space %export smp_current_thread, smp_set_current_thread
-$space %export smp_ap_started, smp_ap_target_index
-$space %export smp_is_bsp, smp_sched_cpu_count
+$space %internal smp_panic_park
+$space %internal smp_panic_ap_checkpoint
+$space %export smp_panic_handle_nmi
+$space %export smp_panic_stop_others
+$space %internal lapic_id_from_entry
+$space %internal smp_ap_ready_clear
+$space %internal smp_cpu_index_from_lapic
+$space %export smp_cpu_id
+$space %export smp_is_bsp
 $space %export smp_ap_scheduling_enabled
+$space %export smp_sched_cpu_count
+$space %export smp_cpu_index
+$space %export smp_cpu_count
+$space %export smp_tss_current
+$space %export smp_tss_register
+$space %export smp_init_single_cpu
+$space %export smp_current_thread
+$space %export smp_set_current_thread
+$space %export smp_thread_is_current_anywhere
+$space %export smp_ap_started
+$space %export smp_ap_target_index
+$space %export smp_lock
+$space %export smp_unlock
+$space %export smp_lock_held
+$space %export smp_lock_depth
+$space %export smp_lock_release_all
+$space %export smp_lock_acquire_depth
+$space %internal smp_wait_ticks
+$space %internal smp_wait_us
+$space %internal smp_send_init
+$space %internal smp_send_sipi
+$space %internal smp_trampoline_setup
+$space %internal smp_start_ap
+$space %internal smp_ap_count_cb
+$space %internal smp_ap_list_cb
+$space %internal smp_init_bsp
+$space %export smp_init
+$space %internal smp_ap_park
 $space %export ap_main
 
 */
@@ -117,6 +156,15 @@ static int	smp_cpu_count_var;
 static int	smp_initialized;
 static int	smp_bsp_known;
 static int	smp_ap_sched;		/* SYSTEM.Scheduler.ApScheduling */
+static u32	smp_panic_owner = 0xFFFFFFFFU;
+static u32	smp_panic_requested;
+static u32	smp_launch_state[SMP_MAX_CPUS];
+static u8	smp_panic_ack[256];
+
+#define	SMP_LAUNCH_NONE		0U
+#define	SMP_LAUNCH_STARTING	1U
+#define	SMP_LAUNCH_READY	2U
+#define	SMP_PANIC_STOP_SPINS	1000000U
 extern char	ap_trampoline_start[];
 extern char	ap_trampoline_end[];
 extern void	pit_delay_us(u32 us);
@@ -131,6 +179,112 @@ extern int	pit_delay_us_checked(u32 us);
 #define	OFF_GDTR32	0x130
 #define	OFF_GDT32	0x140
 #define	OFF_GDT64	0x180
+
+static void
+smp_panic_park(u8 apic_id)
+{
+	__asm__ volatile("cli; mfence" ::: "memory");
+	__atomic_store_n(&smp_panic_ack[apic_id], 1, __ATOMIC_RELEASE);
+	for (;;) {
+		__asm__ volatile("hlt");
+	}
+}
+
+static void
+smp_panic_ap_checkpoint(u8 cpu_index)
+{
+	u8	apic_id;
+
+	if (!__atomic_load_n(&smp_panic_requested, __ATOMIC_SEQ_CST)) {
+		return;
+	}
+	if (cpu_index >= SMP_MAX_CPUS) {
+		for (;;) {
+			__asm__ volatile("cli; hlt");
+		}
+	}
+	apic_id = smp_cpu_map[cpu_index].lapic_id;
+	if (__atomic_load_n(&smp_panic_owner, __ATOMIC_ACQUIRE) != apic_id) {
+		smp_panic_park(apic_id);
+	}
+}
+
+int
+smp_panic_handle_nmi(void)
+{
+	u8	apic_id;
+
+	if (!__atomic_load_n(&smp_panic_requested, __ATOMIC_ACQUIRE)) {
+		return (0);
+	}
+	apic_id = smp_cpu_id();
+	if (__atomic_load_n(&smp_panic_owner, __ATOMIC_ACQUIRE) == apic_id) {
+		return (0);
+	}
+	smp_panic_park(apic_id);
+	return (1);
+}
+
+int
+smp_panic_stop_others(void)
+{
+	u8	sent[256];
+	u32	owner, spins, index, state;
+	int	complete;
+	u8	apic_id, target;
+
+	__asm__ volatile("cli" ::: "memory");
+	apic_id = smp_cpu_id();
+	owner = 0xFFFFFFFFU;
+	if (!__atomic_compare_exchange_n(&smp_panic_owner, &owner, apic_id,
+	    0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) && owner != apic_id) {
+		smp_panic_park(apic_id);
+	}
+	__atomic_store_n(&smp_panic_requested, 1, __ATOMIC_SEQ_CST);
+	memset(sent, 0, sizeof(sent));
+	for (spins = 0; spins < SMP_PANIC_STOP_SPINS; spins++) {
+		complete = 1;
+		for (index = 0; index < SMP_MAX_CPUS; index++) {
+			state = __atomic_load_n(&smp_launch_state[index],
+			    __ATOMIC_SEQ_CST);
+			if (state == SMP_LAUNCH_NONE &&
+			    !__atomic_load_n(&smp_cpu_map[index].online,
+			    __ATOMIC_ACQUIRE) &&
+			    !__atomic_load_n(&smp_ap_ready[index],
+			    __ATOMIC_ACQUIRE)) {
+				continue;
+			}
+			target = smp_cpu_map[index].lapic_id;
+			if (target == apic_id ||
+			    __atomic_load_n(&smp_panic_ack[target],
+			    __ATOMIC_ACQUIRE)) {
+				continue;
+			}
+			complete = 0;
+			/* A starting AP acknowledges at a checkpoint before it
+			 * installs an IDT, or becomes READY and receives NMI.
+			 */
+			if (state < SMP_LAUNCH_READY &&
+			    !__atomic_load_n(&smp_ap_ready[index],
+			    __ATOMIC_ACQUIRE) &&
+			    !__atomic_load_n(&smp_cpu_map[index].online,
+			    __ATOMIC_ACQUIRE)) {
+				continue;
+			}
+			if (!sent[target]) {
+				if (!lapic_panic_nmi(target)) {
+					return (0);
+				}
+				sent[target] = 1;
+			}
+		}
+		if (complete) {
+			return (1);
+		}
+		__asm__ volatile("pause");
+	}
+	return (0);
+}
 
 static inline u8
 lapic_id_from_entry(acpi_madt_local_apic_t *lapic)
@@ -252,6 +406,7 @@ smp_tss_register(u8 lapic_id, tss_t *tss)
 void
 smp_init_single_cpu(void)
 {
+	(void)smp_panic_handle_nmi();
 	if (smp_initialized) {
 		return;
 	}
@@ -268,6 +423,8 @@ smp_init_single_cpu(void)
 	smp_cpu_map[0].lapic_id = smp_bsp_lapic_id;
 	smp_cpu_map[0].present = 1;
 	smp_cpu_map[0].online = 1;
+	__atomic_store_n(&smp_launch_state[0], SMP_LAUNCH_READY,
+	    __ATOMIC_SEQ_CST);
 	smp_cpu_map[0].cpu_index = 0;
 	smp_cpu_map[0].current_thread = NULL;
 	smp_cpu_map[0].stack_top = gdt_get_tss() ? gdt_get_tss()->rsp0 : 0;
@@ -296,6 +453,26 @@ smp_set_current_thread(thread_t *td)
 }
 
 int
+smp_thread_is_current_anywhere(thread_t *td)
+{
+	int	i;
+
+	if (td == NULL) {
+		return (0);
+	}
+	for (i = 0; i < SMP_MAX_CPUS; i++) {
+		if (!smp_cpu_map[i].present) {
+			continue;
+		}
+		if (__atomic_load_n(&smp_cpu_map[i].current_thread,
+		    __ATOMIC_ACQUIRE) == td) {
+			return (1);
+		}
+	}
+	return (0);
+}
+
+int
 smp_ap_started(u8 cpu_index)
 {
 	if (cpu_index >= SMP_MAX_CPUS) {
@@ -313,18 +490,18 @@ smp_ap_target_index(void)
 void
 smp_lock(void)
 {
-	u8	cpu;
 	u64	flags;
-	cpu = smp_cpu_id();
+	u8	cpu;
 
+	cpu = smp_cpu_id();
 	if (smp_bkl.locked && smp_bkl.owner == cpu) {
 		smp_bkl.recursion++;
 		return;
 	}
 
-	__asm__ volatile("pushfq; pop %0; cli" : "=r"(flags));
+	__asm__ volatile("pushfq; pop %0; cli"
+	    : "=r"(flags) :: "memory");
 	smp_bkl_flags[cpu] = flags;
-
 	while (__atomic_exchange_n(&smp_bkl.locked, 1,
 	    __ATOMIC_ACQUIRE) != 0) {
 		__asm__ volatile("pause");
@@ -336,8 +513,9 @@ smp_lock(void)
 void
 smp_unlock(void)
 {
-	u8	cpu;
 	u64	flags;
+	u8	cpu;
+
 	cpu = smp_cpu_id();
 
 	if (!smp_bkl.locked || smp_bkl.owner != cpu) {
@@ -359,6 +537,15 @@ int
 smp_lock_held(void)
 {
 	return (smp_bkl.locked && smp_bkl.owner == smp_cpu_id());
+}
+
+u32
+smp_lock_depth(void)
+{
+	if (!smp_lock_held()) {
+		return (0);
+	}
+	return (smp_bkl.recursion + 1);
 }
 
 u32
@@ -441,14 +628,10 @@ smp_send_sipi(u8 vector, u8 apic_id)
 static void
 smp_trampoline_setup(u64 cr3, u64 stack_top, u8 cpu_index)
 {
-	u8	*page;
-	u64	trampoline_size;
-	u64	entry;
-	u64	gdt_base;
+	u8	*page, *gdtr;
+	u64	*gdt32, *gdt64;
+	u64	trampoline_size, entry, gdt_base;
 	u16	gdt_limit;
-	u8	*gdtr;
-	u64	*gdt32;
-	u64	*gdt64;
 
 	page = (u8 *)TRAMPOLINE_VADDR;
 	trampoline_size = (u64)ap_trampoline_end -
@@ -489,15 +672,14 @@ smp_trampoline_setup(u64 cr3, u64 stack_top, u8 cpu_index)
 static void
 smp_start_ap(u8 apic_id, u8 cpu_index)
 {
-	u64	cr3;
 	u64	*stack;
-	u64	stack_top;
-	u32	tries;
-	u32	timeout;
+	u64	cr3, stack_top;
+	u32	tries, timeout;
 
 	if (apic_id == smp_bsp_lapic_id) {
 		return;
 	}
+	(void)smp_panic_handle_nmi();
 
 	cr3 = pmap_kernel_cr3();
 	stack = kmem_alloc_aligned(KERNEL_STACK_SIZE, 16);
@@ -513,10 +695,15 @@ smp_start_ap(u8 apic_id, u8 cpu_index)
 	printk("[SMP] starting AP %u (lapic %u) stack=%p\n",
 	    (u32)cpu_index, (u32)apic_id, (void *)stack_top);
 
+	/* Publish the potential peer before the final stop-state check. */
+	__atomic_store_n(&smp_launch_state[cpu_index], SMP_LAUNCH_STARTING,
+	    __ATOMIC_SEQ_CST);
+	(void)smp_panic_handle_nmi();
 	smp_send_init(apic_id);
 	smp_wait_us(10000);
 
 	for (tries = 0; tries < 2; tries++) {
+		(void)smp_panic_handle_nmi();
 		smp_send_sipi(0x08, apic_id);
 		smp_wait_us(200);
 
@@ -553,8 +740,8 @@ smp_ap_list_cb(acpi_madt_entry_header_t *entry, void *ctx)
 {
 	acpi_madt_local_apic_t	*lapic;
 	u8			*next_index;
-	u8			apic_id;
 	int			idx;
+	u8			apic_id;
 
 	lapic = (acpi_madt_local_apic_t *)entry;
 	next_index = (u8 *)ctx;
@@ -582,10 +769,10 @@ smp_ap_list_cb(acpi_madt_entry_header_t *entry, void *ctx)
 static void
 smp_init_bsp(void)
 {
-	u8	bsp_id;
-	u8	next_index;
 	int	ap_count;
+	u8	bsp_id, next_index;
 
+	(void)smp_panic_handle_nmi();
 	bsp_id = lapic_get_id();
 	smp_bsp_lapic_id = bsp_id;
 	smp_bsp_known = 1;
@@ -598,6 +785,8 @@ smp_init_bsp(void)
 	smp_cpu_map[0].lapic_id = bsp_id;
 	smp_cpu_map[0].present = 1;
 	smp_cpu_map[0].online = 1;
+	__atomic_store_n(&smp_launch_state[0], SMP_LAUNCH_READY,
+	    __ATOMIC_SEQ_CST);
 	smp_cpu_map[0].cpu_index = 0;
 	smp_cpu_map[0].current_thread = NULL;
 	smp_cpu_map[0].stack_top = gdt_get_tss() ? gdt_get_tss()->rsp0 : 0;
@@ -634,6 +823,7 @@ smp_init(void)
 {
 	u8	idx;
 
+	(void)smp_panic_handle_nmi();
 	if (smp_initialized) {
 		return;
 	}
@@ -654,7 +844,7 @@ smp_init(void)
 		return;
 	}
 
-	smp_ap_sched = cm_get_bool_default("SYSTEM", "Scheduler",
+	smp_ap_sched = cm_get_bool_default(0, "SYSTEM", "Scheduler",
 	    "ApScheduling", 0);
 
 	smp_init_bsp();
@@ -680,11 +870,12 @@ smp_ap_park(void)
 void
 ap_main(u8 cpu_index)
 {
-	u64	stack_top;
-	tss_t	*tss;
-	gdt_entry_t	*gdt;
 	gdt_ptr_t	gdt_ptr;
+	gdt_entry_t	*gdt;
+	tss_t		*tss;
+	u64		stack_top;
 	u8	lapic_id;
+	smp_panic_ap_checkpoint(cpu_index);
 	lapic_enable();
 	lapic_id = lapic_get_id();
 	if (cpu_index >= SMP_MAX_CPUS) {
@@ -719,10 +910,14 @@ ap_main(u8 cpu_index)
 	pcpu_reload_gsbase();
 	tss_load(GDT_TSS);
 	load_idt(&idt_ptr);
+	__atomic_store_n(&smp_launch_state[cpu_index], SMP_LAUNCH_READY,
+	    __ATOMIC_SEQ_CST);
+	smp_panic_ap_checkpoint(cpu_index);
 	syscall_init();
 	smp_cpu_map[cpu_index].tss = tss;
 	smp_tss_register(lapic_id, tss);
 	trace_cpu_online();
+	smp_panic_ap_checkpoint(cpu_index);
 
 	if (!smp_ap_scheduling_enabled()) {
 		smp_cpu_map[cpu_index].online = 0;
@@ -733,12 +928,14 @@ ap_main(u8 cpu_index)
 		smp_ap_park();
 	}
 
+	timer_cpu_sync();
 	lapic_timer_init_ap();
 	smp_cpu_map[cpu_index].online = 1;
 	__atomic_store_n(&smp_ap_ready[cpu_index], 1, __ATOMIC_RELEASE);
 	printk("[SMP] with ap  %u %u init succesful ,tss at %p\n",
 	    (u32)cpu_index, (u32)lapic_id, (void *)tss);
 
+	smp_panic_ap_checkpoint(cpu_index);
 	__asm__ volatile("sti");
 	while (1) {
 		__asm__ volatile("hlt");

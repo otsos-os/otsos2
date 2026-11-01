@@ -9,6 +9,42 @@ controllers, newbus resources, and device drivers.
 them from `irq_vector_stubs`; exceptions and the user `int 0x80` gate remain
 separate.
 
+In 64-bit mode the CPU saves `SS:RSP` even when an interrupt stays at CPL 0.
+`registers_t` therefore always includes the full five-word return frame:
+`RIP, CS, RFLAGS, RSP, SS`. The scheduler saves the value of `regs->rsp`,
+including for a sleeping kernel continuation, and writes the next thread's
+context into the same frame. `iretq` restores the target stack directly.
+`err_code` remains an exception error code; it is not a stack-switch pointer.
+Do not synthesize a three-word kernel return frame or save `&regs->rsp` as
+the interrupted stack pointer.
+
+After a switch, the outgoing thread is already available for migration and
+its stack may be reused as soon as the BKL is dropped. Before unlocking,
+the ASM epilogue calls `scheduler_return_frame()` and moves the complete
+register frame to a separate, aligned per-CPU return stack. `smp_unlock()`
+and the register pops therefore no longer use the outgoing thread's stack.
+The final `iretq` restores the selected thread's own RSP. Returns without
+a switch keep their original frame; they do not use the per-CPU stack.
+The fallback run-queue selector also rejects threads running on another CPU.
+
+The CPU aligns the interrupt stack to 16 bytes. The five return words,
+two stub words and fifteen saved general registers preserve the alignment
+required before calling a C handler. An additional `pushfq` would break
+that ABI alignment; the interrupted flags are already in the CPU frame.
+
+Timer IRQs may interrupt code that already owns the big kernel lock (BKL).
+Their recursive lock entry must not switch threads: the outer continuation
+still owns the lock, even if its thread has just been marked sleeping or dead.
+`scheduler_switch()` rejects switches at BKL depth greater than one. Sleep
+publication masks interrupts before setting `SLEEPING`; the explicit yield
+runs only after releasing the outer BKL entries.
+
+A fatal signal detected before a user return redirects execution to
+`process_exit_signalled()` on the thread's kernel stack. This entry runs after
+the interrupt epilogue has released the BKL, so it reacquires the BKL before
+process teardown. Resource release must remain serialized with syscalls,
+timer work and teardown on other CPUs.
+
 The IRQ core allocates vectors dynamically. It permanently reserves vector 128
 for the syscall gate, vector 48 for the LAPIC timer, and vector 255 for LAPIC
 spurious interrupts. Dispatch uses a vector-to-descriptor table and never

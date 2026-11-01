@@ -4,8 +4,8 @@
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions are met:
  *
- * 1. Redistributions of source code must retain the above copyright notice, this
- *    list of conditions and the following disclaimer.
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
  *
  * 2. Redistributions in binary form must reproduce the above copyright notice,
  *    this list of conditions and the following disclaimer in the documentation
@@ -13,8 +13,8 @@
  *
  * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
  * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
- * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
  * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
  * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
  * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
@@ -25,142 +25,252 @@
 
 #include <kernel/cm/cm.h>
 #include <kernel/drivers/uart/uart.h>
-#include <evr/evr.h>
+#include <mm/kmem.h>
 #include <mlibc/stdio.h>
-extern u8	smp_cpu_id(void);
 
-#define	STDIO_EARLY_LOG_SIZE	16384
+#define	STDIO_LOG_RING_SIZE	65536U
 
 static int	log_enabled = 1;
 static int	log_drivers = 1;
 static int	log_initialized = 0;
-static void	(*terminal_mirror)(char) = NULL;
-static char	stdio_early_log[STDIO_EARLY_LOG_SIZE];
-static u32	stdio_early_log_start;
-static u32	stdio_early_log_count;
-static int	stdio_evr_replayed;
+static u8	stdio_log_early[STDIO_LOG_RING_SIZE];
+static u8	*stdio_log_ring = stdio_log_early;
+static u64	stdio_log_sequence;
+static u32	stdio_log_dirty;
+static u32	stdio_log_capacity = STDIO_LOG_RING_SIZE;
+static u32	stdio_log_used, stdio_log_lock;
+
+static u64
+stdio_log_enter(void)
+{
+	u64 flags;
+
+	__asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+	while (__atomic_exchange_n(&stdio_log_lock, 1, __ATOMIC_ACQUIRE) != 0) {
+		__asm__ volatile("pause");
+	}
+	return (flags);
+}
 
 static void
-stdio_early_log_append(const char *s)
+stdio_log_leave(u64 flags)
 {
-	u32	index;
-
-	if (s == NULL || stdio_evr_replayed) {
-		return;
-	}
-	while (*s != '\0') {
-		if (stdio_early_log_count < STDIO_EARLY_LOG_SIZE) {
-			index = (stdio_early_log_start +
-			    stdio_early_log_count) % STDIO_EARLY_LOG_SIZE;
-			stdio_early_log_count++;
-		} else {
-			index = stdio_early_log_start;
-			stdio_early_log_start = (stdio_early_log_start + 1) %
-			    STDIO_EARLY_LOG_SIZE;
-		}
-		stdio_early_log[index] = *s++;
+	__atomic_store_n(&stdio_log_lock, 0, __ATOMIC_RELEASE);
+	if (flags & 0x200) {
+		__asm__ volatile("sti" : : : "memory");
 	}
 }
 
 static void
-stdio_evr_emit(const char *s)
+stdio_log_copy(u64 sequence, u8 *buffer, u32 length)
 {
-	u32	i, index;
+	u32 offset, first;
 
-	stdio_early_log_append(s);
-	if (!evr_is_active()) {
+	offset = (u32)(sequence % stdio_log_capacity);
+	first = stdio_log_capacity - offset;
+	if (first > length) {
+		first = length;
+	}
+	memcpy(buffer, stdio_log_ring + offset, first);
+	memcpy(buffer + first, stdio_log_ring, length - first);
+}
+
+static int
+stdio_log_configure(u32 size_kb)
+{
+	u8 *buffer, *old;
+	u64 flags, start;
+	u32 capacity, used, offset, first;
+
+	if (size_kb == 0 || size_kb > 0xFFFFFFFFU / 1024) {
+		return (-1);
+	}
+	capacity = size_kb * 1024;
+	if (capacity == stdio_log_capacity) {
+		return (0);
+	}
+	buffer = kmem_alloc(capacity);
+	if (buffer == NULL) {
+		return (-1);
+	}
+	flags = stdio_log_enter();
+	used = stdio_log_used < capacity ? stdio_log_used : capacity;
+	start = stdio_log_sequence - used;
+	offset = (u32)(start % capacity);
+	first = capacity - offset;
+	if (first > used) {
+		first = used;
+	}
+	stdio_log_copy(start, buffer + offset, first);
+	stdio_log_copy(start + first, buffer, used - first);
+	old = stdio_log_ring;
+	stdio_log_ring = buffer;
+	stdio_log_capacity = capacity;
+	stdio_log_used = used;
+	stdio_log_leave(flags);
+	if (old != stdio_log_early) {
+		kmem_free(old);
+	}
+	return (0);
+}
+
+void
+stdio_log_write(const void *buffer, u32 length)
+{
+	const u8	*bytes;
+	u64		flags, sequence, used;
+	u32		index, count, offset, first;
+
+	if (buffer == NULL || length == 0) {
 		return;
 	}
-	if (!stdio_evr_replayed) {
-		for (i = 0; i < stdio_early_log_count; i++) {
-			index = (stdio_early_log_start + i) %
-			    STDIO_EARLY_LOG_SIZE;
-			evr_putc(stdio_early_log[index]);
-		}
-		stdio_evr_replayed = 1;
-		return;
+	bytes = buffer;
+	flags = stdio_log_enter();
+	sequence = stdio_log_sequence;
+	count = length < stdio_log_capacity ? length : stdio_log_capacity;
+	offset = (u32)((sequence + length - count) % stdio_log_capacity);
+	first = stdio_log_capacity - offset;
+	if (first > count) {
+		first = count;
 	}
-	evr_write(s);
+	memcpy(stdio_log_ring + offset, bytes + length - count, first);
+	memcpy(stdio_log_ring, bytes + length - count + first, count - first);
+	used = (u64)stdio_log_used + length;
+	stdio_log_used = used < stdio_log_capacity ? (u32)used :
+	    stdio_log_capacity;
+	__atomic_store_n(&stdio_log_sequence, sequence + length,
+	    __ATOMIC_RELEASE);
+	stdio_log_leave(flags);
+	__atomic_store_n(&stdio_log_dirty, 1, __ATOMIC_RELEASE);
+	for (index = 0; index < length; index++) {
+		uart_write_byte(bytes[index]);
+	}
+}
+
+u64
+stdio_log_next_seq(void)
+{
+	return (__atomic_load_n(&stdio_log_sequence, __ATOMIC_ACQUIRE));
+}
+
+u32
+stdio_log_read(u64 *cursor, void *buffer, u32 length)
+{
+	u8	*bytes;
+	u64	flags, sequence, oldest;
+	u32	count;
+
+	if (cursor == NULL || buffer == NULL || length == 0) {
+		return (0);
+	}
+	bytes = buffer;
+	flags = stdio_log_enter();
+	sequence = stdio_log_sequence;
+	oldest = sequence - stdio_log_used;
+	if (*cursor < oldest) {
+		*cursor = oldest;
+	}
+	count = *cursor < sequence ? (u32)(sequence - *cursor) : 0;
+	if (count > length) {
+		count = length;
+	}
+	stdio_log_copy(*cursor, bytes, count);
+	*cursor += count;
+	stdio_log_leave(flags);
+	return (count);
+}
+
+u32
+stdio_log_pending(u64 cursor)
+{
+	u64	flags, sequence, oldest;
+	u32	count;
+
+	flags = stdio_log_enter();
+	sequence = stdio_log_sequence;
+	oldest = sequence - stdio_log_used;
+	if (cursor < oldest) {
+		cursor = oldest;
+	}
+	count = cursor < sequence ? (u32)(sequence - cursor) : 0;
+	stdio_log_leave(flags);
+	return (count);
+}
+
+void
+stdio_log_bounds(u64 *first, u64 *end)
+{
+	u64 flags;
+
+	flags = stdio_log_enter();
+	*first = stdio_log_sequence - stdio_log_used;
+	*end = stdio_log_sequence;
+	stdio_log_leave(flags);
+}
+
+u32
+stdio_log_buffer_read(u64 offset, void *buffer, u32 length)
+{
+	u64 flags;
+	u32 count;
+
+	if (buffer == NULL || length == 0) {
+		return (0);
+	}
+	flags = stdio_log_enter();
+	count = offset < stdio_log_used ?
+	    (u32)(stdio_log_used - offset) : 0;
+	if (count > length) {
+		count = length;
+	}
+	stdio_log_copy(stdio_log_sequence - stdio_log_used + offset,
+	    buffer, count);
+	stdio_log_leave(flags);
+	return (count);
+}
+
+int
+stdio_log_take_dirty(void)
+{
+	return (__atomic_exchange_n(&stdio_log_dirty, 0,
+	    __ATOMIC_ACQ_REL) != 0);
 }
 
 void
 stdio_init(void)
 {
+	u32 size_kb;
+
 	if (log_initialized) {
 		return;
 	}
 	if (cm_is_initialized()) {
-		log_enabled = cm_get_bool_default("SYSTEM", "Log",
+		log_enabled = cm_get_bool_default(0, "SYSTEM", "Log",
 		    "Enabled", 1);
-		log_drivers = cm_get_bool_default("SYSTEM", "Log",
+		log_drivers = cm_get_bool_default(0, "SYSTEM", "Log",
 		    "Drivers", 1);
-	}
-	log_initialized = 1;
-}
-
-void
-stdio_set_terminal_mirror(void (*callback)(char))
-{
-	terminal_mirror = callback;
-}
-
-#define	LOG_LOCK_SPINS	2000000U
-
-static volatile u32	log_lock;
-static volatile u32	log_lock_cpu = 0xFFFFFFFFU;
-
-static int
-log_lock_acquire(u64 *flags_out)
-{
-	u32	me;
-	u32	spins;
-	u64	flags;
-
-	__asm__ volatile("pushfq; pop %0; cli" : "=r"(flags));
-	*flags_out = flags;
-	me = (u32)smp_cpu_id();
-	if (log_lock != 0 && log_lock_cpu == me) {
-		return (0);
-	}
-	spins = LOG_LOCK_SPINS;
-	while (__atomic_exchange_n(&log_lock, 1, __ATOMIC_ACQUIRE) != 0) {
-		if (spins-- == 0) {
-			return (0);
+		size_kb = cm_get_u32_default(0, "SYSTEM", "Log", "BufferSize",
+		    STDIO_LOG_RING_SIZE / 1024);
+		if (stdio_log_configure(size_kb) != 0) {
+			klog("[LOG] cannot use BufferSize=%u KiB; keeping "
+			    "%u KiB\n", size_kb, stdio_log_capacity / 1024);
 		}
-		__asm__ volatile("pause");
+		log_initialized = 1;
 	}
-	log_lock_cpu = me;
-	return (1);
-}
-
-static void
-log_lock_release(int owned, u64 flags)
-{
-	if (owned) {
-		log_lock_cpu = 0xFFFFFFFFU;
-		__atomic_store_n(&log_lock, 0, __ATOMIC_RELEASE);
-	}
-	__asm__ volatile("push %0; popfq" : : "r"(flags));
 }
 
 static void
 log_emit_format(const char *fmt, __builtin_va_list args)
 {
 	char	buffer[512];
-	u64	flags;
-	int	owned;
-	int	i;
+	u32	length;
 
 	vsnprintf(buffer, sizeof(buffer), fmt, args);
-	owned = log_lock_acquire(&flags);
-	uart_write_string(buffer);
-	stdio_evr_emit(buffer);
-	if (terminal_mirror) {
-		for (i = 0; buffer[i] != '\0'; i++) {
-			terminal_mirror(buffer[i]);
-		}
+	length = 0;
+	while (length < sizeof(buffer) && buffer[length] != '\0') {
+		length++;
 	}
-	log_lock_release(owned, flags);
+	stdio_log_write(buffer, length);
 }
 
 void
@@ -179,8 +289,8 @@ printk(const char *fmt, ...)
 void
 drivers_log(const char *fmt, ...)
 {
-	__builtin_va_list	args;
 	char			buffer[512];
+	__builtin_va_list	args;
 
 	if (!log_enabled || !log_drivers) {
 		return;
@@ -204,8 +314,8 @@ klog(const char *fmt, ...)
 static int
 format_uint(char *buf, size_t size, u64 value, int base, int upper)
 {
-	const char	*digits;
 	char		tmp[64];
+	const char	*digits;
 	int		i, n, written;
 
 	digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
@@ -240,8 +350,8 @@ static int
 format_padded_uint(char *buf, size_t size, u64 value, int base,
     int upper, int width, int zero_pad)
 {
-	const char	*digits;
 	char		tmp[64];
+	const char	*digits;
 	int		i, n, padding, written;
 
 	digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
@@ -282,8 +392,8 @@ format_padded_uint(char *buf, size_t size, u64 value, int base,
 static int
 format_int(char *buf, size_t size, s64 value, int base)
 {
-	int	written;
 	u64	uval;
+	int	written;
 
 	written = 0;
 	if (value < 0) {
@@ -305,8 +415,8 @@ vsnprintf(char *str, size_t size, const char *fmt,
     __builtin_va_list args)
 {
 	const char	*p;
-	int		written, total;
 	char		*out;
+	int		written, total;
 	int		out_size, width, zero_pad;
 
 	written = 0;
@@ -445,7 +555,8 @@ vsnprintf(char *str, size_t size, const char *fmt,
 					int	len;
 
 					len = format_uint(out, (size_t)out_size,
-					    __builtin_va_arg(args, unsigned long long),
+					    __builtin_va_arg(args,
+					    unsigned long long),
 					    10, 0);
 					written += len;
 					total += len;
@@ -453,7 +564,8 @@ vsnprintf(char *str, size_t size, const char *fmt,
 					int	len;
 
 					len = format_uint(out, (size_t)out_size,
-					    __builtin_va_arg(args, unsigned long long),
+					    __builtin_va_arg(args,
+					    unsigned long long),
 					    16, *p == 'X');
 					written += len;
 					total += len;
@@ -471,7 +583,8 @@ vsnprintf(char *str, size_t size, const char *fmt,
 				int	len;
 
 				len = format_uint(out, (size_t)out_size,
-				    __builtin_va_arg(args, unsigned long), 10, 0);
+				    __builtin_va_arg(args,
+				    unsigned long), 10, 0);
 				written += len;
 				total += len;
 			} else if (*p == 'x' || *p == 'X') {
@@ -499,7 +612,8 @@ vsnprintf(char *str, size_t size, const char *fmt,
 				int	len;
 
 				len = format_uint(out, (size_t)out_size,
-				    __builtin_va_arg(args, unsigned long long),
+				    __builtin_va_arg(args,
+					    unsigned long long),
 				    10, 0);
 				written += len;
 				total += len;
@@ -507,7 +621,8 @@ vsnprintf(char *str, size_t size, const char *fmt,
 				int	len;
 
 				len = format_uint(out, (size_t)out_size,
-				    __builtin_va_arg(args, unsigned long long),
+				    __builtin_va_arg(args,
+					    unsigned long long),
 				    16, *(p + 1) == 'X');
 				written += len;
 				total += len;

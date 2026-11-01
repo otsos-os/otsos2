@@ -32,26 +32,41 @@ $define %type vm_object_t as independently reference-counted VM backing object
 $define %type vm_radix_node_t as 512-way internal node in an object page index
 $define %type vm_pager_t as backing pager with getpage and putpage operations
 
-$define %func vm_object_create as function with args u32, u64, void *
-$define %func vm_object_create_shadow as function with args vm_object_t *
-$define %func vm_object_ref as procedure with args vm_object_t *
-$define %func vm_object_unref as procedure with args vm_object_t *
-$define %func vm_object_type as function with args vm_object_t *
-$define %func vm_object_page as function with args vm_object_t *, u64
-$define %func vm_object_find_page as function with args vm_object_t *, u64
-$define %func vm_object_set_page as function with args vm_object_t *, u64, u64
-$define %func vm_object_get_page as function with args vm_object_t *, u64, u64
-$define %func vm_object_resize as function with args vm_object_t *, u64
+$define %func vm_object_create as function with args u32 type, u64 size, void
+	*backing
+$define %func vm_object_create_owned as function with args u32 type, u64 size,
+	void *backing, void *owner, void (*release)(void *)
+$define %func vm_object_create_shadow as function with args vm_object_t *backing
+$define %func vm_object_ref as procedure with args vm_object_t *obj
+$define %func vm_object_unref as procedure with args vm_object_t *obj
+$define %func vm_object_type as function with args vm_object_t *obj
+$define %func vm_object_page as function with args vm_object_t *obj, u64 index
+$define %func vm_object_find_page as function with args vm_object_t *obj, u64
+	index
+$define %func vm_object_set_page as function with args vm_object_t *obj, u64
+	index, u64 phys
+$define %func vm_object_get_page as function with args vm_object_t *obj, u64
+	index, u64 file_offset
+$define %func vm_object_resize as function with args vm_object_t *obj, u64
+	new_size
 $define %func vm_object_init as procedure with args void
 
 */
 
 /* !SPACE!
 
-$space %export vm_object_create, vm_object_create_shadow
-$space %export vm_object_ref, vm_object_unref, vm_object_type
-$space %export vm_object_page, vm_object_find_page, vm_object_set_page
-$space %export vm_object_get_page, vm_object_resize, vm_object_init
+$space %export vm_object_create
+$space %export vm_object_create_owned
+$space %export vm_object_create_shadow
+$space %export vm_object_ref
+$space %export vm_object_unref
+$space %export vm_object_type
+$space %export vm_object_page
+$space %export vm_object_find_page
+$space %export vm_object_set_page
+$space %export vm_object_get_page
+$space %export vm_object_resize
+$space %export vm_object_init
 
 */
 
@@ -88,19 +103,40 @@ typedef struct vm_object {
 	struct vm_object	*shadow;
 	struct vm_pager		*pager;
 	struct vm_object	*next;
+	void *backing_owner;
+	void (*backing_release)(void *);
 	spin_t			 spin;
 } vm_object_t;
 
-vm_object_t	*vm_object_create(u32 type, u64 size, void *backing);
-vm_object_t	*vm_object_create_shadow(vm_object_t *backing);
-void		vm_object_ref(vm_object_t *obj);
-void		vm_object_unref(vm_object_t *obj);
-u32		vm_object_type(vm_object_t *obj);
-u64		vm_object_page(vm_object_t *obj, u64 index);
-u64		vm_object_find_page(vm_object_t *obj, u64 index);
-int		vm_object_set_page(vm_object_t *obj, u64 index, u64 phys);
-u64		vm_object_get_page(vm_object_t *obj, u64 index, u64 file_offset);
-int		vm_object_resize(vm_object_t *obj, u64 new_size);
-void		vm_object_init(void);
+vm_object_t *
+vm_object_create(u32 type, u64 size, void *backing);
+/*
+ * Transfer one caller-held backing reference on success only. The release
+ * callback runs after pager teardown, outside object and object-list locks.
+ * Keep concrete device dependencies in the caller's adapter.
+ */
+vm_object_t *
+vm_object_create_owned(u32 type, u64 size, void *backing, void *owner,
+	void (*release)(void *));
+vm_object_t *
+vm_object_create_shadow(vm_object_t *backing);
+void
+vm_object_ref(vm_object_t *obj);
+void
+vm_object_unref(vm_object_t *obj);
+u32
+vm_object_type(vm_object_t *obj);
+u64
+vm_object_page(vm_object_t *obj, u64 index);
+u64
+vm_object_find_page(vm_object_t *obj, u64 index);
+int
+vm_object_set_page(vm_object_t *obj, u64 index, u64 phys);
+u64
+vm_object_get_page(vm_object_t *obj, u64 index, u64 file_offset);
+int
+vm_object_resize(vm_object_t *obj, u64 new_size);
+void
+vm_object_init(void);
 
 #endif

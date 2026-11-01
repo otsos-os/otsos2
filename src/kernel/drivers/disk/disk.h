@@ -104,6 +104,8 @@ typedef struct disk {
 	u32			flags;
 	int			index;
 	int			pad;
+	u64			id;
+	u32			partition_index;
 } disk_t;
 
 void	disk_manager_init(void);

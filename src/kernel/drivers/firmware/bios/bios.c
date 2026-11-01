@@ -48,6 +48,7 @@ $space %internal bios_identify, bios_probe, bios_attach
 #include <kernel/drivers/firmware/bios/legacy.h>
 #include <kernel/drivers/firmware/firmware.h>
 #include <kernel/drivers/newbus/newbus.h>
+#include <mm/vm/pmap.h>
 #include <mlibc/mlibc.h>
 
 #define	BIOS_VENDOR		"BIOS"
@@ -74,12 +75,12 @@ bios_detect(const fw_handoff_t *h, fw_desc_t *out)
 	strncpy(out->vendor, BIOS_VENDOR, sizeof(out->vendor) - 1);
 
 	if (h->acpi_rsdp != 0 &&
-	    fw_rsdp_checksum_ok((const void *)h->acpi_rsdp)) {
+	    fw_rsdp_checksum_ok(pmap_direct_map(h->acpi_rsdp, 20))) {
 		out->acpi_rsdp = h->acpi_rsdp;
 	} else {
 		rsdp = bios_find_rsdp();
 		if (rsdp != NULL) {
-			out->acpi_rsdp = (u64)(unsigned long)rsdp;
+			out->acpi_rsdp = (u64)rsdp - DMAP_BASE;
 		}
 	}
 
@@ -94,8 +95,8 @@ bios_detect(const fw_handoff_t *h, fw_desc_t *out)
 		}
 	}
 
-	if (fw_smbios_bios_vendor(&out->smbios, out->vendor,
-	    sizeof(out->vendor)) != 0) {
+	if (fw_smbios_read_string(&out->smbios, 0, 0, 4, out->vendor,
+	    sizeof(out->vendor)) < 0) {
 		strncpy(out->vendor, BIOS_VENDOR, sizeof(out->vendor) - 1);
 	}
 	return (0);

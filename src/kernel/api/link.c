@@ -56,7 +56,7 @@ copy_user_path(const char *path, char *out)
 		return (-API_ERR_BAD_ADDR);
 	}
 	len = 0;
-	while (len < 255) {
+	while (len < API_FS_PATH_MAX - 1) {
 		if (!is_user_address(path + len, 1)) {
 			return (-API_ERR_BAD_ADDR);
 		}
@@ -76,8 +76,8 @@ copy_user_path(const char *path, char *out)
 int
 api_fs_linknew(const char *target, const char *linkpath, u32 flags)
 {
-	char	ktarget[256];
-	char	klinkpath[256];
+	char	ktarget[API_FS_PATH_MAX];
+	char	klinkpath[API_FS_PATH_MAX];
 	int	ret;
 
 	ret = copy_user_path(target, ktarget);
@@ -113,8 +113,8 @@ api_fs_linknew(const char *target, const char *linkpath, u32 flags)
 int
 api_fs_linkgo(const char *path, char *buf, u32 bufsize)
 {
-	char	kpath[256];
-	char	ktarget[256];
+	char	kpath[API_FS_PATH_MAX];
+	char	ktarget[API_FS_PATH_MAX];
 	int	ret;
 	u32	len;
 	if (!buf || bufsize == 0) {

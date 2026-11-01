@@ -26,6 +26,7 @@
 
 /* !DEFINES!
 
+$define %type api_io_standard as three process-local standard handles
 $define %type u32 as 32 bit unsigned
 $define %type u64 as 64 bit unsigned
 $define %type usize as machine sized unsigned
@@ -33,77 +34,56 @@ $define %type api_shmget_args as native shmget syscall args
 $define %type api_shmmap_args as native shmmap syscall args
 $define %type api_shminfo_args as native shm stat result
 
-$define %func _start as start with args void
-$define %func syscall1 as function with args long, long
-$define %func syscall3 as function with args long, long, long, long
-$define %func strlen as function with args const char *
-$define %func print as procedure with args const char *
-$define %func print_num as procedure with args long
-$define %func fail as procedure with args const char *, long
-$define %func pass as procedure with args const char *
-$define %func shm_get as function with args u64, u64, u32, u32 *
-$define %func shm_map as function with args u32, u64, u32, u64 *
-$define %func shm_ctl as function with args u32, u32, void *
-$define %func shm_close as function with args u32
-$define %func mem_unmap as function with args void *, u64
-$define %func fill_pattern as procedure with args unsigned char *, u64
-$define %func check_pattern as function with args unsigned char *, u64
+$define %func syscall1 as function with args long num, long arg1
+$define %func syscall3 as function with args long num, long arg1, long arg2,
+	long arg3
+$define %func strlen as function with args const char *s
+$define %func print as procedure with args const char *s
+$define %func print_num as procedure with args long value
+$define %func fail as procedure with args const char *what, long value
+$define %func pass as procedure with args const char *what
+$define %func shm_get as function with args u64 key, u64 size, u32 flags, u32
+	*id
+$define %func shm_map as function with args u32 id, u64 size, u32 prot, u64
+	*addr
+$define %func shm_ctl as function with args u32 id, u32 cmd, void *arg
+$define %func shm_close as function with args u32 id
+$define %func mem_unmap as function with args void *addr, u64 size
+$define %func fill_pattern as procedure with args unsigned char *buf, u64 size
+$define %func check_pattern as function with args unsigned char *buf, u64 size
 $define %func run_tests as function with args void
+$define %func main as start with args void
 
 */
 
 /* !SPACE!
 
-$space %export _start
-$space %internal syscall1, syscall3, strlen, print, print_num
-$space %internal fail, pass, shm_get, shm_map, shm_ctl, shm_close, mem_unmap
-$space %internal fill_pattern, check_pattern, run_tests
+$space %internal syscall1
+$space %internal syscall3
+$space %internal strlen
+$space %internal print
+$space %internal print_num
+$space %internal fail
+$space %internal pass
+$space %internal shm_get
+$space %internal shm_map
+$space %internal shm_ctl
+$space %internal shm_close
+$space %internal mem_unmap
+$space %internal fill_pattern
+$space %internal check_pattern
+$space %internal run_tests
+$space %export main
 
 */
 
-#define	CALL_TERM_WRITE		0x101
-#define	CALL_MEM_UNMAP		0x301
-#define	CALL_SHM_GET		0x302
-#define	CALL_SHM_MAP		0x303
-#define	CALL_SHM_CTL		0x304
-#define	CALL_PROC_EXIT		0x403
-#define	CALL_ENTITY_CLOSE	0xD02
-#define	CALL_PERSONALITY	0xFFFF
-#define	API_MAP_READ		0x1
-#define	API_MAP_WRITE		0x2
-#define	API_MAP_SHARED		0x01
-#define	SHM_CREAT		01000
-#define	SHM_CTL_RMID		0
-#define	SHM_CTL_STAT		2
+#include <native.h>
+
 #define	SHMTEST_KEY		0x53484d54ULL
 #define	SHMTEST_SIZE		8192
 typedef unsigned int	u32;
 typedef unsigned long	u64;
 typedef unsigned long	usize;
-
-struct api_shmget_args {
-	u64	key;
-	u64	size;
-	u32	flags;
-	u32	id;
-};
-
-struct api_shmmap_args {
-	u32	id;
-	u32	prot;
-	u32	flags;
-	u64	addr;
-	u64	size;
-};
-
-struct api_shminfo_args {
-	u32	id;
-	u32	mode;
-	u32	refs;
-	u32	removed;
-	u64	key;
-	u64	size;
-};
 
 static long
 syscall1(long num, long arg1)
@@ -111,9 +91,9 @@ syscall1(long num, long arg1)
 	long	ret;
 
 	__asm__ volatile("syscall"
-	    : "=a"(ret)
-	    : "a"(num), "D"(arg1)
-	    : "rcx", "r11", "memory");
+		: "=a"(ret)
+		: "a"(num), "D"(arg1)
+		: "rcx", "r11", "memory");
 	return (ret);
 }
 
@@ -123,9 +103,9 @@ syscall3(long num, long arg1, long arg2, long arg3)
 	long	ret;
 
 	__asm__ volatile("syscall"
-	    : "=a"(ret)
-	    : "a"(num), "D"(arg1), "S"(arg2), "d"(arg3)
-	    : "rcx", "r11", "memory");
+		: "=a"(ret)
+		: "a"(num), "D"(arg1), "S"(arg2), "d"(arg3)
+		: "rcx", "r11", "memory");
 	return (ret);
 }
 
@@ -144,7 +124,7 @@ strlen(const char *s)
 static void
 print(const char *s)
 {
-	syscall3(CALL_TERM_WRITE, (long)s, (long)strlen(s), 0);
+	(void)entityWrite(ioGetStandard(IO_STANDARD_OUTPUT), s, strlen(s));
 }
 
 static void
@@ -299,7 +279,7 @@ run_tests(void)
 
 	ret = shm_ctl(id, SHM_CTL_STAT, &info);
 	if (ret != 0 || info.refs != 0 || info.removed != 0 ||
-	    info.size < SHMTEST_SIZE) {
+		info.size < SHMTEST_SIZE) {
 		fail("stat after create", ret);
 		return (1);
 	}
@@ -417,8 +397,8 @@ run_tests(void)
 	return (0);
 }
 
-void
-_start(void)
+int
+main(void)
 {
 	int	code;
 
@@ -428,7 +408,5 @@ _start(void)
 	if (code == 0) {
 		print("[shmtest] PASS\n");
 	}
-	syscall1(CALL_PROC_EXIT, code);
-	for (;;) {
-	}
+	return (code);
 }

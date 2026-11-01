@@ -1,3 +1,25 @@
+/* !DEFINES!
+
+$define %type u32 as 32 bit unsigned thread identifier or futex word
+$define %type u64 as 64 bit unsigned user address
+$define %func api_proc_gettid as function with args void
+$define %func api_thread_exit as procedure with args int
+$define %func api_thread_join as function with args u32, int *
+$define %func api_proc_exit_group as procedure with args int
+$define %func api_proc_set_tid_address as function with args u64
+$define %func api_futex_wait as function with args u64, u32
+$define %func api_futex_wake as function with args u64, u32
+
+*/
+
+/* !SPACE!
+
+$space %export api_proc_gettid, api_thread_exit, api_thread_join
+$space %export api_proc_exit_group, api_proc_set_tid_address
+$space %export api_futex_wait, api_futex_wake
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -25,14 +47,12 @@
  */
 
 #include <kernel/api/api.h>
+#include <kernel/futex.h>
 #include <kernel/process.h>
 #include <kernel/thread.h>
 #include <kernel/useraddr.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
-
-extern int	futex_wait(u64 uaddr, u32 expected_val);
-extern int	futex_wake(u64 uaddr, u32 max_waiters);
 
 int
 api_proc_gettid(void)

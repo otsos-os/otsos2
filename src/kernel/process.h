@@ -62,49 +62,75 @@ struct vm_object;
 #define USER_STACK_LIMIT VM_MAP_STACK_LIMIT
 #define KERNEL_STACK_SIZE (16 * 1024) // 16 kb kheap for thread
 
+/* Immutable kernel metadata; one reference belongs to each process image. */
+typedef struct process_image {
+	vnode_t		*executable;
+	u8		*arguments;
+	size_t		argument_length;
+	u32		refs;
+} process_image_t;
+
+typedef struct process_snapshot {
+	u64		entity;
+	u64		sigpending, sigblocked, sigignored, sigcaught;
+	u32		pid, ppid;
+	u32		uid, gid, euid, egid, suid, sgid;
+	u32		threads;
+	process_state_t	state;
+	int		exit_flags, resources_closing, has_executable;
+	char		name[PROCESS_NAME_LEN];
+} process_snapshot_t;
+
 /* Process Control Block (PCB) */
 typedef struct process {
-  u32 pid;                     /* Process ID */
-  u32 ppid;                    /* Parent Process ID */
-  u64 entity;                  /* entity registry id */
-  char name[PROCESS_NAME_LEN]; /* Process name */
+	u32 pid;		     /* Process ID */
+	u32 ppid;		     /* Parent Process ID */
+	u64 entity;		     /* entity registry id */
+	char name[PROCESS_NAME_LEN]; /* Process name */
+	process_image_t	*image;
 
-  /* Memory */
-  u64 cr3;         /* Page table root */
-  u64 entry_point; /* Entry point address */
+	/* Memory */
+	u64 cr3;	 /* Page table root */
+	u64 entry_point; /* Entry point address */
 
-  /* Stack */
-  u64 user_stack;   /* User stack top */
+	/* Stack */
+	u64 user_stack; /* User stack top */
 
-	thread_t	*main_thread; 
+	thread_t	*main_thread;
 	thread_t	*cur_thread;
-	thread_t	*thread_list;	/* linked list of all threads in this proc */
+	/* Linked list of this process's threads. */
+	thread_t *thread_list;
 	int		thread_count;	/* number of alive threads */
-	int		preferred_cpu;	/* scheduler placement target, -1 for any CPU */
+	/* Scheduler placement target; -1 allows any CPU. */
+	int preferred_cpu;
 	int		last_cpu;	/* last CPU that ran this process */
 
-  u64 exit_upcall;
-  int exit_upcall_special;
+	u64 exit_upcall;
+	int exit_upcall_special;
 
-  /* Address space ownership */
-  int owns_address_space;
-  int resources_released;
-  int reapable;
+	/* Address space ownership */
+	int owns_address_space;
+	int resources_closing;
+	int resources_released;
+	int reapable;
 
-  /* KUSR privilege */
-  int kusr_auth;
-  u32 uid;
-  u32 gid;
-  u32 euid;
-  u32 egid;
-  u32 suid;
-  u32 sgid;
+	/* KUSR privilege */
+	int kusr_auth;
+	u32 uid;
+	u32 gid;
+	u32 euid;
+	u32 egid;
+	u32 suid;
+	u32 sgid;
 
-  vm_map_t vm_map;
+	vm_map_t vm_map;
 
 	/* Entity handle table (index-linked, global store) */
 	int		entity_handle_count;
 	int		entity_handle_head;
+
+	/* Owned process-local capabilities for generic standard I/O. */
+	int io_standard[3];
 
 	/* POSIX personality state */
 	int		personality;
@@ -112,70 +138,121 @@ typedef struct process {
 	posix_sigaction_t	sigaction[MAX_POSIX_SIGS];
 	u64		sigmask;
 	u64		sigpending;
+	u64		posix_saved_sigmask;
+	int		posix_restore_sigmask;
 	u64		brk;
 	u64		brk_min;
 
-	/* Session / process group / controlling terminal */
-	u32		sid;
-	u32		pgid;
-	int		controlling_tty;	/* terminal index, -1 if none */
-	int		is_session_leader;
+	posix_session_t posix_session;
 } process_t;
 
 /* Initialize process subsystem */
-void process_init(void);
+void
+process_init(void);
 
 /* Create a new process from ELF in memory */
-process_t *process_create(const char *name, void *elf_data, u64 elf_size);
+process_t *
+process_create(const char *name, void *elf_data, u64 elf_size);
 
 /* Create a new kernel-mode process (for testing without ELF) */
-process_t *process_create_kernel(const char *name, void (*entry)(void));
+/* Publishes a complete root kernel thread; entry must not return. */
+process_t *
+process_create_kernel(const char *name, void (*entry)(void));
 
 /* Get process by PID */
-process_t *process_get(u32 pid);
-process_t *process_ref(u32 pid);
-void process_unref(process_t *proc);
-int process_has_reapable(void);
+process_t *
+process_get(u32 pid);
+process_t *
+process_ref(u32 pid);
+void
+process_unref(process_t *proc);
+/* identity == 0 selects the current generation of pid. */
+int
+process_snapshot_get(u32 pid, entity_id_t identity,
+    process_snapshot_t *snapshot);
+int
+process_snapshot_list(u32 start, process_snapshot_t *entries,
+    u32 maximum, u32 *count);
+/* Success acquires an immutable image reference, or returns NULL if absent. */
+int
+process_image_get(u32 pid, entity_id_t identity, process_image_t **out);
+int
+process_image_create(vnode_t *executable, char *const *argv, u32 argc,
+    process_image_t **out);
+int
+process_image_inherit(process_t *dst, const process_t *src);
+void
+process_image_replace(process_t *proc, process_image_t *image);
+void
+process_image_release(process_image_t *image);
+int
+process_has_reapable(void);
 
-process_t *process_current(void);
+process_t *
+process_current(void);
 
-void process_set_current(process_t *proc);
+void
+process_set_current(process_t *proc);
 
 /* Exit current process */
-void process_exit(int code);
-void process_exit_signalled(int code);
-int process_kill(u32 pid);
-int process_send_signal(u32 pid, int sig);
-int process_entity_attach(process_t *proc);
-entity_id_t process_entity_of_pid(u32 pid);
-entity_id_t process_record_find_child(entity_id_t parent, u32 want_pid);
-int process_child_count(u32 pid);
-void process_creation_abort(process_t *proc);
-int process_record_read(entity_id_t id, int *code, int *flags, u32 *pid,
-	    u32 *ppid);
-int process_record_mark_reaped(entity_id_t id);
-int process_record_consume(entity_id_t id);
-int process_record_notify_mode(entity_id_t id);
-int process_record_set_notify(entity_id_t id, int mode);
-void process_reap(void);
-void process_dump_records(void);
+void
+process_exit(int code);
+void
+process_exit_signalled(int code);
+int
+process_kill(u32 pid);
+int
+process_send_signal(u32 pid, int sig);
+int
+process_entity_attach(process_t *proc);
+entity_id_t
+process_entity_of_pid(u32 pid);
+entity_id_t
+process_record_find_child(entity_id_t parent, u32 want_pid);
+int
+process_child_count(u32 pid);
+void
+process_creation_abort(process_t *proc);
+int
+process_record_read(entity_id_t id, int *code, int *flags, u32 *pid, u32 *ppid);
+int
+process_record_mark_reaped(entity_id_t id);
+int
+process_record_consume(entity_id_t id);
+int
+process_record_notify_mode(entity_id_t id);
+int
+process_record_set_notify(entity_id_t id, int mode);
+void
+process_reap(void);
+void
+process_dump_records(void);
 
-void process_yield(void);
+void
+process_yield(void);
 
 /* Debug: dump process info */
-void process_dump(process_t *proc);
+void
+process_dump(process_t *proc);
 
-void process_save_context(process_t *proc, registers_t *regs);
+void
+process_save_context(process_t *proc, registers_t *regs);
 
 /* Internal: find free process slot */
-process_t *alloc_process(void);
-int process_is_initialized(void);
+process_t *
+alloc_process(void);
+int
+process_is_initialized(void);
 
 /* Sleep / wake — defined in event.c, used by process and event subsystem */
-void proc_sleep(void *channel);
-void proc_wakeup(void *channel);
-void proc_wakeup_one(void *channel);
-static inline int proc_has_privilege(const process_t *proc)
+void
+proc_sleep(void *channel);
+void
+proc_wakeup(void *channel);
+void
+proc_wakeup_one(void *channel);
+static inline int
+proc_has_privilege(const process_t *proc)
 {
 	return (proc != NULL && proc->kusr_auth);
 }

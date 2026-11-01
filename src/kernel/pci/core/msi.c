@@ -196,7 +196,7 @@ pci_msi_policy_enabled(void)
 	if (!cm_is_initialized()) {
 		return (1);
 	}
-	return (cm_get_bool_default("SYSTEM", "IRQ", "MsiEnabled", 1));
+	return (cm_get_bool_default(0, "SYSTEM", "IRQ", "MsiEnabled", 1));
 }
 
 int
@@ -205,7 +205,7 @@ pci_msix_policy_enabled(void)
 	if (!cm_is_initialized()) {
 		return (1);
 	}
-	return (cm_get_bool_default("SYSTEM", "IRQ", "MsixEnabled", 1));
+	return (cm_get_bool_default(0, "SYSTEM", "IRQ", "MsixEnabled", 1));
 }
 
 int

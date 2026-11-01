@@ -13,7 +13,7 @@ $space %export drmCall, drmInfo, drmGemCreate, drmGemClose, drmGemMapInfo
 $space %export drmGemMmap, drmFbCreate, drmFbDestroy, drmGetObjects
 $space %export drmAtomicCommit, drmRapiClear, drmRapiPutPixel
 $space %export drmRapiFillRect, drmRapiGlyph, drmRapiScroll, drmRapiBlit
-$space %export drmDriverList, drmDriverSwitch
+$space %export drmDriverList, drmDriverSwitch, drmGetModes, drmSetMode
 
 */
 
@@ -35,6 +35,55 @@ int
 drmInfo(struct api_drm_info *info)
 {
 	return (drmCall(DRM_OP_INFO, info));
+}
+
+/*
+ * Enumerate the modes the active display can drive.  The kernel fills as
+ * many entries as fit and reports the indices of the preferred and the
+ * currently active mode, so a caller can present a picker without guessing.
+ */
+int
+drmGetModes(struct api_drm_modes *modes)
+{
+	struct api_drm_modes	args;
+	int			ret;
+
+	if (modes == NULL || modes->entries == NULL ||
+	    modes->max_entries == 0) {
+		errno = EINVAL;
+		return (-1);
+	}
+	if (modes->max_entries > 32) {
+		modes->max_entries = 32;
+	}
+	memset(&args, 0, sizeof(args));
+	args.entries = modes->entries;
+	args.max_entries = modes->max_entries;
+	ret = drmCall(DRM_OP_GET_MODES, &args);
+	if (ret < 0) {
+		return (-1);
+	}
+	modes->count = args.count;
+	modes->preferred = args.preferred;
+	modes->current = args.current;
+	modes->generation = args.generation;
+	return (0);
+}
+
+int
+drmSetMode(uint32_t width, uint32_t height)
+{
+	struct api_drm_set_mode	args;
+	int			ret;
+
+	memset(&args, 0, sizeof(args));
+	args.width = width;
+	args.height = height;
+	ret = drmCall(DRM_OP_SET_MODE, &args);
+	if (ret < 0) {
+		return (-1);
+	}
+	return (0);
 }
 
 int

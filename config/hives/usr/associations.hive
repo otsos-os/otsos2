@@ -1,0 +1,32 @@
+
+hive associations @access(read=user, add=user, edit=user) {
+	key png {
+		string Name = ".png"
+		string Ext = ".png"
+		string Path = "/usr/bin/pv"
+		string Arguments = ""
+		bool Enabled = true
+		u32 Order = 0
+		u32 Abi = 1
+	}
+
+	key svg {
+		string Name = ".svg"
+		string Ext = ".svg"
+		string Path = "/usr/bin/pv"
+		string Arguments = ""
+		bool Enabled = true
+		u32 Order = 1
+		u32 Abi = 1
+	}
+
+	key txt {
+		string Name = ".txt"
+		string Ext = ".txt"
+		string Path = "/usr/bin/notepad"
+		string Arguments = ""
+		bool Enabled = true
+		u32 Order = 2
+		u32 Abi = 1
+	}
+}

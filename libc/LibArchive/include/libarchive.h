@@ -77,6 +77,8 @@ int	la_zip_extract(const char *zip_path,
 #define LA_INF_CORRUPT		-5
 #define LA_INF_TOO_LARGE	-6
 #define LA_INF_IO		-7
+#define LA_INF_NOMEM		-8
+#define LA_INF_OVERFLOW		-9
 #define LA_INF_WINDOW		32768u
 typedef long	(*la_read_fn)(void *arg, void *buf, size_t len);
 typedef int	(*la_write_fn)(void *arg, const void *buf, size_t len);

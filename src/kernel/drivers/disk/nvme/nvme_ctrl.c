@@ -41,6 +41,7 @@ $define %func nvme_irq_free as procedure with args nvme_ctrl_t *
 $define %func nvme_ioq_count_pick as function with args nvme_ctrl_t *
 $define %func nvme_ns_attach as function with args nvme_ctrl_t *
 $define %func nvme_ns_detach as procedure with args nvme_ctrl_t *
+$define %func nvme_get_info as function with args const disk_t *, nvme_info_t *
 
 $const NVME_IOQ_ID_BASE as queue identifier of the first I/O queue pair
 $const NVME_ADMIN_VECTOR as MSI-X entry the admin completion queue is bound to
@@ -61,6 +62,7 @@ $space %internal nvme_ctrl_free, nvme_pci_probe, nvme_pci_remove
 $space %export nvme_ctrl_disable, nvme_ctrl_enable, nvme_ctrl_reset
 $space %export nvme_identify, nvme_ioq_create, nvme_ioq_delete
 $space %export nvme_ns_attach, nvme_ns_detach
+$space %export nvme_get_info
 
 */
 
@@ -604,6 +606,29 @@ nvme_ns_setup(nvme_ctrl_t *ctrl, nvme_ns_t *ns, u32 nsid)
 		    "transfer ceiling\n", nsid, ns->lba_size, ctrl->max_xfer);
 		return (-1);
 	}
+	return (0);
+}
+
+int
+nvme_get_info(const disk_t *disk, nvme_info_t *info)
+{
+	const nvme_ns_t *ns;
+
+	if (disk == NULL || info == NULL || disk->ops != &nvme_disk_ops ||
+	    disk->private_data == NULL) {
+		return (-1);
+	}
+	ns = disk->private_data;
+	if (ns->ctrl == NULL) {
+		return (-1);
+	}
+	memset(info, 0, sizeof(*info));
+	memcpy(info->model, ns->ctrl->model, sizeof(info->model));
+	memcpy(info->serial, ns->ctrl->serial, sizeof(info->serial));
+	info->namespace_id = ns->nsid;
+	info->controller_id = ns->ctrl->cntlid;
+	info->unit = ns->ctrl->unit;
+	info->state = ns->ctrl->failed ? 2 : (ns->ctrl->resetting ? 1 : 0);
 	return (0);
 }
 

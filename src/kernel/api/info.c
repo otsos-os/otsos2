@@ -31,17 +31,17 @@
 
 void api_info_fill(struct api_sysinfo *buf) {
   memset(buf, 0, sizeof(struct api_sysinfo));
-  cm_get_string_default("SYSTEM", "Os", "SysName",
+  cm_get_string_default(0, "SYSTEM", "Os", "SysName",
     buf->sysname, sizeof(buf->sysname), "otsos2");
-  cm_get_string_default("SYSTEM", "Os", "NodeName",
+  cm_get_string_default(0, "SYSTEM", "Os", "NodeName",
     buf->nodename, sizeof(buf->nodename), "localhost");
-  cm_get_string_default("SYSTEM", "Os", "Release",
+  cm_get_string_default(0, "SYSTEM", "Os", "Release",
     buf->release, sizeof(buf->release), "0.0.0");
-  cm_get_string_default("SYSTEM", "Os", "Version",
+  cm_get_string_default(0, "SYSTEM", "Os", "Version",
     buf->version, sizeof(buf->version), "unknown");
-  cm_get_string_default("SYSTEM", "Os", "Machine",
+  cm_get_string_default(0, "SYSTEM", "Os", "Machine",
     buf->machine, sizeof(buf->machine), "x86_64");
-  cm_get_string_default("SYSTEM", "Os", "DomainName",
+  cm_get_string_default(0, "SYSTEM", "Os", "DomainName",
     buf->domainname, sizeof(buf->domainname), "localdomain");
 }
 

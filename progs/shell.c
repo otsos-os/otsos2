@@ -1,3 +1,104 @@
+/* !DEFINES!
+
+$define %type api_con_mode as console settings saved around commands
+
+$define %func print as procedure with args const char *s
+$define %func println as procedure with args const char *s
+$define %func printc as procedure with args char c
+$define %func print_int as procedure with args int v
+$define %func print_u64 as procedure with args uint64_t v
+$define %func print_hex_u64 as procedure with args uint64_t v
+$define %func err_str as function with args int code
+$define %func print_err_tail as procedure with args int code
+$define %func print_err_code as procedure with args const char *prefix, int code
+$define %func read_text as function with args char *buf, int max, int echo
+$define %func read_line as function with args char *buf, int max
+$define %func parse_line as function with args char *line, char **argv, int
+	max_args
+$define %func file_exists as function with args const char *path
+$define %func resolve_path as function with args const char *cmd, char *out,
+	size_t out_sz
+$define %func run_external as function with args const char *path, char **argv,
+	char **envp, uint32_t abi
+$define %func cmd_drm_list as procedure with args void
+$define %func parse_nonneg as function with args const char *s
+$define %func cmd_drm_switch as procedure with args int argc, char **argv
+$define %func cmd_help as procedure with args void
+$define %func cmd_echo as procedure with args int argc, char **argv
+$define %func cmd_pwd as procedure with args void
+$define %func cmd_cd as procedure with args int argc, char **argv
+$define %func cmd_ls as procedure with args int argc, char **argv
+$define %func print_padded as procedure with args int v, int width
+$define %func is_leap as function with args int y
+$define %func days_in_month_int as function with args int y, int m
+$define %func print_datetime as procedure with args uint64_t sec
+$define %func print_duration as procedure with args uint64_t sec
+$define %func cmd_mem as procedure with args void
+$define %func state_name as function with args uint32_t s
+$define %func cmd_ps as procedure with args void
+$define %func cmd_cpus as procedure with args void
+$define %func cmd_time as procedure with args void
+$define %func cmd_cat as procedure with args int argc, char **argv
+$define %func cmd_clear as procedure with args void
+$define %func cmd_env as procedure with args void
+$define %func hex_digit as function with args char c
+$define %func cmd_color as procedure with args int argc, char **argv
+$define %func cmd_kusr as procedure with args void
+$define %func show_prompt as procedure with args void
+$define %func exec_builtin as function with args int argc, char **argv
+$define %func exec_line as function with args int argc, char **argv
+$define %func main as start with args int argc, char **argv, char **envp
+
+*/
+
+/* !SPACE!
+
+$space %internal print
+$space %internal println
+$space %internal printc
+$space %internal print_int
+$space %internal print_u64
+$space %internal print_hex_u64
+$space %internal err_str
+$space %internal print_err_tail
+$space %internal print_err_code
+$space %internal read_text
+$space %internal read_line
+$space %internal parse_line
+$space %internal file_exists
+$space %internal resolve_path
+$space %internal run_external
+$space %internal cmd_drm_list
+$space %internal parse_nonneg
+$space %internal cmd_drm_switch
+$space %internal cmd_help
+$space %internal cmd_echo
+$space %internal cmd_pwd
+$space %internal cmd_cd
+$space %internal cmd_ls
+$space %internal print_padded
+$space %internal is_leap
+$space %internal days_in_month_int
+$space %internal print_datetime
+$space %internal print_duration
+$space %internal cmd_mem
+$space %internal state_name
+$space %internal cmd_ps
+$space %internal cmd_cpus
+$space %internal cmd_time
+$space %internal cmd_cat
+$space %internal cmd_clear
+$space %internal cmd_env
+$space %internal hex_digit
+$space %internal cmd_color
+$space %internal cmd_kusr
+$space %internal show_prompt
+$space %internal exec_builtin
+$space %internal exec_line
+$space %export main
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -5,7 +106,7 @@
  * modification, are permitted provided that the following conditions are met:
  *
  * 1. Redistributions of source code must retain the above copyright notice,
- * this list of conditions and the following disclaimer.
+ *    this list of conditions and the following disclaimer.
  *
  * 2. Redistributions in binary form must reproduce the above copyright notice,
  *    this list of conditions and the following disclaimer in the documentation
@@ -24,32 +125,6 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* !DEFINES!
-
-$define %type api_dirent as native directory entry
-$define %type api_proc_info as native process entry
-$define %type api_meminfo as native memory data
-$define %type api_kmeminfo as native kernel memory data
-$define %type api_cpuinfo as native CPU data
-$define %type api_timeinfo as native time data
-
-$define %func main as start with args int, char **, char **
-$define %func read_line as function with args char *, int
-$define %func parse_line as function with args char *, char **, int
-$define %func exec_line as function with args int, char **
-
-*/
-
-/* !SPACE!
-
-$space %export main
-$space %internal print, println, printc, print_int, print_u64
-$space %internal err_str, print_err_tail, print_err_code
-$space %internal read_line, parse_line
-$space %internal resolve_path, run_external, exec_builtin, exec_line
-
-*/
-
 #include <errno.h>
 #include <native.h>
 #include <stdint.h>
@@ -57,22 +132,24 @@ $space %internal resolve_path, run_external, exec_builtin, exec_line
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_LINE	512
-#define MAX_ARGS	64
-#define MAX_PATH	256
-#define MAX_DIRENT	128
-#define MAX_PROCS	64
-#define MAX_CPUS	32
-#define MAX_CPU_PIDS	64
+#define MAX_LINE 512
+#define MAX_ARGS 64
+#define MAX_PATH 256
+#define SHELL_EXIT_BUILTIN 256
+#define MAX_DIRENT 128
+#define MAX_PROCS 64
+#define MAX_CPUS 32
+#define MAX_CPU_PIDS 64
 
-static char	**g_envp;
-static int	g_kusr_authed;
+static char **g_envp;
+static int g_kusr_authed;
 
 static void
 print(const char *s)
 {
 	if (s) {
-		termPrint(s);
+		(void)fputs(s, stdout);
+		(void)fflush(stdout);
 	}
 }
 
@@ -86,13 +163,13 @@ println(const char *s)
 static void
 printc(char c)
 {
-	termWrite(&c, 1);
+	entityWrite(ioGetStandard(IO_STANDARD_OUTPUT), &c, 1);
 }
 
 static void
 print_int(int v)
 {
-	char	buf[32];
+	char buf[32];
 	snprintf(buf, sizeof(buf), "%d", v);
 	print(buf);
 }
@@ -100,7 +177,7 @@ print_int(int v)
 static void
 print_u64(uint64_t v)
 {
-	char	buf[32];
+	char buf[32];
 	snprintf(buf, sizeof(buf), "%lu", (unsigned long)v);
 	print(buf);
 }
@@ -108,7 +185,7 @@ print_u64(uint64_t v)
 static void
 print_hex_u64(uint64_t v)
 {
-	char	buf[32];
+	char buf[32];
 	snprintf(buf, sizeof(buf), "%lx", (unsigned long)v);
 	print(buf);
 }
@@ -214,62 +291,142 @@ print_err_code(const char *prefix, int code)
 }
 
 static int
-read_line(char *buf, int max)
+read_text(char *buf, int max, int echo)
 {
-	ssize_t	n;
-	int	code;
-	int	pos;
-	char	c;
+	struct api_con_mode saved;
+	ssize_t n;
+	uint32_t value, minimum;
+	int standard_io[IO_STANDARD_COUNT];
+	int code, pos, result, left, used, input, raw, saved_errno;
+	unsigned char byte;
+	char glyph[4], c;
 
-	pos = 0;
+	if (max < 1) {
+		return (-1);
+	}
+	if (ioGetStandards(standard_io) < 0) {
+		return (-1);
+	}
+	input = standard_io[IO_STANDARD_INPUT];
+	if (input < 0) {
+		errno = EBADF;
+		return (-1);
+	}
+	raw = 0;
+	if (conEnterRaw(input, &saved) == 0) {
+		raw = 1;
+	} else if (errno != ENOTSUP && errno != ENOTTY) {
+		fprintf(stderr, "sh: cannot set console input mode: %s\n",
+			strerror(errno));
+		return (-1);
+	}
+	pos = left = used = 0;
+	value = minimum = 0;
+	result = -1;
 	for (;;) {
-		n = termReadFlags(&c, 1, TERM_READ_IGNORE_SIGINT);
+		n = entityRead(input, &c, 1);
 		if (n == 0) {
-			return (-1);
+			if (pos > 0) {
+				result = pos;
+			}
+			break;
 		}
 		if (n < 0) {
 			code = errno;
 			if (code == EAGAIN || code == EINTR) {
 				continue;
 			}
-			return (-1);
+			break;
+		}
+		byte = (unsigned char)c;
+		if (left != 0 && (byte & 0xc0) != 0x80) {
+			left = used = 0;
 		}
 		if (c == 0x04) {
 			if (pos == 0) {
-				return (-1);
+				break;
 			}
 			continue;
 		}
 		if (c == '\r' || c == '\n') {
 			printc('\n');
-			buf[pos] = '\0';
-			return (pos);
+			result = pos;
+			break;
 		}
 		if (c == '\b' || c == 0x7f) {
 			if (pos > 0) {
-				pos--;
-				print("\b \b");
+				do {
+					pos--;
+				} while (pos > 0 && ((unsigned char)buf[pos] &
+							    0xc0) == 0x80);
+				if (echo) {
+					print("\b \b");
+				}
 			}
 			continue;
 		}
 		if (c == 0x03) {
 			print("^C\n");
-			buf[0] = '\0';
-			return (0);
+			pos = 0;
+			result = 0;
+			break;
 		}
-		if (c >= 32 && c < 127 && pos < max - 1) {
-			buf[pos++] = c;
-			printc(c);
+		if (left != 0) {
+			glyph[used++] = c;
+			value = (value << 6) | (byte & 0x3f);
+			if (--left != 0) {
+				continue;
+			}
+			if (value < minimum || value > 0x10ffff ||
+				(value >= 0xd800 && value <= 0xdfff) ||
+				(value >= 0x7f && value <= 0x9f)) {
+				continue;
+			}
+		} else if (byte >= 0xc2 && byte <= 0xf4) {
+			left = byte < 0xe0 ? 1 : (byte < 0xf0 ? 2 : 3);
+			minimum = byte < 0xe0 ? 0x80
+					      : (byte < 0xf0 ? 0x800 : 0x10000);
+			value = byte & (0x7f >> left);
+			glyph[0] = c;
+			used = 1;
+			continue;
+		} else if (byte >= 32 && byte < 127) {
+			glyph[0] = c;
+			used = 1;
+		} else {
+			continue;
+		}
+		if (used < max - pos) {
+			memcpy(buf + pos, glyph, (size_t)used);
+			pos += used;
+			if (echo) {
+				(void)entityWrite(
+					ioGetStandard(IO_STANDARD_OUTPUT), glyph,
+					(size_t)used);
+			}
 		}
 	}
+	buf[pos] = '\0';
+	saved_errno = errno;
+	if (raw && conRestoreMode(input, &saved) < 0 && result >= 0) {
+		return (-1);
+	}
+	errno = saved_errno;
+	return (result);
+}
+
+static int
+read_line(char *buf, int max)
+{
+	return (read_text(buf, max, 1));
 }
 
 static int
 parse_line(char *line, char **argv, int max_args)
 {
-	char	*p;
-	char	quote;
-	int	argc;
+	char *p;
+	int argc;
+	char quote;
 
 	argc = 0;
 	p = line;
@@ -306,8 +463,7 @@ parse_line(char *line, char **argv, int max_args)
 static int
 file_exists(const char *path)
 {
-	int	fd;
-	int	code;
+	int fd, code;
 
 	fd = dataOpen(path, API_OPEN_READ);
 	if (fd >= 0) {
@@ -325,9 +481,9 @@ file_exists(const char *path)
 static int
 resolve_path(const char *cmd, char *out, size_t out_sz)
 {
-	const char	*prefix;
-	size_t		plen, clen;
-	int		exists;
+	const char *prefix;
+	size_t plen, clen;
+	int exists;
 
 	if (cmd[0] == '/' || cmd[0] == '.') {
 		clen = strlen(cmd);
@@ -346,7 +502,7 @@ resolve_path(const char *cmd, char *out, size_t out_sz)
 		return (-1);
 	}
 
-	prefix = "/bin/";
+	prefix = "/usr/bin/";
 	plen = strlen(prefix);
 	clen = strlen(cmd);
 	if (plen + clen >= out_sz) {
@@ -366,14 +522,26 @@ resolve_path(const char *cmd, char *out, size_t out_sz)
 }
 
 static int
-run_external(const char *path, char **argv, char **envp)
+run_external(const char *path, char **argv, char **envp, uint32_t abi)
 {
-	int	status;
-	int	handle;
-	int	pid;
-	int	code;
+	struct api_con_mode saved_mode;
+	int standard_io[IO_STANDARD_COUNT];
+	int status, pid, got, code, input, has_mode;
 
-	pid = procSpawn(path, argv, envp);
+	if (ioGetStandards(standard_io) < 0) {
+		return (-1);
+	}
+	input = standard_io[IO_STANDARD_INPUT];
+	has_mode = 0;
+	if (input >= 0) {
+		if (conGetMode(input, &saved_mode) == 0) {
+			has_mode = 1;
+		} else if (errno != ENOTSUP && errno != ENOTTY) {
+			print_err_code("sh: console mode", errno);
+			return (-1);
+		}
+	}
+	pid = procSpawnIo(path, argv, envp, standard_io, abi);
 	if (pid < 0) {
 		code = errno;
 		print("sh: ");
@@ -382,36 +550,39 @@ run_external(const char *path, char **argv, char **envp)
 		print_err_tail(code);
 		return (-1);
 	}
-
-	handle = procOpen((uint32_t)pid);
-	if (handle < 0) {
-		code = errno;
-		if (code == ESRCH) {
-			return (0);
+	if (has_mode) {
+		if (conSetForeground(input, (uint32_t)pid) < 0) {
+			print_err_code("sh: foreground", errno);
 		}
-		print_err_code("sh: procOpen", code);
-		return (-1);
 	}
-
 	status = 0;
-	if (procWaitHandle(handle, &status) < 0) {
-		code = errno;
+	for (;;) {
+		got = procWait(&status);
+		if (got < 0 && errno == EINTR) {
+			continue;
+		}
+		if (got <= 0 || got == pid) {
+			break;
+		}
+	}
+	code = errno;
+	if (has_mode) {
+		(void)conSetForeground(input, (uint32_t)procGetpid());
+		(void)conRestoreMode(input, &saved_mode);
+	}
+	if (got < 0) {
 		print_err_code("sh: wait", code);
-		procClose(handle);
 		return (-1);
 	}
-	procClose(handle);
-	return (0);
+	return (status);
 }
 
 static void
 cmd_drm_list(void)
 {
-	struct api_drm_driver_entry	entries[8];
-	uint32_t			count;
-	uint32_t			i;
-	int				ret;
-	int				code;
+	struct api_drm_driver_entry entries[8];
+	uint32_t count, i;
+	int ret, code;
 
 	count = 0;
 	ret = drmDriverList(entries, 8, &count);
@@ -439,8 +610,8 @@ cmd_drm_list(void)
 static int
 parse_nonneg(const char *s)
 {
-	const char	*p;
-	unsigned long	value;
+	const char *p;
+	unsigned long value;
 
 	if (!s || *s == '\0') {
 		return (-1);
@@ -460,8 +631,7 @@ parse_nonneg(const char *s)
 static void
 cmd_drm_switch(int argc, char **argv)
 {
-	int	id;
-	int	code;
+	int id, code;
 
 	if (argc < 2) {
 		println("drm_switch: usage: drm_switch <id>");
@@ -508,13 +678,15 @@ cmd_help(void)
 	println("  env                print environment");
 	println("  exit               exit shell");
 	println("  help               this help");
-	println("External commands: /bin/<name> or absolute paths");
+	println("External commands use the native ABI by default.");
+	println("  posix <program> [args...]  launch a POSIX program");
+	println("Paths: /usr/bin/<name> or absolute paths");
 }
 
 static void
 cmd_echo(int argc, char **argv)
 {
-	int	i;
+	int i;
 
 	for (i = 1; i < argc; i++) {
 		print(argv[i]);
@@ -528,8 +700,8 @@ cmd_echo(int argc, char **argv)
 static void
 cmd_pwd(void)
 {
-	char	buf[MAX_PATH];
-	int	code;
+	char buf[256];
+	int code;
 
 	if (fsGetcwd(buf, sizeof(buf)) < 0) {
 		code = errno;
@@ -542,8 +714,8 @@ cmd_pwd(void)
 static void
 cmd_cd(int argc, char **argv)
 {
-	const char	*path;
-	int		code;
+	const char *path;
+	int code;
 
 	path = argc < 2 ? "/" : argv[1];
 	if (fsChdir(path) < 0) {
@@ -561,9 +733,9 @@ cmd_cd(int argc, char **argv)
 static void
 cmd_ls(int argc, char **argv)
 {
-	struct api_dirent	entries[MAX_DIRENT];
-	const char		*path;
-	int			n, i, code;
+	struct api_dirent entries[128];
+	const char *path;
+	int n, i, code;
 
 	path = argc > 1 ? argv[1] : "";
 	n = fsListdir(path, entries, MAX_DIRENT);
@@ -593,8 +765,8 @@ cmd_ls(int argc, char **argv)
 static void
 print_padded(int v, int width)
 {
-	char	tmp[12];
-	int	t;
+	char tmp[12];
+	int t;
 
 	t = 0;
 	if (v == 0) {
@@ -623,9 +795,8 @@ is_leap(int y)
 static uint32_t
 days_in_month_int(int y, int m)
 {
-	static const int	days[] = {
-		31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
-	};
+	static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30,
+		31};
 
 	if (m == 2 && is_leap(y)) {
 		return (29);
@@ -636,11 +807,8 @@ days_in_month_int(int y, int m)
 static void
 print_datetime(uint64_t sec)
 {
-	uint64_t	days;
-	int		sec_of_day, rem;
-	int		hour, min, s;
-	int		year, month, day;
-	int		ydays, mdays;
+	uint64_t days;
+	int sec_of_day, rem, hour, min, s, year, month, day, ydays, mdays;
 
 	days = sec / 86400UL;
 	sec_of_day = (int)(sec % 86400UL);
@@ -686,7 +854,7 @@ print_datetime(uint64_t sec)
 static void
 print_duration(uint64_t sec)
 {
-	int	d, h, m, s, rem;
+	int d, h, m, s, rem;
 
 	d = (int)(sec / 86400UL);
 	rem = (int)(sec % 86400UL);
@@ -709,9 +877,9 @@ print_duration(uint64_t sec)
 static void
 cmd_mem(void)
 {
-	struct api_meminfo	mi;
-	struct api_kmeminfo	ki;
-	int			code;
+	struct api_meminfo mi;
+	struct api_kmeminfo ki;
+	int code;
 
 	if (sysMemInfo(&mi) < 0) {
 		code = errno;
@@ -807,8 +975,8 @@ state_name(uint32_t s)
 static void
 cmd_ps(void)
 {
-	struct api_proc_info	procs[MAX_PROCS];
-	int			n, i, code;
+	struct api_proc_info procs[64];
+	int n, i, code;
 
 	n = procList(procs, MAX_PROCS);
 	if (n < 0) {
@@ -831,10 +999,10 @@ cmd_ps(void)
 static void
 cmd_cpus(void)
 {
-	struct api_cpuinfo	info;
-	struct api_cpu_entry	*cpu;
-	uint32_t		i, j;
-	int			code;
+	struct api_cpuinfo info;
+	struct api_cpu_entry *cpu;
+	uint32_t i, j;
+	int code;
 
 	if (sysCpuInfo(&info) < 0) {
 		code = errno;
@@ -885,8 +1053,8 @@ cmd_cpus(void)
 static void
 cmd_time(void)
 {
-	struct api_timeinfo	ti;
-	int			code;
+	struct api_timeinfo ti;
+	int code;
 
 	if (sysTimeInfo(&ti) < 0) {
 		code = errno;
@@ -931,10 +1099,10 @@ cmd_time(void)
 static void
 cmd_cat(int argc, char **argv)
 {
-	char	buf[256];
-	FILE	*file;
-	size_t	n;
-	int	code;
+	char buf[256];
+	FILE *file;
+	size_t n;
+	int code;
 
 	if (argc < 2) {
 		println("cat: missing file");
@@ -955,7 +1123,7 @@ cmd_cat(int argc, char **argv)
 	for (;;) {
 		n = fread(buf, 1, sizeof(buf), file);
 		if (n > 0) {
-			termWrite(buf, n);
+			entityWrite(ioGetStandard(IO_STANDARD_OUTPUT), buf, n);
 		}
 		if (n < sizeof(buf)) {
 			break;
@@ -983,7 +1151,7 @@ cmd_clear(void)
 static void
 cmd_env(void)
 {
-	int	i;
+	int i;
 
 	if (!g_envp) {
 		return;
@@ -1011,10 +1179,10 @@ hex_digit(char c)
 static void
 cmd_color(int argc, char **argv)
 {
-	const char	*hex;
-	char		buf[32];
-	int		d[6];
-	int		r, g, b, i, pos;
+	char buf[32];
+	int d[6];
+	const char *hex;
+	int r, g, b, i, pos;
 
 	if (argc < 2) {
 		print("\033[0m\033[39m");
@@ -1045,45 +1213,21 @@ cmd_color(int argc, char **argv)
 	b = (d[4] << 4) | d[5];
 	pos = snprintf(buf, sizeof(buf), "\033[38;2;%d;%d;%dm", r, g, b);
 	if (pos > 0) {
-		termWrite(buf, (size_t)pos);
+		entityWrite(ioGetStandard(IO_STANDARD_OUTPUT), buf,
+			(size_t)pos);
 	}
 }
 
 static void
 cmd_kusr(void)
 {
-	char	pass[128];
-	ssize_t	n;
-	int	pos;
-	int	code;
-	char	c;
+	char pass[128];
+	int code;
 
-	pos = 0;
 	print("kusr password: ");
-	for (;;) {
-		n = termReadFlags(&c, 1,
-		    TERM_READ_IGNORE_SIGINT | TERM_READ_NO_ECHO);
-		if (n <= 0) {
-			continue;
-		}
-		if (c == '\r' || c == '\n') {
-			printc('\n');
-			pass[pos] = '\0';
-			break;
-		}
-		if (c == '\b' || c == 0x7f) {
-			if (pos > 0) {
-				pos--;
-			}
-			continue;
-		}
-		if (c == 0x03) {
-			print("^C\n");
-			return;
-		}
-		if (c >= 32 && c < 127 && pos < (int)sizeof(pass) - 1) {
-			pass[pos++] = c;
-		}
+	if (read_text(pass, sizeof(pass), 0) <= 0) {
+		memset(pass, 0, sizeof(pass));
+		return;
 	}
 
 	if (kusrAuth(pass) == 0) {
@@ -1106,7 +1250,7 @@ cmd_kusr(void)
 static void
 show_prompt(void)
 {
-	char	buf[MAX_PATH];
+	char buf[256];
 
 	if (fsGetcwd(buf, sizeof(buf)) == 0) {
 		print(buf);
@@ -1117,7 +1261,7 @@ show_prompt(void)
 static int
 exec_builtin(int argc, char **argv)
 {
-	const char	*cmd;
+	const char *cmd;
 
 	cmd = argv[0];
 	if (strcmp(cmd, "help") == 0) {
@@ -1185,7 +1329,7 @@ exec_builtin(int argc, char **argv)
 		return (0);
 	}
 	if (strcmp(cmd, "exit") == 0) {
-		return (1);
+		return (SHELL_EXIT_BUILTIN);
 	}
 	return (-1);
 }
@@ -1193,22 +1337,32 @@ exec_builtin(int argc, char **argv)
 static int
 exec_line(int argc, char **argv)
 {
-	char	path[MAX_PATH];
-	int	ret;
-	int	code;
+	char path[256];
+	uint32_t abi;
+	int ret, code;
 
 	if (argc == 0) {
 		return (0);
 	}
 
-	ret = exec_builtin(argc, argv);
-	if (ret >= 0) {
-		return (ret);
+	abi = API_PROC_SPAWN_ABI_NATIVE;
+	if (strcmp(argv[0], "posix") == 0) {
+		if (argc < 2) {
+			println("usage: posix <program> [args...]");
+			return (2);
+		}
+		abi = API_PROC_SPAWN_ABI_POSIX;
+		argc--;
+		argv++;
+	} else {
+		ret = exec_builtin(argc, argv);
+		if (ret >= 0) {
+			return (ret);
+		}
 	}
 
 	if (resolve_path(argv[0], path, sizeof(path)) == 0) {
-		run_external(path, argv, g_envp);
-		return (0);
+		return (run_external(path, argv, g_envp, abi));
 	}
 
 	code = errno;
@@ -1224,15 +1378,15 @@ exec_line(int argc, char **argv)
 		print_int(-code);
 		print(")\n");
 	}
-	return (0);
+	return (code == ENOENT ? 127 : 126);
 }
 
 int
 main(int argc, char **argv, char **envp)
 {
-	char	line[MAX_LINE];
-	char	*pargv[MAX_ARGS];
-	int	i, len, pargc, rc;
+	char line[512];
+	char *pargv[64];
+	int i, len, pargc, rc;
 
 	personality(0);
 	g_envp = envp;
@@ -1246,7 +1400,7 @@ main(int argc, char **argv, char **envp)
 		pargc = parse_line(line, pargv, MAX_ARGS);
 		if (pargc > 0) {
 			rc = exec_line(pargc, pargv);
-			return (rc);
+			return (rc == SHELL_EXIT_BUILTIN ? 0 : rc < 0 ? 1 : rc);
 		}
 		return (0);
 	}
@@ -1271,7 +1425,7 @@ main(int argc, char **argv, char **envp)
 		}
 
 		rc = exec_line(pargc, pargv);
-		if (rc == 1) {
+		if (rc == SHELL_EXIT_BUILTIN) {
 			return (0);
 		}
 	}

@@ -33,6 +33,7 @@ $define %func main as start with args int, char **, char **
 $define %func as_read_file as function with args const char *, char **, size_t *
 $define %func as_parse_line as function with args as_context *, char *, int
 $define %func as_write_object as function with args as_context *, const char *
+$define %func as_parse_expression as function with args context, text, out expr
 $define %func as_write_binary as function with args as_context *, const char *
 $define %func as_assemble_binary as function with args name, source, out data, out size
 
@@ -52,6 +53,8 @@ $space %internal as_flatten_binary, as_write_binary, as_usage
 $space %export as_assemble_binary, main
 
 */
+
+#include "encode.h"
 
 #include <ctype.h>
 #include <libas.h>
@@ -77,9 +80,13 @@ typedef struct as_symbol {
 	char		*name;
 	uint16_t	section;
 	uint64_t	value;
+	uint64_t	size;
+	int		type;
 	int		defined;
 	int		global;
+	int		weak;
 	int		external;
+	int		last_pass;	/* the pass that defined it */
 } as_symbol;
 
 typedef struct as_reloc {
@@ -101,6 +108,9 @@ typedef struct as_context {
 	int		symbol_count;
 	int		reloc_count;
 	int		errors;
+	int		pass;		/* the pass being assembled */
+	int		moved;		/* a symbol landed somewhere else */
+	int		no_relax;	/* forward branches stay long */
 } as_context;
 
 static void	as_init(as_context *ctx, const char *input_name);
@@ -121,10 +131,6 @@ static int	as_mark_symbol_global(as_context *ctx, const char *name);
 static int	as_add_reloc(as_context *ctx, uint16_t section, uint64_t offset,
 		    uint32_t type, uint32_t symbol, int64_t addend);
 static int	as_parse_number(const char *text, int64_t *out);
-static int	as_parse_symbol_rip(const char *op, char *name, size_t name_size);
-static int	as_parse_disp_base(const char *op, int32_t *disp, int *base);
-static int	as_branch_cc(const char *mnemonic, uint8_t *cc);
-static int	as_split_operands(char *rest, char **ops, int max_ops);
 static int	as_emit_data_value(as_context *ctx, int line_no, int width,
 		    const char *op);
 static int	as_emit_string(as_context *ctx, int line_no, const char *op,
@@ -132,7 +138,7 @@ static int	as_emit_string(as_context *ctx, int line_no, const char *op,
 static int	as_parse_directive(as_context *ctx, char *line, int line_no);
 static int	as_parse_instruction(as_context *ctx, char *line, int line_no);
 static int	as_parse_line(as_context *ctx, char *line, int line_no);
-static int	as_assemble(as_context *ctx, char *source);
+static int	as_assemble(as_context *ctx, const char *source);
 static int	as_write_object(as_context *ctx, const char *path);
 static int	as_flatten_binary(as_context *ctx, emit_buf *flat);
 static int	as_write_binary(as_context *ctx, const char *path);
@@ -387,11 +393,21 @@ as_define_symbol(as_context *ctx, const char *name, int line_no)
 		ctx->symbols[idx].global = 0;
 	}
 	sym = &ctx->symbols[idx];
-	if (sym->defined) {
+	if (sym->last_pass == ctx->pass) {
 		return (as_error(ctx, line_no, "redefined symbol '%s'", name));
+	}
+	/*
+	 * Between passes a symbol may move, because a branch in front of it may
+	 * have become shorter; that is what the relaxation loop watches for.
+	 */
+	if (sym->defined &&
+	    (sym->section != ctx->current_section ||
+	    sym->value != as_section_size(ctx, ctx->current_section))) {
+		ctx->moved = 1;
 	}
 	sym->defined = 1;
 	sym->external = 0;
+	sym->last_pass = ctx->pass;
 	sym->section = ctx->current_section;
 	sym->value = as_section_size(ctx, ctx->current_section);
 	return (0);
@@ -448,96 +464,507 @@ as_parse_number(const char *text, int64_t *out)
 	return (0);
 }
 
-static int
-as_parse_symbol_rip(const char *op, char *name, size_t name_size)
-{
-	const char	*suffix;
-	size_t		len;
+/*
+ * Expressions.
+ *
+ * An expression is a sum of terms, and a term is a number, the current
+ * position, or a symbol, optionally multiplied or divided by numbers.  At most
+ * one symbol of a sum may be relocatable; a difference of two symbols in the
+ * same section is a plain number, which is what "label - label" means.
+ */
 
-	suffix = strstr(op, "(%rip)");
-	if (!suffix || suffix[6] != '\0' || suffix == op) {
-		return (-1);
+typedef struct as_expr {
+	int64_t	value;		/* the part that is known now */
+	int	sym;		/* relocatable symbol, or -1 */
+	int64_t	addend;		/* addend that travels with the symbol */
+} as_expr;
+
+typedef struct as_lex {
+	as_context	*ctx;
+	const char	*p;
+	int		line_no;
+	int		second_sym;	/* one fold of two symbols was done */
+} as_lex;
+
+static void	as_expr_init(as_expr *out);
+static int	as_expr_sum(as_lex *lex, as_expr *out);
+static int	as_expr_product(as_lex *lex, as_expr *out);
+static int	as_expr_factor(as_lex *lex, as_expr *out);
+static int	as_symbol_is_name(const char *text, size_t len);
+static int	as_expr_fold(as_lex *lex, as_expr *out, int sym, int64_t addend,
+		    int sign);
+static int	as_parse_expression(as_context *ctx, const char *text,
+		    as_expr *out, int line_no);
+static int	as_parse_operand(as_context *ctx, char *text, enc_operand *out,
+		    int line_no);
+static int	as_operand_to_rel(as_context *ctx, enc_operand *op);
+static int	as_mnemonic_is_branch(const char *name);
+static int	as_split_operands(char *rest, char **ops, int max_ops);
+static int	as_emit_data_value(as_context *ctx, int line_no, int width,
+		    const char *op);
+static int	as_emit_string(as_context *ctx, int line_no, const char *op,
+		    int nul_term);
+static int	as_parse_directive(as_context *ctx, char *line, int line_no);
+static int	as_parse_instruction(as_context *ctx, char *line, int line_no);
+
+static void
+as_expr_init(as_expr *out)
+{
+	out->value = 0;
+	out->sym = -1;
+	out->addend = 0;
+}
+
+static int
+as_symbol_is_name(const char *text, size_t len)
+{
+	size_t	i;
+
+	if (len == 0) {
+		return (0);
 	}
-	len = (size_t)(suffix - op);
-	if (len >= name_size) {
-		return (-1);
+	if (!isalpha((unsigned char)text[0]) && text[0] != '_' &&
+	    text[0] != '.' && text[0] != '$') {
+		return (0);
 	}
-	memcpy(name, op, len);
-	name[len] = '\0';
+	for (i = 1; i < len; i++) {
+		if (!isalnum((unsigned char)text[i]) && text[i] != '_' &&
+		    text[i] != '.' && text[i] != '$') {
+			return (0);
+		}
+	}
+	return (1);
+}
+
+/*
+ * Folds one symbol into the sum.  A second symbol is only allowed in a
+ * subtraction of two symbols of the same section: then the difference of their
+ * offsets is a number and nothing has to be relocated.
+ */
+static int
+as_expr_fold(as_lex *lex, as_expr *out, int sym, int64_t addend, int sign)
+{
+	as_symbol	*first;
+
+	if (out->sym < 0) {
+		out->sym = sym;
+		out->addend = (sign > 0) ? addend : -addend;
+		return (0);
+	}
+	if (lex->second_sym || sign > 0) {
+		return (as_error(lex->ctx, lex->line_no, "only one relocatable "
+		    "symbol is allowed in an expression"));
+	}
+	first = &lex->ctx->symbols[out->sym];
+	if (!first->defined || first->section == ELF64_SHN_ABS ||
+	    !lex->ctx->symbols[sym].defined ||
+	    lex->ctx->symbols[sym].section == ELF64_SHN_ABS ||
+	    first->section != lex->ctx->symbols[sym].section) {
+		return (as_error(lex->ctx, lex->line_no, "the difference of "
+		    "two symbols needs them to be in one section"));
+	}
+	out->value += (int64_t)lex->ctx->symbols[sym].value -
+	    (int64_t)first->value;
+	out->value += out->addend - addend;
+	out->sym = -1;
+	out->addend = 0;
+	lex->second_sym = 1;
 	return (0);
 }
 
 static int
-as_parse_disp_base(const char *op, int32_t *disp, int *base)
+as_expr_factor(as_lex *lex, as_expr *out)
 {
-	char	buf[64];
-	char	*open, *close;
-	int64_t	value;
+	const char	*start;
+	char		name[128];
+	size_t		len, scan;
+	int64_t		number;
+	int		negative, sym;
+
+	as_expr_init(out);
+	while (*lex->p == ' ' || *lex->p == '\t') {
+		lex->p++;
+	}
+	negative = 0;
+	if (*lex->p == '-') {
+		negative = 1;
+		lex->p++;
+	} else if (*lex->p == '+') {
+		lex->p++;
+	}
+	while (*lex->p == ' ' || *lex->p == '\t') {
+		lex->p++;
+	}
+	if (*lex->p == '(') {
+		lex->p++;
+		if (as_expr_sum(lex, out) != 0) {
+			return (-1);
+		}
+		while (*lex->p == ' ' || *lex->p == '\t') {
+			lex->p++;
+		}
+		if (*lex->p != ')') {
+			return (as_error(lex->ctx, lex->line_no,
+			    "missing ')'"));
+		}
+		lex->p++;
+		if (negative) {
+			out->value = -out->value;
+			out->addend = -out->addend;
+		}
+		return (0);
+	}
+	if (*lex->p == '.' && !as_symbol_is_name(lex->p, 2)) {
+		/* The current position, as opposed to a ".L" style label. */
+		lex->p++;
+		out->value = (int64_t)as_section_size(lex->ctx,
+		    lex->ctx->current_section);
+		if (negative) {
+			out->value = -out->value;
+		}
+		return (0);
+	}
+	start = lex->p;
+	if (isdigit((unsigned char)*lex->p)) {
+		if (lex->p[0] == '0' && (lex->p[1] == 'x' || lex->p[1] == 'X')) {
+			lex->p += 2;
+			while (isxdigit((unsigned char)*lex->p)) {
+				lex->p++;
+			}
+		} else {
+			while (isalnum((unsigned char)*lex->p)) {
+				lex->p++;
+			}
+		}
+	} else if (as_symbol_is_name(lex->p, 1)) {
+		scan = 1;
+		while (as_symbol_is_name(lex->p, scan)) {
+			scan++;
+		}
+		scan--;
+		lex->p += scan;
+	} else {
+		return (as_error(lex->ctx, lex->line_no, "bad expression at "
+		    "'%s'", lex->p));
+	}
+	len = (size_t)(lex->p - start);
+	if (len == 0 || len >= sizeof(name)) {
+		return (as_error(lex->ctx, lex->line_no, "bad expression"));
+	}
+	memcpy(name, start, len);
+	name[len] = '\0';
+	if (as_symbol_is_name(name, len) && as_parse_number(name, &number) != 0) {
+		if (negative) {
+			return (as_error(lex->ctx, lex->line_no, "a negated "
+			    "symbol is not a value"));
+		}
+		sym = as_get_symbol(lex->ctx, name);
+		if (sym < 0) {
+			return (as_error(lex->ctx, lex->line_no, "too many "
+			    "symbols"));
+		}
+		out->sym = sym;
+		return (0);
+	}
+	if (as_parse_number(name, &number) != 0) {
+		return (as_error(lex->ctx, lex->line_no, "bad number '%s'",
+		    name));
+	}
+	out->value = negative ? -number : number;
+	return (0);
+}
+
+static int
+as_expr_product(as_lex *lex, as_expr *out)
+{
+	as_expr	right;
+
+	if (as_expr_factor(lex, out) != 0) {
+		return (-1);
+	}
+	for (;;) {
+		char	op;
+
+		while (*lex->p == ' ' || *lex->p == '\t') {
+			lex->p++;
+		}
+		if (*lex->p != '*' && *lex->p != '/') {
+			return (0);
+		}
+		op = *lex->p++;
+		if (as_expr_factor(lex, &right) != 0) {
+			return (-1);
+		}
+		if (right.sym >= 0) {
+			return (as_error(lex->ctx, lex->line_no, "a symbol "
+			    "cannot be scaled"));
+		}
+		if (op == '*') {
+			out->value *= right.value;
+			out->addend *= right.value;
+		} else {
+			if (right.value == 0) {
+				return (as_error(lex->ctx, lex->line_no,
+				    "division by zero"));
+			}
+			out->value /= right.value;
+			out->addend /= right.value;
+		}
+	}
+}
+
+static int
+as_expr_sum(as_lex *lex, as_expr *out)
+{
+	as_expr	term;
+	int	sign;
+
+	if (as_expr_product(lex, out) != 0) {
+		return (-1);
+	}
+	for (;;) {
+		while (*lex->p == ' ' || *lex->p == '\t') {
+			lex->p++;
+		}
+		if (*lex->p != '+' && *lex->p != '-') {
+			return (0);
+		}
+		sign = (*lex->p == '+') ? 1 : -1;
+		lex->p++;
+		if (as_expr_product(lex, &term) != 0) {
+			return (-1);
+		}
+		if (sign > 0) {
+			out->value += term.value;
+		} else {
+			out->value -= term.value;
+		}
+		if (term.sym >= 0 &&
+		    as_expr_fold(lex, out, term.sym, term.addend, sign) != 0) {
+			return (-1);
+		}
+	}
+}
+
+static int
+as_parse_expression(as_context *ctx, const char *text, as_expr *out,
+    int line_no)
+{
+	as_lex	lex;
+
+	memset(&lex, 0, sizeof(lex));
+	lex.ctx = ctx;
+	lex.p = text;
+	lex.line_no = line_no;
+	as_expr_init(out);
+	if (text == NULL || *as_trim((char *)text) == '\0') {
+		return (as_error(ctx, line_no, "empty expression"));
+	}
+	if (as_expr_sum(&lex, out) != 0) {
+		return (-1);
+	}
+	while (*lex.p == ' ' || *lex.p == '\t') {
+		lex.p++;
+	}
+	if (*lex.p != '\0') {
+		return (as_error(ctx, line_no, "trailing text '%s' in an "
+		    "expression", lex.p));
+	}
+	return (0);
+}
+
+/*
+ * One operand.
+ *
+ * "$value" is an immediate, "%reg" a register, "value(base,index,scale)" a
+ * memory reference, and anything else is an address - which is a branch target,
+ * a %rip relative access or an absolute address depending on the instruction it
+ * is used with.  A leading "*" makes it an indirect jump or call.
+ */
+static int
+as_parse_operand(as_context *ctx, char *text, enc_operand *out, int line_no)
+{
+	as_expr	expr;
+	char	*open, *close, *inside, *base, *index;
+	char	disp_text[160];
+	int	reg, size, high8;
 	size_t	len;
 
-	if (!op || !disp || !base) {
+	memset(out, 0, sizeof(*out));
+	out->kind = ENC_OP_NONE;
+	out->base = -1;
+	out->index = -1;
+	out->scale = 1;
+	out->symbol = -1;
+	text = as_trim(text);
+	if (*text == '\0') {
+		return (0);
+	}
+	if (*text == '*') {
+		out->indirect = 1;
+		text = as_trim(text + 1);
+	}
+	if (*text == '$') {
+		if (as_parse_expression(ctx, as_trim(text + 1), &expr,
+		    line_no) != 0) {
+			return (-1);
+		}
+		out->kind = ENC_OP_IMM;
+		out->value = expr.value;
+		out->addend = expr.addend;
+		out->has_sym = expr.sym >= 0;
+		out->symbol = expr.sym;
+		return (0);
+	}
+	if (enc_parse_register(text, &reg, &size, &high8) == 0) {
+		out->kind = ENC_OP_REG;
+		out->reg = reg;
+		out->size = size;
+		out->high8 = high8;
+		return (0);
+	}
+	open = strchr(text, '(');
+	if (open == NULL) {
+		if (as_parse_expression(ctx, text, &expr, line_no) != 0) {
+			return (-1);
+		}
+		out->kind = ENC_OP_SYM;
+		out->value = expr.value;
+		out->addend = expr.addend;
+		out->has_sym = expr.sym >= 0;
+		out->symbol = expr.sym;
+		return (0);
+	}
+	close = strrchr(text, ')');
+	if (close == NULL || close < open) {
+		return (as_error(ctx, line_no, "unbalanced parentheses in "
+		    "'%s'", text));
+	}
+	*close = '\0';
+	inside = as_trim(open + 1);
+	len = (size_t)(open - text);
+	if (len >= sizeof(disp_text)) {
+		return (as_error(ctx, line_no, "displacement too long"));
+	}
+	memcpy(disp_text, text, len);
+	disp_text[len] = '\0';
+	*open = '\0';
+	as_trim(disp_text);
+	if (*disp_text != '\0') {
+		if (as_parse_expression(ctx, disp_text, &expr, line_no) != 0) {
+			return (-1);
+		}
+		out->value = expr.value;
+		out->addend = expr.addend;
+		out->has_sym = expr.sym >= 0;
+		out->symbol = expr.sym;
+	}
+	out->kind = ENC_OP_MEM;
+	base = inside;
+	index = NULL;
+	{
+		char	*comma = strchr(inside, ',');
+
+		if (comma != NULL) {
+			char	*comma2;
+
+			*comma = '\0';
+			index = comma + 1;
+			comma2 = strchr(index, ',');
+			if (comma2 != NULL) {
+				*comma2 = '\0';
+				out->scale = (int)strtol(comma2 + 1, NULL, 0);
+				if (out->scale != 1 && out->scale != 2 &&
+				    out->scale != 4 && out->scale != 8) {
+					return (as_error(ctx, line_no, "the "
+					    "scale has to be 1, 2, 4 or 8"));
+				}
+			}
+			index = as_trim(index);
+		}
+		base = as_trim(base);
+	}
+	if (*base == '\0') {
+		if (out->has_sym) {
+			return (as_error(ctx, line_no, "a symbolic memory "
+			    "operand needs a base register or %%rip"));
+		}
+		out->base = -1;
+	} else if (strcmp(base, "%rip") == 0 || strcmp(base, "rip") == 0) {
+		out->rip = 1;
+		out->base = -1;
+	} else {
+		if (enc_parse_register(base, &reg, &size, &high8) != 0 ||
+		    size != 8) {
+			return (as_error(ctx, line_no, "bad base register "
+			    "'%s'", base));
+		}
+		out->base = reg;
+		if (out->has_sym) {
+			return (as_error(ctx, line_no, "a symbolic memory "
+			    "operand needs %%rip"));
+		}
+	}
+	if (index != NULL) {
+		if (out->rip) {
+			return (as_error(ctx, line_no, "%%rip cannot also have "
+			    "an index register"));
+		}
+		if (*index == '\0' || enc_parse_register(index, &reg, &size,
+		    &high8) != 0 || size != 8) {
+			return (as_error(ctx, line_no, "bad index register "
+			    "'%s'", index));
+		}
+		out->index = reg;
+	}
+	return (0);
+}
+
+/*
+ * Resolves the target of a branch: a label of this section is a number the
+ * encoder can use directly, a label of another section or of another object
+ * has to wait for the linker.
+ */
+static int
+as_operand_to_rel(as_context *ctx, enc_operand *op)
+{
+	as_symbol	*sym;
+
+	if (op->kind != ENC_OP_SYM) {
 		return (-1);
 	}
-	open = strchr(op, '(');
-	close = open ? strchr(open, ')') : NULL;
-	if (!open || !close || close[1] != '\0') {
-		return (-1);
+	op->kind = ENC_OP_REL;
+	op->rel_known = 0;
+	if (!op->has_sym || op->symbol < 0) {
+		return (0);
 	}
-	len = (size_t)(open - op);
-	if (len >= sizeof(buf)) {
-		return (-1);
+	sym = &ctx->symbols[op->symbol];
+	if (!sym->defined || sym->section != ctx->current_section) {
+		return (0);
 	}
-	memcpy(buf, op, len);
-	buf[len] = '\0';
-	if (len == 0) {
-		value = 0;
-	} else if (as_parse_number(buf, &value) != 0) {
-		return (-1);
+	/*
+	 * A label this pass has already passed is known.  A label that is only
+	 * known because an earlier pass saw it is what makes a forward branch
+	 * short; that is the relaxation, and it is what has to settle.
+	 */
+	if (sym->last_pass == ctx->pass || !ctx->no_relax) {
+		op->rel_known = 1;
+		op->value = (int64_t)sym->value + op->addend;
 	}
-	len = (size_t)(close - open - 1);
-	if (len >= sizeof(buf)) {
-		return (-1);
-	}
-	memcpy(buf, open + 1, len);
-	buf[len] = '\0';
-	if (emit_amd64_reg_parse(buf, base) != 0) {
-		return (-1);
-	}
-	*disp = (int32_t)value;
 	return (0);
 }
 
 static int
-as_branch_cc(const char *mnemonic, uint8_t *cc)
+as_mnemonic_is_branch(const char *name)
 {
-	if (!mnemonic || !cc) {
-		return (-1);
+	if (strcmp(name, "jmp") == 0 || strcmp(name, "call") == 0 ||
+	    strcmp(name, "callq") == 0) {
+		return (1);
 	}
-	if (strcmp(mnemonic, "je") == 0 || strcmp(mnemonic, "jz") == 0) {
-		*cc = 0x4;
-		return (0);
+	if (name[0] == 'j' && name[1] != '\0') {
+		return (enc_mnemonic_known(name));
 	}
-	if (strcmp(mnemonic, "jne") == 0 || strcmp(mnemonic, "jnz") == 0) {
-		*cc = 0x5;
-		return (0);
-	}
-	if (strcmp(mnemonic, "jl") == 0 || strcmp(mnemonic, "jnge") == 0) {
-		*cc = 0xc;
-		return (0);
-	}
-	if (strcmp(mnemonic, "jge") == 0 || strcmp(mnemonic, "jnl") == 0) {
-		*cc = 0xd;
-		return (0);
-	}
-	if (strcmp(mnemonic, "jle") == 0 || strcmp(mnemonic, "jng") == 0) {
-		*cc = 0xe;
-		return (0);
-	}
-	if (strcmp(mnemonic, "jg") == 0 || strcmp(mnemonic, "jnle") == 0) {
-		*cc = 0xf;
-		return (0);
-	}
-	return (-1);
+	return (0);
 }
 
 static int
@@ -572,50 +999,133 @@ as_split_operands(char *rest, char **ops, int max_ops)
 	return (count);
 }
 
+/*
+ * One instruction.
+ *
+ * The operands are parsed, the encoder decides the exact shape, and whatever it
+ * could not resolve becomes a relocation.
+ */
+static int
+as_parse_instruction(as_context *ctx, char *line, int line_no)
+{
+	enc_operand	ops[AS_MAX_OPERANDS];
+	enc_fixup	fixups[ENC_MAX_FIXUPS];
+	char		*mnemonic, *rest, *ops_text[AS_MAX_OPERANDS];
+	char		err[256];
+	emit_buf	*buf;
+	int		count, i, fixup_count, ret, as_target;
+
+	if (ctx->current_section == AS_SEC_BSS) {
+		return (as_error(ctx, line_no, "instruction in .bss"));
+	}
+	buf = as_current_buf(ctx);
+	mnemonic = line;
+	while (*line && !isspace((unsigned char)*line)) {
+		line++;
+	}
+	if (*line) {
+		*line++ = '\0';
+	}
+	rest = as_trim(line);
+	count = as_split_operands(rest, ops_text, AS_MAX_OPERANDS);
+	for (i = 0; i < count; i++) {
+		if (as_parse_operand(ctx, ops_text[i], &ops[i], line_no) != 0) {
+			return (-1);
+		}
+	}
+	/*
+	 * A named address on its own is a branch target for a jump or a call,
+	 * and an address for everything else.  A plain number is always an
+	 * address, which is what "jmp 0x100" means.
+	 */
+	as_target = 0;
+	if (count == 1 && ops[0].kind == ENC_OP_SYM && ops[0].has_sym &&
+	    !ops[0].indirect && as_mnemonic_is_branch(mnemonic)) {
+		as_target = 1;
+	}
+	if (as_target) {
+		as_operand_to_rel(ctx, &ops[0]);
+	} else {
+		for (i = 0; i < count; i++) {
+			if (ops[i].kind == ENC_OP_SYM) {
+				ops[i].kind = ENC_OP_MEM;
+				ops[i].base = -1;
+				ops[i].index = -1;
+				ops[i].scale = 1;
+				ops[i].rip = ops[i].has_sym;
+			}
+		}
+	}
+	if (!enc_mnemonic_known(mnemonic)) {
+		return (as_error(ctx, line_no, "unknown instruction '%s'",
+		    mnemonic));
+	}
+	ret = enc_emit(buf, mnemonic, ops, count, fixups, &fixup_count, err,
+	    sizeof(err));
+	if (ret != 0) {
+		return (as_error(ctx, line_no, "%s", err));
+	}
+	for (i = 0; i < fixup_count; i++) {
+		if (fixups[i].symbol < 0) {
+			return (as_error(ctx, line_no, "relocation without a "
+			    "symbol"));
+		}
+		if (as_add_reloc(ctx, ctx->current_section, fixups[i].offset,
+		    fixups[i].type, (uint32_t)fixups[i].symbol,
+		    fixups[i].addend) != 0) {
+			return (as_error(ctx, line_no, "too many relocations"));
+		}
+	}
+	return (0);
+}
+/*
+ * A data value.  "sym + 4" does not hold the address of the symbol yet, so the
+ * field gets a relocation whose addend carries the 4.
+ */
 static int
 as_emit_data_value(as_context *ctx, int line_no, int width, const char *op)
 {
+	as_expr		expr;
 	emit_buf	*buf;
-	int64_t		value;
-	int		sym;
 
 	if (ctx->current_section == AS_SEC_BSS) {
-		if (width == 8) {
-			ctx->bss_size += 8;
-			return (0);
-		}
 		ctx->bss_size += (uint64_t)width;
 		return (0);
 	}
 	buf = as_current_buf(ctx);
-	if (!buf) {
+	if (buf == NULL) {
 		return (as_error(ctx, line_no, "no output section"));
 	}
-	if (as_parse_number(op, &value) == 0) {
-		if (width == 1) {
-			return (emit_buf_u8(buf, (uint8_t)value));
+	if (as_parse_expression(ctx, op, &expr, line_no) != 0) {
+		return (-1);
+	}
+	if (expr.sym >= 0) {
+		uint32_t	type;
+
+		if (width == 8) {
+			type = ELF64_R_X86_64_64;
+		} else if (width == 4) {
+			type = ELF64_R_X86_64_32;
+		} else if (width == 2) {
+			type = ELF64_R_X86_64_16;
+		} else {
+			type = ELF64_R_X86_64_8;
 		}
-		if (width == 2) {
-			return (emit_buf_u16(buf, (uint16_t)value));
+		if (as_add_reloc(ctx, ctx->current_section, buf->size, type,
+		    (uint32_t)expr.sym, expr.addend) != 0) {
+			return (as_error(ctx, line_no, "too many relocations"));
 		}
-		if (width == 4) {
-			return (emit_buf_u32(buf, (uint32_t)value));
-		}
-		return (emit_buf_u64(buf, (uint64_t)value));
 	}
-	if (width != 8) {
-		return (as_error(ctx, line_no,
-		    "symbol data relocation needs .quad"));
+	if (width == 1) {
+		return (emit_buf_u8(buf, (uint8_t)expr.value));
 	}
-	sym = as_get_symbol(ctx, op);
-	if (sym < 0) {
-		return (as_error(ctx, line_no, "too many symbols"));
+	if (width == 2) {
+		return (emit_buf_u16(buf, (uint16_t)expr.value));
 	}
-	if (as_add_reloc(ctx, ctx->current_section, buf->size,
-	    ELF64_R_X86_64_64, (uint32_t)sym, 0) != 0) {
-		return (as_error(ctx, line_no, "too many relocations"));
+	if (width == 4) {
+		return (emit_buf_u32(buf, (uint32_t)expr.value));
 	}
-	return (emit_buf_u64(buf, 0));
+	return (emit_buf_u64(buf, (uint64_t)expr.value));
 }
 
 static int
@@ -630,20 +1140,29 @@ as_emit_string(as_context *ctx, int line_no, const char *op, int nul_term)
 	}
 	buf = as_current_buf(ctx);
 	op = as_trim((char *)op);
+	while (*op != '\0' && *op != '"') {
+		op++;
+	}
 	if (*op != '"') {
-		return (as_error(ctx, line_no, "expected string literal"));
+		return (as_error(ctx, line_no, "expected a string literal"));
 	}
 	p = op + 1;
 	while (*p && *p != '"') {
 		c = *p++;
-		if (c == '\\') {
+		if (c == '\\' && *p != '\0') {
 			c = *p++;
 			if (c == 'n') {
 				c = '\n';
 			} else if (c == 't') {
 				c = '\t';
+			} else if (c == 'r') {
+				c = '\r';
 			} else if (c == '0') {
 				c = '\0';
+			} else if (c == '\\') {
+				c = '\\';
+			} else if (c == '"') {
+				c = '"';
 			}
 		}
 		if (emit_buf_u8(buf, (uint8_t)c) != 0) {
@@ -658,13 +1177,21 @@ as_emit_string(as_context *ctx, int line_no, const char *op, int nul_term)
 	}
 	return (0);
 }
-
+/*
+ * Directives.
+ *
+ * Besides the sections and the data, the assembler understands which symbols are
+ * global, what their type and size are, alignment with a fill byte, reserved
+ * space, common symbols and string literals - which is what a compiler emits and
+ * what a linker needs.
+ */
 static int
 as_parse_directive(as_context *ctx, char *line, int line_no)
 {
 	char	*dir, *rest, *ops[AS_MAX_OPERANDS];
+	as_expr	expr;
 	int64_t	value, fill;
-	int	count, i, width;
+	int	count, i, width, sym;
 
 	dir = line;
 	while (*line && !isspace((unsigned char)*line)) {
@@ -679,388 +1206,236 @@ as_parse_directive(as_context *ctx, char *line, int line_no)
 		return (as_switch_section(ctx, dir));
 	}
 	if (strcmp(dir, ".section") == 0) {
-		if (as_switch_section(ctx, rest) != 0) {
-			return (as_error(ctx, line_no, "unsupported section '%s'",
-			    rest));
+		char	*comma = strchr(rest, ',');
+
+		if (comma != NULL) {
+			*comma = '\0';
+		}
+		if (as_switch_section(ctx, as_trim(rest)) != 0) {
+			return (as_error(ctx, line_no, "unsupported section "
+			    "'%s'", rest));
 		}
 		return (0);
 	}
-	if (strcmp(dir, ".globl") == 0 || strcmp(dir, ".global") == 0) {
+	if (strcmp(dir, ".globl") == 0 || strcmp(dir, ".global") == 0 ||
+	    strcmp(dir, ".extern") == 0) {
 		count = as_split_operands(rest, ops, AS_MAX_OPERANDS);
 		for (i = 0; i < count; i++) {
 			if (as_mark_symbol_global(ctx, ops[i]) != 0) {
-				return (as_error(ctx, line_no, "too many symbols"));
+				return (as_error(ctx, line_no, "too many "
+				    "symbols"));
 			}
 		}
 		return (0);
 	}
-	if (strcmp(dir, ".extern") == 0) {
+	if (strcmp(dir, ".weak") == 0) {
 		count = as_split_operands(rest, ops, AS_MAX_OPERANDS);
 		for (i = 0; i < count; i++) {
-			if (as_mark_symbol_global(ctx, ops[i]) != 0) {
-				return (as_error(ctx, line_no, "too many symbols"));
+			sym = as_get_symbol(ctx, ops[i]);
+			if (sym < 0) {
+				return (as_error(ctx, line_no, "too many "
+				    "symbols"));
 			}
+			ctx->symbols[sym].global = 1;
+			ctx->symbols[sym].weak = 1;
+		}
+		return (0);
+	}
+	if (strcmp(dir, ".local") == 0) {
+		count = as_split_operands(rest, ops, AS_MAX_OPERANDS);
+		for (i = 0; i < count; i++) {
+			sym = as_get_symbol(ctx, ops[i]);
+			if (sym < 0) {
+				return (as_error(ctx, line_no, "too many "
+				    "symbols"));
+			}
+			ctx->symbols[sym].global = 0;
+		}
+		return (0);
+	}
+	if (strcmp(dir, ".set") == 0 || strcmp(dir, ".equ") == 0) {
+		count = as_split_operands(rest, ops, AS_MAX_OPERANDS);
+		if (count != 2) {
+			return (as_error(ctx, line_no, "%s needs a name and a "
+			    "value", dir));
+		}
+		if (as_parse_expression(ctx, ops[1], &expr, line_no) != 0) {
+			return (-1);
+		}
+		if (expr.sym >= 0) {
+			return (as_error(ctx, line_no, "an absolute symbol "
+			    "cannot be defined in terms of another one"));
+		}
+		sym = as_get_symbol(ctx, ops[0]);
+		if (sym < 0) {
+			return (as_error(ctx, line_no, "too many symbols"));
+		}
+		ctx->symbols[sym].defined = 1;
+		ctx->symbols[sym].external = 0;
+		ctx->symbols[sym].section = ELF64_SHN_ABS;
+		ctx->symbols[sym].value = (uint64_t)expr.value;
+		return (0);
+	}
+	if (strcmp(dir, ".comm") == 0 || strcmp(dir, ".lcomm") == 0) {
+		count = as_split_operands(rest, ops, AS_MAX_OPERANDS);
+		if (count < 2) {
+			return (as_error(ctx, line_no, "%s needs a name and a "
+			    "size", dir));
+		}
+		if (as_parse_expression(ctx, ops[1], &expr, line_no) != 0 ||
+		    expr.sym >= 0 || expr.value < 0) {
+			return (as_error(ctx, line_no, "bad size for %s", dir));
+		}
+		sym = as_get_symbol(ctx, ops[0]);
+		if (sym < 0) {
+			return (as_error(ctx, line_no, "too many symbols"));
+		}
+		ctx->symbols[sym].defined = 1;
+		ctx->symbols[sym].external = 0;
+		ctx->symbols[sym].size = (uint64_t)expr.value;
+		if (strcmp(dir, ".comm") == 0) {
+			/*
+			 * A common symbol has no home yet: every object that
+			 * mentions it reserves space that only the linker can
+			 * place, which is what makes "int counter;" in two
+			 * objects one variable.  The value carries its
+			 * alignment and the size carries its size.
+			 */
+			ctx->symbols[sym].global = 1;
+			ctx->symbols[sym].section = ELF64_SHN_COMMON;
+			ctx->symbols[sym].value = 8;
+			return (0);
+		}
+		/* .lcomm is private to this object, so it is placed here. */
+		ctx->bss_size = (ctx->bss_size + 7) & ~(uint64_t)7;
+		ctx->symbols[sym].global = 0;
+		ctx->symbols[sym].section = AS_SEC_BSS;
+		ctx->symbols[sym].value = ctx->bss_size;
+		ctx->bss_size += (uint64_t)expr.value;
+		return (0);
+	}
+	if (strcmp(dir, ".type") == 0 || strcmp(dir, ".size") == 0) {
+		count = as_split_operands(rest, ops, AS_MAX_OPERANDS);
+		if (count < 2) {
+			return (0);
+		}
+		sym = as_find_symbol(ctx, ops[0]);
+		if (sym < 0) {
+			sym = as_get_symbol(ctx, ops[0]);
+		}
+		if (sym < 0) {
+			return (as_error(ctx, line_no, "too many symbols"));
+		}
+		if (strcmp(dir, ".size") == 0) {
+			if (as_parse_expression(ctx, ops[1], &expr,
+			    line_no) == 0 && expr.sym < 0) {
+				ctx->symbols[sym].size = (uint64_t)expr.value;
+			}
+			return (0);
+		}
+		if (strstr(ops[1], "func") != NULL) {
+			ctx->symbols[sym].type = ELF64_STT_FUNC;
+		} else if (strstr(ops[1], "object") != NULL) {
+			ctx->symbols[sym].type = ELF64_STT_OBJECT;
 		}
 		return (0);
 	}
 	if (strcmp(dir, ".byte") == 0 || strcmp(dir, ".word") == 0 ||
-	    strcmp(dir, ".long") == 0 || strcmp(dir, ".quad") == 0) {
+	    strcmp(dir, ".short") == 0 || strcmp(dir, ".value") == 0 ||
+	    strcmp(dir, ".long") == 0 || strcmp(dir, ".int") == 0 ||
+	    strcmp(dir, ".quad") == 0) {
 		width = 1;
-		if (strcmp(dir, ".word") == 0) {
+		if (strcmp(dir, ".word") == 0 || strcmp(dir, ".short") == 0 ||
+		    strcmp(dir, ".value") == 0) {
 			width = 2;
-		} else if (strcmp(dir, ".long") == 0) {
+		} else if (strcmp(dir, ".long") == 0 ||
+		    strcmp(dir, ".int") == 0) {
 			width = 4;
 		} else if (strcmp(dir, ".quad") == 0) {
 			width = 8;
 		}
 		count = as_split_operands(rest, ops, AS_MAX_OPERANDS);
 		for (i = 0; i < count; i++) {
-			if (as_emit_data_value(ctx, line_no, width, ops[i]) != 0) {
+			if (as_emit_data_value(ctx, line_no, width, ops[i]) !=
+			    0) {
 				return (-1);
 			}
 		}
 		return (0);
 	}
-	if (strcmp(dir, ".ascii") == 0 || strcmp(dir, ".asciz") == 0) {
+	if (strcmp(dir, ".ascii") == 0 || strcmp(dir, ".asciz") == 0 ||
+	    strcmp(dir, ".string") == 0) {
 		return (as_emit_string(ctx, line_no, rest,
-		    strcmp(dir, ".asciz") == 0));
+		    strcmp(dir, ".ascii") != 0));
 	}
-	if (strcmp(dir, ".align") == 0 || strcmp(dir, ".balign") == 0) {
-		if (as_parse_number(rest, &value) != 0 || value <= 0 ||
-		    (value & (value - 1)) != 0) {
+	if (strcmp(dir, ".align") == 0 || strcmp(dir, ".balign") == 0 ||
+	    strcmp(dir, ".p2align") == 0) {
+		count = as_split_operands(rest, ops, AS_MAX_OPERANDS);
+		if (count < 1 || as_parse_expression(ctx, ops[0], &expr,
+		    line_no) != 0 || expr.sym >= 0 || expr.value <= 0) {
 			return (as_error(ctx, line_no, "bad alignment"));
 		}
-		if ((uint64_t)value > ctx->section_align[ctx->current_section]) {
-			ctx->section_align[ctx->current_section] =
-			    (uint64_t)value;
+		value = expr.value;
+		if (strcmp(dir, ".p2align") == 0) {
+			if (value > 30) {
+				return (as_error(ctx, line_no, "bad p2 "
+				    "alignment"));
+			}
+			value = 1L << value;
 		}
-		if (ctx->current_section == AS_SEC_BSS) {
-			ctx->bss_size = (ctx->bss_size + value - 1) &
-			    ~(uint64_t)(value - 1);
-			return (0);
+		if ((value & (value - 1)) != 0) {
+			return (as_error(ctx, line_no, "the alignment has to be "
+			    "a power of two"));
 		}
-		return (emit_buf_align(as_current_buf(ctx), (size_t)value, 0));
-	}
-	if (strcmp(dir, ".p2align") == 0) {
-		if (as_parse_number(rest, &value) != 0 || value < 0 ||
-		    value > 30) {
-			return (as_error(ctx, line_no, "bad p2 alignment"));
-		}
-		value = 1L << value;
-		if ((uint64_t)value > ctx->section_align[ctx->current_section]) {
-			ctx->section_align[ctx->current_section] =
-			    (uint64_t)value;
-		}
-		if (ctx->current_section == AS_SEC_BSS) {
-			ctx->bss_size = (ctx->bss_size + value - 1) &
-			    ~(uint64_t)(value - 1);
-			return (0);
-		}
-		return (emit_buf_align(as_current_buf(ctx), (size_t)value, 0));
-	}
-	if (strcmp(dir, ".space") == 0 || strcmp(dir, ".zero") == 0) {
 		fill = 0;
-		count = as_split_operands(rest, ops, AS_MAX_OPERANDS);
-		if (count < 1 || as_parse_number(ops[0], &value) != 0 ||
-		    value < 0) {
-			return (as_error(ctx, line_no, "bad .space size"));
+		if (count > 1 && *ops[1] != '\0' &&
+		    as_parse_expression(ctx, ops[1], &expr, line_no) == 0 &&
+		    expr.sym < 0) {
+			fill = expr.value;
 		}
-		if (count > 1 && as_parse_number(ops[1], &fill) != 0) {
-			return (as_error(ctx, line_no, "bad .space fill"));
+		if ((uint64_t)value > ctx->section_align[ctx->current_section]) {
+			ctx->section_align[ctx->current_section] =
+			    (uint64_t)value;
+		}
+		if (ctx->current_section == AS_SEC_BSS) {
+			ctx->bss_size = (ctx->bss_size + (uint64_t)value - 1) &
+			    ~((uint64_t)value - 1);
+			return (0);
+		}
+		return (emit_buf_align(as_current_buf(ctx), (size_t)value,
+		    (uint8_t)fill));
+	}
+	if (strcmp(dir, ".space") == 0 || strcmp(dir, ".skip") == 0 ||
+	    strcmp(dir, ".zero") == 0) {
+		count = as_split_operands(rest, ops, AS_MAX_OPERANDS);
+		if (count < 1 || as_parse_expression(ctx, ops[0], &expr,
+		    line_no) != 0 || expr.sym >= 0 || expr.value < 0) {
+			return (as_error(ctx, line_no, "bad reserved size"));
+		}
+		value = expr.value;
+		fill = 0;
+		if (count > 1 && *ops[1] != '\0' &&
+		    as_parse_expression(ctx, ops[1], &expr, line_no) == 0 &&
+		    expr.sym < 0) {
+			fill = expr.value;
 		}
 		if (ctx->current_section == AS_SEC_BSS) {
 			ctx->bss_size += (uint64_t)value;
 			return (0);
 		}
 		while (value-- > 0) {
-			if (emit_buf_u8(as_current_buf(ctx), (uint8_t)fill) != 0) {
+			if (emit_buf_u8(as_current_buf(ctx),
+			    (uint8_t)fill) != 0) {
 				return (as_error(ctx, line_no, "out of memory"));
 			}
 		}
 		return (0);
 	}
-	if (strcmp(dir, ".type") == 0 || strcmp(dir, ".size") == 0 ||
-	    strcmp(dir, ".file") == 0 || strcmp(dir, ".ident") == 0 ||
+	if (strcmp(dir, ".file") == 0 || strcmp(dir, ".ident") == 0 ||
 	    strcmp(dir, ".note.GNU-stack") == 0) {
 		return (0);
 	}
 	return (as_error(ctx, line_no, "unsupported directive '%s'", dir));
-}
-
-static int
-as_parse_instruction(as_context *ctx, char *line, int line_no)
-{
-	char		*mnemonic, *rest, *ops[AS_MAX_OPERANDS];
-	char		sym_name[128];
-	emit_buf	*buf;
-	int64_t		imm;
-	uint64_t	start;
-	int32_t		disp;
-	int		count, reg_a, reg_b, base, sym;
-	uint8_t		cc;
-
-	if (ctx->current_section == AS_SEC_BSS) {
-		return (as_error(ctx, line_no, "instruction in .bss"));
-	}
-	buf = as_current_buf(ctx);
-	mnemonic = line;
-	while (*line && !isspace((unsigned char)*line)) {
-		line++;
-	}
-	if (*line) {
-		*line++ = '\0';
-	}
-	rest = as_trim(line);
-	count = as_split_operands(rest, ops, AS_MAX_OPERANDS);
-
-	if (strcmp(mnemonic, "ret") == 0 || strcmp(mnemonic, "retq") == 0) {
-		return (emit_amd64_ret(buf));
-	}
-	if (strcmp(mnemonic, "syscall") == 0) {
-		return (emit_amd64_syscall(buf));
-	}
-	if (strcmp(mnemonic, "nop") == 0) {
-		return (emit_amd64_nop(buf));
-	}
-	if (strcmp(mnemonic, "hlt") == 0) {
-		return (emit_amd64_hlt(buf));
-	}
-	if (strcmp(mnemonic, "cli") == 0) {
-		return (emit_amd64_cli(buf));
-	}
-	if (strcmp(mnemonic, "sti") == 0) {
-		return (emit_amd64_sti(buf));
-	}
-	if (strcmp(mnemonic, "iretq") == 0) {
-		return (emit_amd64_iretq(buf));
-	}
-	if (strcmp(mnemonic, "int") == 0) {
-		if (count != 1 || as_parse_number(ops[0], &imm) != 0) {
-			return (as_error(ctx, line_no, "bad int operand"));
-		}
-		return (emit_amd64_int_imm8(buf, (uint8_t)imm));
-	}
-	if (strcmp(mnemonic, "pushq") == 0 || strcmp(mnemonic, "push") == 0) {
-		if (count != 1 ||
-		    emit_amd64_reg_parse(ops[0], &reg_a) != 0) {
-			return (as_error(ctx, line_no, "bad push operand"));
-		}
-		return (emit_amd64_push_reg(buf, reg_a));
-	}
-	if (strcmp(mnemonic, "popq") == 0 || strcmp(mnemonic, "pop") == 0) {
-		if (count != 1 ||
-		    emit_amd64_reg_parse(ops[0], &reg_a) != 0) {
-			return (as_error(ctx, line_no, "bad pop operand"));
-		}
-		return (emit_amd64_pop_reg(buf, reg_a));
-	}
-	if (strcmp(mnemonic, "movq") == 0 ||
-	    strcmp(mnemonic, "movabsq") == 0) {
-		if (count != 2) {
-			return (as_error(ctx, line_no, "bad mov operands"));
-		}
-		if (ops[0][0] == '$' &&
-		    emit_amd64_reg_parse(ops[1], &reg_b) == 0) {
-			start = buf->size;
-			if (as_parse_number(ops[0], &imm) == 0) {
-				return (emit_amd64_mov_imm64_reg(buf,
-				    (uint64_t)imm, reg_b));
-			}
-			sym = as_get_symbol(ctx, ops[0] + 1);
-			if (sym < 0) {
-				return (as_error(ctx, line_no, "too many symbols"));
-			}
-			if (emit_amd64_mov_imm64_reg(buf, 0, reg_b) != 0 ||
-			    as_add_reloc(ctx, ctx->current_section, start + 2,
-			    ELF64_R_X86_64_64, (uint32_t)sym, 0) != 0) {
-				return (as_error(ctx, line_no, "emit failed"));
-			}
-			return (0);
-		}
-		if (emit_amd64_reg_parse(ops[0], &reg_a) == 0 &&
-		    emit_amd64_reg_parse(ops[1], &reg_b) == 0) {
-			return (emit_amd64_mov_reg_reg(buf, reg_a, reg_b));
-		}
-		if (as_parse_symbol_rip(ops[0], sym_name,
-		    sizeof(sym_name)) == 0 &&
-		    emit_amd64_reg_parse(ops[1], &reg_b) == 0) {
-			start = buf->size;
-			sym = as_get_symbol(ctx, sym_name);
-			if (sym < 0) {
-				return (as_error(ctx, line_no, "too many symbols"));
-			}
-			if (emit_amd64_mov_rip_reg(buf, reg_b) != 0 ||
-			    as_add_reloc(ctx, ctx->current_section, start + 3,
-			    ELF64_R_X86_64_PC32, (uint32_t)sym, -4) != 0) {
-				return (as_error(ctx, line_no, "emit failed"));
-			}
-			return (0);
-		}
-		return (as_error(ctx, line_no, "unsupported mov operands"));
-	}
-	if (strcmp(mnemonic, "movl") == 0) {
-		if (count != 2) {
-			return (as_error(ctx, line_no, "bad movl operands"));
-		}
-		if (as_parse_disp_base(ops[0], &disp, &base) == 0 &&
-		    emit_amd64_reg32_parse(ops[1], &reg_b) == 0) {
-			return (emit_amd64_mov_mem32_reg(buf, base, disp,
-			    reg_b));
-		}
-		if (emit_amd64_reg32_parse(ops[0], &reg_a) == 0 &&
-		    as_parse_disp_base(ops[1], &disp, &base) == 0) {
-			return (emit_amd64_mov_reg_mem32(buf, reg_a, base,
-			    disp));
-		}
-		return (as_error(ctx, line_no, "unsupported movl operands"));
-	}
-	if (strcmp(mnemonic, "movslq") == 0 ||
-	    strcmp(mnemonic, "movsxd") == 0) {
-		if (count != 2 ||
-		    emit_amd64_reg32_parse(ops[0], &reg_a) != 0 ||
-		    emit_amd64_reg_parse(ops[1], &reg_b) != 0) {
-			return (as_error(ctx, line_no, "bad movslq operands"));
-		}
-		return (emit_amd64_movsxd_reg_reg(buf, reg_a, reg_b));
-	}
-	if (strcmp(mnemonic, "leaq") == 0 || strcmp(mnemonic, "lea") == 0) {
-		if (count != 2 ||
-		    as_parse_symbol_rip(ops[0], sym_name, sizeof(sym_name)) != 0 ||
-		    emit_amd64_reg_parse(ops[1], &reg_b) != 0) {
-			return (as_error(ctx, line_no, "bad lea operands"));
-		}
-		start = buf->size;
-		sym = as_get_symbol(ctx, sym_name);
-		if (sym < 0) {
-			return (as_error(ctx, line_no, "too many symbols"));
-		}
-		if (emit_amd64_lea_rip_reg(buf, reg_b) != 0 ||
-		    as_add_reloc(ctx, ctx->current_section, start + 3,
-		    ELF64_R_X86_64_PC32, (uint32_t)sym, -4) != 0) {
-			return (as_error(ctx, line_no, "emit failed"));
-		}
-		return (0);
-	}
-	if (strcmp(mnemonic, "xorq") == 0 || strcmp(mnemonic, "testq") == 0) {
-		if (count != 2 ||
-		    emit_amd64_reg_parse(ops[0], &reg_a) != 0 ||
-		    emit_amd64_reg_parse(ops[1], &reg_b) != 0) {
-			return (as_error(ctx, line_no, "bad register operands"));
-		}
-		if (strcmp(mnemonic, "xorq") == 0) {
-			return (emit_amd64_xor_reg_reg(buf, reg_a, reg_b));
-		}
-		return (emit_amd64_test_reg_reg(buf, reg_a, reg_b));
-	}
-	if (strcmp(mnemonic, "addq") == 0 || strcmp(mnemonic, "subq") == 0 ||
-	    strcmp(mnemonic, "cmpq") == 0) {
-		if (count != 2) {
-			return (as_error(ctx, line_no, "bad qword operands"));
-		}
-		if (as_parse_number(ops[0], &imm) == 0 &&
-		    emit_amd64_reg_parse(ops[1], &reg_b) == 0) {
-			if (strcmp(mnemonic, "addq") == 0) {
-				return (emit_amd64_add_imm_reg(buf,
-				    (int32_t)imm, reg_b));
-			}
-			if (strcmp(mnemonic, "subq") == 0) {
-				return (emit_amd64_sub_imm_reg(buf,
-				    (int32_t)imm, reg_b));
-			}
-			return (emit_amd64_cmp_imm_reg(buf, (int32_t)imm,
-			    reg_b));
-		}
-		if (emit_amd64_reg_parse(ops[0], &reg_a) == 0 &&
-		    emit_amd64_reg_parse(ops[1], &reg_b) == 0) {
-			if (strcmp(mnemonic, "addq") == 0) {
-				return (emit_amd64_add_reg_reg(buf, reg_a,
-				    reg_b));
-			}
-			if (strcmp(mnemonic, "subq") == 0) {
-				return (emit_amd64_sub_reg_reg(buf, reg_a,
-				    reg_b));
-			}
-			return (emit_amd64_cmp_reg_reg(buf, reg_a, reg_b));
-		}
-		return (as_error(ctx, line_no, "bad qword operands"));
-	}
-	if (strcmp(mnemonic, "imulq") == 0) {
-		if (count != 2 ||
-		    emit_amd64_reg_parse(ops[0], &reg_a) != 0 ||
-		    emit_amd64_reg_parse(ops[1], &reg_b) != 0) {
-			return (as_error(ctx, line_no, "bad imulq operands"));
-		}
-		return (emit_amd64_imul_reg_reg(buf, reg_a, reg_b));
-	}
-	if (strcmp(mnemonic, "shlq") == 0 || strcmp(mnemonic, "salq") == 0 ||
-	    strcmp(mnemonic, "sarq") == 0) {
-		if (count != 2 || as_parse_number(ops[0], &imm) != 0 ||
-		    imm < 0 || imm > 63 ||
-		    emit_amd64_reg_parse(ops[1], &reg_b) != 0) {
-			return (as_error(ctx, line_no, "bad shift operands"));
-		}
-		if (strcmp(mnemonic, "sarq") == 0) {
-			return (emit_amd64_sar_imm_reg(buf, (uint8_t)imm,
-			    reg_b));
-		}
-		return (emit_amd64_shl_imm_reg(buf, (uint8_t)imm, reg_b));
-	}
-	if (strcmp(mnemonic, "cqto") == 0 || strcmp(mnemonic, "cqo") == 0) {
-		if (count != 0) {
-			return (as_error(ctx, line_no, "bad cqto operands"));
-		}
-		return (emit_amd64_cqto(buf));
-	}
-	if (strcmp(mnemonic, "idivq") == 0) {
-		if (count != 1 ||
-		    emit_amd64_reg_parse(ops[0], &reg_a) != 0) {
-			return (as_error(ctx, line_no, "bad idivq operand"));
-		}
-		return (emit_amd64_idiv_reg(buf, reg_a));
-	}
-	if (as_branch_cc(mnemonic, &cc) == 0) {
-		if (count != 1 || ops[0][0] == '*') {
-			return (as_error(ctx, line_no, "bad branch operand"));
-		}
-		start = buf->size;
-		sym = as_get_symbol(ctx, ops[0]);
-		if (sym < 0) {
-			return (as_error(ctx, line_no, "too many symbols"));
-		}
-		if (emit_amd64_jcc_rel32(buf, cc, 0) != 0 ||
-		    as_add_reloc(ctx, ctx->current_section, start + 2,
-		    ELF64_R_X86_64_PC32, (uint32_t)sym, -4) != 0) {
-			return (as_error(ctx, line_no, "emit failed"));
-		}
-		return (0);
-	}
-	if (strcmp(mnemonic, "call") == 0 || strcmp(mnemonic, "callq") == 0 ||
-	    strcmp(mnemonic, "jmp") == 0 || strcmp(mnemonic, "jmpq") == 0) {
-		if (count != 1 || ops[0][0] == '*') {
-			return (as_error(ctx, line_no, "bad branch operand"));
-		}
-		start = buf->size;
-		sym = as_get_symbol(ctx, ops[0]);
-		if (sym < 0) {
-			return (as_error(ctx, line_no, "too many symbols"));
-		}
-		if (mnemonic[0] == 'c') {
-			if (emit_amd64_call_rel32(buf, 0) != 0 ||
-			    as_add_reloc(ctx, ctx->current_section, start + 1,
-			    ELF64_R_X86_64_PLT32, (uint32_t)sym, -4) != 0) {
-				return (as_error(ctx, line_no, "emit failed"));
-			}
-			return (0);
-		}
-		if (emit_amd64_jmp_rel32(buf, 0) != 0 ||
-		    as_add_reloc(ctx, ctx->current_section, start + 1,
-		    ELF64_R_X86_64_PC32, (uint32_t)sym, -4) != 0) {
-			return (as_error(ctx, line_no, "emit failed"));
-		}
-		return (0);
-	}
-	return (as_error(ctx, line_no, "unsupported instruction '%s'",
-	    mnemonic));
 }
 
 static int
@@ -1072,7 +1447,21 @@ as_parse_line(as_context *ctx, char *line, int line_no)
 	as_strip_comment(line);
 	line = as_trim(line);
 	while (*line) {
-		colon = strchr(line, ':');
+		char	*scan;
+		int	quoted;
+
+		colon = NULL;
+		quoted = 0;
+		for (scan = line; *scan != '\0'; scan++) {
+			if (*scan == '"') {
+				quoted = !quoted;
+			} else if (*scan == ':' && !quoted) {
+				colon = scan;
+				break;
+			} else if (*scan == ' ' || *scan == '\t') {
+				break;
+			}
+		}
 		if (!colon) {
 			break;
 		}
@@ -1095,14 +1484,37 @@ as_parse_line(as_context *ctx, char *line, int line_no)
 	return (as_parse_instruction(ctx, line, line_no));
 }
 
+/*
+ * One pass over the source.
+ *
+ * The section buffers are emptied, the symbols of the previous pass stay where
+ * they were, so a branch to a label that is not defined yet can already be
+ * encoded as a short one - and if that label turns out to be too far away the
+ * next pass will lengthen the branch again.
+ */
 static int
-as_assemble(as_context *ctx, char *source)
+as_run_pass(as_context *ctx, const char *source)
 {
-	char	*line, *next;
+	char	*line, *next, *copy;
 	int	line_no;
 
+	/*
+	 * Every pass gets its own copy: parsing splits the text into lines by
+	 * writing over it, so the source has to be intact for the next pass.
+	 */
+	copy = as_strdup(source);
+	if (copy == NULL) {
+		return (as_error(ctx, 0, "out of memory"));
+	}
+	ctx->sections[AS_SEC_TEXT].size = 0;
+	ctx->sections[AS_SEC_DATA].size = 0;
+	ctx->sections[AS_SEC_RODATA].size = 0;
+	ctx->bss_size = 0;
+	ctx->reloc_count = 0;
+	ctx->moved = 0;
+	ctx->errors = 0;
 	line_no = 1;
-	line = source;
+	line = copy;
 	while (*line) {
 		next = strchr(line, '\n');
 		if (next) {
@@ -1114,7 +1526,47 @@ as_assemble(as_context *ctx, char *source)
 		line = next;
 		line_no++;
 	}
+	free(copy);
 	return (ctx->errors == 0 ? 0 : -1);
+}
+
+/*
+ * Assembling is repeated until the layout stops moving.
+ *
+ * A pass that shortens a forward branch moves every symbol behind it, which can
+ * shorten or lengthen other branches; the passes repeat until nothing moves,
+ * which means the encoded lengths and the symbol values agree.  If that does not
+ * settle within a few passes - a branch whose distance sits right on the edge of
+ * what one byte can hold - the result of the first pass is kept, where every
+ * forward branch is long and therefore always correct.
+ */
+static int
+as_assemble(as_context *ctx, const char *source)
+{
+	int	rc, pass;
+
+	ctx->pass = 1;
+	rc = as_run_pass(ctx, source);
+	for (pass = 0; pass < 4 && rc == 0; pass++) {
+		ctx->pass++;
+		rc = as_run_pass(ctx, source);
+		if (!ctx->moved) {
+			break;
+		}
+	}
+	if (rc == 0 && ctx->moved) {
+		/*
+		 * The layout never settled, which can only happen for a branch
+		 * whose distance sits right on the edge of a byte.  From here on
+		 * forward branches keep their long form, which is always correct.
+		 */
+		fprintf(stderr, "as: %s: branches did not settle, keeping the "
+		    "long form\n", ctx->input_name);
+		ctx->no_relax = 1;
+		ctx->pass++;
+		rc = as_run_pass(ctx, source);
+	}
+	return (rc);
 }
 
 static int
@@ -1155,13 +1607,14 @@ as_write_object(as_context *ctx, const char *path)
 	for (i = 0; i < ctx->symbol_count; i++) {
 		sym = &ctx->symbols[i];
 		symbols[i].name = sym->name;
-		symbols[i].bind = (sym->global || !sym->defined) ?
-		    ELF64_STB_GLOBAL : ELF64_STB_LOCAL;
-		symbols[i].type = ELF64_STT_NOTYPE;
+		symbols[i].bind = sym->weak ? ELF64_STB_WEAK :
+		    (sym->global || !sym->defined) ? ELF64_STB_GLOBAL :
+		    ELF64_STB_LOCAL;
+		symbols[i].type = (uint8_t)sym->type;
 		symbols[i].section = sym->defined ? sym->section :
 		    ELF64_SHN_UNDEF;
 		symbols[i].value = sym->defined ? sym->value : 0;
-		symbols[i].size = 0;
+		symbols[i].size = sym->defined ? sym->size : 0;
 	}
 	for (i = 0; i < ctx->reloc_count; i++) {
 		relocs[i].section = ctx->relocs[i].section;
@@ -1186,6 +1639,9 @@ as_flatten_binary(as_context *ctx, emit_buf *flat)
 	as_reloc	*rel;
 	as_symbol	*sym;
 	uint64_t	s, p, v64;
+	uint32_t	u32;
+	uint16_t	v16;
+	uint8_t		v8;
 	int32_t		v32;
 	int		i;
 
@@ -1214,6 +1670,11 @@ as_flatten_binary(as_context *ctx, emit_buf *flat)
 	for (i = 0; i < ctx->reloc_count; i++) {
 		rel = &ctx->relocs[i];
 		sym = &ctx->symbols[rel->symbol];
+		if (sym->defined && sym->section == ELF64_SHN_COMMON) {
+			fprintf(stderr, "as: a common symbol needs a linker; "
+			    "it cannot go into a flat binary\n");
+			return (-1);
+		}
 		if (!sym->defined) {
 			fprintf(stderr, "as: unresolved symbol '%s' in raw output\n",
 			    sym->name);
@@ -1228,7 +1689,21 @@ as_flatten_binary(as_context *ctx, emit_buf *flat)
 		    rel->type == ELF64_R_X86_64_PLT32) {
 			v32 = (int32_t)(s + rel->addend - p);
 			emit_buf_write_at(flat, (size_t)p, &v32, sizeof(v32));
+		} else if (rel->type == ELF64_R_X86_64_32) {
+			u32 = (uint32_t)(s + rel->addend);
+			emit_buf_write_at(flat, (size_t)p, &u32, sizeof(u32));
+		} else if (rel->type == ELF64_R_X86_64_32S) {
+			v32 = (int32_t)(s + rel->addend);
+			emit_buf_write_at(flat, (size_t)p, &v32, sizeof(v32));
+		} else if (rel->type == ELF64_R_X86_64_16) {
+			v16 = (uint16_t)(s + rel->addend);
+			emit_buf_write_at(flat, (size_t)p, &v16, sizeof(v16));
+		} else if (rel->type == ELF64_R_X86_64_8) {
+			v8 = (uint8_t)(s + rel->addend);
+			emit_buf_write_at(flat, (size_t)p, &v8, sizeof(v8));
 		} else {
+			fprintf(stderr, "as: relocation type %u is not "
+			    "supported in raw output\n", rel->type);
 			return (-1);
 		}
 	}

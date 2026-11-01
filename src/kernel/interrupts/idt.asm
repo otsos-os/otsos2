@@ -48,6 +48,19 @@ irq_stub_spurious:
 
 extern smp_lock
 extern smp_unlock
+extern scheduler_return_frame
+
+; registers_t follows the 15 saved registers below (8 bytes each).
+%define SAVED_INT_NO 120
+%define SAVED_CS 144
+
+%macro PREPARE_RETURN_STACK 0
+    ; The scheduler may have published another current thread. Move its
+    ; frame to CPU-owned storage while the outgoing stack is still locked.
+    mov rdi, rsp
+    call scheduler_return_frame
+    mov rsp, rax
+%endmacro
 
 %macro SWAPGS_IF_USER_ENTRY 0
     test qword [rsp + 24], 3
@@ -56,11 +69,36 @@ extern smp_unlock
 %%kernel:
 %endmacro
 
-%macro SWAPGS_IF_USER_EXIT 0
-    test qword [rsp + 8], 3
+%macro POP_SAVED_REGS 0
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rbp
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+%endmacro
+
+
+%macro RETURN_TO_INTERRUPTED 0
+    cli
+    POP_SAVED_REGS
+    add rsp, 16
+    ; Long mode IRET consumes RIP, CS, RFLAGS, RSP, SS at either CPL.
+    ; The scheduler edits this frame; IRET performs the stack switch.
+    test byte [rsp + 8], 3
     jz %%kernel
     swapgs
 %%kernel:
+    iretq
 %endmacro
 
 isr_common:
@@ -80,35 +118,33 @@ isr_common:
     push r13
     push r14
     push r15
-    pushfq
-
+    ; The CPU aligns the long-mode interrupt stack to 16 bytes. After
+    ; the five-word frame, two stub words and 15 registers, RSP is aligned
+    ; for a SysV call. Do not add another eight-byte push here.
+    ; Fatal exceptions and NMI cannot wait on a BKL held by the faulted
+    ; CPU. The C panic/stop paths never resume ordinary execution.
+    cmp qword [rsp + SAVED_INT_NO], 2
+    je .unlocked_exception
+    cmp qword [rsp + SAVED_INT_NO], 128
+    je .locked_exception
+    test qword [rsp + SAVED_CS], 3
+    jz .unlocked_exception
+.locked_exception:
     call smp_lock
 
     mov rdi, rsp
-    add rdi, 8
     call isr_handler
 
+    PREPARE_RETURN_STACK
     call smp_unlock
 
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rbp
-    pop rdi
-    pop rsi
-    pop rdx
-    pop rcx
-    pop rbx
-    pop rax
-    add rsp, 16
-    SWAPGS_IF_USER_EXIT
-    iretq
+    RETURN_TO_INTERRUPTED
+
+.unlocked_exception:
+    mov rdi, rsp
+    call isr_handler
+    ; A defensive return must restore this frame without scheduler/BKL work.
+    RETURN_TO_INTERRUPTED
 
 irq_common:
     SWAPGS_IF_USER_ENTRY
@@ -127,35 +163,15 @@ irq_common:
     push r13
     push r14
     push r15
-    pushfq
-
     call smp_lock
 
     mov rdi, rsp
-    add rdi, 8
     call irq_handler
 
+    PREPARE_RETURN_STACK
     call smp_unlock
 
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rbp
-    pop rdi
-    pop rsi
-    pop rdx
-    pop rcx
-    pop rbx
-    pop rax
-    add rsp, 16
-    SWAPGS_IF_USER_EXIT
-    iretq
+    RETURN_TO_INTERRUPTED
 
 ; Exceptions 0-31
 isr_no_err_stub 0

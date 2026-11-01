@@ -27,13 +27,20 @@
 /* !DEFINES!
 
 $define %type api_fs_stat as struct with native file metadata
+$define %type api_fs_attr as struct with mutable native file metadata
 $define %type posix_stat_t as struct with VFS stat result
+$define %type vfs_attr_t as mutable VFS file attributes
 $define %type vnode_t as struct with VFS node state
 $define %type u32 as 32 bit unsigned
 $define %type int as 32 bit signed
 
 $define %func copy_user_path as function with args const char *, char *
-$define %func api_fs_stat as function with args const char *, api_fs_stat *
+$define %func api_fs_stat_common as function with args
+	const char *, api_fs_stat *, int
+$define %func api_fs_stat as function with args
+	const char *, api_fs_stat *, u32
+$define %func api_fs_setattr as function with args
+	const char *, const api_fs_attr *
 $define %func api_fs_rename as function with args const char *, const char *
 $define %func api_fs_unlink as function with args const char *
 
@@ -41,8 +48,9 @@ $define %func api_fs_unlink as function with args const char *
 
 /* !SPACE!
 
-$space %internal copy_user_path
-$space %export api_fs_stat, api_fs_rename, api_fs_unlink
+$space %internal copy_user_path, api_fs_stat_common
+$space %export api_fs_stat, api_fs_setattr
+$space %export api_fs_rename, api_fs_unlink
 
 */
 
@@ -62,7 +70,7 @@ copy_user_path(const char *path, char *out)
 	}
 
 	len = 0;
-	while (len < 255) {
+	while (len < API_FS_PATH_MAX - 1) {
 		if (!is_user_address(path + len, 1)) {
 			return (-API_ERR_BAD_ADDR);
 		}
@@ -80,13 +88,13 @@ copy_user_path(const char *path, char *out)
 	return (-API_ERR_BAD_VALUE);
 }
 
-int
-api_fs_stat(const char *path, struct api_fs_stat *buf)
+static int
+api_fs_stat_common(const char *path, struct api_fs_stat *buf, int follow)
 {
 	struct api_fs_stat	kst;
 	posix_stat_t		st;
 	vnode_t			*vn;
-	char			kpath[256];
+	char			kpath[API_FS_PATH_MAX];
 	int			ret;
 
 	if (!buf || !is_user_address(buf, sizeof(*buf))) {
@@ -101,7 +109,8 @@ api_fs_stat(const char *path, struct api_fs_stat *buf)
 		return (-API_ERR_PERM);
 	}
 
-	ret = vfs_resolve(kpath, &vn);
+	ret = follow ? vfs_resolve(kpath, &vn) :
+	    vfs_resolve_nofollow(kpath, &vn);
 	if (ret != 0) {
 		return (ret);
 	}
@@ -121,9 +130,14 @@ api_fs_stat(const char *path, struct api_fs_stat *buf)
 	kst.gid = st.st_gid;
 	kst.size = (u64)st.st_size;
 	kst.blocks = (u64)st.st_blocks;
+	kst.inode = st.st_ino;
+	kst.nlink = st.st_nlink;
 	kst.atime = st.st_atime;
 	kst.mtime = st.st_mtime;
 	kst.ctime = st.st_ctime;
+	kst.atime_nsec = (u32)st.st_atime_nsec;
+	kst.mtime_nsec = (u32)st.st_mtime_nsec;
+	kst.ctime_nsec = (u32)st.st_ctime_nsec;
 	memcpy(kst.name, vn->name, sizeof(kst.name) - 1);
 
 	vnode_release(vn);
@@ -132,10 +146,57 @@ api_fs_stat(const char *path, struct api_fs_stat *buf)
 }
 
 int
+api_fs_stat(const char *path, struct api_fs_stat *buf, u32 flags)
+{
+	if ((flags & ~API_FS_STAT_NOFOLLOW) != 0) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	return (api_fs_stat_common(path, buf,
+	    (flags & API_FS_STAT_NOFOLLOW) == 0));
+}
+
+int
+api_fs_setattr(const char *path, const struct api_fs_attr *attr)
+{
+	struct api_fs_attr	kattr;
+	vfs_attr_t		vattr;
+	char			kpath[API_FS_PATH_MAX];
+	int			ret;
+
+	if (attr == NULL || !is_user_address(attr, sizeof(*attr))) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	ret = copy_user_path(path, kpath);
+	if (ret != 0) {
+		return (ret);
+	}
+	if (restrict_kusr_check(kpath)) {
+		return (-API_ERR_PERM);
+	}
+	memcpy(&kattr, attr, sizeof(kattr));
+	if (kattr.mask == 0 ||
+	    (kattr.mask & ~(API_FS_ATTR_MODE | API_FS_ATTR_UID |
+	    API_FS_ATTR_GID | API_FS_ATTR_ATIME |
+	    API_FS_ATTR_MTIME)) != 0) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	memset(&vattr, 0, sizeof(vattr));
+	vattr.mask = kattr.mask;
+	vattr.mode = kattr.mode;
+	vattr.uid = kattr.uid;
+	vattr.gid = kattr.gid;
+	vattr.atime = kattr.atime;
+	vattr.mtime = kattr.mtime;
+	vattr.atime_nsec = kattr.atime_nsec;
+	vattr.mtime_nsec = kattr.mtime_nsec;
+	return (vfs_setattr(kpath, &vattr));
+}
+
+int
 api_fs_rename(const char *oldpath, const char *newpath)
 {
-	char	kold[256];
-	char	knew[256];
+	char	kold[API_FS_PATH_MAX];
+	char	knew[API_FS_PATH_MAX];
 	int	ret;
 
 	ret = copy_user_path(oldpath, kold);
@@ -159,7 +220,7 @@ api_fs_rename(const char *oldpath, const char *newpath)
 int
 api_fs_unlink(const char *path)
 {
-	char	kpath[256];
+	char	kpath[API_FS_PATH_MAX];
 	int	ret;
 
 	ret = copy_user_path(path, kpath);

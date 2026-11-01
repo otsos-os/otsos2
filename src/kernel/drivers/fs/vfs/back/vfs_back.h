@@ -35,6 +35,7 @@ $define %type vnode_t as VFS vnode
 $define %type vfs_back_ops_t as backend operation table
 
 $define %func vfs_back_init as function with args void
+$define %func vfs_back_fsinfo as function with args u32, vfs_fsinfo_t *
 $define %func vfs_back_register_ops as function with args const vfs_back_ops_t *
 $define %func vfs_chainfs_back_ops as function with args void
 $define %func vfs_devfs_back_ops as function with args void
@@ -44,6 +45,11 @@ $define %func vfs_back_mount_named as function with args const char *, const cha
 $define %func vfs_back_umount as function with args const char *
 $define %func vfs_back_mount_can_read as function with args u32
 $define %func vfs_back_mount_can_write as function with args u32
+$define %func vfs_back_mount_check_write as function with args u32
+$define %func vfs_back_mount_list as function with args
+	u32, vfs_mount_info_t *, u32, u32 *
+$define %func vfs_back_type_list as function with args
+	u32, vfs_type_info_t *, u32, u32 *
 $define %func vfs_back_mount_can_exec as function with args const char *
 $define %func vfs_back_mount_can_exec_id as function with args u32
 $define %func vfs_back_mount_ref as function with args u32
@@ -71,12 +77,15 @@ $space %export vfs_chainfs_back_ops, vfs_devfs_back_ops
 $space %export vfs_back_mount, vfs_back_mount_flags
 $space %export vfs_back_mount_named, vfs_back_umount
 $space %export vfs_back_mount_can_read, vfs_back_mount_can_write
+$space %export vfs_back_mount_check_write
+$space %export vfs_back_mount_list, vfs_back_type_list
 $space %export vfs_back_mount_can_exec, vfs_back_mount_can_exec_id
 $space %export vfs_back_mount_ref, vfs_back_mount_unref
 $space %export vfs_back_resolve
 $space %export vfs_back_create_file, vfs_back_mkdir, vfs_back_rmdir
 $space %export vfs_back_unlink, vfs_back_rename, vfs_back_truncate
 $space %export vfs_back_symlink, vfs_back_link, vfs_back_readlink
+$space %export vfs_back_fsinfo
 $space %export vfs_back_chdir, vfs_back_getcwd, vfs_back_write_file
 
 */
@@ -90,6 +99,9 @@ typedef struct vfs_back_ops {
 	const char	*name;
 	int		(*init)(void);
 	vnode_t		*(*lookup)(const char *);
+	/* Optional lookup using a path relative to this mount's root. */
+	vnode_t		*(*lookup_relative)(const char *);
+	int		(*fsinfo)(vfs_fsinfo_t *);
 	int		(*create_file)(const char *);
 	int		(*mkdir)(const char *);
 	int		(*rmdir)(const char *);
@@ -98,10 +110,13 @@ typedef struct vfs_back_ops {
 	int		(*truncate)(const char *, u64);
 	int		(*symlink)(const char *, const char *);
 	int		(*link)(const char *, const char *);
-	int		(*chdir)(const char *);
-	int		(*getcwd)(char *, u32);
 	int		(*write_file)(const char *, const u8 *, u32);
 	int		(*umount)(const char *);
+	/* These restrictions also apply to explicitly requested mounts. */
+	u64		required_flags;
+	int		requires_device;
+	/* Checked mount-relative lookup owns one vnode on success. */
+	int		(*lookup_relative_checked)(const char *, vnode_t **);
 } vfs_back_ops_t;
 
 int	vfs_back_init(void);
@@ -115,6 +130,14 @@ int	vfs_back_mount_named(const char *path, const char *fstype, u64 flags);
 int	vfs_back_umount(const char *path);
 int	vfs_back_mount_can_read(u32 mount_id);
 int	vfs_back_mount_can_write(u32 mount_id);
+int
+vfs_back_mount_check_write(u32 mount_id);
+int
+vfs_back_mount_list(u32 start, vfs_mount_info_t *entries,
+	u32 maximum, u32 *count);
+int
+vfs_back_type_list(u32 start, vfs_type_info_t *entries,
+	u32 maximum, u32 *count);
 int	vfs_back_mount_can_exec(const char *path);
 int	vfs_back_mount_can_exec_id(u32 mount_id);
 int	vfs_back_mount_ref(u32 mount_id);
@@ -129,6 +152,7 @@ int	vfs_back_truncate(const char *path, u64 length);
 int	vfs_back_symlink(const char *target, const char *linkpath);
 int	vfs_back_link(const char *oldpath, const char *newpath);
 int	vfs_back_readlink(const char *path, char *buf, size_t bufsize);
+int	vfs_back_fsinfo(u32 mount_id, vfs_fsinfo_t *info);
 int	vfs_back_chdir(const char *path);
 int	vfs_back_getcwd(char *buf, u32 size);
 int	vfs_back_write_file(const char *path, const u8 *data, u32 size);

@@ -32,36 +32,56 @@ $define %type int as 32 bit signed
 $define %type apc_kernel_fn as pointer to kernel APC routine
 $define %type thread_t as struct with per-thread CPU context and APC queue
 $define %type registers_t as struct with CPU register snapshot from interrupt
+$define %const APC_ALERT_MAX_SPINS as ceiling on an alertable wait
 
 $define %func apc_init as procedure with args void
 $define %func apc_alloc as function with args void
-$define %func apc_free as procedure with args u32
-$define %func apc_append as function with args thread_t *, u32
-$define %func apc_deliverable as function with args int, int, int
-$define %func apc_wake as procedure with args thread_t *
-$define %func apc_queue_kernel as function with args thread_t *, apc_kernel_fn, u64, u64, u64
-$define %func apc_queue_user as function with args thread_t *, u64, int, u64, u64, u64
-$define %func apc_pending as function with args thread_t *, int
-$define %func apc_deliver as function with args thread_t *, registers_t *, int
-$define %func apc_return as function with args thread_t *, registers_t *
-$define %func apc_flush_thread as procedure with args thread_t *
-$define %func apc_enter_alertable as procedure with args thread_t *
-$define %func apc_leave_alertable as procedure with args thread_t *
-$define %func apc_stats as procedure with args u64 *, u64 *, u64 *
-$define %func api_apc_alert as function with args u64
-$define %func api_apc_queue as function with args u32, u64, u64
-$define %const APC_ALERT_MAX_SPINS as ceiling on an alertable wait
+$define %func apc_free as procedure with args u32 slot
+$define %func apc_append as function with args thread_t *td, u32 slot
+$define %func apc_deliverable as function with args int type, int context, int
+	in_user_apc
+$define %func apc_wake as procedure with args thread_t *td
+$define %func apc_queue_kernel as function with args thread_t *td, apc_kernel_fn
+	fn, u64 arg1, u64 arg2, u64 arg3
+$define %func apc_queue_user as function with args thread_t *td, u64 handler,
+	int special, u64 arg1, u64 arg2, u64 arg3
+$define %func apc_pending as function with args thread_t *td, int context
+$define %func apc_interrupt_pending as function with args thread_t *td
+$define %func apc_enter_alertable as procedure with args thread_t *td
+$define %func apc_leave_alertable as procedure with args thread_t *td
+$define %func apc_flush_thread as procedure with args thread_t *td
+$define %func apc_pop as function with args thread_t *td, int context
+$define %func apc_deliver as function with args thread_t *td, registers_t *regs,
+	int context
+$define %func apc_return as function with args thread_t *td, registers_t *regs
+$define %func apc_stats as procedure with args u64 *queued, u64 *delivered, u64
+	*dropped
+$define %func api_apc_alert as function with args u64 spins
+$define %func api_apc_queue as function with args u32 tid, u64 handler, u64 arg
 
 */
 
 /* !SPACE!
 
-$space %internal apc_alloc, apc_free, apc_append, apc_deliverable, apc_wake
-$space %export apc_init, apc_queue_kernel, apc_queue_user
-$space %export apc_pending, apc_deliver, apc_return
-$space %export apc_flush_thread, apc_enter_alertable, apc_leave_alertable
+$space %export apc_init
+$space %internal apc_alloc
+$space %internal apc_free
+$space %internal apc_append
+$space %internal apc_deliverable
+$space %internal apc_wake
+$space %export apc_queue_kernel
+$space %export apc_queue_user
+$space %export apc_pending
+$space %export apc_interrupt_pending
+$space %export apc_enter_alertable
+$space %export apc_leave_alertable
+$space %export apc_flush_thread
+$space %internal apc_pop
+$space %export apc_deliver
+$space %export apc_return
 $space %export apc_stats
-$space %export api_apc_alert, api_apc_queue
+$space %export api_apc_alert
+$space %export api_apc_queue
 
 */
 
@@ -118,7 +138,7 @@ apc_init(void)
 	apc_dropped_total = 0;
 	apc_initialized = 1;
 	printk("[APC] initialized: %d pool entries, %d per thread\n",
-	    APC_MAX_TOTAL, THREAD_MAX_APCS);
+		APC_MAX_TOTAL, THREAD_MAX_APCS);
 }
 
 static u32
@@ -171,6 +191,11 @@ apc_append(thread_t *td, u32 slot)
 		apc_pool_next[cur] = slot;
 	}
 	td->apc_count++;
+	if (apc_pool_type[slot] == APC_KERNEL) {
+		__atomic_add_fetch(&td->apc_kernel_count, 1, __ATOMIC_RELEASE);
+	} else if (apc_pool_type[slot] == APC_USER_SPECIAL) {
+		__atomic_add_fetch(&td->apc_special_count, 1, __ATOMIC_RELEASE);
+	}
 	return (0);
 }
 
@@ -190,30 +215,29 @@ apc_deliverable(int type, int context, int in_user_apc)
 			return (0);
 		}
 		return ((context & (APC_AT_SYSCALL | APC_AT_ALERTABLE |
-		    APC_AT_USER_RETURN)) != 0);
+					   APC_AT_USER_RETURN)) != 0);
 	default:
 		return (0);
 	}
 }
 
-
 static void
 apc_wake(thread_t *td)
 {
-	if (!td->apc_alertable) {
+	if (!td->apc_alertable &&
+		(!__atomic_load_n(&td->wait_interruptible, __ATOMIC_ACQUIRE) ||
+			!apc_interrupt_pending(td))) {
 		return;
 	}
 	thread_lock();
 	if (thread_state_get(td) == PROC_STATE_SLEEPING) {
-		thread_state_set(td, PROC_STATE_RUNNABLE);
-		__atomic_store_n(&td->wait_channel, NULL, __ATOMIC_RELEASE);
+		thread_wake_unit(td);
 	}
 	thread_unlock();
 }
 
 int
-apc_queue_kernel(thread_t *td, apc_kernel_fn fn, u64 arg1, u64 arg2,
-    u64 arg3)
+apc_queue_kernel(thread_t *td, apc_kernel_fn fn, u64 arg1, u64 arg2, u64 arg3)
 {
 	u32	slot;
 	int	err;
@@ -253,7 +277,7 @@ apc_queue_kernel(thread_t *td, apc_kernel_fn fn, u64 arg1, u64 arg2,
 
 int
 apc_queue_user(thread_t *td, u64 handler, int special, u64 arg1, u64 arg2,
-    u64 arg3)
+	u64 arg3)
 {
 	u32	slot;
 	int	err;
@@ -311,7 +335,7 @@ apc_pending(thread_t *td, int context)
 	cur = (td->apc_head < 0) ? APC_SLOT_NONE : (u32)td->apc_head;
 	while (cur != APC_SLOT_NONE) {
 		if (apc_deliverable((int)apc_pool_type[cur], context,
-		    td->apc_in_user)) {
+			    td->apc_in_user)) {
 			found = 1;
 			break;
 		}
@@ -319,6 +343,19 @@ apc_pending(thread_t *td, int context)
 	}
 	spin_unlock(&apc_spin);
 	return (found);
+}
+
+int
+apc_interrupt_pending(thread_t *td)
+{
+	if (td == NULL) {
+		return (0);
+	}
+	if (__atomic_load_n(&td->apc_kernel_count, __ATOMIC_ACQUIRE) != 0) {
+		return (1);
+	}
+	return (!__atomic_load_n(&td->apc_in_user, __ATOMIC_ACQUIRE) &&
+		__atomic_load_n(&td->apc_special_count, __ATOMIC_ACQUIRE) != 0);
 }
 
 void
@@ -362,6 +399,8 @@ apc_flush_thread(thread_t *td)
 	}
 	td->apc_head = -1;
 	td->apc_count = 0;
+	__atomic_store_n(&td->apc_kernel_count, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&td->apc_special_count, 0, __ATOMIC_RELEASE);
 	td->apc_alertable = 0;
 	td->apc_in_user = 0;
 	spin_unlock(&apc_spin);
@@ -376,15 +415,23 @@ apc_pop(thread_t *td, int context)
 	cur = (td->apc_head < 0) ? APC_SLOT_NONE : (u32)td->apc_head;
 	while (cur != APC_SLOT_NONE) {
 		if (apc_deliverable((int)apc_pool_type[cur], context,
-		    td->apc_in_user)) {
+			    td->apc_in_user)) {
 			if (prev == APC_SLOT_NONE) {
-				td->apc_head = (apc_pool_next[cur] ==
-				    APC_SLOT_NONE) ? -1 :
-				    (int)apc_pool_next[cur];
+				td->apc_head =
+					(apc_pool_next[cur] == APC_SLOT_NONE)
+						? -1
+						: (int)apc_pool_next[cur];
 			} else {
 				apc_pool_next[prev] = apc_pool_next[cur];
 			}
 			td->apc_count--;
+			if (apc_pool_type[cur] == APC_KERNEL) {
+				__atomic_sub_fetch(&td->apc_kernel_count, 1,
+					__ATOMIC_RELEASE);
+			} else if (apc_pool_type[cur] == APC_USER_SPECIAL) {
+				__atomic_sub_fetch(&td->apc_special_count, 1,
+					__ATOMIC_RELEASE);
+			}
 			if (td->apc_count < 0) {
 				td->apc_count = 0;
 			}
@@ -455,7 +502,8 @@ apc_deliver(thread_t *td, registers_t *regs, int context)
 		apc_dropped_total++;
 		spin_unlock(&apc_spin);
 		printk("[APC] refused user APC over a kernel frame "
-		    "(tid=%u context=0x%x)\n", td->tid, (unsigned)context);
+		       "(tid=%u context=0x%x)\n",
+			td->tid, (unsigned)context);
 		return (delivered);
 	}
 
@@ -476,14 +524,13 @@ apc_deliver(thread_t *td, registers_t *regs, int context)
 		apc_dropped_total++;
 		spin_unlock(&apc_spin);
 		printk("[APC] user stack unusable, APC dropped (tid=%u)\n",
-		    td->tid);
+			td->tid);
 		return (delivered);
 	}
 
 	thread_save_context(td, regs);
 	td->apc_saved_context = td->context;
-	memcpy(&td->apc_saved_fpu, &td->fpu_context,
-	    sizeof(td->apc_saved_fpu));
+	memcpy(&td->apc_saved_fpu, &td->fpu_context, sizeof(td->apc_saved_fpu));
 
 	regs->rip = handler;
 	regs->rsp = rsp;
@@ -505,9 +552,10 @@ apc_return(thread_t *td, registers_t *regs)
 	}
 
 	if (!is_user_address((const void *)td->apc_saved_context.rip, 1) ||
-	    !is_user_address((const void *)td->apc_saved_context.rsp, 1)) {
+		!is_user_address((const void *)td->apc_saved_context.rsp, 1)) {
 		printk("[APC] saved frame invalid on return (tid=%u), "
-		    "killing process\n", td->tid);
+		       "killing process\n",
+			td->tid);
 		td->apc_in_user = 0;
 		process_exit(-1);
 		return (-API_ERR_BAD_ADDR);
@@ -533,8 +581,7 @@ apc_return(thread_t *td, registers_t *regs)
 	regs->rflags = td->apc_saved_context.rflags;
 	regs->rsp = td->apc_saved_context.rsp;
 	regs->ss = td->apc_saved_context.ss;
-	memcpy(&td->fpu_context, &td->apc_saved_fpu,
-	    sizeof(td->fpu_context));
+	memcpy(&td->fpu_context, &td->apc_saved_fpu, sizeof(td->fpu_context));
 	td->fpu_valid = 1;
 	thread_load_fpu_context(td);
 

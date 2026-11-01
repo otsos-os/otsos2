@@ -47,13 +47,27 @@ SHELL_BIN = $(PROGS_DIR)/sh
 OVEN_BIN = $(PROGS_DIR)/oven
 REGEDIT_BIN = $(PROGS_DIR)/regedit/regedit
 INSTALL_BIN = $(PROGS_DIR)/install/install
+DPKG_DEB_BIN = $(PROGS_DIR)/packages/dpkg-deb
+APT_CACHE_BIN = $(PROGS_DIR)/packages/apt-cache
+APT_BIN = $(PROGS_DIR)/packages/apt
+DCERTS_BIN = $(PROGS_DIR)/dcerts
 CURSORD_BIN = $(PROGS_DIR)/demons/cursord
 SRAPI_DEMO_BIN = $(PROGS_DIR)/srapi_demo
 SWM_BIN = $(PROGS_DIR)/GUI/swm/swm
 DE_BIN = $(PROGS_DIR)/GUI/swm/de
 TERM_BIN = $(PROGS_DIR)/GUI/term
 BROWSER_BIN = $(PROGS_DIR)/GUI/browser/browser
+FM_BIN = $(PROGS_DIR)/GUI/fm/fm
+LIBFM_SO = ../libc/LibFM/lib/fm.so
+PV_BIN = $(PROGS_DIR)/GUI/pv/pv
+NOTEPAD_BIN = $(PROGS_DIR)/GUI/notepad/notepad
+NOTEPAD_XML = $(PROGS_DIR)/GUI/notepad/notepad.xml
+SETTINGS_BIN = $(PROGS_DIR)/GUI/settings/settings
+SETTINGS_XML = $(PROGS_DIR)/GUI/settings/settings.xml
+ABOUT_BIN = $(PROGS_DIR)/GUI/about/about
+ABOUT_XML = $(PROGS_DIR)/GUI/about/about.xml
 TCLIENT_BIN = $(PROGS_DIR)/tclient/tclient
+TCLIENT_XML = $(PROGS_DIR)/tclient/tclient.xml
 SHMTEST_BIN = $(PROGS_DIR)/shmtest
 UDP_ECHO_BIN = $(PROGS_DIR)/udp_echo
 TCP_ECHO_BIN = $(PROGS_DIR)/tcp_echo
@@ -73,6 +87,9 @@ CPYTHON_STDLIB_ZIP = ../bin/python314.zip
 DOOM_BIN = $(PORTS_DIR)/doom/doom
 DOOM_WAD = $(PORTS_DIR)/doom/doom1.wad
 TEST_WAV = /home/booga/Загрузки/ssstik.io_1788107978308.wav
+GOOGLE_SANS_TTF = ../user/fonts/Google_Sans/Google_Sans/static/GoogleSans-Regular.ttf
+PROGRAM_ICONS = $(wildcard ../user/icons/programs/*)
+KEYMAP_FILES = $(wildcard ../user/keymaps/*.kmap)
 MUSL_LDSO = $(MUSL_DIR)/lib/libc.so
 LDSO_BIN = $(PORTS_DIR)/ld-musl-x86_64.so.1
 NATIVE_LIBC = $(NATIVE_DIR)/lib/libc.a
@@ -82,6 +99,7 @@ DLD_BIN = ../libc/LibExec/dld/drld
 YABOX_DIR = $(PROGS_DIR)/yabox
 YABOX_TOOLS = ls cat touch pwd whoami rm mkdir rmdir cp mv mmod unzip profile lse ecat wavplay
 CMSEED_BIN = ../bin/cmseed
+UCMSEED_BIN = ../bin/ucmseed
 BOOT_HIVE = ../config/hives/BOOT.hive
 KOFO_PACK = ../tools/kofo_pack.py
 KOFO_KSYMTAB_GEN = ../tools/kofo_ksymtab.py
@@ -93,6 +111,7 @@ KOFO_MODULE_CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fno-pic \
 	-mcmodel=large -mno-sse -mno-mmx -mno-sse2 -mno-avx \
 	-mno-80387 -I. -Ikernel -Ikernel/drivers/video
 HIVE_SOURCES := $(sort $(wildcard ../config/hives/*.hive))
+USER_HIVE_SOURCES := $(sort $(wildcard ../config/hives/usr/*.hive))
 LIBC_ENABLED := $(shell sh ../tools/toml_get.sh config.toml libc enabled true)
 MULTIBOOT_MODULES := $(shell $(PYTHON) ../tools/hivec.py --list-boot-modules $(BOOT_HIVE))
 DOOM_ENABLED := $(shell sh ../tools/toml_get.sh config.toml doom enabled true)
@@ -190,11 +209,14 @@ endif
 # object files
 BOOT_O = ../bin/boot.o
 KERNEL_O = ../bin/kernel.o
+KERNEL_GUI_O = ../bin/kernel_gui.o
+KERNEL_GUI_SCANF_O = ../bin/kernel_gui_scanf.o
 STRING_O = ../bin/string.o
 ITOA_O = ../bin/itoa.o
 HARDWARE_O = ../bin/hardware.o
 UART_O = ../bin/uart.o
 STDIO_O = ../bin/stdio.o
+KLOG_O = ../bin/klog.o
 BOOTMEM_O = ../bin/bootmem.o
 IDT_ASM_O = ../bin/idt_asm.o
 IDT_C_O = ../bin/idt_c.o
@@ -211,7 +233,6 @@ FAT32_O = ../bin/fat32.o
 RAMDISK_O = ../bin/ramdisk.o
 CHAINFS_O = ../bin/chainfs.o
 HIVEFS_O = ../bin/hivefs.o
-TERMINAL_O = ../bin/console_terminal.o
 PTY_O = ../bin/console_pty.o
 I8042_O = ../bin/i8042.o
 INPUT_CORE_O = ../bin/input_core.o
@@ -220,20 +241,31 @@ KEYBOARD_O = ../bin/keyboard.o
 KEYMAP_O = ../bin/keymap.o
 MOUSE_PS2_O = ../bin/mouse_ps2.o
 FONT_O = ../bin/font.o
-EVR_O = ../bin/evr.o
 DRM_CORE_O = ../bin/drm_core.o
 DRM_GEM_O = ../bin/drm_gem.o
 DRM_OBJ_O = ../bin/drm_obj.o
 DRM_AUTH_O = ../bin/drm_auth.o
 DRM_INIT_O = ../bin/drm_init.o
+DRM_MODES_O = ../bin/drm_modes.o
+DRM_EDID_O = ../bin/drm_edid.o
 DRM_FBDEV_O = ../bin/drm_fbdev.o
 DRM_KMS_FB_O = ../bin/drm_kms_fb.o
 DRM_KMS_PLANE_O = ../bin/drm_kms_plane.o
 DRM_KMS_CRTC_O = ../bin/drm_kms_crtc.o
 DRM_KMS_CONN_O = ../bin/drm_kms_conn.o
 DRM_KMS_ATOMIC_O = ../bin/drm_kms_atomic.o
-KMS_CONSOLE_O = ../bin/kms_console.o
 DRM_RAPI_O = ../bin/drm_rapi.o
+RAPI_SURFACE_O = ../bin/rapi_surface.o
+RAPI_DRAW_O = ../bin/rapi_draw.o
+RAPI_TEXT_O = ../bin/rapi_text.o
+RAPI_LAYOUT_O = ../bin/rapi_layout.o
+RAPI_WIDGETS_O = ../bin/rapi_widgets.o
+RAPI_DISPLAY_O = ../bin/rapi_display.o
+RAPI_OBJ = $(RAPI_SURFACE_O) $(RAPI_DRAW_O) $(RAPI_TEXT_O) \
+	$(RAPI_LAYOUT_O) $(RAPI_WIDGETS_O) $(RAPI_DISPLAY_O)
+RAPI_HEADERS = kernel/drivers/video/drm/rapi/rapi.h \
+	kernel/drivers/video/drm/rapi/internal.h
+EVR_O = ../bin/evr.o
 TIMER_O = ../bin/timer.o
 EVENTTIMER_O = ../bin/eventtimer.o
 PIT_O = ../bin/pit.o
@@ -281,6 +313,18 @@ ENTITY_HANDLE_O = ../bin/entity_handle.o
 ENTITY_NS_O = ../bin/entity_ns.o
 API_ENTITY_O = ../bin/api_entity.o
 API_ENTITY_IO_O = ../bin/api_entity_io.o
+IO_CORE_O = ../bin/io_core.o
+IO_STREAM_O = ../bin/io_stream.o
+IO_PIPE_O = ../bin/io_pipe.o
+IO_PROVIDERS_O = ../bin/io_providers.o
+IO_USER_O = ../bin/io_user.o
+IO_STANDARD_O = ../bin/io_standard.o
+IO_REQUEST_O = ../bin/io_request.o
+IO_OBJ = $(IO_CORE_O) $(IO_STREAM_O) $(IO_PIPE_O) $(IO_PROVIDERS_O) \
+    $(IO_USER_O) $(IO_STANDARD_O) $(IO_REQUEST_O)
+CON_PROVIDER_O = ../bin/con_provider.o
+CON_TERMIOS_O = ../bin/con_termios.o
+POSIX_IO_ENTITY_O = ../bin/posix_io_entity.o
 UNAME_O = ../bin/uname.o
 MEMINFO_O = ../bin/meminfo.o
 CPUINFO_O = ../bin/cpuinfo.o
@@ -378,6 +422,10 @@ VIRTIO_PCI_O = ../bin/virtio_pci.o
 VIRTIO_GPU_CMDS_O = ../bin/virtio_gpu_cmds.o
 VIRTIO_GPU_O = ../bin/virtio_gpu.o
 VIRTIO_NET_O = ../bin/virtio_net.o
+VIRTIO_TABLET_SRC = kernel/drivers/input/virtio-tablet
+VIRTIO_TABLET_OBJ = ../bin/virtio_tablet_device.o \
+	../bin/virtio_tablet_transport.o ../bin/virtio_tablet_config.o \
+	../bin/virtio_tablet_queue.o ../bin/virtio_tablet_events.o
 
 NETDEV_O = ../bin/netdev.o
 NET_O = ../bin/net.o
@@ -406,10 +454,22 @@ EVENT_IPC_O = ../bin/event_ipc.o
 EVENT_INPUT_O = ../bin/event_input.o
 EVENT_ENTITY_O = ../bin/event_entity.o
 EVENT_POWER_O = ../bin/event_power.o
+EVENT_DRM_O = ../bin/event_drm.o
+EVENT_POLL_O = ../bin/event_poll.o
+EVENT_POLL_FILTER_O = ../bin/event_poll_filter.o
+EVENT_IO_O = ../bin/event_io.o
+POSIX_EPOLL_O = ../bin/posix_epoll.o
+POSIX_DESCRIPTOR_O = ../bin/posix_descriptor.o
+POSIX_READINESS_O = ../bin/posix_readiness.o
 
 VFS_O = ../bin/vfs.o
 VFS_BACK_O = ../bin/vfs_back.o
 DEVFS_O = ../bin/devfs.o
+PROCFS_O = ../bin/procfs.o
+SYSFS_OBJ = ../bin/sysfs_catalog.o ../bin/sysfs_devices.o \
+    ../bin/sysfs_cpu.o ../bin/sysfs_network.o ../bin/sysfs_block.o \
+    ../bin/sysfs_graphics.o ../bin/sysfs_firmware.o ../bin/sysfs_usb.o \
+    ../bin/sysfs_memory.o
 LINK_O = ../bin/link.o
 POSIX_O = ../bin/posix.o
 POSIX_IO_O = ../bin/posix_io.o
@@ -427,10 +487,6 @@ FUTEX_O = ../bin/futex.o
 SYS_O = ../bin/sys.o
 API_TIME_O = ../bin/api_time.o
 POWER_STATE_O = ../bin/power_state.o
-TERM_POWER_O = ../bin/term_power.o
-TERM_INFO_O = ../bin/term_info.o
-TERM_MOUSE_O = ../bin/term_mouse.o
-TERM_MODE_O = ../bin/term_mode.o
 INPUT_O = ../bin/input.o
 USB_CORE_O = ../bin/usb_core.o
 XHCI_O = ../bin/xhci.o
@@ -447,8 +503,10 @@ ET_CLOCKSOURCE_O = ../bin/et_clocksource.o
 CMOS_RTC_O = ../bin/cmos_rtc.o
 
 OBJ_NO_KSYMTAB = $(BOOT_O) $(KERNEL_O) $(STRING_O) $(ITOA_O) $(HARDWARE_O) $(UART_O) $(STDIO_O) $(BOOTMEM_O) $(IDT_ASM_O) $(IDT_C_O) $(PIC_O) $(IRQ_O) \
-      $(HANDLERS_O) $(PANIC_O) $(KMEM_O) $(UMA_O) $(DMA_O) $(DMA_TAG_O) $(DMA_MEM_O) $(DMA_MAP_O) $(DMA_BOUNCE_O) $(DMA_SYNC_O) $(PMAP_O) $(VM_PHYS_O) $(VM_PAGE_O) $(VM_MAP_O) $(VM_OBJECT_O)     $(VM_PAGER_O) $(DISK_OBJ) $(NVME_OBJ) $(DISK_O) $(BIO_O) $(BLOCKDEV_O) $(GPT_O) $(FAT32_O) $(RAMDISK_O) $(CHAINFS_O) $(CONSOLE_O) $(TERMINAL_O) $(PTY_O) $(I8042_O) $(INPUT_CORE_O) $(PS2_O) $(KEYBOARD_O) $(KEYMAP_O) $(MOUSE_PS2_O) $(FONT_O) $(EVR_O) $(DRM_CORE_O) $(DRM_GEM_O) $(DRM_OBJ_O) $(DRM_AUTH_O) $(DRM_INIT_O) $(DRM_FBDEV_O) $(DRM_KMS_FB_O) $(DRM_KMS_PLANE_O) $(DRM_KMS_CRTC_O) $(DRM_KMS_CONN_O) $(DRM_KMS_ATOMIC_O) $(KMS_CONSOLE_O)       $(DRM_RAPI_O) $(TIMER_O) $(EVENTTIMER_O) $(PIT_O) $(APIC_TIMER_O) $(LAPIC_O) $(IOAPIC_O) $(STDLIB_O) $(WRITE_O) $(READ_O) $(OPEN_O) $(CLOSE_O) $(LSEEK_O) $(WAIT_O) $(MMAP_O) $(SHM_O) $(API_NET_O) $(API_REG_O) $(API_TRACE_O) $(IPC_O) $(API_IPC_O) $(PIPE_O) $(DATA_DIR_O) $(CLONE_O) $(SYSCALL_O) \
-      $(KOFO_O) $(ENTITY_O) $(ENTITY_HANDLE_O) $(ENTITY_NS_O) $(API_ENTITY_O) $(API_ENTITY_IO_O) \
+      $(KERNEL_GUI_O) $(KERNEL_GUI_SCANF_O) $(RAPI_OBJ) $(EVR_O) $(KLOG_O) \
+      $(HANDLERS_O) $(PANIC_O) $(KMEM_O) $(UMA_O) $(DMA_O) $(DMA_TAG_O) $(DMA_MEM_O) $(DMA_MAP_O) $(DMA_BOUNCE_O) $(DMA_SYNC_O) $(PMAP_O) $(VM_PHYS_O) $(VM_PAGE_O) $(VM_MAP_O) $(VM_OBJECT_O)     $(VM_PAGER_O) $(DISK_OBJ) $(NVME_OBJ) $(DISK_O) $(BIO_O) $(BLOCKDEV_O) $(GPT_O) $(FAT32_O) $(RAMDISK_O) $(CHAINFS_O) $(CONSOLE_O)  $(PTY_O) $(I8042_O) $(INPUT_CORE_O) $(PS2_O) $(KEYBOARD_O) $(KEYMAP_O) $(MOUSE_PS2_O) $(FONT_O)  $(DRM_CORE_O) $(DRM_GEM_O) $(DRM_OBJ_O) $(DRM_AUTH_O) $(DRM_INIT_O) $(DRM_MODES_O) $(DRM_EDID_O) $(DRM_FBDEV_O) $(DRM_KMS_FB_O) $(DRM_KMS_PLANE_O) $(DRM_KMS_CRTC_O) $(DRM_KMS_CONN_O) $(DRM_KMS_ATOMIC_O)        $(DRM_RAPI_O) $(TIMER_O) $(EVENTTIMER_O) $(PIT_O) $(APIC_TIMER_O) $(LAPIC_O) $(IOAPIC_O) $(STDLIB_O) $(WRITE_O) $(READ_O) $(OPEN_O) $(CLOSE_O) $(LSEEK_O) $(WAIT_O) $(MMAP_O) $(SHM_O) $(API_NET_O) $(API_REG_O) $(API_TRACE_O) $(IPC_O) $(API_IPC_O) $(PIPE_O) $(DATA_DIR_O) $(CLONE_O) $(SYSCALL_O) \
+      $(KOFO_O) $(ENTITY_O) $(ENTITY_HANDLE_O) $(ENTITY_NS_O) $(API_ENTITY_O) $(API_ENTITY_IO_O) $(IO_OBJ) \
+      $(CON_PROVIDER_O) $(CON_TERMIOS_O) $(POSIX_IO_ENTITY_O) \
       $(GDT_O) $(GDT_ASM_O) $(PROCESS_O) $(COPY_O) $(SPAWN_O) $(SESSION_O) $(THREAD_O) $(APC_O) $(CHDIR_O) $(GETCWD_O) $(LISTDIR_O) $(FS_META_O) $(MOUNT_O) $(PROCLIST_O) $(ELF_O) $(USERSPACE_O) $(USERSPACE_ASM_O) $(SYSCALL_ASM_O) $(USERADDR_O) $(SCHEDULER_O) \
       $(TRACE_O) $(TRACE_PMU_O) $(PMU_O) \
       $(UNAME_O) $(MEMINFO_O) $(CPUINFO_O) \
@@ -466,24 +524,31 @@ OBJ_NO_KSYMTAB = $(BOOT_O) $(KERNEL_O) $(STRING_O) $(ITOA_O) $(HARDWARE_O) $(UAR
       $(KSHELL_OBJ) \
       $(KUSR_O) $(KUSR_AUTH_O) $(CM_O) $(DRM_API_O) $(RESTRICT_O) \
       $(CRYPTO_UTIL_O) $(CRYPTO_SHA256_O) $(CRYPTO_HMAC_O) $(CRYPTO_PBKDF2_O) $(CRYPTO_RNG_O) $(CRYPTO_CHACHA20_O) \
-       $(VIRTIO_HW_O) $(VIRTIO_QUEUE_O) $(VIRTIO_PCI_O) $(VIRTIO_GPU_CMDS_O) $(VIRTIO_GPU_O) $(VIRTIO_NET_O) \
+       $(VIRTIO_HW_O) $(VIRTIO_QUEUE_O) $(VIRTIO_PCI_O) $(VIRTIO_GPU_CMDS_O) $(VIRTIO_GPU_O) $(VIRTIO_NET_O) $(VIRTIO_TABLET_OBJ) \
       $(NETDEV_O) $(NET_O) $(NET_ETHERNET_O) $(NET_ARP_O) $(NET_IPV4_O) $(NET_ICMP_O) $(NET_UDP_O) $(NET_TCP_O) $(NET_TCP_ENDPOINT_O) $(NET_ENDPOINT_O) $(NET_ENDPOINT_HASH_O) $(NET_REASSEMBLY_O) $(NET_LOOPBACK_O) $(UNIX_SOCK_O) \
       $(EVENT_O) $(EVENT_READ_O) $(EVENT_WRITE_O) $(EVENT_TIMER_O) \
       $(EVENT_PROC_O) $(EVENT_SIGNAL_O) $(EVENT_USER_O) \
       $(EVENT_KBD_O) $(EVENT_IPC_O) $(EVENT_INPUT_O) \
-      $(EVENT_ENTITY_O) $(EVENT_POWER_O) \
-      $(VFS_O) $(VFS_BACK_O) $(DEVFS_O) $(HIVEFS_O) $(LINK_O) \
+      $(EVENT_ENTITY_O) $(EVENT_POWER_O) $(EVENT_DRM_O) \
+      $(EVENT_POLL_O) $(EVENT_POLL_FILTER_O) $(EVENT_IO_O) $(POSIX_EPOLL_O) \
+      $(POSIX_DESCRIPTOR_O) $(POSIX_READINESS_O) \
+      $(VFS_O) $(VFS_BACK_O) $(DEVFS_O) $(PROCFS_O) $(SYSFS_OBJ) \
+      $(HIVEFS_O) $(LINK_O) \
       $(POSIX_O) $(POSIX_IO_O) $(POSIX_PROC_O) $(POSIX_FS_O) \
       $(POSIX_MEM_O) $(POSIX_SOCKET_O) $(POSIX_SIGNAL_O) $(SIGNAL_O) \
       $(PROC_PID_O) $(PROC_PERM_O) $(THREAD_API_O) $(FUTEX_O) $(SYS_O) \
-      $(API_TIME_O) $(POWER_STATE_O) $(TERM_POWER_O) $(TERM_INFO_O) \
-      $(TERM_MOUSE_O) \
-      $(TERM_MODE_O) \
+      $(API_TIME_O) $(POWER_STATE_O)   \
       $(INPUT_O) \
        $(USB_CORE_O) $(XHCI_O) $(EHCI_O) $(OHCI_O) $(HID_CORE_O) $(USB_MOUSE_O) $(USB_KEYBOARD_O) $(USB_RNDIS_O) \
       $(TIME_O) $(CLOCKSOURCE_O) $(ET_CLOCKSOURCE_O) $(CMOS_RTC_O)
 
 OBJ = $(OBJ_NO_KSYMTAB) $(KOFO_KSYMTAB_O)
+
+CORE_ABI_HEADERS = kernel/process.h kernel/thread.h kernel/entity/entity.h \
+    kernel/api/io_abi.h
+$(filter-out $(BOOT_O) $(IDT_ASM_O) $(GDT_ASM_O) $(USERSPACE_ASM_O) \
+    $(SYSCALL_ASM_O) $(SMP_ASM_O) $(ELF_O),$(OBJ_NO_KSYMTAB)): \
+    $(CORE_ABI_HEADERS)
 
 .PHONY: all ask_version check_build_tools check_run_tools check_bios_run_tools kvm
 
@@ -603,6 +668,18 @@ $(INSTALL_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
 	@$(MAKE) -C $(PROGS_DIR) install/install LIBC_ENABLED=$(LIBC_ENABLED)
 
 .PHONY: $(CURSORD_BIN)
+.PHONY: packages-programs
+$(DPKG_DEB_BIN) $(APT_CACHE_BIN) $(APT_BIN): packages-programs
+
+packages-programs: $(NATIVE_CRT0) $(NATIVE_SO)
+	@echo "  MAKE    progs/packages"
+	@$(MAKE) -C $(PROGS_DIR)/packages
+
+.PHONY: $(DCERTS_BIN)
+$(DCERTS_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
+	@echo "  MAKE    progs/dcerts"
+	@$(MAKE) -C $(PROGS_DIR) dcerts LIBC_ENABLED=$(LIBC_ENABLED)
+
 $(CURSORD_BIN): $(LIBC_DEPS)
 	@echo "  MAKE    progs/demons/cursord"
 	@$(MAKE) -C $(PROGS_DIR) demons/cursord LIBC_ENABLED=$(LIBC_ENABLED)
@@ -632,7 +709,32 @@ $(BROWSER_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
 	@echo "  MAKE    progs/GUI/browser"
 	@$(MAKE) -C $(PROGS_DIR) GUI/browser/browser LIBC_ENABLED=$(LIBC_ENABLED)
 
+.PHONY: $(FM_BIN)
+$(FM_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
+	@echo "  MAKE    progs/GUI/fm"
+	@$(MAKE) -C $(PROGS_DIR) GUI/fm/fm LIBC_ENABLED=$(LIBC_ENABLED)
+
+.PHONY: $(LIBFM_SO)
+$(LIBFM_SO): $(NATIVE_SO)
+	@echo "  MAKE    LibFM"
+	@$(MAKE) -C $(PROGS_DIR) $(LIBFM_SO) LIBC_ENABLED=$(LIBC_ENABLED)
+
+.PHONY: $(PV_BIN)
+$(PV_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
+	@echo "  MAKE    progs/GUI/pv"
+	@$(MAKE) -C $(PROGS_DIR) GUI/pv/pv LIBC_ENABLED=$(LIBC_ENABLED)
+
+.PHONY: $(NOTEPAD_BIN)
+$(NOTEPAD_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
+	@echo "  MAKE    progs/GUI/notepad"
+	@$(MAKE) -C $(PROGS_DIR) GUI/notepad/notepad LIBC_ENABLED=$(LIBC_ENABLED)
+
 .PHONY: $(TCLIENT_BIN)
+.PHONY: $(SETTINGS_BIN) $(ABOUT_BIN)
+$(SETTINGS_BIN) $(ABOUT_BIN):
+	@$(MAKE) -C $(PROGS_DIR) $(patsubst $(PROGS_DIR)/%,%,$@) \
+	    LIBC_ENABLED=$(LIBC_ENABLED)
+
 $(TCLIENT_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
 	@echo "  MAKE    progs/tclient"
 	@$(MAKE) -C $(PROGS_DIR) tclient/tclient LIBC_ENABLED=$(LIBC_ENABLED)
@@ -772,6 +874,10 @@ $(CMSEED_BIN): $(HIVE_SOURCES) ../tools/hivec.py
 	@echo "  HIVE    $@"
 	@$(PYTHON) ../tools/hivec.py -o $@ $(HIVE_SOURCES)
 
+$(UCMSEED_BIN): $(USER_HIVE_SOURCES) ../tools/hivec.py
+	@echo "  HIVE    $@"
+	@$(PYTHON) ../tools/hivec.py -o $@ $(USER_HIVE_SOURCES)
+
 $(HELLO_DRIVER_KO): kernel/drivers/hello.c kernel/drivers/newbus/newbus.h
 	@mkdir -p $(dir $@)
 	@echo "  CC      $<"
@@ -804,6 +910,9 @@ $(BIOS_BUILD_DIR)/%.o: boot/bootloader/bios/%.c boot/bootloader/bios/bios.h | $(
 $(BIOS_BUILD_DIR)/lib_%.o: boot/bootloader/lib/%.c | $(BIOS_BUILD_DIR)
 	@echo "  CC      $<"
 	@$(CC) $(BIOS_CFLAGS) -c $< -o $@
+
+$(BIOS_BUILD_DIR)/main.o $(BIOS_BUILD_DIR)/lib_multiboot2.o \
+    $(UEFI_BUILD_DIR)/lib_multiboot2.obj: boot/bootloader/lib/multiboot2.h
 
 $(BIOS_STAGE2_ELF): $(BIOS_STAGE2_OBJS) boot/bootloader/bios/linker.ld
 	@echo "  LLD     $@"
@@ -842,16 +951,19 @@ $(BIOS_STAGE1_BIN): boot/bootloader/bios/stage1.S $(BIOS_STAGE2_BIN) | $(BIOS_BU
 		exit 1; \
 	fi
 
-$(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(KERNEL_BIN) $(BIOS_STAGE1_BIN) $(BIOS_STAGE2_BIN) $(UEFI_BOOTX64) $(INIT_BIN) $(YES_BIN) $(FETCH_BIN) $(SHELL_BIN) $(YABOX_BINS) $(OVEN_BIN) $(REGEDIT_BIN) $(INSTALL_BIN) $(CURSORD_BIN) $(POWERD_BIN) $(SRAPI_DEMO_BIN) $(SWM_BIN) $(DE_BIN) $(BROWSER_BIN) $(TCLIENT_BIN) $(SHMTEST_BIN) $(UDP_ECHO_BIN) $(TCP_ECHO_BIN) $(SEND_BIN) $(SSH_BIN) $(DHCPC_BIN) $(DHCPD_BIN) $(POSIX_HELLO_BIN) $(TOOLCHAIN_AS_BIN) $(TOOLCHAIN_LD_BIN) $(HELLO_DRIVER_KOFO) $(ISO_MUSL_TEST_DEP) $(ISO_LUA_DEP) $(ISO_CPYTHON_DEP) $(ISO_DOOM_DEP) $(ISO_LDSO_DEP) $(ISO_DRLD_DEP) $(ISO_NATIVE_SO_DEP) | $(BIOS_BUILD_DIR)
+$(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN) $(BIOS_STAGE1_BIN) $(BIOS_STAGE2_BIN) $(UEFI_BOOTX64) $(INIT_BIN) $(YES_BIN) $(FETCH_BIN) $(SHELL_BIN) $(YABOX_BINS) $(OVEN_BIN) $(REGEDIT_BIN) $(INSTALL_BIN) $(CURSORD_BIN) $(POWERD_BIN) $(SRAPI_DEMO_BIN) $(SWM_BIN) $(DE_BIN) $(BROWSER_BIN) $(FM_BIN) $(PV_BIN) $(NOTEPAD_BIN) $(NOTEPAD_XML) \
+	$(SETTINGS_BIN) $(SETTINGS_XML) $(ABOUT_BIN) $(ABOUT_XML) $(TCLIENT_BIN) $(TCLIENT_XML) $(LIBFM_SO) $(SHMTEST_BIN) $(UDP_ECHO_BIN) $(TCP_ECHO_BIN) $(SEND_BIN) $(SSH_BIN) $(DHCPC_BIN) $(DHCPD_BIN) $(POSIX_HELLO_BIN) $(TOOLCHAIN_AS_BIN) $(TOOLCHAIN_LD_BIN) $(HELLO_DRIVER_KOFO) $(ISO_MUSL_TEST_DEP) $(ISO_LUA_DEP) $(ISO_CPYTHON_DEP) $(ISO_DOOM_DEP) $(ISO_LDSO_DEP) $(ISO_DRLD_DEP) $(ISO_NATIVE_SO_DEP) $(GOOGLE_SANS_TTF) $(PROGRAM_ICONS) | $(BIOS_BUILD_DIR)
 	@rm -rf $(BIOS_PAYLOAD_DIR)
 	@mkdir -p $(BIOS_PAYLOAD_DIR)
 	@cp $(KERNEL_BIN) $(BIOS_PAYLOAD_DIR)/kernel
 	@cp $(CMSEED_BIN) $(BIOS_PAYLOAD_DIR)/cmseed
+	@cp $(UCMSEED_BIN) $(BIOS_PAYLOAD_DIR)/ucmseed
 	@for m in $(MULTIBOOT_MODULES); do \
 		src=""; \
 		case $$m in \
 			kernel) src=$(KERNEL_BIN);; \
 			cmseed) src=$(CMSEED_BIN);; \
+			ucmseed) src=$(UCMSEED_BIN);; \
 			stage1) src=$(BIOS_STAGE1_BIN);; \
 			stage2) src=$(BIOS_STAGE2_BIN);; \
 			bootx64) src=$(UEFI_BOOTX64);; \
@@ -863,13 +975,28 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(KERNEL_BIN) $(BIOS_STAGE1
 			oven) src=$(OVEN_BIN);; \
 			regedit) src=$(REGEDIT_BIN);; \
 			install) src=$(INSTALL_BIN);; \
+			dpkg-deb) src=$(DPKG_DEB_BIN);; \
+			apt-cache) src=$(APT_CACHE_BIN);; \
+			apt) src=$(APT_BIN);; \
+			dcerts) src=$(DCERTS_BIN);; \
 			cursord) src=$(CURSORD_BIN);; \
 			srapi_demo) src=$(SRAPI_DEMO_BIN);; \
 			swm) src=$(SWM_BIN);; \
 			de) src=$(DE_BIN);; \
 			term) src=$(TERM_BIN);; \
 			browser) src=$(BROWSER_BIN);; \
+			fm) src=$(FM_BIN);; \
+			fm-so) src=$(LIBFM_SO);; \
+			pv) src=$(PV_BIN);; \
+			notepad) src=$(NOTEPAD_BIN);; \
+			notepad-ui) src=$(NOTEPAD_XML);; \
+			settings) src=$(SETTINGS_BIN);; \
+			settings-ui) src=$(SETTINGS_XML);; \
+			keymap-*) src=../user/keymaps/$${m#keymap-}.kmap;; \
+			about) src=$(ABOUT_BIN);; \
+			about-ui) src=$(ABOUT_XML);; \
 			tclient) src=$(TCLIENT_BIN);; \
+			tclient-ui) src=$(TCLIENT_XML);; \
 			shmtest) src=$(SHMTEST_BIN);; \
 			udp_echo) src=$(UDP_ECHO_BIN);; \
 			tcp_echo) src=$(TCP_ECHO_BIN);; \
@@ -888,6 +1015,20 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(KERNEL_BIN) $(BIOS_STAGE1
 			doom) src=$(DOOM_BIN);; \
 			doom-wad) src=$(DOOM_WAD);; \
 			test-wav) src=$(TEST_WAV);; \
+			google-sans) src=$(GOOGLE_SANS_TTF);; \
+			icon-term-svg) src=../user/icons/programs/term.svg;; \
+			icon-term-png) src=../user/icons/programs/term.png;; \
+			icon-regedit-svg) src=../user/icons/programs/regedit.svg;; \
+			icon-regedit-png) src=../user/icons/programs/regedit.png;; \
+			icon-browser-svg) src=../user/icons/programs/browser.svg;; \
+			icon-browser-png) src=../user/icons/programs/browser.png;; \
+			icon-tclient-svg) src=../user/icons/programs/tclient.svg;; \
+			icon-fm-svg) src=../user/icons/programs/fm.svg;; \
+			icon-pv-svg) src=../user/icons/programs/pv.svg;; \
+			icon-notepad-svg) src=../user/icons/programs/notepad.svg;; \
+			icon-settings-svg) src=../user/icons/programs/settings.svg;; \
+			icon-about-svg) src=../user/icons/programs/about.svg;; \
+			icon-tclient-png) src=../user/icons/programs/tclient.png;; \
 			ld-musl) src=$(LDSO_BIN);; \
 			drld) src=$(DLD_BIN);; \
 			native-so) src=$(NATIVE_SO);; \
@@ -899,6 +1040,13 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(KERNEL_BIN) $(BIOS_STAGE1
 	done
 	@echo "  TAR     $(BIOS_BOOTPACK)"
 	@tar -cf $(BIOS_BOOTPACK) -C $(BIOS_PAYLOAD_DIR) .
+
+$(BIOS_BOOTPACK): $(TERM_BIN)
+$(BIOS_BOOTPACK): $(DPKG_DEB_BIN)
+$(BIOS_BOOTPACK): $(APT_CACHE_BIN)
+$(BIOS_BOOTPACK): $(APT_BIN)
+$(BIOS_BOOTPACK): $(DCERTS_BIN)
+$(BIOS_BOOTPACK): $(KEYMAP_FILES)
 
 $(BIOS_LAYOUT_BIN): $(BIOS_BOOTPACK) | $(BIOS_BUILD_DIR)
 	@set -e; \
@@ -1002,7 +1150,7 @@ $(IDT_ASM_O): kernel/interrupts/idt.asm
 	@$(AS) -f $(NASM_FORMAT) -g -F dwarf $< -o $@
 
 $(KERNEL_O): kernel/kernel.c kernel/trace/trace.h kernel/cm/cm.h \
-    kernel/drivers/fs/hivefs/hivefs.h
+    kernel/drivers/fs/hivefs/hivefs.h kernel/drivers/video/drm/rapi/kernel_ui.h kernel/drivers/video/drm/rapi/rapi.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1018,16 +1166,17 @@ $(IRQ_O): kernel/interrupts/irq.c kernel/interrupts/irq.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(HANDLERS_O): kernel/interrupts/handlers.c kernel/mm/vm/vm_map.h kernel/interrupts/apic/lapic.h kernel/trace/trace.h kernel/smp/smp.h
+$(HANDLERS_O): kernel/interrupts/handlers.c kernel/mm/vm/vm_map.h kernel/interrupts/apic/lapic.h kernel/trace/trace.h kernel/smp/smp.h kernel/drivers/timer.h kernel/sync/sync.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(PANIC_O): kernel/panic.c kernel/drivers/console/kms_console.h \
-    kernel/drivers/video/evr/evr.h
+$(PANIC_O): kernel/panic.c kernel/panic.h kernel/console/console.h \
+    kernel/drivers/uart/uart.h kernel/drivers/video/drm/rapi/rapi.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(CONSOLE_O): kernel/console/console.c kernel/console/console.h kernel/console/palette.h kernel/console/terminal.h kernel/drivers/console/kms_console.h kernel/drivers/uart/uart.h kernel/drivers/video/evr/evr.h
+$(CONSOLE_O): kernel/console/console.c kernel/console/console.h \
+    kernel/drivers/uart/uart.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1041,11 +1190,10 @@ $(HIVEFS_O): kernel/drivers/fs/hivefs/hivefs.c \
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(TERMINAL_O): kernel/console/terminal.c kernel/console/terminal.h kernel/console/palette.h kernel/drivers/console/kms_console.h
-	@echo "  CC      $<"
-	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(PTY_O): kernel/console/pty.c kernel/console/pty.h kernel/console/terminal.h
+
+$(PTY_O): kernel/console/pty.c kernel/console/pty.h \
+    kernel/console/con.h kernel/console/termios.h kernel/io/io.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1053,7 +1201,8 @@ $(I8042_O): kernel/drivers/input/i8042.c kernel/drivers/input/i8042.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(INPUT_CORE_O): kernel/drivers/input/input.c kernel/drivers/input/input.h kernel/api/input_abi.h kernel/event/event.h
+$(INPUT_CORE_O): kernel/drivers/input/input.c kernel/drivers/input/input.h kernel/api/input_abi.h kernel/event/event.h \
+	kernel/io/io.h kernel/process.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1085,7 +1234,8 @@ $(USB_KEYBOARD_O): kernel/drivers/keyboard/usb.c kernel/drivers/HID/hid.h kernel
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(USB_RNDIS_O): kernel/drivers/net/rndis.c kernel/drivers/USB/usb.h kernel/net/net.h kernel/net/netdev/netdev.h
+$(USB_RNDIS_O): kernel/drivers/net/rndis.c kernel/drivers/USB/usb.h \
+    kernel/net/net.h kernel/net/netdev/netdev.h kernel/sync/sync.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1105,15 +1255,13 @@ $(MOUSE_PS2_O): kernel/drivers/mouse/ps2.c kernel/drivers/mouse/mouse.h kernel/d
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(FONT_O): kernel/drivers/video/font.c
+$(FONT_O): kernel/drivers/video/font.c kernel/drivers/video/font.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(EVR_O): kernel/drivers/video/evr/evr.c kernel/drivers/video/evr/evr.h
-	@echo "  CC      $<"
-	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(DRM_CORE_O): kernel/drivers/video/drm/drm.c kernel/drivers/video/drm/drm.h kernel/drivers/video/card/virtio-gpu/virtio-gpu.h kernel/drivers/video/evr/evr.h
+
+$(DRM_CORE_O): kernel/drivers/video/drm/drm.c kernel/drivers/video/drm/drm.h kernel/drivers/video/card/virtio-gpu/virtio-gpu.h kernel/drivers/uart/uart.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1129,11 +1277,24 @@ $(DRM_AUTH_O): kernel/drivers/video/drm/auth.c kernel/drivers/video/drm/auth.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(DRM_INIT_O): kernel/drivers/video/drm/init.c kernel/drivers/video/drm/init.h
+$(DRM_INIT_O): kernel/drivers/video/drm/init.c kernel/drivers/video/drm/init.h \
+	kernel/drivers/video/evr/evr.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(DRM_FBDEV_O): kernel/drivers/video/drm/fbdev.c kernel/drivers/video/drm/fbdev.h kernel/drivers/video/drm/rapi/rapi.h
+$(DRM_MODES_O): kernel/drivers/video/drm/modes.c kernel/drivers/video/drm/drm.h \
+    kernel/drivers/video/drm/kms/connector.h kernel/drivers/video/drm/kms/crtc.h \
+    kernel/cm/cm.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(DRM_EDID_O): kernel/drivers/video/drm/edid.c kernel/drivers/video/drm/edid.h \
+    kernel/drivers/video/drm/drm.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(DRM_FBDEV_O): kernel/drivers/video/drm/fbdev.c kernel/drivers/video/drm/fbdev.h kernel/drivers/video/drm/rapi/rapi.h \
+	kernel/drivers/video/evr/evr.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1157,15 +1318,13 @@ $(DRM_KMS_ATOMIC_O): kernel/drivers/video/drm/kms/atomic.c kernel/drivers/video/
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(KMS_CONSOLE_O): kernel/drivers/console/kms_console.c kernel/drivers/console/kms_console.h
-	@echo "  CC      $<"
-	@$(CC) $(CFLAGS) -c $< -o $@
+
 
 $(DRM_RAPI_O): kernel/drivers/video/drm/rapi/rapi.c kernel/drivers/video/drm/rapi/rapi.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(TIMER_O): kernel/drivers/timer.c kernel/drivers/eventtimer.h
+$(TIMER_O): kernel/drivers/timer.c kernel/drivers/timer.h kernel/drivers/eventtimer.h kernel/smp/pcpu.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1254,7 +1413,7 @@ $(VM_PAGER_O): kernel/mm/vm/vm_pager.c kernel/mm/vm/vm_pager.h kernel/mm/vm/vm_p
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(WRITE_O): kernel/api/write.c kernel/console/terminal.h
+$(WRITE_O): kernel/api/write.c kernel/io/io.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1270,7 +1429,7 @@ $(KOFO_O): kernel/kofo.c kernel/kofo.h kernel/api/api.h kernel/drivers/newbus/ne
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(READ_O): kernel/api/read.c kernel/api/api.h kernel/console/terminal.h
+$(READ_O): kernel/api/read.c kernel/api/api.h kernel/io/io.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1346,11 +1505,13 @@ $(GDT_ASM_O): kernel/gdt.asm
 	@echo "  AS      $<"
 	@$(AS) -f $(NASM_FORMAT) -g -F dwarf $< -o $@
 
-$(PROCESS_O): kernel/process.c kernel/mm/vm/vm_map.h kernel/mm/vm/pmap.h
+$(PROCESS_O): kernel/process.c kernel/process.h kernel/api/posix/posix.h \
+    kernel/mm/vm/vm_map.h kernel/mm/vm/pmap.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(THREAD_O): kernel/thread.c kernel/thread.h kernel/process.h kernel/apc.h
+$(THREAD_O): kernel/thread.c kernel/thread.h kernel/process.h kernel/apc.h \
+    kernel/futex.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1362,7 +1523,7 @@ $(COPY_O): kernel/api/copy.c kernel/mm/vm/vm_map.h kernel/mm/vm/pmap.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(SPAWN_O): kernel/api/spawn.c kernel/mm/vm/vm_page.h
+$(SPAWN_O): kernel/api/spawn.c kernel/mm/vm/vm_page.h kernel/api/auxv.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1481,6 +1642,9 @@ $(ACPI_PRT_O): kernel/drivers/acpi/prt.c kernel/drivers/acpi/prt.h kernel/driver
 	@$(CC) $(CFLAGS) -c $< -o $@
 
 FW_HEADERS = kernel/drivers/firmware/firmware.h kernel/drivers/newbus/newbus.h
+
+$(ACPI_O) $(FW_HANDOFF_O) $(FW_SMBIOS_O) $(FW_UEFI_O) $(FW_BIOS_O) \
+    $(FW_BIOS_LEGACY_O) ../bin/sysfs_firmware.o: kernel/mm/vm/pmap.h
 
 $(FW_HANDOFF_O): kernel/drivers/firmware/handoff.c $(FW_HEADERS) kernel/multiboot2.h
 	@echo "  CC      $<"
@@ -1642,7 +1806,8 @@ $(WATCHDOG_ICH_TCO_O): kernel/drivers/watchdog/devices/ich_tco.c kernel/drivers/
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(KUSR_O): kernel/other/kusr.c kernel/other/kusr.h kernel/cm/cm.h kernel/crypto/crypto.h
+$(KUSR_O): kernel/other/kusr.c kernel/other/kusr.h kernel/cm/cm.h \
+    kernel/crypto/crypto.h kernel/drivers/video/drm/rapi/kernel_ui.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1692,6 +1857,13 @@ $(VIRTIO_HW_O): kernel/drivers/virtio/virtio_hw.c kernel/drivers/virtio/virtio_h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
+../bin/virtio_tablet_%.o: $(VIRTIO_TABLET_SRC)/%.c \
+	$(VIRTIO_TABLET_SRC)/tablet.h $(VIRTIO_TABLET_SRC)/protocol.h \
+	kernel/drivers/virtio/virtio_hw.h \
+	kernel/drivers/virtio/virtio_queue.h kernel/api/input_abi.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
 $(VIRTIO_QUEUE_O): kernel/drivers/virtio/virtio_queue.c kernel/drivers/virtio/virtio_queue.h kernel/drivers/virtio/virtio_hw.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
@@ -1704,7 +1876,8 @@ $(VIRTIO_GPU_CMDS_O): kernel/drivers/video/card/virtio-gpu/virtio_gpu_cmds.c ker
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(VIRTIO_GPU_O): kernel/drivers/video/card/virtio-gpu/virtio-gpu.c kernel/drivers/video/card/virtio-gpu/virtio-gpu.h kernel/drivers/virtio/virtio_pci.h kernel/drivers/virtio/virtio_queue.h kernel/drivers/video/card/virtio-gpu/virtio_gpu_cmds.h kernel/drivers/video/drm/drm.h kernel/drivers/video/drm/kms/crtc.h kernel/drivers/video/drm/rapi/rapi.h
+$(VIRTIO_GPU_O): kernel/drivers/video/card/virtio-gpu/virtio-gpu.c kernel/drivers/video/card/virtio-gpu/virtio-gpu.h kernel/drivers/virtio/virtio_pci.h kernel/drivers/virtio/virtio_queue.h kernel/drivers/video/card/virtio-gpu/virtio_gpu_cmds.h kernel/drivers/video/drm/drm.h kernel/drivers/video/drm/kms/crtc.h kernel/drivers/video/drm/rapi/rapi.h \
+	kernel/drivers/video/evr/evr.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1821,23 +1994,21 @@ $(EVENT_POWER_O): kernel/event/filter_power.c kernel/event/event.h \
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(TERM_POWER_O): kernel/api/term_power.c kernel/api/api.h kernel/console/terminal.h
+$(EVENT_DRM_O): kernel/event/filter_drm.c kernel/event/event.h \
+    kernel/drivers/video/drm/drm.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(TERM_INFO_O): kernel/api/term_info.c kernel/api/api.h kernel/console/terminal.h
-	@echo "  CC      $<"
-	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(TERM_MOUSE_O): kernel/api/term_mouse.c kernel/api/api.h kernel/console/terminal.h
-	@echo "  CC      $<"
-	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(TERM_MODE_O): kernel/api/term_mode.c kernel/api/api.h kernel/console/terminal.h
-	@echo "  CC      $<"
-	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(INPUT_O): kernel/api/input.c kernel/api/api.h kernel/drivers/keyboard/keyboard.h kernel/console/terminal.h
+
+
+
+
+
+$(INPUT_O): kernel/api/input.c kernel/api/api.h \
+    kernel/drivers/keyboard/keyboard.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1848,14 +2019,41 @@ $(VFS_O): kernel/drivers/fs/vfs/vfs.c kernel/drivers/fs/vfs/vfs.h \
 
 $(VFS_BACK_O): kernel/drivers/fs/vfs/back/vfs_back.c \
     kernel/drivers/fs/vfs/back/vfs_back.h kernel/drivers/fs/vfs/vfs.h \
-    kernel/drivers/fs/chainFS/chainfs.h kernel/drivers/fs/devfs/devfs.h \
+    kernel/drivers/fs/chainFS/chainfs.h kernel/drivers/fs/posix/devfs.h \
     kernel/drivers/fs/hivefs/hivefs.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(DEVFS_O): kernel/drivers/fs/devfs/devfs.c kernel/drivers/fs/devfs/devfs.h
+$(DEVFS_O): kernel/drivers/fs/posix/devfs.c kernel/drivers/fs/posix/devfs.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(PROCFS_O): kernel/drivers/fs/posix/procfs.c \
+    kernel/drivers/fs/vfs/vfs.h kernel/drivers/fs/vfs/back/vfs_back.h \
+    kernel/drivers/newbus/newbus.h kernel/process.h kernel/thread.h \
+    kernel/api/posix/posix.h kernel/smp/pcpu.h kernel/smp/smp.h \
+    kernel/mm/vm/vm_phys.h kernel/mm/vm/vm_page.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+../bin/sysfs_%.o: kernel/drivers/fs/posix/sysfs/%.c \
+    kernel/drivers/fs/posix/sysfs/internal.h \
+    kernel/drivers/fs/vfs/vfs.h kernel/drivers/fs/vfs/back/vfs_back.h \
+    kernel/drivers/newbus/newbus.h kernel/pci/pci.h \
+    kernel/net/net.h kernel/net/netdev/netdev.h \
+    kernel/drivers/disk/disk.h kernel/drivers/disk/nvme/nvme.h \
+    kernel/drivers/USB/usb.h kernel/drivers/firmware/firmware.h \
+    kernel/drivers/acpi/acpi.h kernel/drivers/video/drm/fbdev.h \
+    kernel/smp/smp.h kernel/mm/vm/vm_phys.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+# Shared structure changes must also rebuild consumers of indirect headers.
+$(OBJ): kernel/drivers/fs/vfs/vfs.h kernel/drivers/disk/disk.h \
+    kernel/drivers/fs/vfs/back/vfs_back.h \
+    kernel/drivers/fs/chainFS/chainfs.h kernel/drivers/USB/usb.h \
+    kernel/net/net.h kernel/net/netdev/netdev.h kernel/process.h \
+    kernel/thread.h kernel/api/posix/posix.h kernel/smp/pcpu.h
 
 $(LINK_O): kernel/api/link.c kernel/api/api.h kernel/drivers/fs/vfs/vfs.h kernel/other/restrict.h kernel/useraddr.h
 	@echo "  CC      $<"
@@ -1869,7 +2067,8 @@ $(POSIX_IO_O): kernel/api/posix/posix_io.c kernel/api/posix/posix.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(POSIX_PROC_O): kernel/api/posix/posix_proc.c kernel/api/posix/posix.h kernel/cm/cm.h
+$(POSIX_PROC_O): kernel/api/posix/posix_proc.c kernel/api/posix/posix.h \
+    kernel/cm/cm.h kernel/api/auxv.h kernel/futex.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1877,7 +2076,8 @@ $(POSIX_FS_O): kernel/api/posix/posix_fs.c kernel/api/posix/posix.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(POSIX_MEM_O): kernel/api/posix/posix_mem.c kernel/api/posix/posix.h kernel/api/shm.h
+$(POSIX_MEM_O): kernel/api/posix/posix_mem.c kernel/api/posix/posix.h \
+    kernel/api/shm.h kernel/mm/vm/vm_map.h kernel/mm/vm/vm_object.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1902,11 +2102,13 @@ $(PROC_PERM_O): kernel/api/proc_perm.c kernel/api/api.h kernel/process.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(THREAD_API_O): kernel/api/thread_api.c kernel/api/api.h kernel/process.h kernel/thread.h
+$(THREAD_API_O): kernel/api/thread_api.c kernel/api/api.h kernel/process.h \
+    kernel/thread.h kernel/futex.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(FUTEX_O): kernel/futex.c kernel/thread.h kernel/process.h
+$(FUTEX_O): kernel/futex.c kernel/futex.h kernel/thread.h kernel/process.h \
+    kernel/useraddr.h kernel/mm/vm/pmap.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -1968,7 +2170,13 @@ $(UART_O): kernel/drivers/uart/uart.c
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(STDIO_O): mlibc/stdio.c kernel/cm/cm.h kernel/drivers/video/evr/evr.h
+$(STDIO_O): mlibc/stdio.c mlibc/stdio.h kernel/cm/cm.h \
+    kernel/drivers/uart/uart.h kernel/mm/kmem.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(KLOG_O): kernel/drivers/log/klog.c kernel/drivers/newbus/newbus.h \
+    kernel/entity/entity.h mlibc/stdio.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -2038,8 +2246,8 @@ run_bios: check_bios_run_tools $(ISO_IMAGE) $(DISK_IMG)
 	@$(QEMU) -cdrom $(ISO_IMAGE) -drive file=$(DISK_IMG),format=raw,index=0,media=disk -serial stdio -device i6300esb -watchdog-action reset
 
 virtio: check_run_tools $(ISO_IMAGE) $(DISK_IMG)
-	@echo "  RUN     QEMU (virtio-gpu, virtio-net)"
-	@$(QEMU) -cdrom $(ISO_IMAGE) -drive file=$(DISK_IMG),format=raw,index=0,media=disk -serial stdio -bios $(OVMF) $(QEMU_GUI_OPTS) -device virtio-gpu-pci -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on -device i6300esb -watchdog-action reset $(QEMU_MEM_OPTS)
+	@echo "  RUN     QEMU (virtio-gpu, virtio-tablet, virtio-net)"
+	@$(QEMU) -cdrom $(ISO_IMAGE) -drive file=$(DISK_IMG),format=raw,index=0,media=disk -serial stdio -bios $(OVMF) $(QEMU_GUI_OPTS) -device virtio-gpu-pci -device virtio-tablet-pci -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on -device i6300esb -watchdog-action reset $(QEMU_MEM_OPTS)
 
 run_usb: check_run_tools $(ISO_IMAGE) $(DISK_IMG)
 	@echo "  RUN     QEMU (xHCI USB controller)"
@@ -2082,3 +2290,122 @@ clean:
 	    $(KOFO_KSYMTAB_C) $(HELLO_DRIVER_KO) $(HELLO_DRIVER_KOFO) \
 	    $(CMSEED_BIN) $(ISO_IMAGE) $(DISK_IMG)
 	@rm -rf $(BIOS_BUILD_DIR) $(UEFI_BUILD_DIR)
+
+$(EVENT_POLL_O): kernel/event/poll.c kernel/event/poll.h kernel/event/event.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(EVENT_POLL_FILTER_O): kernel/event/filter_poll.c kernel/event/poll.h \
+    kernel/event/event.h kernel/drivers/fs/vfs/vfs.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(POSIX_EPOLL_O): kernel/api/posix/epoll/epoll.c \
+    kernel/api/posix/epoll/epoll.h kernel/event/event.h kernel/event/poll.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(POSIX_DESCRIPTOR_O): kernel/api/posix/descriptor.c \
+    kernel/api/posix/posix.h kernel/api/posix/epoll/epoll.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(POSIX_READINESS_O): kernel/api/posix/readiness.c kernel/api/posix/posix.h \
+    kernel/event/event.h kernel/event/poll.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(EVENT_IO_O): kernel/event/filter_io.c kernel/event/event.h \
+    kernel/api/api.h kernel/drivers/fs/vfs/vfs.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(IO_CORE_O): kernel/io/io.c kernel/io/io.h kernel/api/api.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(IO_STREAM_O): kernel/io/stream.c kernel/io/stream.h kernel/io/io.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(IO_PIPE_O): kernel/io/pipe.c kernel/io/pipe.h kernel/io/stream.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(IO_PROVIDERS_O): kernel/io/providers.c kernel/io/io.h kernel/io/pipe.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(IO_USER_O): kernel/io/user.c kernel/io/io.h kernel/api/io_abi.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(IO_STANDARD_O): kernel/io/standard.c kernel/io/io.h kernel/process.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(IO_REQUEST_O): kernel/io/request.c kernel/io/io.h kernel/thread.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(CON_PROVIDER_O): kernel/console/con.c kernel/console/con.h \
+    kernel/console/termios.h kernel/api/con_abi.h kernel/io/stream.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(CON_TERMIOS_O): kernel/console/termios.c kernel/console/termios.h \
+    kernel/api/con_abi.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(POSIX_IO_ENTITY_O): kernel/api/posix/io_entity.c \
+    kernel/api/posix/io_entity.h kernel/io/io.h kernel/console/con.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(KERNEL_GUI_O): kernel/drivers/video/drm/rapi/kernel_ui.c kernel/drivers/video/drm/rapi/kernel_ui.h kernel/drivers/video/drm/rapi/rapi.h \
+	kernel/drivers/input/input.h kernel/drivers/keyboard/keyboard.h \
+	mlibc/stdio.h kernel/io/io.h kernel/event/event.h kernel/process.h \
+	kernel/sync/sync.h kernel/drivers/timer.h kernel/apc.h \
+	kernel/drivers/newbus/newbus.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(KERNEL_GUI_SCANF_O): kernel/drivers/video/drm/rapi/scanf.c kernel/drivers/video/drm/rapi/kernel_ui.h mlibc/stdio.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(RAPI_SURFACE_O): kernel/drivers/video/drm/rapi/surface.c $(RAPI_HEADERS) mlibc/mlibc.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(RAPI_DRAW_O): kernel/drivers/video/drm/rapi/draw.c $(RAPI_HEADERS) mlibc/mlibc.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(RAPI_TEXT_O): kernel/drivers/video/drm/rapi/text.c $(RAPI_HEADERS) \
+	kernel/drivers/video/font.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(RAPI_LAYOUT_O): kernel/drivers/video/drm/rapi/layout.c $(RAPI_HEADERS)
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(RAPI_WIDGETS_O): kernel/drivers/video/drm/rapi/widgets.c $(RAPI_HEADERS)
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(RAPI_DISPLAY_O): kernel/drivers/video/drm/rapi/display.c $(RAPI_HEADERS) \
+	kernel/drivers/video/evr/evr.h kernel/drivers/video/drm/auth.h \
+	kernel/drivers/video/drm/drm.h kernel/drivers/video/drm/gem.h \
+	kernel/drivers/video/drm/kms/crtc.h kernel/drivers/video/drm/kms/plane.h \
+	kernel/drivers/video/drm/kms/framebuffer.h kernel/mm/vm/pmap.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(EVR_O): kernel/drivers/video/evr/evr.c kernel/drivers/video/evr/evr.h \
+	kernel/drivers/newbus/newbus.h kernel/multiboot.h kernel/multiboot2.h \
+	kernel/mm/vm/pmap.h mlibc/mlibc.h mlibc/stdio.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@

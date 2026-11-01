@@ -26,41 +26,52 @@
 
 /* !DEFINES!
 
+$define %type con_key_reader as caller-owned console byte decoder
 $define %type size_t as native object size
 $define %type ssize_t as native signed size
-$define %type api_term_info as native terminal geometry
-$define %type api_key_event as native keyboard event
+$define %type api_con_size as native terminal geometry
+$define %type api_key_event as a key decoded from the console stream
 $define %type rt_state as regedit tui global state
 
-$define %func rt_write as procedure with args const char *, int
-$define %func rt_screen_size as procedure with args rt_state *
+$define %func rt_write as procedure with args const char *text, int len
+$define %func rt_screen_size as procedure with args rt_state_t *st
 $define %func rt_screen_home as procedure with args void
 $define %func rt_screen_clear as procedure with args void
-$define %func rt_screen_move as procedure with args int, int
-$define %func rt_screen_color as procedure with args int
+$define %func rt_screen_move as procedure with args int row, int col
+$define %func rt_screen_color as procedure with args int code
 $define %func rt_screen_reset as procedure with args void
 $define %func rt_screen_erase_line as procedure with args void
-$define %func rt_screen_put as procedure with args const char *
-$define %func rt_screen_put_n as procedure with args const char *, int
-$define %func rt_screen_pad as procedure with args char, int
-$define %func rt_screen_field as procedure with args const char *, int
-$define %func rt_screen_field_tail as procedure with args const char *, int
-$define %func rt_key_read as procedure with args api_key_event *
+$define %func rt_screen_put as procedure with args const char *text
+$define %func rt_screen_put_n as procedure with args const char *text, int len
+$define %func rt_screen_pad as procedure with args char fill, int count
+$define %func rt_screen_field as procedure with args const char *text, int width
+$define %func rt_screen_field_tail as procedure with args const char *text, int
+	width
+$define %func rt_key_read as function with args struct api_key_event *ev
 
 */
 
 /* !SPACE!
 
 $space %internal rt_write
-$space %export rt_screen_size, rt_screen_home, rt_screen_clear
-$space %export rt_screen_move, rt_screen_color, rt_screen_reset
-$space %export rt_screen_erase_line, rt_screen_put, rt_screen_put_n
-$space %export rt_screen_pad, rt_screen_field, rt_screen_field_tail
+$space %export rt_screen_size
+$space %export rt_screen_home
+$space %export rt_screen_clear
+$space %export rt_screen_move
+$space %export rt_screen_color
+$space %export rt_screen_reset
+$space %export rt_screen_erase_line
+$space %export rt_screen_put
+$space %export rt_screen_put_n
+$space %export rt_screen_pad
+$space %export rt_screen_field
+$space %export rt_screen_field_tail
 $space %export rt_key_read
 
 */
 
 #include <native.h>
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -79,7 +90,8 @@ rt_write(const char *text, int len)
 	}
 	done = 0;
 	while (done < (ssize_t)len) {
-		n = termWrite(text + done, (size_t)((ssize_t)len - done));
+		n = entityWrite(ioGetStandard(IO_STANDARD_OUTPUT), text + done,
+			(size_t)((ssize_t)len - done));
 		if (n <= 0) {
 			return;
 		}
@@ -90,10 +102,11 @@ rt_write(const char *text, int len)
 void
 rt_screen_size(rt_state_t *st)
 {
-	struct api_term_info	info;
+	struct api_con_size info;
 
 	memset(&info, 0, sizeof(info));
-	if (termInfo(&info) == 0 && info.rows >= 6 && info.cols >= 32) {
+	if (conGetSize(ioGetStandard(IO_STANDARD_INPUT), &info) == 0 &&
+		info.rows >= 6 && info.cols >= 32) {
 		st->rows = (int)info.rows;
 		st->cols = (int)info.cols;
 		return;
@@ -210,16 +223,33 @@ rt_screen_field_tail(const char *text, int width)
 	rt_screen_field(text, width - 1);
 }
 
-void
+int
 rt_key_read(struct api_key_event *ev)
 {
-	int	n;
+	static struct con_key_reader reader;
+	static int ready;
+	int status, handle;
 
+	if (ev == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	handle = ioGetStandard(IO_STANDARD_INPUT);
+	if (!ready || reader.handle != handle) {
+		conKeyInit(&reader, handle);
+		ready = 1;
+	}
 	for (;;) {
-		memset(ev, 0, sizeof(*ev));
-		n = inputRead(ev, 1, 0);
-		if (n == 1 && (ev->flags & RT_KEY_EVENT_PRESS) != 0) {
-			return;
+		status = conReadKey(&reader, ev, 0);
+		if (status < 0 && errno == EINTR) {
+			continue;
+		}
+		if (status <= 0) {
+			memset(ev, 0, sizeof(*ev));
+			return (status);
+		}
+		if (ev->key != 0 || ev->ch != 0) {
+			return (1);
 		}
 	}
 }

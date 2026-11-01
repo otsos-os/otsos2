@@ -73,7 +73,7 @@ if [ ! -f "$SRC_DIR/Makefile" ]; then
 	CFLAGS="-O2 -g -fPIE -nostdinc -isystem $COMPILER_HEADERS -I$MUSL_DIR/arch/x86_64 -I$MUSL_DIR/arch/generic -I$MUSL_DIR/obj/include -I$MUSL_DIR/include" \
 	CPPFLAGS="-isystem $COMPILER_HEADERS" \
 	LDFLAGS_NODIST="-L$MUSL_DIR/lib -Wl,-m,elf_x86_64" \
-	LINKFORSHARED="-Wl,-pie -Wl,--oformat=elf64-x86-64 -Wl,-dynamic-linker,/lib/ld-musl-x86_64.so.1" \
+	LINKFORSHARED="-Wl,-pie -Wl,--oformat=elf64-x86-64 -Wl,-dynamic-linker,/usr/lib/ld-musl-x86_64.so.1" \
 	./configure \
 		--host=x86_64-linux-musl \
 		--build=x86_64-linux-gnu \

@@ -41,6 +41,7 @@ $space %export main
 */
 
 #include <regedit/frontend.h>
+#include <regedit/regedit.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -51,12 +52,14 @@ $space %export main
 static void
 re_usage(void)
 {
-	printf("usage: regedit [gui|tui] [hive[.key]]\n");
+	printf("usage: regedit [gui|tui] [--system|--user] [hive[.key]]\n");
 	printf("       regedit -h\n");
 	printf("modes: default picks gui when a compositor answers on "
 	    "%s,\n", "system.gui.swm");
 	printf("       otherwise it falls back to tui. 'gui' and 'tui' "
 	    "force one.\n");
+	printf("store: --system edits /conf/registry (default), --user "
+	    "edits /usr/conf/registry.\n");
 	printf("path separators: '.', '/' and '\\\\' are accepted.\n");
 }
 
@@ -84,6 +87,14 @@ main(int argc, char **argv, char **envp)
 		}
 		if (strcmp(argv[i], "tui") == 0) {
 			mode = RE_MODE_TUI;
+			continue;
+		}
+		if (strcmp(argv[i], "--system") == 0) {
+			re_store_select(0);
+			continue;
+		}
+		if (strcmp(argv[i], "--user") == 0) {
+			re_store_select(1);
 			continue;
 		}
 		if (path) {

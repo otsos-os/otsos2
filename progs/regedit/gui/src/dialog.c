@@ -1,3 +1,42 @@
+/* !DEFINES!
+
+$define %type uint8_t as 8 bit unsigned
+$define %type uint32_t as 32 bit unsigned
+$define %type int32_t as 32 bit signed
+$define %type rg_dialog as modal dialog state with edit buffer
+$define %type rg_layout as per frame pixel geometry of every hit region
+$define %type rg_state as regedit gui global state
+
+$define %func rg_text_len as function with args rg_dialog *
+$define %func rg_text_insert as procedure with args rg_dialog *,
+	const char *, size_t
+$define %func rg_text_erase as procedure with args rg_dialog *, int
+$define %func rg_dialog_reset as procedure with args rg_dialog *
+$define %func rg_dialog_text as procedure with args rg_state *, title, hint, limit
+$define %func rg_dialog_edit_value as procedure with args rg_state *
+$define %func rg_dialog_stage_type as procedure with args rg_state *
+$define %func rg_dialog_stage_data as procedure with args rg_state *
+$define %func rg_dialog_open as procedure with args rg_state *, action
+$define %func rg_dialog_cancel as procedure with args rg_state *
+$define %func rg_dialog_accept as procedure with args rg_state *
+$define %func rg_dialog_move_choice as procedure with args rg_state *, int
+$define %func rg_dialog_input_text as procedure with args rg_state_t *,
+	const char *, size_t
+$define %func rg_dialog_key as procedure with args rg_state *, key, mods
+$define %func rg_dialog_click as procedure with args rg_state *, layout, x, y
+
+*/
+
+/* !SPACE!
+
+$space %internal rg_text_len, rg_text_insert, rg_text_erase, rg_dialog_reset
+$space %internal rg_dialog_text, rg_dialog_edit_value, rg_dialog_stage_type
+$space %internal rg_dialog_stage_data, rg_dialog_move_choice
+$space %export rg_dialog_open, rg_dialog_cancel, rg_dialog_accept
+$space %export rg_dialog_key, rg_dialog_click, rg_dialog_input_text
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -24,42 +63,6 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* !DEFINES!
-
-$define %type uint8_t as 8 bit unsigned
-$define %type uint32_t as 32 bit unsigned
-$define %type int32_t as 32 bit signed
-$define %type rg_dialog as modal dialog state with edit buffer
-$define %type rg_layout as per frame pixel geometry of every hit region
-$define %type rg_state as regedit gui global state
-
-$define %func rg_text_len as function with args rg_dialog *
-$define %func rg_text_insert as procedure with args rg_dialog *, char
-$define %func rg_text_erase as procedure with args rg_dialog *, int
-$define %func rg_dialog_reset as procedure with args rg_dialog *
-$define %func rg_dialog_text as procedure with args rg_state *, title, hint, limit
-$define %func rg_dialog_edit_value as procedure with args rg_state *
-$define %func rg_dialog_stage_type as procedure with args rg_state *
-$define %func rg_dialog_stage_data as procedure with args rg_state *
-$define %func rg_dialog_open as procedure with args rg_state *, action
-$define %func rg_dialog_cancel as procedure with args rg_state *
-$define %func rg_dialog_accept as procedure with args rg_state *
-$define %func rg_dialog_move_choice as procedure with args rg_state *, int
-$define %func rg_dialog_key as procedure with args rg_state *, key, mods
-$define %func rg_dialog_click as procedure with args rg_state *, layout, x, y
-
-*/
-
-/* !SPACE!
-
-$space %internal rg_text_len, rg_text_insert, rg_text_erase, rg_dialog_reset
-$space %internal rg_dialog_text, rg_dialog_edit_value, rg_dialog_stage_type
-$space %internal rg_dialog_stage_data, rg_dialog_move_choice
-$space %export rg_dialog_open, rg_dialog_cancel, rg_dialog_accept
-$space %export rg_dialog_key, rg_dialog_click
-
-*/
-
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -76,7 +79,7 @@ rg_text_len(const rg_dialog_t *dlg)
 }
 
 static void
-rg_text_insert(rg_dialog_t *dlg, char ch)
+rg_text_insert(rg_dialog_t *dlg, const char *text, size_t size)
 {
 	int	len, limit;
 
@@ -85,7 +88,7 @@ rg_text_insert(rg_dialog_t *dlg, char ch)
 	if (limit <= 0 || limit > (int)sizeof(dlg->text) - 1) {
 		limit = (int)sizeof(dlg->text) - 1;
 	}
-	if (len >= limit) {
+	if (size > (size_t)(limit - len)) {
 		return;
 	}
 	if (dlg->caret < 0) {
@@ -94,24 +97,30 @@ rg_text_insert(rg_dialog_t *dlg, char ch)
 	if (dlg->caret > len) {
 		dlg->caret = len;
 	}
-	memmove(dlg->text + dlg->caret + 1, dlg->text + dlg->caret,
+	memmove(dlg->text + dlg->caret + size, dlg->text + dlg->caret,
 	    (size_t)(len - dlg->caret) + 1);
-	dlg->text[dlg->caret] = ch;
-	dlg->caret++;
+	memcpy(dlg->text + dlg->caret, text, size);
+	dlg->caret += (int)size;
 }
 
 static void
 rg_text_erase(rg_dialog_t *dlg, int offset)
 {
-	int	len, at;
+	int	len, at, end;
 
 	len = rg_text_len(dlg);
-	at = dlg->caret + offset;
+	at = dlg->caret;
+	if (offset < 0) {
+		if (at <= 0) {
+			return;
+		}
+		at = (int)libgUtf8Prev(dlg->text, (size_t)at);
+	}
 	if (at < 0 || at >= len) {
 		return;
 	}
-	memmove(dlg->text + at, dlg->text + at + 1,
-	    (size_t)(len - at - 1) + 1);
+	end = at + (int)libgUtf8Decode(dlg->text + at, NULL);
+	memmove(dlg->text + at, dlg->text + end, (size_t)(len - end) + 1);
 	if (offset < 0) {
 		dlg->caret = at;
 	}
@@ -256,6 +265,15 @@ rg_dialog_open(rg_state_t *st, int action)
 		snprintf(st->dialog.hint, sizeof(st->dialog.hint),
 		    "Up/Down to pick, Enter to notify");
 		break;
+	case RG_ACT_STORE:
+		st->dialog.kind = RG_DLG_CHOICE;
+		st->dialog.choice_kind = RG_CHOICE_STORE;
+		st->dialog.choice = re_store_which() == 0 ? 0 : 1;
+		snprintf(st->dialog.title, sizeof(st->dialog.title),
+		    "Select registry store");
+		snprintf(st->dialog.hint, sizeof(st->dialog.hint),
+		    "Up/Down to pick, Enter to continue");
+		break;
 	case RG_ACT_DELETE_KEY:
 		st->dialog.kind = RG_DLG_CONFIRM;
 		snprintf(st->dialog.title, sizeof(st->dialog.title),
@@ -355,6 +373,12 @@ rg_dialog_accept(rg_state_t *st)
 		rg_act_commit_delete(st);
 		rg_dialog_reset(&st->dialog);
 		break;
+	case RG_ACT_STORE:
+		re_store_select(st->dialog.choice == 0 ? 0 : 1);
+		re_path_reset(&st->path);
+		rg_reload(st);
+		rg_dialog_reset(&st->dialog);
+		break;
 	default:
 		rg_dialog_reset(&st->dialog);
 		break;
@@ -383,7 +407,6 @@ rg_dialog_move_choice(rg_state_t *st, int delta)
 void
 rg_dialog_key(rg_state_t *st, uint32_t key, uint32_t mods)
 {
-	uint32_t	ch;
 	int		len;
 
 	if (st->dialog.kind == RG_DLG_NONE) {
@@ -401,10 +424,9 @@ rg_dialog_key(rg_state_t *st, uint32_t key, uint32_t mods)
 	}
 
 	if (st->dialog.kind == RG_DLG_CONFIRM) {
-		ch = rg_key_char(key, mods);
-		if (ch == 'y' || ch == 'Y') {
+		if (key == 0x1c) { /* physical Y */
 			rg_dialog_accept(st);
-		} else if (ch == 'n' || ch == 'N') {
+		} else if (key == 0x11) { /* physical N */
 			rg_dialog_cancel(st);
 		}
 		return;
@@ -444,12 +466,14 @@ rg_dialog_key(rg_state_t *st, uint32_t key, uint32_t mods)
 		return;
 	case RG_KEY_LEFT:
 		if (st->dialog.caret > 0) {
-			st->dialog.caret--;
+			st->dialog.caret = (int)libgUtf8Prev(
+			    st->dialog.text, (size_t)st->dialog.caret);
 		}
 		return;
 	case RG_KEY_RIGHT:
 		if (st->dialog.caret < len) {
-			st->dialog.caret++;
+			st->dialog.caret += (int)libgUtf8Decode(
+			    st->dialog.text + st->dialog.caret, NULL);
 		}
 		return;
 	case RG_KEY_HOME:
@@ -471,10 +495,16 @@ rg_dialog_key(rg_state_t *st, uint32_t key, uint32_t mods)
 		return;
 	}
 
-	ch = rg_key_char(key, mods);
-	if (ch >= 32 && ch < 127) {
-		rg_text_insert(&st->dialog, (char)ch);
+}
+
+void
+rg_dialog_input_text(rg_state_t *st, const char *text, size_t size)
+{
+	if (st->dialog.kind != RG_DLG_TEXT) {
+		return;
 	}
+	rg_text_insert(&st->dialog, text, size);
+	st->dirty = 1;
 }
 
 void
@@ -492,6 +522,52 @@ rg_dialog_click(rg_state_t *st, const rg_layout_t *lay, int32_t x, int32_t y)
 	}
 	if (rg_rect_hit(lay->dlg_cancel, x, y)) {
 		rg_dialog_cancel(st);
+		return;
+	}
+	if (st->dialog.kind == RG_DLG_TEXT &&
+	    rg_rect_hit(lay->dlg_field, x, y)) {
+		char	buf[RE_TEXT_MAX];
+		int32_t	want, w, h;
+		int	len, view, pos, n;
+		size_t	step;
+
+		want = x - (lay->dlg_field.x + RG_GUTTER);
+		if (want < 0) {
+			want = 0;
+		}
+		len = rg_text_len(&st->dialog);
+		view = st->dialog.view;
+		if (view < 0) {
+			view = 0;
+		}
+		if (view > len) {
+			view = len;
+		}
+		pos = view;
+		buf[0] = '\0';
+		n = 0;
+		while (pos < len) {
+			step = libgUtf8Decode(st->dialog.text + pos, NULL);
+			if (step == 0) {
+				step = 1;
+			}
+			if (n + (int)step >= (int)sizeof(buf)) {
+				break;
+			}
+			memcpy(buf + n, st->dialog.text + pos, step);
+			buf[n + (int)step] = '\0';
+			w = 0;
+			h = 0;
+			libgMeasureText(st->ui, buf, libgFontSize(st->ui),
+			    &w, &h);
+			if (w > want) {
+				break;
+			}
+			n += (int)step;
+			pos += (int)step;
+		}
+		st->dialog.caret = pos;
+		st->dirty = 1;
 		return;
 	}
 	if (st->dialog.kind == RG_DLG_CHOICE &&

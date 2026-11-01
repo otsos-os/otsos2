@@ -1,7 +1,7 @@
 /* !DEFINES!
 
 $define %func css_compute as function with args const css_sheet *, const css_node_iface *, const void *, css_computed *
-$define %func css_apply_declarations as function with args css_computed *, const char *, int32_t
+$define %func css_apply_declarations as function with args css_computed *, const char *, int32_t, int32_t
 
 */
 
@@ -9,13 +9,39 @@ $define %func css_apply_declarations as function with args css_computed *, const
 
 $space %internal css_compound_match, css_chain_match, css_chain_step
 $space %internal css_selector_match, css_rule_candidates
-$space %internal css_candidate_t, css_value_color, css_value_scale
+$space %internal css_candidate_t, css_value_color, css_value_font_px
 $space %internal css_class_tokens_match, css_attr_match
 $space %internal css_value_px_cap, css_value_len, css_box_values
 $space %internal css_box_expand, css_func_color, css_background_color
 $space %internal css_apply_border, css_apply_prop, css_apply_prop_text
 
 */
+
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
 
 #include <ctype.h>
 #include <stdio.h>
@@ -227,39 +253,41 @@ css_color_parse(const char *str, uint32_t *out_rgba)
 }
 
 static int
-css_scale_keyword(const char *str, int32_t *out)
+css_font_keyword(const char *str, int32_t *out)
 {
-	static const struct { const char *name; int32_t sc; } kw[] = {
-		{ "xx-small",	1 }, { "x-small", 1 }, { "small", 1 },
-		{ "medium",	2 }, { "large", 3 },
-		{ "x-large",	4 }, { "xx-large", 5 },
+	static const struct { const char *name; int32_t px; } kw[] = {
+		{ "xx-small",	9 }, { "x-small", 10 }, { "small", 13 },
+		{ "medium",	CSS_BASE_EM_PX }, { "large", 18 },
+		{ "x-large",	24 }, { "xx-large", 32 },
 	};
 	int	i;
 
 	for (i = 0; i < 7; i++) {
 		if (strcasecmp(str, kw[i].name) == 0) {
-			*out = kw[i].sc;
+			*out = kw[i].px;
 			return (0);
 		}
 	}
 	return (-1);
 }
 
+
 static int
-css_value_scale(const char *str, int32_t base_scale, int32_t *out)
+css_value_font_px(const char *str, int32_t base_px, int32_t root_px,
+    int32_t *out)
 {
 	const char	*p = str;
 	double		px;
 
-	if (css_scale_keyword(str, out) == 0) {
+	if (css_font_keyword(str, out) == 0) {
 		return (0);
 	}
 	if (strcasecmp(p, "larger") == 0) {
-		*out = base_scale + 1;
+		*out = base_px + base_px / 5;
 		goto clamp;
 	}
 	if (strcasecmp(p, "smaller") == 0) {
-		*out = base_scale - 1;
+		*out = base_px - base_px / 5;
 		goto clamp;
 	}
 
@@ -272,18 +300,30 @@ css_value_scale(const char *str, int32_t base_scale, int32_t *out)
 	}
 	if (strcasecmp(p, "pt") == 0) {
 		px = px * 96.0 / 72.0;
-	} else if (*p == '%') {
-		px = (double)base_scale * 6.0 * px / 100.0;
-	} else if (*p != '\0' && strcasecmp(p, "px") != 0) {
+	} else if (strcasecmp(p, "pc") == 0) {
+		px = px * 16.0;
+	} else if (strcasecmp(p, "in") == 0) {
+		px = px * 96.0;
+	} else if (strcasecmp(p, "cm") == 0) {
+		px = px * 96.0 / 2.54;
+	} else if (strcasecmp(p, "mm") == 0) {
+		px = px * 96.0 / 25.4;
+	} else if (strcmp(p, "%") == 0) {
+		px = (double)base_px * px / 100.0;
+	} else if (strcasecmp(p, "em") == 0) {
+		px = px * (double)base_px;
+	} else if (strcasecmp(p, "rem") == 0) {
+		px = px * (double)root_px;
+	} else if (strcasecmp(p, "px") != 0) {
 		return (-1);
 	}
-	*out = (int32_t)((px * 2.0 + 7.0) / 14.0);
+	*out = px > CSS_FONT_MAX_PX ? CSS_FONT_MAX_PX : (int32_t)(px + 0.5);
 clamp:
-	if (*out < 1) {
-		*out = 1;
+	if (*out < CSS_FONT_MIN_PX) {
+		*out = CSS_FONT_MIN_PX;
 	}
-	if (*out > 6) {
-		*out = 6;
+	if (*out > CSS_FONT_MAX_PX) {
+		*out = CSS_FONT_MAX_PX;
 	}
 	return (0);
 }
@@ -299,7 +339,8 @@ clamp:
  * them because it knows the containing width.
  */
 static int
-css_value_px_cap(const char *str, int32_t cap, int32_t *out)
+css_value_px_cap(const char *str, int32_t cap, int32_t *out,
+		 const css_computed_t *cc)
 {
 	const char	*p = str;
 	double		px;
@@ -321,8 +362,23 @@ css_value_px_cap(const char *str, int32_t cap, int32_t *out)
 	}
 	if (strcasecmp(p, "pt") == 0) {
 		px = px * 96.0 / 72.0;
-	} else if (strcasecmp(p, "em") == 0 || strcasecmp(p, "rem") == 0) {
-		px = px * (double)CSS_BASE_EM_PX;
+	} else if (strcasecmp(p, "em") == 0) {
+		px *= (cc->set & CSS_PROP_FONT_SIZE) ? cc->font_px
+						     : CSS_BASE_EM_PX;
+	} else if (strcasecmp(p, "rem") == 0) {
+		px *= cc->root_font_px > 0 ? cc->root_font_px : CSS_BASE_EM_PX;
+	} else if (strcasecmp(p, "vw") == 0) {
+		px *= cc->viewport_w / 100.0;
+	} else if (strcasecmp(p, "vh") == 0) {
+		px *= cc->viewport_h / 100.0;
+	} else if (strcasecmp(p, "vmin") == 0) {
+		px *= (cc->viewport_w < cc->viewport_h ? cc->viewport_w
+						       : cc->viewport_h) /
+		      100.0;
+	} else if (strcasecmp(p, "vmax") == 0) {
+		px *= (cc->viewport_w > cc->viewport_h ? cc->viewport_w
+						       : cc->viewport_h) /
+		      100.0;
 	} else if (*p == '%' || (*p != '\0' && strcasecmp(p, "px") != 0)) {
 		return (-1);
 	}
@@ -338,9 +394,9 @@ css_value_px_cap(const char *str, int32_t cap, int32_t *out)
 }
 
 static int
-css_value_px(const char *str, int32_t *out)
+css_value_px(const char *str, int32_t *out, const css_computed_t *cc)
 {
-	return (css_value_px_cap(str, CSS_MARGIN_MAX_PX, out));
+	return (css_value_px_cap(str, CSS_MARGIN_MAX_PX, out, cc));
 }
 
 /*
@@ -349,7 +405,8 @@ css_value_px(const char *str, int32_t *out)
  * against whatever box it is actually placing.
  */
 static int
-css_value_len(const char *str, int32_t cap, int32_t *out, int *pct)
+css_value_len(const char *str, int32_t cap, int32_t *out, int *pct,
+	      const css_computed_t *cc)
 {
 	const char	*p = str;
 	double		v;
@@ -374,7 +431,7 @@ css_value_len(const char *str, int32_t cap, int32_t *out, int *pct)
 	while (*p == ' ') {
 		p++;
 	}
-	if (*p == '%') {
+	if (strcmp(p, "%") == 0) {
 		if (v < 0.0 || v > 100.0) {
 			return (-1);
 		}
@@ -382,7 +439,7 @@ css_value_len(const char *str, int32_t cap, int32_t *out, int *pct)
 		*pct = 1;
 		return (0);
 	}
-	return (css_value_px_cap(str, cap, out));
+	return (css_value_px_cap(str, cap, out, cc));
 }
 
 /*
@@ -391,7 +448,8 @@ css_value_len(const char *str, int32_t cap, int32_t *out, int *pct)
  * results land.  Returns how many parsed.
  */
 static int
-css_box_values(const char *value, int32_t cap, int32_t *vals, int max)
+css_box_values(const char *value, int32_t cap, int32_t *vals, int max,
+	       const css_computed_t *cc, int allow_auto)
 {
 	char		tok[40];
 	const char	*t = value;
@@ -405,19 +463,24 @@ css_box_values(const char *value, int32_t cap, int32_t *vals, int max)
 			e++;
 		}
 		len = (size_t)(e - t);
+		if (len >= sizeof(tok))
+			return (0);
 		if (len != 0 && len < sizeof(tok)) {
 			memcpy(tok, t, len);
 			tok[len] = '\0';
-			if (css_value_px_cap(tok, cap, &vals[n]) == 0) {
+			if (allow_auto && strcasecmp(tok, "auto") == 0)
+				vals[n++] = -1;
+			else if (css_value_px_cap(tok, cap, &vals[n], cc) == 0)
 				n++;
-			}
+			else
+				return (0);
 		}
 		while (*e == ' ' || *e == '\t') {
 			e++;
 		}
 		t = e;
 	}
-	return (n);
+	return (*t == '\0' ? n : 0);
 }
 
 /* CSS 1-4 value expansion: all / vert horz / top horz bottom / t r b l. */
@@ -618,7 +681,8 @@ css_apply_border(css_computed_t *out, const char *value)
 			px = 2;
 		} else if (strcasecmp(tok, "thick") == 0) {
 			px = 3;
-		} else if (css_value_px_cap(tok, CSS_BORDER_MAX_PX, &px) != 0) {
+		} else if (css_value_px_cap(tok, CSS_BORDER_MAX_PX, &px, out) !=
+			   0) {
 			if (css_color_parse(tok, &color) == 0) {
 				out->set |= CSS_PROP_BORDER_COLOR;
 				out->border_color = color;
@@ -641,14 +705,139 @@ css_apply_border(css_computed_t *out, const char *value)
  * can feed pre-split pairs straight in; concatenating them back into one string
  * meant a rule with many declarations lost its tail to the buffer size.
  */
+static int
+css_line_height(css_computed_t *out, const char *value)
+{
+	const char *end;
+	double scale;
+	int32_t px;
+
+	if (strcasecmp(value, "normal") == 0) {
+		out->line_px = out->line_scale = 0;
+	} else {
+		end = value;
+		scale = css_num(&end);
+		if (end == value || scale < 0)
+			return (-1);
+		if (*end == '\0') {
+			if (scale > 100)
+				return (-1);
+			out->line_scale = (int32_t)(scale * 1000 + 0.5);
+			out->line_px = 0;
+		} else if (strcmp(end, "%") == 0) {
+			if (scale > 10000)
+				return (-1);
+			out->line_px =
+			    (int32_t)(scale *
+					  ((out->set & CSS_PROP_FONT_SIZE)
+					       ? out->font_px
+					       : CSS_BASE_EM_PX) /
+					  100 +
+				      0.5);
+			out->line_scale = 0;
+		} else {
+			if (css_value_px_cap(value, CSS_SIZE_MAX_PX, &px,
+					     out) != 0) {
+				return (-1);
+			}
+			out->line_px = px;
+			out->line_scale = 0;
+		}
+	}
+	out->set |= CSS_PROP_LINE_HEIGHT;
+	return (0);
+}
+
+/* Resolve the supported font components; the renderer owns font families. */
+static void
+css_font_shorthand(css_computed_t *out, const char *value, int32_t base_px,
+		   int32_t root_px)
+{
+	css_computed_t font;
+	const char *p, *start;
+	char token[64];
+	size_t length;
+	int32_t px;
+	int found;
+
+	font = *out;
+	font.bold = 0;
+	font.set |= CSS_PROP_BOLD;
+	font.line_px = font.line_scale = 0;
+	font.set |= CSS_PROP_LINE_HEIGHT;
+	p = value;
+	found = 0;
+	while (*p != '\0') {
+		while (isspace((unsigned char)*p))
+			p++;
+		start = p;
+		while (*p && !isspace((unsigned char)*p) && *p != '/')
+			p++;
+		length = (size_t)(p - start);
+		if (!length || length >= sizeof(token))
+			return;
+		memcpy(token, start, length);
+		token[length] = '\0';
+		if (css_value_font_px(token, base_px, root_px, &px) == 0) {
+			font.font_px = px;
+			font.set |= CSS_PROP_FONT_SIZE;
+			found = 1;
+			break;
+		}
+		if (strcasecmp(token, "bold") == 0 ||
+		    (strlen(token) == 3 && token[0] >= '6' && token[0] <= '9' &&
+		     token[1] == '0' && token[2] == '0'))
+			font.bold = 1;
+		else if (strcasecmp(token, "normal") != 0 &&
+			 strcasecmp(token, "italic") != 0 &&
+			 strcasecmp(token, "oblique") != 0 &&
+			 strcasecmp(token, "small-caps") != 0 &&
+			 !(strlen(token) == 3 && token[0] >= '1' &&
+			   token[0] <= '5' && token[1] == '0' &&
+			   token[2] == '0'))
+			return;
+	}
+	if (!found)
+		return;
+	while (isspace((unsigned char)*p))
+		p++;
+	if (*p == '/') {
+		p++;
+		while (isspace((unsigned char)*p))
+			p++;
+		start = p;
+		while (*p && !isspace((unsigned char)*p))
+			p++;
+		length = (size_t)(p - start);
+		if (!length || length >= sizeof(token))
+			return;
+		memcpy(token, start, length);
+		token[length] = '\0';
+		if (css_line_height(&font, token) != 0)
+			return;
+		while (isspace((unsigned char)*p))
+			p++;
+	}
+	if (*p != '\0')
+		*out = font;
+}
+
 static void
 css_apply_prop(css_computed_t *out, const char *prop, const char *value,
-    int32_t base_scale)
+    int32_t base_px, int32_t root_px)
 {
 	uint32_t	color;
 	int32_t		v[4], px;
 	int		n, pct;
 
+	if (strcasecmp(prop, "font") == 0) {
+		css_font_shorthand(out, value, base_px, root_px);
+		return;
+	}
+	if (strcasecmp(prop, "line-height") == 0) {
+		(void)css_line_height(out, value);
+		return;
+	}
 	if (strcasecmp(prop, "color") == 0) {
 		if (css_color_parse(value, &color) == 0) {
 			out->set |= CSS_PROP_COLOR;
@@ -668,39 +857,113 @@ css_apply_prop(css_computed_t *out, const char *prop, const char *value,
 		return;
 	}
 	if (strcasecmp(prop, "text-align") == 0) {
-		out->set |= CSS_PROP_ALIGN_CENTER;
-		out->align_center = (strcasecmp(value, "center") == 0);
+		if (strcasecmp(value, "center") == 0)
+			out->text_align = CSS_ALIGN_CENTER;
+		else if (strcasecmp(value, "right") == 0 ||
+		    strcasecmp(value, "end") == 0)
+			out->text_align = CSS_ALIGN_RIGHT;
+		else if (strcasecmp(value, "left") == 0 ||
+		    strcasecmp(value, "start") == 0)
+			out->text_align = CSS_ALIGN_LEFT;
+		else
+			return;
+		out->set |= CSS_PROP_TEXT_ALIGN;
+		return;
+	}
+	if (strcasecmp(prop, "white-space") == 0) {
+		if (strcasecmp(value, "normal") != 0 &&
+		    strcasecmp(value, "nowrap") != 0)
+			return;
+		out->nowrap = strcasecmp(value, "nowrap") == 0;
+		out->set |= CSS_PROP_WHITE_SPACE;
+		return;
+	}
+	if (strcasecmp(prop, "vertical-align") == 0) {
+		if (strcasecmp(value, "top") == 0)
+			out->vertical_align = CSS_VALIGN_TOP;
+		else if (strcasecmp(value, "bottom") == 0)
+			out->vertical_align = CSS_VALIGN_BOTTOM;
+		else if (strcasecmp(value, "middle") == 0 ||
+		    strcasecmp(value, "baseline") == 0)
+			out->vertical_align = CSS_VALIGN_MIDDLE;
+		else
+			return;
+		out->set |= CSS_PROP_VERTICAL_ALIGN;
+		return;
+	}
+	if (strcasecmp(prop, "min-width") == 0) {
+		if (css_value_len(value, CSS_SIZE_MAX_PX, &px, &pct,
+		    out) == 0 && px >= 0) {
+			out->min_width = px;
+			out->min_width_pct = pct;
+			out->set |= CSS_PROP_MIN_WIDTH;
+		}
+		return;
+	}
+	if (strcasecmp(prop, "border-collapse") == 0) {
+		if (strcasecmp(value, "collapse") != 0 &&
+		    strcasecmp(value, "separate") != 0)
+			return;
+		out->border_collapse = strcasecmp(value, "collapse") == 0;
+		out->set |= CSS_PROP_BORDER_COLLAPSE;
+		return;
+	}
+	if (strcasecmp(prop, "border-spacing") == 0) {
+		n = css_box_values(value, CSS_MARGIN_MAX_PX, v, 2, out, 0);
+		if (n < 1 || v[0] < 0 || (n == 2 && v[1] < 0))
+			return;
+		out->border_spacing_x = v[0];
+		out->border_spacing_y = n == 1 ? v[0] : v[1];
+		out->set |= CSS_PROP_BORDER_SPACING;
 		return;
 	}
 	if (strcasecmp(prop, "margin-top") == 0) {
-		if (css_value_px(value, &px) == 0) {
+		if (css_value_px(value, &px, out) == 0) {
 			out->set |= CSS_PROP_MARGIN_TOP;
 			out->margin_top = px;
 		}
 		return;
 	}
 	if (strcasecmp(prop, "margin-bottom") == 0) {
-		if (css_value_px(value, &px) == 0) {
+		if (css_value_px(value, &px, out) == 0) {
 			out->set |= CSS_PROP_MARGIN_BOTTOM;
 			out->margin_bottom = px;
 		}
 		return;
 	}
+	if (strcasecmp(prop, "margin-left") == 0 ||
+	    strcasecmp(prop, "margin-right") == 0) {
+		if (strcasecmp(value, "auto") == 0)
+			px = -1;
+		else if (css_value_px(value, &px, out) != 0)
+			return;
+		if (strcasecmp(prop, "margin-left") == 0) {
+			out->set |= CSS_PROP_MARGIN_LEFT;
+			out->margin_left = px;
+		} else {
+			out->set |= CSS_PROP_MARGIN_RIGHT;
+			out->margin_right = px;
+		}
+		return;
+	}
 	if (strcasecmp(prop, "margin") == 0) {
-		n = css_box_values(value, CSS_MARGIN_MAX_PX, v, 4);
+		n = css_box_values(value, CSS_MARGIN_MAX_PX, v, 4, out, 1);
 		if (n >= 1) {
 			int32_t	t, r, b, l;
 
 			css_box_expand(v, n, &t, &r, &b, &l);
-			out->set |= CSS_PROP_MARGIN_TOP |
-			    CSS_PROP_MARGIN_BOTTOM;
-			out->margin_top = t;
-			out->margin_bottom = b;
+			out->set |=
+			    CSS_PROP_MARGIN_TOP | CSS_PROP_MARGIN_BOTTOM |
+			    CSS_PROP_MARGIN_LEFT | CSS_PROP_MARGIN_RIGHT;
+			out->margin_top = t < 0 ? 0 : t;
+			out->margin_bottom = b < 0 ? 0 : b;
+			out->margin_left = l;
+			out->margin_right = r;
 		}
 		return;
 	}
 	if (strcasecmp(prop, "padding") == 0) {
-		n = css_box_values(value, CSS_PAD_MAX_PX, v, 4);
+		n = css_box_values(value, CSS_PAD_MAX_PX, v, 4, out, 0);
 		if (n >= 1) {
 			out->set |= CSS_PROP_PADDING;
 			css_box_expand(v, n, &out->pad_top, &out->pad_right,
@@ -709,7 +972,7 @@ css_apply_prop(css_computed_t *out, const char *prop, const char *value,
 		return;
 	}
 	if (strncasecmp(prop, "padding-", 8) == 0) {
-		if (css_value_px_cap(value, CSS_PAD_MAX_PX, &px) != 0) {
+		if (css_value_px_cap(value, CSS_PAD_MAX_PX, &px, out) != 0) {
 			return;
 		}
 		out->set |= CSS_PROP_PADDING;
@@ -725,15 +988,31 @@ css_apply_prop(css_computed_t *out, const char *prop, const char *value,
 		return;
 	}
 	if (strcasecmp(prop, "width") == 0) {
-		if (css_value_len(value, CSS_SIZE_MAX_PX, &px, &pct) == 0) {
+		if (css_value_len(value, CSS_SIZE_MAX_PX, &px, &pct, out) ==
+		    0) {
 			out->set |= CSS_PROP_WIDTH;
 			out->width = px;
 			out->width_pct = pct;
 		}
 		return;
 	}
+	if (strcasecmp(prop, "max-width") == 0) {
+		if (css_value_len(value, CSS_SIZE_MAX_PX, &px, &pct, out) ==
+		    0) {
+			out->set |= CSS_PROP_MAX_WIDTH;
+			out->max_width = px;
+			out->max_width_pct = pct;
+		}
+		return;
+	}
+	if (strcasecmp(prop, "box-sizing") == 0) {
+		out->set |= CSS_PROP_BOX_SIZING;
+		out->border_box = strcasecmp(value, "border-box") == 0;
+		return;
+	}
 	if (strcasecmp(prop, "height") == 0) {
-		if (css_value_len(value, CSS_SIZE_MAX_PX, &px, &pct) == 0) {
+		if (css_value_len(value, CSS_SIZE_MAX_PX, &px, &pct, out) ==
+		    0) {
 			out->set |= CSS_PROP_HEIGHT;
 			out->height = px;
 			out->height_pct = pct;
@@ -745,7 +1024,7 @@ css_apply_prop(css_computed_t *out, const char *prop, const char *value,
 		return;
 	}
 	if (strcasecmp(prop, "border-width") == 0) {
-		n = css_box_values(value, CSS_BORDER_MAX_PX, v, 4);
+		n = css_box_values(value, CSS_BORDER_MAX_PX, v, 4, out, 0);
 		if (n >= 1) {
 			out->set |= CSS_PROP_BORDER;
 			out->border_width = v[0];
@@ -799,7 +1078,7 @@ css_apply_prop(css_computed_t *out, const char *prop, const char *value,
 				}
 			} else if (strcasecmp(dash + 1, "width") == 0) {
 				if (css_value_px_cap(value, CSS_BORDER_MAX_PX,
-				    &px) == 0) {
+						     &px, out) == 0) {
 					out->set |= CSS_PROP_BORDER;
 					out->border_width = px;
 				}
@@ -808,8 +1087,9 @@ css_apply_prop(css_computed_t *out, const char *prop, const char *value,
 		return;
 	}
 	if (strcasecmp(prop, "font-size") == 0) {
-		if (css_value_scale(value, base_scale, &out->font_scale) == 0) {
-			out->set |= CSS_PROP_SCALE;
+		if (css_value_font_px(value, base_px, root_px,
+		    &out->font_px) == 0) {
+			out->set |= CSS_PROP_FONT_SIZE;
 		}
 		return;
 	}
@@ -844,8 +1124,11 @@ css_apply_prop(css_computed_t *out, const char *prop, const char *value,
 		return;
 	}
 	if (strcasecmp(prop, "display") == 0) {
-		out->set |= CSS_PROP_DISPLAY_NONE;
+		out->set |= CSS_PROP_DISPLAY_NONE | CSS_PROP_DISPLAY;
 		out->display_none = (strcasecmp(value, "none") == 0);
+		out->display = strcasecmp(value, "inline") == 0		? 2
+			       : strcasecmp(value, "inline-block") == 0 ? 3
+									: 1;
 		return;
 	}
 	if (strcasecmp(prop, "visibility") == 0) {
@@ -867,17 +1150,32 @@ css_apply_prop(css_computed_t *out, const char *prop, const char *value,
  * !important is removed rather than honoured: this cascade has no importance
  * tier.  Leaving it attached made "1px solid red !important" fail colour
  * parsing and drop the whole border.
+ *
+ * Both ends are trimmed.  A rule's value keeps the space after its colon, so
+ * every strcasecmp() against a keyword in this file used to fail for values
+ * that came from a stylesheet while succeeding for the same text in a style=
+ * attribute: "font-size: small" and "font-size: larger" were dropped without
+ * a word, and "font-size: 14px" worked because the number parser skips space
+ * of its own accord.
  */
 static void
 css_apply_prop_text(css_computed_t *out, const char *prop, char *value,
-    int32_t base_scale)
+		    int32_t base_px, int32_t root_px, int font_only)
 {
+	css_computed_t font;
 	char	*bang;
 	size_t	n;
 
+	if (strcasecmp(prop, "font") != 0 &&
+	    (strcasecmp(prop, "font-size") == 0) != font_only)
+		return;
 	bang = strchr(value, '!');
 	if (bang != NULL) {
 		*bang = '\0';
+	}
+	while (*value == ' ' || *value == '\t' || *value == '\r' ||
+	    *value == '\n') {
+		value++;
 	}
 	n = strlen(value);
 	while (n > 0 && (value[n - 1] == ' ' || value[n - 1] == '\t' ||
@@ -888,60 +1186,124 @@ css_apply_prop_text(css_computed_t *out, const char *prop, char *value,
 	if (n == 0) {
 		return;
 	}
-	css_apply_prop(out, prop, value, base_scale);
+	if (strcasecmp(prop, "font") == 0) {
+		font = *out;
+		css_font_shorthand(&font, value, base_px, root_px);
+		if (font_only) {
+			out->font_px = font.font_px;
+			out->set |= font.set & CSS_PROP_FONT_SIZE;
+		} else {
+			out->bold = font.bold;
+			out->line_px = font.line_px;
+			out->line_scale = font.line_scale;
+			out->set |=
+			    font.set & (CSS_PROP_BOLD | CSS_PROP_LINE_HEIGHT);
+		}
+	} else
+		css_apply_prop(out, prop, value, base_px, root_px);
+}
+
+static int
+css_value_important(const char *value)
+{
+	const char *bang;
+
+	bang = strrchr(value, '!');
+	if (bang == NULL)
+		return (0);
+	bang++;
+	while (isspace((unsigned char)*bang))
+		bang++;
+	if (strncasecmp(bang, "important", 9) != 0)
+		return (0);
+	bang += 9;
+	while (isspace((unsigned char)*bang))
+		bang++;
+	return (*bang == '\0');
+}
+
+static int
+css_declarations_tier(css_computed_t *out, const char *text, int32_t base_px,
+		      int32_t root_px, int important, int font_only)
+{
+	const char *p, *end, *colon, *q;
+	char prop[64], value[192];
+	size_t plen, vlen;
+	int quote, parens;
+
+	if (out == NULL || text == NULL)
+		return (-1);
+	p = text;
+	while (*p != '\0') {
+		while (isspace((unsigned char)*p) || *p == ';')
+			p++;
+		if (*p == '\0')
+			break;
+		quote = 0;
+		parens = 0;
+		end = p;
+		while (*end != '\0') {
+			if (quote != 0) {
+				if (*end == '\\' && end[1] != '\0')
+					end++;
+				else if (*end == quote)
+					quote = 0;
+			} else if (*end == '\'' || *end == '"')
+				quote = *end;
+			else if (*end == '(')
+				parens++;
+			else if (*end == ')' && parens > 0)
+				parens--;
+			else if (*end == ';' && parens == 0)
+				break;
+			end++;
+		}
+		colon = memchr(p, ':', (size_t)(end - p));
+		if (colon != NULL) {
+			plen = (size_t)(colon - p);
+			while (plen && isspace((unsigned char)p[plen - 1]))
+				plen--;
+			q = colon + 1;
+			while (q < end && isspace((unsigned char)*q))
+				q++;
+			vlen = (size_t)(end - q);
+			if (plen && plen < sizeof(prop) && vlen &&
+			    vlen < sizeof(value)) {
+				memcpy(prop, p, plen);
+				prop[plen] = '\0';
+				memcpy(value, q, vlen);
+				value[vlen] = '\0';
+				if (css_value_important(value) == important) {
+					css_apply_prop_text(out, prop, value,
+							    base_px, root_px,
+							    font_only);
+				}
+			}
+		}
+		p = *end ? end + 1 : end;
+	}
+	return (0);
 }
 
 int
-css_apply_declarations(css_computed_t *out, const char *decl_text,
-    int32_t base_scale)
+css_apply_declarations(css_computed_t *out, const char *text, int32_t base_px,
+		       int32_t root_px)
 {
-	const char	*p = decl_text;
-	const char	*seg_end;
-	char		prop[40], value[192];
+	int phase, tier;
 
-	if (out == NULL || decl_text == NULL) {
+	if (out == NULL)
 		return (-1);
-	}
-
-	while (*p != '\0') {
-		const char	*colon;
-		size_t		plen = 0, vlen = 0;
-
-		while (*p == ' ' || *p == ';' || *p == '\t' ||
-		    *p == '\n' || *p == '\r') {
-			p++;
+	if (out->viewport_w <= 0)
+		out->viewport_w = CSS_DEFAULT_VIEWPORT_W;
+	if (out->viewport_h <= 0)
+		out->viewport_h = CSS_DEFAULT_VIEWPORT_H;
+	out->root_font_px = root_px;
+	for (phase = 1; phase >= 0; phase--) {
+		for (tier = 0; tier < 2; tier++) {
+			if (css_declarations_tier(out, text, base_px, root_px,
+						  tier, phase) != 0)
+				return (-1);
 		}
-		if (*p == '\0') {
-			break;
-		}
-		seg_end = strchr(p, ';');
-		if (seg_end == NULL) {
-			seg_end = p + strlen(p);
-		}
-		colon = memchr(p, ':', (size_t)(seg_end - p));
-		if (colon != NULL) {
-			const char	*q = p;
-
-			while (q < colon && plen < sizeof(prop) - 1 &&
-			    *q != ' ') {
-				prop[plen++] = *q++;
-			}
-			prop[plen] = '\0';
-			q = colon + 1;
-			while (q < seg_end && (*q == ' ' || *q == '\t')) {
-				q++;
-			}
-			while (q < seg_end && vlen < sizeof(value) - 1 &&
-			    *q != '\n' && *q != '\r') {
-				value[vlen++] = *q++;
-			}
-			value[vlen] = '\0';
-			if (plen != 0) {
-				css_apply_prop_text(out, prop, value,
-				    base_scale);
-			}
-		}
-		p = (*seg_end != '\0') ? seg_end + 1 : seg_end;
 	}
 	return (0);
 }
@@ -968,7 +1330,7 @@ css_class_tokens_match(const css_compound_t *cp, const char *elem_classes)
 				e++;
 			}
 			if ((size_t)(e - c) == nl &&
-			    strncasecmp(c, cp->cls[k], nl) == 0) {
+			    strncmp(c, cp->cls[k], nl) == 0) {
 				found = 1;
 				break;
 			}
@@ -1009,7 +1371,7 @@ css_attr_match(const css_attr_sel_t *as, const char *have)
 
 	switch (as->op) {
 	case CSS_ATTR_EQ:
-		return (strcasecmp(have, as->value) == 0);
+		return (strcmp(have, as->value) == 0);
 	case CSS_ATTR_INCLUDES: {
 		const char	*e = have;
 
@@ -1026,24 +1388,23 @@ css_attr_match(const css_attr_sel_t *as, const char *have)
 				e++;
 			}
 			if ((size_t)(e - t) == vl &&
-			    strncasecmp(t, as->value, vl) == 0) {
+			    strncmp(t, as->value, vl) == 0) {
 				return (1);
 			}
 		}
 		return (0);
 	}
 	case CSS_ATTR_DASH:
-		if (strncasecmp(have, as->value, vl) != 0) {
+		if (strncmp(have, as->value, vl) != 0) {
 			return (0);
 		}
 		return (have[vl] == '\0' || have[vl] == '-');
 	case CSS_ATTR_PREFIX:
-		return (hl >= vl && strncasecmp(have, as->value, vl) == 0);
+		return (hl >= vl && strncmp(have, as->value, vl) == 0);
 	case CSS_ATTR_SUFFIX:
-		return (hl >= vl &&
-		    strcasecmp(have + (hl - vl), as->value) == 0);
+		return (hl >= vl && strcmp(have + (hl - vl), as->value) == 0);
 	case CSS_ATTR_SUBSTR:
-		return (css_ci_str(have, as->value) != NULL);
+		return (strstr(have, as->value) != NULL);
 	case CSS_ATTR_PRESENT:
 	default:
 		return (1);
@@ -1057,6 +1418,40 @@ css_compound_match(const css_compound_t *cp, const css_node_iface_t *ifc,
 	const char	*v;
 	int		k;
 
+	if ((cp->state & CSS_STATE_LINK) != 0) {
+		v = ifc->tag(node);
+		if (v == NULL ||
+		    (strcasecmp(v, "a") != 0 && strcasecmp(v, "area") != 0) ||
+		    ifc->get_attr(node, "href") == NULL)
+			return (0);
+	}
+	if ((cp->state & (CSS_STATE_ENABLED | CSS_STATE_DISABLED)) != 0) {
+		v = ifc->tag(node);
+		if (v == NULL || (strcasecmp(v, "input") != 0 &&
+				  strcasecmp(v, "button") != 0 &&
+				  strcasecmp(v, "select") != 0 &&
+				  strcasecmp(v, "textarea") != 0 &&
+				  strcasecmp(v, "option") != 0 &&
+				  strcasecmp(v, "fieldset") != 0))
+			return (0);
+		if ((cp->state & CSS_STATE_DISABLED) &&
+		    ifc->get_attr(node, "disabled") == NULL)
+			return (0);
+		if ((cp->state & CSS_STATE_ENABLED) &&
+		    ifc->get_attr(node, "disabled") != NULL)
+			return (0);
+	}
+	if ((cp->state & CSS_STATE_CHECKED) != 0) {
+		v = ifc->tag(node);
+		if (v != NULL && strcasecmp(v, "option") == 0) {
+			if (ifc->get_attr(node, "selected") == NULL)
+				return (0);
+		} else {
+			if (v == NULL || strcasecmp(v, "input") != 0 ||
+			    ifc->get_attr(node, "checked") == NULL)
+				return (0);
+		}
+	}
 	if (cp->tag != NULL) {
 		const char	*t = ifc->tag(node);
 
@@ -1172,6 +1567,25 @@ css_selector_match(const css_selector_t *sel, const css_node_iface_t *ifc,
 	return (css_chain_step(sel, sel->nparts - 1, ifc, node, steps) != 0);
 }
 
+int
+css_matches(const css_sheet_t *sheet, const css_node_iface_t *iface,
+	    const void *node)
+{
+	int i, j, steps;
+
+	if (sheet == NULL || iface == NULL || node == NULL)
+		return (0);
+	for (i = 0; i < sheet->nrules; i++) {
+		for (j = 0; j < sheet->rules[i].nsels; j++) {
+			steps = CSS_MATCH_STEPS_MAX;
+			if (css_selector_match(&sheet->rules[i].sels[j], iface,
+					       node, &steps))
+				return (1);
+		}
+	}
+	return (0);
+}
+
 typedef struct css_candidate {
 	int	spec_ids;
 	int	spec_classes;
@@ -1238,7 +1652,8 @@ css_rule_candidates(const css_sheet_t *sheet, const css_node_iface_t *ifc,
 }
 
 static void
-css_apply_rule(const css_rule_t *rule, css_computed_t *cc, int32_t base_scale)
+css_apply_rule(const css_rule_t *rule, css_computed_t *cc, int32_t base_px,
+	       int32_t root_px, int important, int font_only)
 {
 	char	value[192];
 	int	i;
@@ -1252,143 +1667,159 @@ css_apply_rule(const css_rule_t *rule, css_computed_t *cc, int32_t base_scale)
 		 */
 		size_t	n = strlen(rule->decls[i].value);
 
-		if (n >= sizeof(value)) {
+		if (css_value_important(rule->decls[i].value) != important ||
+		    n >= sizeof(value)) {
 			continue;	/* data: URI or similar; nothing to gain */
 		}
 		memcpy(value, rule->decls[i].value, n + 1);
-		css_apply_prop_text(cc, rule->decls[i].prop, value, base_scale);
+		css_apply_prop_text(cc, rule->decls[i].prop, value, base_px,
+				    root_px, font_only);
 	}
+}
+
+static css_cache_entry_t *
+css_cache_find(css_cache_entry_t *cache, const css_node_iface_t *iface,
+	       const void *node)
+{
+	size_t slot, i;
+
+	if (cache == NULL)
+		return (NULL);
+	slot = (((uintptr_t)node >> 4) ^ ((uintptr_t)iface >> 4)) &
+	       (CSS_CACHE_SLOTS - 1);
+	for (i = 0; i < CSS_CACHE_SLOTS; i++) {
+		if (cache[slot].node == NULL ||
+		    (cache[slot].node == node && cache[slot].iface == iface))
+			return (&cache[slot]);
+		slot = (slot + 1) & (CSS_CACHE_SLOTS - 1);
+	}
+	return (NULL);
+}
+
+static void
+css_inherit(css_computed_t *out, const css_computed_t *cur)
+{
+	memset(out, 0, sizeof(*out));
+	out->set = cur->set & ~CSS_NOINHERIT_PROPS;
+	out->color = cur->color;
+	out->font_px = cur->font_px;
+	out->line_px = cur->line_px;
+	out->line_scale = cur->line_scale;
+	out->bold = cur->bold;
+	out->underline = cur->underline;
+	out->strike = cur->strike;
+	out->text_align = cur->text_align;
+	out->nowrap = cur->nowrap;
+	out->border_spacing_x = cur->border_spacing_x;
+	out->border_spacing_y = cur->border_spacing_y;
+	out->border_collapse = cur->border_collapse;
+}
+
+static int
+css_compute_pass(const css_sheet_t *sheet, const css_node_iface_t *iface,
+		 const void *node, css_computed_t *out,
+		 css_cache_entry_t *cache)
+{
+	const void *chain[CSS_MAX_DEPTH], *ancestor;
+	const char *inline_style;
+	css_candidate_t *cands;
+	css_cache_entry_t *entry;
+	css_computed_t cur, inherited;
+	int32_t base_px, root_px;
+	int depth, i, k, count, tier, phase;
+
+	if (sheet == NULL || iface == NULL || node == NULL || out == NULL)
+		return (-1);
+	entry = css_cache_find(cache, iface, node);
+	if (entry != NULL && entry->node != NULL) {
+		*out = entry->computed;
+		return (0);
+	}
+	cands = malloc((size_t)(sheet->nrules + 1) * sizeof(*cands));
+	if (cands == NULL)
+		return (-1);
+	memset(&inherited, 0, sizeof(inherited));
+	memset(&cur, 0, sizeof(cur));
+	root_px = CSS_BASE_EM_PX;
+	depth = 0;
+	for (ancestor = node; ancestor && depth < CSS_MAX_DEPTH;
+	     ancestor = iface->parent(ancestor)) {
+		entry = css_cache_find(cache, iface, ancestor);
+		if (entry != NULL && entry->node != NULL) {
+			css_inherit(&inherited, &entry->computed);
+			root_px = entry->computed.root_font_px;
+			break;
+		}
+		chain[depth++] = ancestor;
+	}
+	for (i = depth - 1; i >= 0; i--) {
+		cur = inherited;
+		cur.viewport_w = sheet->viewport_w;
+		cur.viewport_h = sheet->viewport_h;
+		cur.root_font_px = root_px;
+		base_px = (cur.set & CSS_PROP_FONT_SIZE) ? cur.font_px
+							 : CSS_BASE_EM_PX;
+		count = css_rule_candidates(sheet, iface, chain[i], cands,
+					    sheet->nrules);
+		qsort(cands, (size_t)count, sizeof(*cands), css_candidate_cmp);
+		inline_style = iface->get_attr(chain[i], "style");
+		/* Author normal < inline normal < author important < inline important. */
+		for (phase = 1; phase >= 0; phase--) {
+			for (tier = 0; tier < 2; tier++) {
+				for (k = 0; k < count; k++) {
+					css_apply_rule(
+					    &sheet->rules[cands[k].rule], &cur,
+					    base_px, root_px, tier, phase);
+				}
+				if (inline_style != NULL) {
+					css_declarations_tier(
+					    &cur, inline_style, base_px,
+					    root_px, tier, phase);
+				}
+			}
+			if (phase == 1 && i == depth - 1 && ancestor == NULL &&
+			    (cur.set & CSS_PROP_FONT_SIZE)) {
+				root_px = cur.font_px;
+				cur.root_font_px = root_px;
+			}
+		}
+		entry = css_cache_find(cache, iface, chain[i]);
+		if (entry != NULL) {
+			entry->node = chain[i];
+			entry->iface = iface;
+			entry->computed = cur;
+		}
+		css_inherit(&inherited, &cur);
+	}
+	*out = cur;
+	free(cands);
+	return (0);
 }
 
 int
 css_compute(const css_sheet_t *sheet, const css_node_iface_t *iface,
-    const void *node, css_computed_t *out)
+	    const void *node, css_computed_t *out)
 {
-	const void		*chain[CSS_MAX_DEPTH];
-	const void		*a;
-	css_candidate_t		cands[CSS_MAX_RULES > 256 ? 256 : 64];
-	css_computed_t		inherited;
-	int			depth, i, top;
+	return (css_compute_pass(sheet, iface, node, out, NULL));
+}
 
-	if (sheet == NULL || iface == NULL || node == NULL || out == NULL) {
+int
+css_compute_cached(css_sheet_t *sheet, const css_node_iface_t *iface,
+		   const void *node, css_computed_t *out)
+{
+	if (sheet == NULL)
 		return (-1);
+	if (sheet->cache == NULL) {
+		sheet->cache = calloc(CSS_CACHE_SLOTS, sizeof(*sheet->cache));
 	}
+	return (css_compute_pass(sheet, iface, node, out, sheet->cache));
+}
 
-	memset(out, 0, sizeof(*out));
-
-	depth = 0;
-	a = node;
-	while (a != NULL && depth < CSS_MAX_DEPTH) {
-		chain[depth++] = a;
-		a = iface->parent(a);
+void
+css_clear_cache(css_sheet_t *sheet)
+{
+	if (sheet != NULL) {
+		free(sheet->cache);
+		sheet->cache = NULL;
 	}
-	top = depth - 1;
-
-	memset(&inherited, 0, sizeof(inherited));
-	for (i = top; i >= 0; i--) {
-		css_computed_t	cur = inherited;
-		int		nc, k;
-		int32_t		base_scale;
-
-		base_scale = 2;
-		if ((cur.set & CSS_PROP_SCALE) != 0) {
-			base_scale = cur.font_scale;
-		}
-
-		nc = css_rule_candidates(sheet, iface, chain[i], cands,
-		    (int)(sizeof(cands) / sizeof(cands[0])));
-		qsort(cands, (size_t)nc, sizeof(cands[0]), css_candidate_cmp);
-		for (k = 0; k < nc; k++) {
-			css_apply_rule(&sheet->rules[cands[k].rule], &cur,
-			    base_scale);
-		}
-
-		{
-			const char	*st = iface->get_attr(chain[i],
-					    "style");
-
-			if (st != NULL) {
-				css_apply_declarations(&cur, st,
-				    base_scale);
-			}
-		}
-
-		/*
-		 * Box metrics, margins and background belong to the node they
-		 * were declared on.  Ancestors contribute only the inherited
-		 * half of the cascade; i == 0 is the node itself.  Note that
-		 * cur still carries the ancestor's values into the next
-		 * iteration - that is deliberate for colour and font size, and
-		 * harmless for the rest because only this OR reaches the
-		 * caller.
-		 */
-		if (i != 0) {
-			out->set |= cur.set & ~CSS_NOINHERIT_PROPS;
-		} else {
-			out->set |= cur.set;
-			if ((cur.set & CSS_PROP_WIDTH) != 0) {
-				out->width = cur.width;
-				out->width_pct = cur.width_pct;
-			}
-			if ((cur.set & CSS_PROP_HEIGHT) != 0) {
-				out->height = cur.height;
-				out->height_pct = cur.height_pct;
-			}
-			if ((cur.set & CSS_PROP_PADDING) != 0) {
-				out->pad_top = cur.pad_top;
-				out->pad_right = cur.pad_right;
-				out->pad_bottom = cur.pad_bottom;
-				out->pad_left = cur.pad_left;
-			}
-			if ((cur.set & CSS_PROP_BORDER) != 0) {
-				out->border_width = cur.border_width;
-			}
-			if ((cur.set & CSS_PROP_BORDER_COLOR) != 0) {
-				out->border_color = cur.border_color;
-			}
-			if ((cur.set & CSS_PROP_BGCOLOR) != 0) {
-				out->bgcolor = cur.bgcolor;
-			}
-			if ((cur.set & CSS_PROP_MARGIN_TOP) != 0) {
-				out->margin_top = cur.margin_top;
-			}
-			if ((cur.set & CSS_PROP_MARGIN_BOTTOM) != 0) {
-				out->margin_bottom = cur.margin_bottom;
-			}
-		}
-
-		if ((cur.set & CSS_PROP_COLOR) != 0) {
-			out->color = cur.color;
-		}
-		if ((cur.set & CSS_PROP_SCALE) != 0) {
-			out->font_scale = cur.font_scale;
-		}
-		if ((cur.set & CSS_PROP_ALIGN_CENTER) != 0) {
-			out->align_center = cur.align_center;
-		}
-		if ((cur.set & CSS_PROP_BOLD) != 0) {
-			out->bold = cur.bold;
-		}
-		if ((cur.set & CSS_PROP_UNDERLINE) != 0) {
-			out->underline = cur.underline;
-		}
-		if ((cur.set & CSS_PROP_STRIKE) != 0) {
-			out->strike = cur.strike;
-		}
-		if ((cur.set & CSS_PROP_DISPLAY_NONE) != 0) {
-			out->set |= CSS_PROP_DISPLAY_NONE;
-			out->display_none = cur.display_none;
-		}
-
-		memset(&inherited, 0, sizeof(inherited));
-		if ((cur.set & CSS_PROP_COLOR) != 0) {
-			inherited.set |= CSS_PROP_COLOR;
-			inherited.color = cur.color;
-		}
-		if ((cur.set & CSS_PROP_SCALE) != 0) {
-			inherited.set |= CSS_PROP_SCALE;
-			inherited.font_scale = cur.font_scale;
-		}
-	}
-	return (0);
 }

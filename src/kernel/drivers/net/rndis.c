@@ -26,6 +26,10 @@
 /* !DEFINES!
 
 $define %type rndis_state_t as USB Remote NDIS network interface state
+$define %type rndis_tx_t as owned buffer for one queued USB network packet
+$define %func rndis_tx_kick as procedure with args rndis_state_t *
+$define %func rndis_tx_complete as procedure with args
+    usb_device_t *, void *, u32, int, void *
 $define %func rndis_probe as function with args device_t
 $define %func rndis_attach as function with args device_t
 $define %func rndis_detach as function with args device_t
@@ -36,6 +40,7 @@ $define %func rndis_detach as function with args device_t
 
 $space %internal rndis_control, rndis_query, rndis_set, rndis_initialize
 $space %internal rndis_rx_complete, rndis_transmit, rndis_poll, rndis_link
+$space %internal rndis_tx_kick, rndis_tx_complete
 $space %internal rndis_probe, rndis_attach, rndis_detach
 $space %internal rndis_buffers_free
 
@@ -46,6 +51,7 @@ $space %internal rndis_buffers_free
 #include <kernel/mm/kmem.h>
 #include <kernel/net/net.h>
 #include <kernel/net/netdev/netdev.h>
+#include <kernel/sync/sync.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
@@ -67,6 +73,8 @@ $space %internal rndis_buffers_free
 #define	RNDIS_PACKET_FILTER		0x0000000F
 #define	RNDIS_RX_BUFFER_SIZE		2048
 #define	RNDIS_TX_BUFFER_SIZE		2048
+#define	RNDIS_TX_QUEUE_SIZE		32
+#define	RNDIS_LOCK_LEVEL		77
 
 typedef struct {
 	u32	type;
@@ -145,14 +153,24 @@ typedef struct {
 } __attribute__((packed)) rndis_packet_t;
 
 typedef struct {
+	u8			buffer[RNDIS_TX_BUFFER_SIZE];
+	u32			length;
+} rndis_tx_t;
+
+typedef struct {
 	device_t		dev;
 	usb_interface_t		*control;
 	usb_interface_t		*data;
 	usb_endpoint_t		*bulk_in;
 	usb_endpoint_t		*bulk_out;
 	u8			*rx_buffer;
-	u8			*tx_buffer;
+	rndis_tx_t		*tx_queue;
+	spin_t			tx_lock;
+	u32			tx_head;
+	u32			tx_count;
 	u32			request_id;
+	u8			tx_active;
+	u8			tx_kicking;
 	u8			running;
 	u8			rx_active;
 	netdev_t		ndev;
@@ -170,6 +188,9 @@ static int	rndis_set(rndis_state_t *state, u32 oid, const void *data,
 		    u32 data_len);
 static int	rndis_initialize(rndis_state_t *state);
 static void	rndis_rx_complete(usb_device_t *usb, void *buffer, u32 length,
+		    int status, void *arg);
+static void	rndis_tx_kick(rndis_state_t *state);
+static void	rndis_tx_complete(usb_device_t *usb, void *buffer, u32 length,
 		    int status, void *arg);
 static int	rndis_transmit(netdev_t *ndev, const u8 *frame, u16 length);
 static int	rndis_poll(netdev_t *ndev);
@@ -331,10 +352,76 @@ rndis_buffers_free(rndis_state_t *state)
 		kmem_free(state->rx_buffer);
 		state->rx_buffer = NULL;
 	}
-	if (state->tx_buffer != NULL) {
-		kmem_free(state->tx_buffer);
-		state->tx_buffer = NULL;
+	if (state->tx_queue != NULL) {
+		kmem_free(state->tx_queue);
+		state->tx_queue = NULL;
 	}
+}
+
+static void
+rndis_tx_kick(rndis_state_t *state)
+{
+	rndis_tx_t	*tx;
+	u32		budget;
+	int		status;
+
+	spin_lock(&state->tx_lock);
+	if (state->tx_kicking) {
+		spin_unlock(&state->tx_lock);
+		return;
+	}
+	state->tx_kicking = 1;
+	for (budget = 0; budget < RNDIS_TX_QUEUE_SIZE; budget++) {
+		if (!state->running || state->tx_active ||
+		    state->tx_count == 0) {
+			break;
+		}
+		tx = &state->tx_queue[state->tx_head];
+		state->tx_active = 1;
+		spin_unlock(&state->tx_lock);
+
+		status = usb_bulk_submit(state->control->device,
+		    state->bulk_out, tx->buffer, tx->length,
+		    rndis_tx_complete, state);
+		spin_lock(&state->tx_lock);
+		if (status != 0) {
+			state->tx_active = 0;
+			break;
+		}
+	}
+	state->tx_kicking = 0;
+	spin_unlock(&state->tx_lock);
+}
+
+static void
+rndis_tx_complete(usb_device_t *usb, void *buffer, u32 length, int status,
+    void *arg)
+{
+	rndis_state_t	*state;
+	rndis_tx_t	*tx;
+
+	(void)usb;
+	state = arg;
+	spin_lock(&state->tx_lock);
+	if (!state->tx_active || state->tx_count == 0) {
+		spin_unlock(&state->tx_lock);
+		return;
+	}
+	tx = &state->tx_queue[state->tx_head];
+	if (buffer != tx->buffer) {
+		spin_unlock(&state->tx_lock);
+		return;
+	}
+	if (status == 0 && length == tx->length) {
+		state->ndev.tx_completed++;
+	} else {
+		state->ndev.tx_dropped++;
+	}
+	state->tx_active = 0;
+	state->tx_head = (state->tx_head + 1) % RNDIS_TX_QUEUE_SIZE;
+	state->tx_count--;
+	spin_unlock(&state->tx_lock);
+	rndis_tx_kick(state);
 }
 
 static void
@@ -387,35 +474,43 @@ rndis_transmit(netdev_t *ndev, const u8 *frame, u16 length)
 {
 	rndis_state_t	*state;
 	rndis_packet_t	*packet;
-	u32		transfer_length;
+	rndis_tx_t	*tx;
+	u32		tail, transfer_length;
 
 	if (ndev == NULL || frame == NULL || length < 60 ||
 	    length > ndev->mtu + 14) {
 		return (-1);
 	}
 	state = ndev->priv;
-	if (state == NULL || !state->running) {
+	if (state == NULL) {
 		return (-1);
 	}
-	packet = (rndis_packet_t *)state->tx_buffer;
+	spin_lock(&state->tx_lock);
+	if (!state->running || state->tx_count == RNDIS_TX_QUEUE_SIZE ||
+	    sizeof(*packet) + length + 1 > RNDIS_TX_BUFFER_SIZE) {
+		ndev->tx_dropped++;
+		spin_unlock(&state->tx_lock);
+		return (-1);
+	}
+	tail = (state->tx_head + state->tx_count) % RNDIS_TX_QUEUE_SIZE;
+	tx = &state->tx_queue[tail];
+	packet = (rndis_packet_t *)tx->buffer;
 	memset(packet, 0, sizeof(*packet));
 	packet->type = RNDIS_MSG_PACKET;
 	packet->length = sizeof(*packet) + length;
 	packet->data_offset = sizeof(*packet) - 8;
 	packet->data_length = length;
-	memcpy(state->tx_buffer + sizeof(*packet), frame, length);
+	memcpy(tx->buffer + sizeof(*packet), frame, length);
 	transfer_length = packet->length;
 	if (state->bulk_out->max_packet_size != 0 &&
 	    transfer_length % state->bulk_out->max_packet_size == 0) {
-		state->tx_buffer[transfer_length++] = 0;
+		tx->buffer[transfer_length++] = 0;
 	}
-	if (usb_bulk_transfer(state->control->device, state->bulk_out,
-	    state->tx_buffer, &transfer_length, 1000) != 0) {
-		ndev->tx_dropped++;
-		return (-1);
-	}
+	tx->length = transfer_length;
+	state->tx_count++;
 	ndev->tx_submitted++;
-	ndev->tx_completed++;
+	spin_unlock(&state->tx_lock);
+	rndis_tx_kick(state);
 	return (0);
 }
 
@@ -427,6 +522,7 @@ rndis_poll(netdev_t *ndev)
 	if (ndev == NULL || (state = ndev->priv) == NULL || !state->running) {
 		return (-1);
 	}
+	rndis_tx_kick(state);
 	if (!state->rx_active && usb_bulk_submit(state->control->device,
 	    state->bulk_in, state->rx_buffer, RNDIS_RX_BUFFER_SIZE,
 	    rndis_rx_complete, state) == 0) {
@@ -552,6 +648,7 @@ rndis_attach(device_t dev)
 	if (state == NULL) {
 		return (-1);
 	}
+	spin_init(&state->tx_lock, "rndis tx", RNDIS_LOCK_LEVEL);
 	state->dev = dev;
 	state->control = interface;
 	state->data = rndis_find_data_interface(interface->device);
@@ -585,9 +682,10 @@ rndis_attach(device_t dev)
 		}
 	}
 	state->rx_buffer = kmem_alloc(RNDIS_RX_BUFFER_SIZE);
-	state->tx_buffer = kmem_alloc(RNDIS_TX_BUFFER_SIZE);
+	state->tx_queue = kmem_calloc(RNDIS_TX_QUEUE_SIZE,
+	    sizeof(*state->tx_queue));
 	if (state->bulk_in == NULL || state->bulk_out == NULL ||
-	    state->rx_buffer == NULL || state->tx_buffer == NULL ||
+	    state->rx_buffer == NULL || state->tx_queue == NULL ||
 	    rndis_initialize(state) != 0 || rndis_query(state,
 	    RNDIS_OID_CURRENT_ADDRESS, state->ndev.mac,
 	    sizeof(state->ndev.mac)) != 0) {

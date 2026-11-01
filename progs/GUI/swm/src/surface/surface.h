@@ -6,12 +6,17 @@
 int swm_surface_role_is_child(uint32_t role);
 int swm_surface_role_is_window(uint32_t role);
 int swm_surface_role_is_panel(uint32_t role);
+int swm_surface_role_is_desktop(uint32_t role);
 
 swm_surface_t *swm_surface_alloc(swm_state_t *swm);
 void swm_surface_free(swm_state_t *swm, swm_surface_t *s);
 swm_surface_t *swm_surface_find(swm_state_t *swm, uint32_t id);
+void swm_surface_drop_all(swm_state_t *swm);
 
-int swm_surface_collect_z_asc(swm_state_t *swm, swm_surface_t **out, int max);
+
+int swm_surface_is_visible(swm_state_t *swm, swm_surface_t *s);
+
+swm_surface_t **swm_surface_z_order(swm_state_t *swm, size_t *count);
 void swm_surface_raise(swm_state_t *swm, swm_surface_t *s);
 void swm_surface_raise_tree(swm_state_t *swm, swm_surface_t *s);
 

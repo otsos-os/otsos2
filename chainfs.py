@@ -6,16 +6,19 @@ import sys
 
 CHAINFS_MAGIC = 0xCAFEBABE
 CHAINFS_CLUSTER_SIZE = 4096
-CHAINFS_MAX_FILENAME = 31
+CHAINFS_MAX_FILENAME = 255
 CHAINFS_EOF_MARKER = 0xFFFFFFFF
 CHAINFS_FREE_BLOCK = 0x00000000
-CHAINFS_MAX_PATH = 256
+CHAINFS_MAX_PATH = 4096
 
 CHAINFS_TYPE_FILE = 0
 CHAINFS_TYPE_DIR = 1
 
+CHAINFS_MODE_FILE = 0o100644
+CHAINFS_MODE_DIR = 0o040755
+
 SUPERBLOCK_STRUCT = struct.Struct("<6I488s")
-ENTRY_STRUCT = struct.Struct("<BB30sIIII12s")
+ENTRY_STRUCT = struct.Struct("<BBH256sQIIQIIIIqqqIII48s")
 
 
 def die(msg):
@@ -59,9 +62,9 @@ class ChainFS:
 
     def _load_superblock(self):
         data = self._read_cluster(0)
-        magic, block_count, ft_blocks, bm_blocks, total_files, root_dir_block, _ = SUPERBLOCK_STRUCT.unpack(
-            data[:512]
-        )
+        values = SUPERBLOCK_STRUCT.unpack(data[:512])
+        magic, block_count, ft_blocks, bm_blocks = values[:4]
+        total_files, root_dir_block = values[4:6]
         if magic != CHAINFS_MAGIC:
             die(f"invalid magic 0x{magic:x}, expected 0x{CHAINFS_MAGIC:x}")
         self.sb = {
@@ -95,9 +98,11 @@ class ChainFS:
         data = self._read_cluster(block)
         start = offset * ENTRY_STRUCT.size
         chunk = data[start : start + ENTRY_STRUCT.size]
-        status, ftype, name_raw, size, start_block, parent_block, nlink, _ = ENTRY_STRUCT.unpack(
-            chunk
-        )
+        values = ENTRY_STRUCT.unpack(chunk)
+        status, ftype, _, name_raw, size, start_block, parent_block = values[:7]
+        inode, nlink, mode, uid, gid = values[7:12]
+        atime, mtime, ctime = values[12:15]
+        atime_nsec, mtime_nsec, ctime_nsec = values[15:18]
         name = name_raw.split(b"\x00", 1)[0].decode("utf-8", "ignore")
         return {
             "status": status,
@@ -106,7 +111,17 @@ class ChainFS:
             "size": size,
             "start_block": start_block,
             "parent_block": parent_block,
+            "inode": inode,
             "nlink": nlink,
+            "mode": mode,
+            "uid": uid,
+            "gid": gid,
+            "atime": atime,
+            "mtime": mtime,
+            "ctime": ctime,
+            "atime_nsec": atime_nsec,
+            "mtime_nsec": mtime_nsec,
+            "ctime_nsec": ctime_nsec,
             "entry_index": index,
             "entry_block": block,
             "entry_offset": offset,
@@ -116,17 +131,28 @@ class ChainFS:
         block = entry["entry_block"]
         offset = entry["entry_offset"]
         data = bytearray(self._read_cluster(block))
-        name_bytes = entry["name"].encode("utf-8")[:30]
-        name_bytes = name_bytes.ljust(30, b"\x00")
+        name_bytes = entry["name"].encode("utf-8")[:255]
+        name_bytes = name_bytes.ljust(256, b"\x00")
         packed = ENTRY_STRUCT.pack(
             entry["status"],
             entry["type"],
+            0,
             name_bytes,
             entry["size"],
             entry["start_block"],
             entry["parent_block"],
+            entry.get("inode", entry["entry_index"] + 1),
             entry.get("nlink", 1),
-            b"\x00" * 12,
+            entry.get("mode", 0),
+            entry.get("uid", 0),
+            entry.get("gid", 0),
+            entry.get("atime", 0),
+            entry.get("mtime", 0),
+            entry.get("ctime", 0),
+            entry.get("atime_nsec", 0),
+            entry.get("mtime_nsec", 0),
+            entry.get("ctime_nsec", 0),
+            b"\x00" * 48,
         )
         start = offset * ENTRY_STRUCT.size
         data[start : start + ENTRY_STRUCT.size] = packed
@@ -144,6 +170,39 @@ class ChainFS:
             if entry["status"] == 0:
                 return entry
         return None
+
+    def _allocate_inode(self):
+        maximum = 0
+        for entry in self._iter_entries():
+            if entry["status"] == 1:
+                maximum = max(maximum, entry["inode"])
+        if maximum == 0xFFFFFFFFFFFFFFFF:
+            die("no free inode numbers")
+        return maximum + 1
+
+    def _sync_inode(self, source):
+        shared = (
+            "type",
+            "size",
+            "start_block",
+            "inode",
+            "nlink",
+            "mode",
+            "uid",
+            "gid",
+            "atime",
+            "mtime",
+            "ctime",
+            "atime_nsec",
+            "mtime_nsec",
+            "ctime_nsec",
+        )
+        for entry in self._iter_entries():
+            if entry["status"] != 1 or entry["inode"] != source["inode"]:
+                continue
+            for field in shared:
+                entry[field] = source[field]
+            self._write_entry(entry)
 
     def _read_block_map_entry(self, block_index):
         entries_per_cluster = CHAINFS_CLUSTER_SIZE // 4
@@ -190,11 +249,14 @@ class ChainFS:
 
     def _split_path(self, path):
         parts = []
-        path = path.strip()
+        if len(path.encode("utf-8")) >= CHAINFS_MAX_PATH:
+            die(f"path too long (max {CHAINFS_MAX_PATH - 1})")
         if path.startswith("/"):
             path = path[1:]
         for comp in path.split("/"):
             if comp:
+                if len(comp.encode("utf-8")) > CHAINFS_MAX_FILENAME:
+                    die(f"filename too long (max {CHAINFS_MAX_FILENAME})")
                 parts.append(comp)
         return parts
 
@@ -206,12 +268,6 @@ class ChainFS:
                 continue
             if entry["parent_block"] == dir_index:
                 return entry
-            # compatibility with buggy parent_block storing entry_block
-            if entry["parent_block"] == entry["entry_block"]:
-                if entry["entry_block"] == self._entry_index_to_block_offset(
-                    dir_index
-                )[0]:
-                    return entry
         return None
 
     def resolve_path(self, path):
@@ -248,11 +304,6 @@ class ChainFS:
                 continue
             if entry["parent_block"] == dir_index:
                 out.append(entry)
-            else:
-                # compatibility with buggy parent_block storing entry_block
-                dir_block = self._entry_index_to_block_offset(dir_index)[0]
-                if entry["parent_block"] == dir_block:
-                    out.append(entry)
         return out
 
     def read_file(self, path):
@@ -279,8 +330,8 @@ class ChainFS:
         parent_path, name = os.path.split(path)
         if name == "":
             die("invalid path")
-        if len(name) > 29:
-            die("filename too long (max 29)")
+        if len(name.encode("utf-8")) > CHAINFS_MAX_FILENAME:
+            die(f"filename too long (max {CHAINFS_MAX_FILENAME})")
 
         parent_index = 0
         if parent_path not in ("", "/"):
@@ -294,15 +345,18 @@ class ChainFS:
             die("path exists and is not a file")
 
         if existing:
-            self._free_block_chain(existing["start_block"])
             entry = existing
+            old_start = existing["start_block"]
         else:
             entry = self._find_free_entry()
             if not entry:
                 die("no free file entries")
+            old_start = None
 
         size = len(payload)
-        blocks_needed = (size + CHAINFS_CLUSTER_SIZE - 1) // CHAINFS_CLUSTER_SIZE
+        blocks_needed = (
+            size + CHAINFS_CLUSTER_SIZE - 1
+        ) // CHAINFS_CLUSTER_SIZE
         if blocks_needed == 0:
             blocks_needed = 1
 
@@ -331,22 +385,71 @@ class ChainFS:
                 "parent_block": parent_index,
             }
         )
-        self._write_entry(entry)
+        if not existing:
+            entry.update(
+                {
+                    "inode": self._allocate_inode(),
+                    "nlink": 1,
+                    "mode": CHAINFS_MODE_FILE,
+                    "uid": 0,
+                    "gid": 0,
+                }
+            )
+            self._write_entry(entry)
+        else:
+            self._sync_inode(entry)
+            self._free_block_chain(old_start)
 
     def delete_file(self, path):
         entry = self.resolve_path(path)
         if not entry or entry["type"] != CHAINFS_TYPE_FILE:
             die("file not found")
-        self._free_block_chain(entry["start_block"])
         entry["status"] = 0
         self._write_entry(entry)
+        if entry["nlink"] == 1:
+            self._free_block_chain(entry["start_block"])
+            return
+        entry["nlink"] -= 1
+        self._sync_inode(entry)
+
+    def link(self, oldpath, newpath):
+        source = self.resolve_path(oldpath)
+        if not source or source["type"] == CHAINFS_TYPE_DIR:
+            die("source is not a linkable file")
+        if self.resolve_path(newpath):
+            die("destination already exists")
+        parent_path, name = os.path.split(newpath)
+        if not name or len(name.encode("utf-8")) > CHAINFS_MAX_FILENAME:
+            die("invalid destination name")
+        parent_index = 0
+        if parent_path not in ("", "/"):
+            parent = self.resolve_path(parent_path)
+            if not parent or parent["type"] != CHAINFS_TYPE_DIR:
+                die("parent directory not found")
+            parent_index = parent["entry_index"]
+        entry = self._find_free_entry()
+        if not entry:
+            die("no free file entries")
+        source["nlink"] += 1
+        linked = source.copy()
+        linked.update(
+            {
+                "entry_index": entry["entry_index"],
+                "entry_block": entry["entry_block"],
+                "entry_offset": entry["entry_offset"],
+                "name": name,
+                "parent_block": parent_index,
+            }
+        )
+        self._write_entry(linked)
+        self._sync_inode(source)
 
     def mkdir(self, path):
         parent_path, name = os.path.split(path.rstrip("/"))
         if name == "":
             die("invalid path")
-        if len(name) > 29:
-            die("name too long (max 29)")
+        if len(name.encode("utf-8")) > CHAINFS_MAX_FILENAME:
+            die(f"name too long (max {CHAINFS_MAX_FILENAME})")
 
         if self.resolve_path(path):
             die("already exists")
@@ -368,8 +471,13 @@ class ChainFS:
                 "type": CHAINFS_TYPE_DIR,
                 "name": name,
                 "size": 0,
-                "start_block": 0,
+                "start_block": CHAINFS_EOF_MARKER,
                 "parent_block": parent_index,
+                "inode": self._allocate_inode(),
+                "nlink": 1,
+                "mode": CHAINFS_MODE_DIR,
+                "uid": 0,
+                "gid": 0,
             }
         )
         self._write_entry(entry)
@@ -398,7 +506,9 @@ class ChainFS:
         block_map_clusters = (
             data_clusters + map_entries_per_cluster - 1
         ) // map_entries_per_cluster
-        data_clusters = total_clusters - 1 - file_table_clusters - block_map_clusters
+        data_clusters = (
+            total_clusters - 1 - file_table_clusters - block_map_clusters
+        )
 
         sb = struct.pack(
             "<6I488s",
@@ -418,11 +528,23 @@ class ChainFS:
         root = ENTRY_STRUCT.pack(
             1,
             CHAINFS_TYPE_DIR,
-            b"/".ljust(30, b"\x00"),
+            0,
+            b"/".ljust(256, b"\x00"),
             0,
             0,
             0xFFFFFFFF,
-            b"\x00" * 16,
+            1,
+            1,
+            CHAINFS_MODE_DIR,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            b"\x00" * 48,
         )
         entries[: ENTRY_STRUCT.size] = root
         self._write_cluster(1, bytes(entries))
@@ -482,6 +604,10 @@ def main():
     rm_p = sub.add_parser("rm")
     rm_p.add_argument("path")
 
+    ln_p = sub.add_parser("link")
+    ln_p.add_argument("oldpath")
+    ln_p.add_argument("newpath")
+
     mk_p = sub.add_parser("mkdir")
     mk_p.add_argument("path")
 
@@ -495,6 +621,15 @@ def main():
     args = parser.parse_args(remaining)
 
     fs = ChainFS(args.image)
+    if args.cmd == "format":
+        with open(args.image, "wb") as image:
+            image.truncate(args.total_blocks * CHAINFS_CLUSTER_SIZE)
+        fs.fd = open(args.image, "r+b")
+        try:
+            fs.format(args.total_blocks, args.max_files)
+        finally:
+            fs.close()
+        return
     fs.open()
     try:
         if args.cmd == "info":
@@ -519,12 +654,12 @@ def main():
             fs.write_file(args.path, data)
         elif args.cmd == "rm":
             fs.delete_file(args.path)
+        elif args.cmd == "link":
+            fs.link(args.oldpath, args.newpath)
         elif args.cmd == "mkdir":
             fs.mkdir(args.path)
         elif args.cmd == "rmdir":
             fs.rmdir(args.path)
-        elif args.cmd == "format":
-            fs.format(args.total_blocks, args.max_files)
     finally:
         fs.close()
 

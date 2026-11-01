@@ -8,6 +8,9 @@ NATIVE_DIR = $(ROOT)/libc/native
 LIBSRAPI_DIR = $(ROOT)/libc/LibSRAPI
 LIBG_DIR = $(ROOT)/libc/LibG
 LIBSVG_DIR = $(ROOT)/libc/LibSVG
+LIBTTF_DIR = $(ROOT)/libc/LibTTF
+LIBIMAGE_DIR = $(ROOT)/libc/LibImage
+LIBARCHIVE_DIR = $(ROOT)/libc/LibArchive
 LIBAS_DIR = $(ROOT)/progs/toolchain/as
 LIBELF_DIR = $(ROOT)/libc/LibELF
 LIBEMIT_DIR = $(ROOT)/libc/LibEmit
@@ -20,13 +23,16 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 	-I$(LIBSRAPI_DIR)/include -I$(LIBG_DIR)/include \
 	-I$(LIBSVG_DIR)/include -I$(SPROT_DIR)/include
 LDFLAGS ?= -m elf_x86_64 -pie --oformat=elf64-x86-64 -nostdlib \
-	-dynamic-linker /lib/drld --export-dynamic
+	-dynamic-linker /usr/lib/drld --export-dynamic
 
 NATIVE_CRT0 = $(NATIVE_DIR)/lib/crt0.o
 NATIVE_SO = $(NATIVE_DIR)/lib/native.so
 LIBSRAPI = $(LIBSRAPI_DIR)/lib/libsrapi.a
 LIBG = $(LIBG_DIR)/lib/libg.a
 LIBSVG = $(LIBSVG_DIR)/lib/libsvg.a
+LIBTTF = $(LIBTTF_DIR)/lib/libttf.a
+LIBIMAGE = $(LIBIMAGE_DIR)/lib/libimage.a
+LIBARCHIVE = $(LIBARCHIVE_DIR)/lib/libarchive.a
 LIBAS = $(LIBAS_DIR)/lib/libas.a
 LIBELF = $(LIBELF_DIR)/lib/libelf.a
 LIBEMIT = $(LIBEMIT_DIR)/lib/libemit.a
@@ -46,7 +52,8 @@ GUI_OBJ = $(GUI_SRC:%.c=build/%.o)
 OBJ = $(CORE_OBJ) $(TUI_OBJ) $(GUI_OBJ)
 DEP = $(OBJ:.o=.d)
 
-LIBS = $(LIBG) $(LIBSVG) $(LIBSPROT) $(LIBSRAPI) $(LIBAS) $(LIBELF) $(LIBEMIT)
+LIBS = $(LIBG) $(LIBTTF) $(LIBSVG) $(LIBIMAGE) $(LIBARCHIVE) \
+	$(LIBSPROT) $(LIBSRAPI) $(LIBAS) $(LIBELF) $(LIBEMIT)
 
 .PHONY: all clean FORCE
 
@@ -60,13 +67,25 @@ $(LIBSRAPI): FORCE
 	@echo "  MAKE    LibSRAPI"
 	@$(MAKE) -C $(LIBSRAPI_DIR)
 
-$(LIBG): $(LIBSRAPI) $(LIBSVG) FORCE
+$(LIBG): $(LIBSRAPI) $(LIBSVG) $(LIBTTF) $(LIBIMAGE) FORCE
 	@echo "  MAKE    LibG"
 	@$(MAKE) -C $(LIBG_DIR)
+
+$(LIBTTF): FORCE
+	@echo "  MAKE    LibTTF"
+	@$(MAKE) -C $(LIBTTF_DIR)
 
 $(LIBSVG): FORCE
 	@echo "  MAKE    LibSVG"
 	@$(MAKE) -C $(LIBSVG_DIR)
+
+$(LIBIMAGE): $(LIBARCHIVE) FORCE
+	@echo "  MAKE    LibImage"
+	@$(MAKE) -C $(LIBIMAGE_DIR)
+
+$(LIBARCHIVE): FORCE
+	@echo "  MAKE    LibArchive"
+	@$(MAKE) -C $(LIBARCHIVE_DIR)
 
 $(LIBAS): FORCE
 	@echo "  MAKE    progs/toolchain/as"

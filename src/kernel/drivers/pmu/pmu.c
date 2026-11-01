@@ -162,7 +162,7 @@ pmu_counter_enabled(u32 counter)
 		return (0);
 	}
 	key = g_pmu_defs[counter].config_key;
-	enabled = cm_get_bool_default("SYSTEM", "Trace.Pmu", key, 1);
+	enabled = cm_get_bool_default(0, "SYSTEM", "Trace.Pmu", key, 1);
 	return (enabled);
 }
 
@@ -230,7 +230,7 @@ pmu_init(void)
 		g_pmu_hw_index[i] = -1;
 	}
 
-	enabled = cm_get_bool_default("SYSTEM", "Trace.Pmu",
+	enabled = cm_get_bool_default(0, "SYSTEM", "Trace.Pmu",
 	    "Enabled", 1);
 	if (!enabled) {
 		g_pmu_initialized = 1;

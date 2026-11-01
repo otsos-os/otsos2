@@ -1,39 +1,90 @@
 /* !DEFINES!
 
 $define %type term_cell as terminal cell structure
-$define %type terminal_app as terminal application state
-$define %func term_present as target present callback
-$define %func term_wait_surface as function with args connection, surface
-$define %func term_init_colors as procedure with args app
-$define %func term_clear_line as procedure with args app, row, start_col, end_col
-$define %func term_clear_screen as procedure with args app, mode
-$define %func term_scroll_up as procedure with args app
-$define %func term_scroll_down as procedure with args app
-$define %func term_put_char as procedure with args app, ch
-$define %func term_handle_csi as procedure with args app, final_char
-$define %func term_process_byte as procedure with args app, byte
-$define %func term_process_output as procedure with args app, buf, len
-$define %func term_translate_key as function with args key, mods, out, max_len
-$define %func term_render as procedure with args app
-$define %func term_handle_event as function with args app, event
-$define %func term_cleanup as procedure with args app
-$define %func main as start with args void
+$define %type terminal_app as GUI terminal state and Con endpoint handles
+
+$define %func term_present as function with args void *userdata, const struct
+	srapi_region *region
+$define %func term_wait_surface as function with args sprot_connection_t
+	*connection, sprot_surface_t *surface
+$define %func term_init_colors as procedure with args struct terminal_app *app
+$define %func term_grid_create as function with args uint32_t cols, uint32_t
+	rows, size_t *mapped_size
+$define %func term_row as function with args struct terminal_app *app, uint32_t
+	row
+$define %func term_clear_line as procedure with args struct terminal_app *app,
+	int row, int start_col, int end_col
+$define %func term_clear_screen as procedure with args struct terminal_app *app,
+	int mode
+$define %func term_scroll_up as procedure with args struct terminal_app *app
+$define %func term_scroll_down as procedure with args struct terminal_app *app
+$define %func term_put_char as procedure with args struct terminal_app *app,
+	uint32_t ch
+$define %func term_handle_csi as procedure with args struct terminal_app *app,
+	char final_char
+$define %func term_process_byte as procedure with args struct terminal_app *app,
+	unsigned char b
+$define %func term_process_output as procedure with args struct terminal_app
+	*app, const char *buf, size_t len
+$define %func term_translate_key as function with args uint32_t key, uint32_t
+	mods, char *out, size_t max_len
+$define %func term_draw_cell as procedure with args struct terminal_app *app,
+	uint32_t r, uint32_t c
+$define %func term_draw_cursor as procedure with args struct terminal_app *app
+$define %func term_render as procedure with args struct terminal_app *app
+$define %func term_resize as procedure with args struct terminal_app *app,
+	uint32_t width, uint32_t height
+$define %func term_io_interest as function with args struct terminal_app *app,
+	int16_t filter, uint16_t flags
+$define %func term_write_arm as function with args struct terminal_app *app
+$define %func term_io_events as function with args struct terminal_app *app
+$define %func term_queue_input as function with args struct terminal_app *app,
+	const void *data, size_t length
+$define %func term_flush_input as function with args struct terminal_app *app
+$define %func term_child_environment as function with args char **environment
+$define %func term_handle_event as function with args struct terminal_app *app,
+	const sprot_event_t *event
+$define %func term_cleanup as procedure with args struct terminal_app *app
+$define %func main as start with args int argc, char **arguments, char
+	**environment
 
 */
 
 /* !SPACE!
 
-$space %internal term_present, term_wait_surface, term_init_colors
-$space %internal term_clear_line, term_clear_screen, term_scroll_up
-$space %internal term_scroll_down, term_put_char, term_handle_csi
-$space %internal term_process_byte, term_process_output
-$space %internal term_translate_key, term_render, term_handle_event
+$space %internal term_present
+$space %internal term_wait_surface
+$space %internal term_init_colors
+$space %internal term_grid_create
+$space %internal term_row
+$space %internal term_clear_line
+$space %internal term_clear_screen
+$space %internal term_scroll_up
+$space %internal term_scroll_down
+$space %internal term_put_char
+$space %internal term_handle_csi
+$space %internal term_process_byte
+$space %internal term_process_output
+$space %internal term_translate_key
+$space %internal term_draw_cell
+$space %internal term_draw_cursor
+$space %internal term_render
+$space %internal term_resize
+$space %internal term_io_interest
+$space %internal term_write_arm
+$space %internal term_io_events
+$space %internal term_queue_input
+$space %internal term_flush_input
+$space %internal term_child_environment
+$space %internal term_handle_event
 $space %internal term_cleanup
 $space %export main
 
 */
 
 /*
+ * BSD 2-Clause License
+ *
  * Copyright (c) 2026, otsos team
  *
  * Redistribution and use in source and binary forms, with or without
@@ -49,7 +100,13 @@ $space %export main
  * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
  * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
  * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 #include <libg.h>
@@ -57,6 +114,7 @@ $space %export main
 #include <sprot/client.h>
 #include <sprot/sprot.h>
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,6 +131,7 @@ $space %export main
 #define TERM_MAX_PARAMS		16
 #define TERM_BLINK_INTERVAL	500
 #define TERM_READ_BUF_SIZE	1024
+#define TERM_OUTPUT_BATCH 8
 
 #define TERM_FLAG_BOLD		0x01
 #define TERM_FLAG_INVERSE	0x02
@@ -165,20 +224,26 @@ $space %export main
 struct term_cell {
 	uint32_t	fg;
 	uint32_t	bg;
-	uint16_t	ch;
+	uint32_t	ch;
 	uint8_t		flags;
 };
 
 struct terminal_app {
+	struct api_con_create console;
+	uint8_t *pending_input;
+	size_t input_head, input_length, input_capacity;
 	sprot_connection_t	*conn;
 	sprot_surface_t		*surface;
 	libg_context_t		*ui;
+	struct term_cell	*cells;
+	size_t			cells_size;
 	uint32_t		width;
 	uint32_t		height;
 	uint32_t		cols;
 	uint32_t		rows;
-	int			master_fd;
-	int			pts_id;
+	int host_handle;
+	int io_queue, write_armed, write_ready, read_ready;
+	int child_handle;
 	int			child_pid;
 	int			running;
 	int			dirty;
@@ -201,11 +266,13 @@ struct terminal_app {
 	uint32_t		default_fg;
 	uint32_t		default_bg;
 	uint32_t		palette[16];
+	uint32_t		utf8_value;
+	uint32_t		utf8_min;
+	uint8_t			utf8_left;
 	int			esc_state;
 	int			esc_params[TERM_MAX_PARAMS];
 	int			esc_param_count;
 	int			esc_private;
-	struct term_cell	cells[TERM_MAX_ROWS][TERM_MAX_COLS];
 };
 
 static int
@@ -222,7 +289,7 @@ term_present(void *userdata, const struct srapi_region *region)
 	height = sprot_surface_height(surface);
 	if (region != NULL) {
 		if (sprot_damage(surface, region->x, region->y, region->width,
-		    region->height) != 0) {
+			    region->height) != 0) {
 			return (-1);
 		}
 	} else if (sprot_damage(surface, 0, 0, width, height) != 0) {
@@ -249,7 +316,7 @@ term_wait_surface(sprot_connection_t *connection, sprot_surface_t *surface)
 			continue;
 		}
 		if (event.kind == SPROT_EVENT_SURFACE_CREATED &&
-		    sprot_surface_id(surface) != 0) {
+			sprot_surface_id(surface) != 0) {
 			return (0);
 		}
 		if (event.kind == SPROT_EVENT_DISCONNECT) {
@@ -286,9 +353,37 @@ term_init_colors(struct terminal_app *app)
 	app->cur_flags = 0;
 }
 
+static struct term_cell *
+term_grid_create(uint32_t cols, uint32_t rows, size_t *mapped_size)
+{
+	struct mem_map_args args;
+	size_t size;
+
+	if (cols == 0 || rows == 0 || cols > TERM_MAX_COLS ||
+		rows > TERM_MAX_ROWS) {
+		return (NULL);
+	}
+	size = (size_t)cols * rows * sizeof(struct term_cell);
+	size = (size + 4095) & ~(size_t)4095;
+	memset(&args, 0, sizeof(args));
+	args.length = size;
+	args.prot = API_MAP_READ | API_MAP_WRITE;
+	args.flags = API_MAP_PRIVATE | API_MAP_ANON;
+	args.fd = -1;
+	*mapped_size = size;
+	return (memMap(&args));
+}
+
+static struct term_cell *
+term_row(struct terminal_app *app, uint32_t row)
+{
+	return (app->cells + (size_t)row * app->cols);
+}
+
 static void
 term_clear_line(struct terminal_app *app, int row, int start_col, int end_col)
 {
+	struct term_cell *line;
 	int	c;
 
 	if (row < 0 || row >= (int)app->rows) {
@@ -300,11 +395,12 @@ term_clear_line(struct terminal_app *app, int row, int start_col, int end_col)
 	if (end_col > (int)app->cols) {
 		end_col = (int)app->cols;
 	}
+	line = term_row(app, (uint32_t)row);
 	for (c = start_col; c < end_col; c++) {
-		app->cells[row][c].ch = ' ';
-		app->cells[row][c].fg = app->cur_fg;
-		app->cells[row][c].bg = app->cur_bg;
-		app->cells[row][c].flags = 0;
+		line[c].ch = ' ';
+		line[c].fg = app->cur_fg;
+		line[c].bg = app->cur_bg;
+		line[c].flags = 0;
 	}
 }
 
@@ -340,8 +436,8 @@ term_scroll_up(struct terminal_app *app)
 	int	r;
 
 	for (r = 0; r < (int)app->rows - 1; r++) {
-		memcpy(app->cells[r], app->cells[r + 1],
-		    sizeof(struct term_cell) * app->cols);
+		memcpy(term_row(app, r), term_row(app, r + 1),
+			sizeof(struct term_cell) * app->cols);
 	}
 	term_clear_line(app, (int)app->rows - 1, 0, (int)app->cols);
 }
@@ -352,15 +448,17 @@ term_scroll_down(struct terminal_app *app)
 	int	r;
 
 	for (r = (int)app->rows - 1; r > 0; r--) {
-		memcpy(app->cells[r], app->cells[r - 1],
-		    sizeof(struct term_cell) * app->cols);
+		memcpy(term_row(app, r), term_row(app, r - 1),
+			sizeof(struct term_cell) * app->cols);
 	}
 	term_clear_line(app, 0, 0, (int)app->cols);
 }
 
 static void
-term_put_char(struct terminal_app *app, char ch)
+term_put_char(struct terminal_app *app, uint32_t ch)
 {
+	struct term_cell *cell;
+
 	if (ch == '\r') {
 		app->cursor_x = 0;
 		return;
@@ -387,7 +485,7 @@ term_put_char(struct terminal_app *app, char ch)
 		}
 		return;
 	}
-	if (ch == '\a') {
+	if (ch < 0x20 || (ch >= 0x7f && ch <= 0x9f)) {
 		return;
 	}
 
@@ -401,12 +499,12 @@ term_put_char(struct terminal_app *app, char ch)
 	}
 
 	if (app->cursor_y >= 0 && app->cursor_y < (int)app->rows &&
-	    app->cursor_x >= 0 && app->cursor_x < (int)app->cols) {
-		app->cells[app->cursor_y][app->cursor_x].ch =
-		    (uint16_t)(unsigned char)ch;
-		app->cells[app->cursor_y][app->cursor_x].fg = app->cur_fg;
-		app->cells[app->cursor_y][app->cursor_x].bg = app->cur_bg;
-		app->cells[app->cursor_y][app->cursor_x].flags = app->cur_flags;
+		app->cursor_x >= 0 && app->cursor_x < (int)app->cols) {
+		cell = &term_row(app, app->cursor_y)[app->cursor_x];
+		cell->ch = ch;
+		cell->fg = app->cur_fg;
+		cell->bg = app->cur_bg;
+		cell->flags = app->cur_flags;
 		app->cursor_x++;
 	}
 }
@@ -414,6 +512,7 @@ term_put_char(struct terminal_app *app, char ch)
 static void
 term_handle_csi(struct terminal_app *app, char final_char)
 {
+	struct term_cell *line;
 	int	p1, p2, i, p;
 
 	p1 = app->esc_param_count > 0 ? app->esc_params[0] : 0;
@@ -446,8 +545,12 @@ term_handle_csi(struct terminal_app *app, char final_char)
 			} else if (p == 27) {
 				app->cur_flags &= ~TERM_FLAG_INVERSE;
 			} else if (p >= 30 && p <= 37) {
-				app->cur_fg = app->palette[p - 30 +
-				    ((app->cur_flags & TERM_FLAG_BOLD) ? 8 : 0)];
+				app->cur_fg =
+					app->palette[p - 30 +
+						     ((app->cur_flags &
+							      TERM_FLAG_BOLD)
+								     ? 8
+								     : 0)];
 			} else if (p == 39) {
 				app->cur_fg = app->default_fg;
 			} else if (p >= 40 && p <= 47) {
@@ -479,15 +582,19 @@ term_handle_csi(struct terminal_app *app, char final_char)
 		}
 		break;
 	case 'B':
-		app->cursor_y += (p1 > 0 ? p1 : 1);
-		if (app->cursor_y >= (int)app->rows) {
+		p = p1 > 0 ? p1 : 1;
+		if (p >= (int)app->rows - app->cursor_y) {
 			app->cursor_y = (int)app->rows - 1;
+		} else {
+			app->cursor_y += p;
 		}
 		break;
 	case 'C':
-		app->cursor_x += (p1 > 0 ? p1 : 1);
-		if (app->cursor_x >= (int)app->cols) {
+		p = p1 > 0 ? p1 : 1;
+		if (p >= (int)app->cols - app->cursor_x) {
 			app->cursor_x = (int)app->cols - 1;
+		} else {
+			app->cursor_x += p;
 		}
 		break;
 	case 'D':
@@ -514,34 +621,45 @@ term_handle_csi(struct terminal_app *app, char final_char)
 	case 'K':
 		if (p1 == 0) {
 			term_clear_line(app, app->cursor_y, app->cursor_x,
-			    app->cols);
+				app->cols);
 		} else if (p1 == 1) {
 			term_clear_line(app, app->cursor_y, 0,
-			    app->cursor_x + 1);
+				app->cursor_x + 1);
 		} else {
 			term_clear_line(app, app->cursor_y, 0, app->cols);
 		}
 		break;
 	case 'L':
 		p = p1 > 0 ? p1 : 1;
+		if (p > (int)app->rows) {
+			p = (int)app->rows;
+		}
 		while (p-- > 0) {
 			term_scroll_down(app);
 		}
 		break;
 	case 'M':
 		p = p1 > 0 ? p1 : 1;
+		if (p > (int)app->rows) {
+			p = (int)app->rows;
+		}
 		while (p-- > 0) {
 			term_scroll_up(app);
 		}
 		break;
 	case 'P':
+		if (app->cursor_y < 0 || app->cursor_y >= (int)app->rows ||
+			app->cursor_x < 0 || app->cursor_x >= (int)app->cols) {
+			break;
+		}
 		p = p1 > 0 ? p1 : 1;
-		if (app->cursor_x + p > (int)app->cols) {
+		if (p > (int)app->cols - app->cursor_x) {
 			p = (int)app->cols - app->cursor_x;
 		}
-		memmove(&app->cells[app->cursor_y][app->cursor_x],
-		    &app->cells[app->cursor_y][app->cursor_x + p],
-		    sizeof(struct term_cell) * (app->cols - app->cursor_x - p));
+		line = term_row(app, app->cursor_y);
+		memmove(&line[app->cursor_x], &line[app->cursor_x + p],
+			sizeof(struct term_cell) *
+				(app->cols - app->cursor_x - p));
 		term_clear_line(app, app->cursor_y, app->cols - p, app->cols);
 		break;
 	case 's':
@@ -570,11 +688,40 @@ term_handle_csi(struct terminal_app *app, char final_char)
 static void
 term_process_byte(struct terminal_app *app, unsigned char b)
 {
+	int *param;
+	int digit;
+
 	if (app->esc_state == ESC_STATE_NONE) {
+		if (app->utf8_left != 0) {
+			if ((b & 0xc0) == 0x80) {
+				app->utf8_value =
+					(app->utf8_value << 6) | (b & 0x3f);
+				if (--app->utf8_left == 0) {
+					if (app->utf8_value < app->utf8_min ||
+						app->utf8_value > 0x10ffff ||
+						(app->utf8_value >= 0xd800 &&
+							app->utf8_value <=
+								0xdfff)) {
+						app->utf8_value = 0xfffd;
+					}
+					term_put_char(app, app->utf8_value);
+				}
+				return;
+			}
+			app->utf8_left = 0;
+			term_put_char(app, 0xfffd);
+		}
 		if (b == 0x1b) {
 			app->esc_state = ESC_STATE_ESC;
+		} else if (b < 0x80) {
+			term_put_char(app, b);
+		} else if (b >= 0xc2 && b <= 0xf4) {
+			app->utf8_left = b < 0xe0 ? 1 : (b < 0xf0 ? 2 : 3);
+			app->utf8_min =
+				b < 0xe0 ? 0x80 : (b < 0xf0 ? 0x800 : 0x10000);
+			app->utf8_value = b & (0x7f >> app->utf8_left);
 		} else {
-			term_put_char(app, (char)b);
+			term_put_char(app, 0xfffd);
 		}
 	} else if (app->esc_state == ESC_STATE_ESC) {
 		if (b == '[') {
@@ -594,9 +741,13 @@ term_process_byte(struct terminal_app *app, unsigned char b)
 			if (app->esc_param_count == 0) {
 				app->esc_param_count = 1;
 			}
-			app->esc_params[app->esc_param_count - 1] =
-			    app->esc_params[app->esc_param_count - 1] * 10 +
-			    (b - '0');
+			param = &app->esc_params[app->esc_param_count - 1];
+			digit = b - '0';
+			if (*param <= (INT32_MAX - digit) / 10) {
+				*param = *param * 10 + digit;
+			} else {
+				*param = INT32_MAX;
+			}
 		} else if (b == ';') {
 			if (app->esc_param_count < TERM_MAX_PARAMS) {
 				app->esc_param_count++;
@@ -627,109 +778,90 @@ term_process_output(struct terminal_app *app, const char *buf, size_t len)
 static size_t
 term_translate_key(uint32_t key, uint32_t mods, char *out, size_t max_len)
 {
-	int	shift, caps, ctrl;
-	char	ch;
+	int ctrl;
 
-	if (!out || max_len < 8) {
+	if (out == NULL || max_len < 8) {
 		return (0);
 	}
-	shift = (mods & MOD_SHIFT) != 0;
-	caps = (mods & MOD_CAPS) != 0;
 	ctrl = (mods & MOD_CTRL) != 0;
-
-	if (key >= KEY_A && key <= KEY_Z) {
-		ch = (char)('a' + (key - KEY_A));
-		if (ctrl) {
-			out[0] = (char)(ch - 'a' + 1);
-			return (1);
-		}
-		if (shift ^ caps) {
-			ch = (char)(ch - 32);
-		}
-		out[0] = ch;
+	if (ctrl && key >= KEY_A && key <= KEY_Z) {
+		out[0] = (char)(key - KEY_A + 1);
 		return (1);
 	}
-
-	switch (key) {
-	case KEY_1: out[0] = shift ? '!' : '1'; return (1);
-	case KEY_2:
-		if (ctrl) {
-			out[0] = 0x00;
+	if (ctrl) {
+		switch (key) {
+		case KEY_2:
+		case KEY_SPACE:
+			out[0] = 0;
 			return (1);
-		}
-		out[0] = shift ? '@' : '2';
-		return (1);
-	case KEY_3: out[0] = shift ? '#' : '3'; return (1);
-	case KEY_4: out[0] = shift ? '$' : '4'; return (1);
-	case KEY_5: out[0] = shift ? '%' : '5'; return (1);
-	case KEY_6:
-		if (ctrl) {
+		case KEY_LEFTBRACE:
+			out[0] = 0x1b;
+			return (1);
+		case KEY_BACKSLASH:
+			out[0] = 0x1c;
+			return (1);
+		case KEY_RIGHTBRACE:
+			out[0] = 0x1d;
+			return (1);
+		case KEY_6:
 			out[0] = 0x1e;
 			return (1);
+		case KEY_MINUS:
+		case KEY_SLASH:
+			out[0] = 0x1f;
+			return (1);
+		default:
+			break;
 		}
-		out[0] = shift ? '^' : '6';
-		return (1);
-	case KEY_7: out[0] = shift ? '&' : '7'; return (1);
-	case KEY_8: out[0] = shift ? '*' : '8'; return (1);
-	case KEY_9: out[0] = shift ? '(' : '9'; return (1);
-	case KEY_0: out[0] = shift ? ')' : '0'; return (1);
+	}
+	/* Printable input arrives separately, already translated by SWM. */
+	switch (key) {
 	case KEY_ENTER:
 	case KEY_KP_ENTER:
 		out[0] = '\r';
 		return (1);
 	case KEY_ESC:
-		out[0] = '\x1b';
+		out[0] = 0x1b;
 		return (1);
 	case KEY_BACKSPACE:
-		out[0] = '\x7f';
+		out[0] = 0x7f;
 		return (1);
 	case KEY_TAB:
 		out[0] = '\t';
 		return (1);
-	case KEY_SPACE:
-		out[0] = ' ';
-		return (1);
-	case KEY_MINUS:
-		if (ctrl) {
-			out[0] = 0x1f;
-			return (1);
-		}
-		out[0] = shift ? '_' : '-';
-		return (1);
-	case KEY_EQUAL: out[0] = shift ? '+' : '='; return (1);
-	case KEY_LEFTBRACE:
-		if (ctrl) {
-			out[0] = 0x1b;
-			return (1);
-		}
-		out[0] = shift ? '{' : '[';
-		return (1);
-	case KEY_RIGHTBRACE:
-		if (ctrl) {
-			out[0] = 0x1d;
-			return (1);
-		}
-		out[0] = shift ? '}' : ']';
-		return (1);
-	case KEY_BACKSLASH:
-		if (ctrl) {
-			out[0] = 0x1c;
-			return (1);
-		}
-		out[0] = shift ? '|' : '\\';
-		return (1);
-	case KEY_SEMICOLON: out[0] = shift ? ':' : ';'; return (1);
-	case KEY_APOSTROPHE: out[0] = shift ? '"' : '\''; return (1);
-	case KEY_GRAVE: out[0] = shift ? '~' : '`'; return (1);
-	case KEY_COMMA: out[0] = shift ? '<' : ','; return (1);
-	case KEY_DOT: out[0] = shift ? '>' : '.'; return (1);
-	case KEY_SLASH:
-		if (ctrl) {
-			out[0] = 0x1f;
-			return (1);
-		}
-		out[0] = shift ? '?' : '/';
-		return (1);
+	case KEY_F1:
+		memcpy(out, "\033OP", 3);
+		return (3);
+	case KEY_F2:
+		memcpy(out, "\033OQ", 3);
+		return (3);
+	case KEY_F3:
+		memcpy(out, "\033OR", 3);
+		return (3);
+	case KEY_F4:
+		memcpy(out, "\033OS", 3);
+		return (3);
+	case KEY_F5:
+		memcpy(out, "\033[15~", 5);
+		return (5);
+	case KEY_F6:
+		memcpy(out, "\033[17~", 5);
+		return (5);
+	case KEY_F7:
+		memcpy(out, "\033[18~", 5);
+		return (5);
+	case KEY_F8:
+		memcpy(out, "\033[19~", 5);
+		return (5);
+	case KEY_F9:
+		memcpy(out, "\033[20~", 5);
+		return (5);
+	case KEY_F10:
+		memcpy(out, "\033[21~", 5);
+		return (5);
+	case KEY_F12:
+		memcpy(out, "\033[24~", 5);
+		return (5);
 	case KEY_UP:
 		memcpy(out, "\033[A", 3);
 		return (3);
@@ -760,21 +892,6 @@ term_translate_key(uint32_t key, uint32_t mods, char *out, size_t max_len)
 	case KEY_DELETE:
 		memcpy(out, "\033[3~", 4);
 		return (4);
-	case KEY_KP_0: out[0] = '0'; return (1);
-	case KEY_KP_1: out[0] = '1'; return (1);
-	case KEY_KP_2: out[0] = '2'; return (1);
-	case KEY_KP_3: out[0] = '3'; return (1);
-	case KEY_KP_4: out[0] = '4'; return (1);
-	case KEY_KP_5: out[0] = '5'; return (1);
-	case KEY_KP_6: out[0] = '6'; return (1);
-	case KEY_KP_7: out[0] = '7'; return (1);
-	case KEY_KP_8: out[0] = '8'; return (1);
-	case KEY_KP_9: out[0] = '9'; return (1);
-	case KEY_KP_DOT: out[0] = '.'; return (1);
-	case KEY_KP_SLASH: out[0] = '/'; return (1);
-	case KEY_KP_ASTERISK: out[0] = '*'; return (1);
-	case KEY_KP_MINUS: out[0] = '-'; return (1);
-	case KEY_KP_PLUS: out[0] = '+'; return (1);
 	default:
 		return (0);
 	}
@@ -785,14 +902,14 @@ term_draw_cell(struct terminal_app *app, uint32_t r, uint32_t c)
 {
 	struct term_cell	*cell;
 	libg_rect_t		rect;
-	char			str[2];
+	char			str[LIBG_UTF8_MAX + 1];
 	uint32_t		fg, bg;
 	int32_t			px, py;
 
 	if (r >= app->rows || c >= app->cols) {
 		return;
 	}
-	cell = &app->cells[r][c];
+	cell = &term_row(app, r)[c];
 	px = (int32_t)(TERM_PAD_X + c * TERM_CELL_W);
 	py = (int32_t)(TERM_PAD_Y + r * TERM_CELL_H);
 
@@ -809,14 +926,13 @@ term_draw_cell(struct terminal_app *app, uint32_t r, uint32_t c)
 	rect.height = TERM_CELL_H;
 	libgFillRect(app->ui, rect, bg);
 
-	if (cell->ch > ' ' && cell->ch < 127) {
-		str[0] = (char)cell->ch;
-		str[1] = '\0';
+	if (cell->ch > ' ') {
+		str[libgUtf8Encode(cell->ch, str)] = '\0';
 		libgText(app->ui, px + 1, py + 4, str, fg);
 	}
 	if ((cell->flags & TERM_FLAG_UNDERLINE) != 0) {
 		libgLine(app->ui, px, py + TERM_CELL_H - 2,
-		    px + TERM_CELL_W - 1, py + TERM_CELL_H - 2, fg);
+			px + TERM_CELL_W - 1, py + TERM_CELL_H - 2, fg);
 	}
 }
 
@@ -827,8 +943,8 @@ term_draw_cursor(struct terminal_app *app)
 	libg_rect_t	bar;
 
 	if (!app->cursor_visible || !app->cursor_blink_state ||
-	    app->cursor_y < 0 || app->cursor_y >= (int)app->rows ||
-	    app->cursor_x < 0 || app->cursor_x >= (int)app->cols) {
+		app->cursor_y < 0 || app->cursor_y >= (int)app->rows ||
+		app->cursor_x < 0 || app->cursor_x >= (int)app->cols) {
 		return;
 	}
 	cursor_rect.x = (int32_t)(TERM_PAD_X + app->cursor_x * TERM_CELL_W);
@@ -850,7 +966,7 @@ term_draw_cursor(struct terminal_app *app)
 static void
 term_render(struct terminal_app *app)
 {
-	char			str[2];
+	char			str[LIBG_UTF8_MAX + 1];
 	libg_rect_t		rect;
 	struct term_cell	*cell;
 	uint32_t		fg, bg;
@@ -861,10 +977,10 @@ term_render(struct terminal_app *app)
 		app->cursor_only = 0;
 		if (app->prev_cursor_drawn) {
 			term_draw_cell(app, (uint32_t)app->prev_cursor_y,
-			    (uint32_t)app->prev_cursor_x);
+				(uint32_t)app->prev_cursor_x);
 		}
 		term_draw_cell(app, (uint32_t)app->cursor_y,
-		    (uint32_t)app->cursor_x);
+			(uint32_t)app->cursor_x);
 		term_draw_cursor(app);
 		app->prev_cursor_x = app->cursor_x;
 		app->prev_cursor_y = app->cursor_y;
@@ -879,11 +995,10 @@ term_render(struct terminal_app *app)
 	rect.height = (int32_t)app->height;
 	libgFillRect(app->ui, rect, app->default_bg);
 
-	str[1] = '\0';
 	for (r = 0; r < app->rows; r++) {
 		py = (int32_t)(TERM_PAD_Y + r * TERM_CELL_H);
 		for (c = 0; c < app->cols; c++) {
-			cell = &app->cells[r][c];
+			cell = &term_row(app, r)[c];
 			px = (int32_t)(TERM_PAD_X + c * TERM_CELL_W);
 
 			fg = cell->fg;
@@ -901,15 +1016,15 @@ term_render(struct terminal_app *app)
 				libgFillRect(app->ui, rect, bg);
 			}
 
-			if (cell->ch > ' ' && cell->ch < 127) {
-				str[0] = (char)cell->ch;
+			if (cell->ch > ' ') {
+				str[libgUtf8Encode(cell->ch, str)] = '\0';
 				libgText(app->ui, px + 1, py + 4, str, fg);
 			}
 
 			if ((cell->flags & TERM_FLAG_UNDERLINE) != 0) {
 				libgLine(app->ui, px, py + TERM_CELL_H - 2,
-				    px + TERM_CELL_W - 1, py + TERM_CELL_H - 2,
-				    fg);
+					px + TERM_CELL_W - 1,
+					py + TERM_CELL_H - 2, fg);
 			}
 		}
 	}
@@ -925,42 +1040,102 @@ term_render(struct terminal_app *app)
 static void
 term_resize(struct terminal_app *app, uint32_t width, uint32_t height)
 {
-	libg_style_t style;
-	struct api_winsize ws;
-	uint32_t new_cols, new_rows;
+	struct term_cell blank;
+	struct api_con_size ws;
+	struct term_cell *cells;
+	void *pixels;
+	size_t mapped_size, index, count;
+	uint32_t new_cols, new_rows, old_cols, old_rows, row, shift;
+	uint32_t copy_cols, copy_rows;
+	int changed;
 
 	if (width == 0 || height == 0) {
 		return;
 	}
-	if (width == app->width && height == app->height) {
-		return;
-	}
-	new_cols = (width - 2 * TERM_PAD_X) / TERM_CELL_W;
-	new_rows = (height - 2 * TERM_PAD_Y) / TERM_CELL_H;
+	new_cols = width > 2 * TERM_PAD_X
+			   ? (width - 2 * TERM_PAD_X) / TERM_CELL_W
+			   : 1;
+	new_rows = height > 2 * TERM_PAD_Y
+			   ? (height - 2 * TERM_PAD_Y) / TERM_CELL_H
+			   : 1;
 	if (new_cols > TERM_MAX_COLS) {
 		new_cols = TERM_MAX_COLS;
 	}
 	if (new_rows > TERM_MAX_ROWS) {
 		new_rows = TERM_MAX_ROWS;
 	}
-	if (new_cols < 10) {
-		new_cols = 10;
+	if (new_cols == 0) {
+		new_cols = 1;
 	}
-	if (new_rows < 4) {
-		new_rows = 4;
+	if (new_rows == 0) {
+		new_rows = 1;
 	}
+	old_cols = app->cols;
+	old_rows = app->rows;
+	changed = width != app->width || height != app->height;
+	/* Keep the current prompt visible when the bottom rows disappear. */
+	shift = app->cursor_y >= (int)new_rows
+			? (uint32_t)app->cursor_y - new_rows + 1
+			: 0;
+	if (shift >= old_rows) {
+		shift = old_rows - 1;
+	}
+	cells = app->cells;
+	mapped_size = app->cells_size;
+	if (new_cols != old_cols || new_rows != old_rows) {
+		cells = term_grid_create(new_cols, new_rows, &mapped_size);
+		if (cells == NULL) {
+			return;
+		}
+		memset(&blank, 0, sizeof(blank));
+		blank.ch = ' ';
+		blank.fg = app->cur_fg;
+		blank.bg = app->cur_bg;
+		count = (size_t)new_cols * new_rows;
+		for (index = 0; index < count; index++) {
+			cells[index] = blank;
+		}
+		copy_cols = new_cols < old_cols ? new_cols : old_cols;
+		copy_rows = old_rows - shift;
+		if (copy_rows > new_rows) {
+			copy_rows = new_rows;
+		}
+		for (row = 0; row < copy_rows; row++) {
+			memcpy(cells + (size_t)row * new_cols,
+				term_row(app, row + shift),
+				(size_t)copy_cols * sizeof(*cells));
+		}
+	}
+	pixels = sprot_surface_pixels(app->surface);
 	if (sprot_resize_surface(app->surface, width, height) != 0) {
+		if (cells != app->cells) {
+			(void)memUnmap(cells, mapped_size);
+		}
 		return;
 	}
-	if (app->ui != NULL) {
-		libgDestroy(app->ui);
-		app->ui = NULL;
+	if (!changed && pixels == sprot_surface_pixels(app->surface) &&
+		cells == app->cells) {
+		return;
 	}
-	libgDefaultStyle(&style);
-	style.background = app->default_bg;
-	(void)libgCreateForTarget(sprot_surface_pixels(app->surface), width, height,
-	    sprot_surface_stride(app->surface), term_present, app->surface,
-	    &style, &app->ui);
+	if (libgResizeTarget(app->ui, sprot_surface_pixels(app->surface), width,
+		    height, sprot_surface_stride(app->surface)) != LIBG_OK) {
+		if (cells != app->cells) {
+			(void)memUnmap(cells, mapped_size);
+		}
+		app->running = 0;
+		return;
+	}
+	if (cells != app->cells) {
+		(void)memUnmap(app->cells, app->cells_size);
+		app->cells = cells;
+		app->cells_size = mapped_size;
+	}
+	if (shift != 0) {
+		app->cursor_y -= (int)shift;
+		app->saved_y = app->saved_y > (int)shift
+				       ? app->saved_y - (int)shift
+				       : 0;
+	}
 	app->width = width;
 	app->height = height;
 	app->cols = new_cols;
@@ -971,17 +1146,178 @@ term_resize(struct terminal_app *app, uint32_t width, uint32_t height)
 	if (app->cursor_y >= (int)app->rows) {
 		app->cursor_y = (int)app->rows - 1;
 	}
-	if (app->master_fd >= 0) {
-		ws.ws_col = (uint16_t)app->cols;
-		ws.ws_row = (uint16_t)app->rows;
-		ws.ws_xpixel = (uint16_t)app->width;
-		ws.ws_ypixel = (uint16_t)app->height;
-		(void)entityIoctl(app->master_fd, API_TIOCSWINSZ, &ws);
+	if (app->saved_x >= (int)new_cols) {
+		app->saved_x = (int)new_cols - 1;
 	}
-	term_clear_screen(app, 2);
+	if (app->saved_y >= (int)new_rows) {
+		app->saved_y = (int)new_rows - 1;
+	}
+	if (changed && app->host_handle >= 0) {
+		ws.cols = (uint16_t)app->cols;
+		ws.rows = (uint16_t)app->rows;
+		ws.xpixel = (uint16_t)app->width;
+		ws.ypixel = (uint16_t)app->height;
+		(void)conSetSize(app->console.control, &ws);
+	}
 	app->cursor_only = 0;
 	app->prev_cursor_drawn = 0;
 	app->dirty = 1;
+}
+
+static int
+term_io_interest(struct terminal_app *app, int16_t filter, uint16_t flags)
+{
+	struct kevent change, receipt;
+
+	memset(&change, 0, sizeof(change));
+	memset(&receipt, 0, sizeof(receipt));
+	change.ident = (uint64_t)app->host_handle;
+	change.filter = filter;
+	change.flags = flags | EV_RECEIPT;
+	if (eventWait(app->io_queue, &change, 1, &receipt, 1, 0) < 0) {
+		return (-1);
+	}
+	return ((receipt.flags & EV_ERROR) && receipt.data == 0 ? 0 : -1);
+}
+
+static int
+term_write_arm(struct terminal_app *app)
+{
+	if (app->write_armed || app->write_ready || app->input_length == 0) {
+		return (0);
+	}
+	if (term_io_interest(app, EVFILT_WRITE, EV_ADD | EV_ONESHOT) < 0) {
+		return (-1);
+	}
+	app->write_armed = 1;
+	return (0);
+}
+
+static int
+term_io_events(struct terminal_app *app)
+{
+	struct kevent events[2];
+	int count, index;
+
+	count = eventWait(app->io_queue, NULL, 0, events, 2, 0);
+	if (count < 0) {
+		return (errno == EINTR ? 0 : -1);
+	}
+	for (index = 0; index < count; index++) {
+		if (events[index].filter == EVFILT_WRITE) {
+			app->write_armed = 0;
+			app->write_ready = 1;
+		} else if (events[index].filter == EVFILT_READ) {
+			app->read_ready = 1;
+		}
+	}
+	return (0);
+}
+
+static int
+term_queue_input(struct terminal_app *app, const void *data, size_t length)
+{
+	uint8_t *buffer;
+	size_t required, capacity;
+
+	if (length == 0) {
+		return (0);
+	}
+	if (data == NULL || length > SIZE_MAX - app->input_length) {
+		errno = EINVAL;
+		return (-1);
+	}
+	required = app->input_length + length;
+	if (app->input_head > app->input_capacity - app->input_length ||
+		required > app->input_capacity - app->input_head) {
+		if (app->input_length != 0) {
+			memmove(app->pending_input,
+				app->pending_input + app->input_head,
+				app->input_length);
+		}
+		app->input_head = 0;
+	}
+	if (required > app->input_capacity) {
+		capacity = app->input_capacity;
+		if (capacity == 0) {
+			capacity = 128;
+		}
+		while (capacity < required) {
+			if (capacity > SIZE_MAX / 2) {
+				capacity = required;
+				break;
+			}
+			capacity *= 2;
+		}
+		buffer = realloc(app->pending_input, capacity);
+		if (buffer == NULL) {
+			return (-1);
+		}
+		app->pending_input = buffer;
+		app->input_capacity = capacity;
+	}
+	memcpy(app->pending_input + app->input_head + app->input_length, data,
+		length);
+	app->input_length += length;
+	app->write_ready = 1;
+	return (term_write_arm(app));
+}
+
+static int
+term_flush_input(struct terminal_app *app)
+{
+	ssize_t written;
+
+	if (app->input_length == 0 || !app->write_ready) {
+		return (0);
+	}
+	app->write_ready = 0;
+	written = ioWriteFlags(app->host_handle,
+		app->pending_input + app->input_head, app->input_length,
+		IO_F_NONBLOCK);
+	if (written < 0 && (errno == EAGAIN || errno == EINTR)) {
+		return (term_write_arm(app));
+	}
+	if (written <= 0) {
+		return (-1);
+	}
+	app->input_head += (size_t)written;
+	app->input_length -= (size_t)written;
+	if (app->input_length == 0) {
+		app->input_head = 0;
+	}
+	return (term_write_arm(app));
+}
+
+static char **
+term_child_environment(char **environment)
+{
+	char **copy;
+	size_t count, index, used;
+
+	count = 0;
+	if (environment != NULL) {
+		while (environment[count] != NULL) {
+			if (count >= SIZE_MAX / sizeof(*copy) - 2) {
+				errno = EINVAL;
+				return (NULL);
+			}
+			count++;
+		}
+	}
+	copy = malloc((count + 2) * sizeof(*copy));
+	if (copy == NULL) {
+		return (NULL);
+	}
+	used = 0;
+	for (index = 0; index < count; index++) {
+		if (strncmp(environment[index], "TERM=", 5) != 0) {
+			copy[used++] = environment[index];
+		}
+	}
+	copy[used++] = (char *)"TERM=xterm";
+	copy[used] = NULL;
+	return (copy);
 }
 
 static int
@@ -996,29 +1332,40 @@ term_handle_event(struct terminal_app *app, const sprot_event_t *event)
 	}
 	if (event->kind == SPROT_EVENT_SURFACE_CONFIGURE) {
 		app->focused = (event->u.configure.state &
-		    SPROT_SURFACE_STATE_FOCUSED) != 0;
+				       SPROT_SURFACE_STATE_FOCUSED) != 0;
 		app->fullscreen = (event->u.configure.state &
-		    SPROT_SURFACE_STATE_FULLSCREEN) != 0;
-		if (event->u.configure.width != 0 && event->u.configure.height != 0 &&
-		    (event->u.configure.width != app->width ||
-		     event->u.configure.height != app->height)) {
+					  SPROT_SURFACE_STATE_FULLSCREEN) != 0;
+		if (event->u.configure.width != 0 &&
+			event->u.configure.height != 0) {
 			term_resize(app, event->u.configure.width,
-			    event->u.configure.height);
+				event->u.configure.height);
 		}
 		app->cursor_only = 0;
 		app->dirty = 1;
 		return (1);
 	}
+	if (event->kind == SPROT_EVENT_TEXT) {
+		if (app->host_handle >= 0) {
+			if (term_queue_input(app, event->u.text.utf8,
+				    event->u.text.length) < 0) {
+				app->running = 0;
+			}
+		}
+		return (1);
+	}
 	if (event->kind == SPROT_EVENT_KEY &&
-	    event->u.key.state == SPROT_KEY_STATE_PRESSED) {
+		event->u.key.state == SPROT_KEY_STATE_PRESSED) {
 		if (event->u.key.scancode == KEY_F11) {
-			(void)sprot_set_fullscreen(app->surface, !app->fullscreen);
+			(void)sprot_set_fullscreen(app->surface,
+				!app->fullscreen);
 			return (1);
 		}
 		len = term_translate_key(event->u.key.scancode,
-		    event->u.key.modifiers, key_buf, sizeof(key_buf));
-		if (len > 0 && app->master_fd >= 0) {
-			(void)dataWrite(app->master_fd, key_buf, len);
+			event->u.key.modifiers, key_buf, sizeof(key_buf));
+		if (len > 0 && app->host_handle >= 0) {
+			if (term_queue_input(app, key_buf, len) < 0) {
+				app->running = 0;
+			}
 		}
 		return (1);
 	}
@@ -1028,12 +1375,41 @@ term_handle_event(struct terminal_app *app, const sprot_event_t *event)
 static void
 term_cleanup(struct terminal_app *app)
 {
-	if (app->child_pid > 0) {
-		(void)procKill((uint32_t)app->child_pid, 9);
+	int handles[4];
+	int index, code;
+
+	if (app->io_queue >= 0) {
+		(void)eventClose(app->io_queue);
+		app->io_queue = -1;
 	}
-	if (app->master_fd >= 0) {
-		dataClose(app->master_fd);
-		app->master_fd = -1;
+	if (app->console.control >= 0) {
+		(void)conHangup(app->console.control);
+	}
+	if (app->child_handle >= 0) {
+		code = 0;
+		if (procExitCode(app->child_handle, &code) == 0) {
+			(void)procKill((uint32_t)app->child_pid, 9);
+		}
+		(void)procClose(app->child_handle);
+		app->child_handle = -1;
+	}
+	handles[0] = app->console.host;
+	handles[1] = app->console.input;
+	handles[2] = app->console.output;
+	handles[3] = app->console.control;
+	for (index = 0; index < 4; index++) {
+		if (handles[index] >= 0) {
+			(void)entityClose(handles[index]);
+		}
+	}
+	app->console.host = app->console.input = app->console.output = -1;
+	app->console.control = app->host_handle = -1;
+	free(app->pending_input);
+	app->pending_input = NULL;
+	if (app->cells != NULL) {
+		(void)memUnmap(app->cells, app->cells_size);
+		app->cells = NULL;
+		app->cells_size = 0;
 	}
 	if (app->ui != NULL) {
 		libgDestroy(app->ui);
@@ -1050,86 +1426,159 @@ term_cleanup(struct terminal_app *app)
 }
 
 int
-main(void)
+main(int argc, char **arguments, char **environment)
 {
 	struct terminal_app	app;
 	struct api_timeinfo	ti;
-	struct api_winsize	ws;
+	struct api_con_size ws;
 	sprot_event_t		event;
 	libg_style_t		style;
-	const char		*argv[2];
+	char *default_arguments[2];
+	char **child_arguments, **child_environment;
+	const char *program;
 	char			read_buf[TERM_READ_BUF_SIZE];
 	uint64_t		now_ms;
 	ssize_t			nread;
-	int			ret, avail;
+	uint32_t abi;
+	int standard_io[IO_STANDARD_COUNT];
+	int ret, argument_index, output_batch, child_code;
 
 	memset(&app, 0, sizeof(app));
 	app.cols = TERM_COLS;
 	app.rows = TERM_ROWS;
 	app.width = TERM_COLS * TERM_CELL_W + 2 * TERM_PAD_X;
 	app.height = TERM_ROWS * TERM_CELL_H + 2 * TERM_PAD_Y;
-	app.master_fd = -1;
+	app.host_handle = -1;
+	app.io_queue = -1;
+	app.child_handle = -1;
+	app.child_pid = -1;
+	app.console.host = app.console.input = app.console.output = -1;
+	app.console.control = -1;
 	app.cursor_visible = 1;
 	app.cursor_blink_state = 1;
 	app.focused = 1;
 	app.running = 1;
 
 	term_init_colors(&app);
-	term_clear_screen(&app, 2);
-
-	ret = ptyOpen(&app.master_fd, &app.pts_id);
-	if (ret != 0 || app.master_fd < 0) {
-		termPrint("term: failed to open pty\n");
+	app.cells = term_grid_create(app.cols, app.rows, &app.cells_size);
+	if (app.cells == NULL) {
+		fputs("term: failed to allocate cell grid\n", stderr);
 		return (1);
 	}
+	term_clear_screen(&app, 2);
 
-	ws.ws_col = (uint16_t)app.cols;
-	ws.ws_row = (uint16_t)app.rows;
-	ws.ws_xpixel = (uint16_t)app.width;
-	ws.ws_ypixel = (uint16_t)app.height;
-	(void)entityIoctl(app.master_fd, API_TIOCSWINSZ, &ws);
-
-	argv[0] = "sh";
-	argv[1] = NULL;
-	app.child_pid = procSpawnPty("/bin/sh", (char *const *)argv,
-	    NULL, app.pts_id, API_PROC_SPAWN_ABI_NATIVE);
-	if (app.child_pid < 0) {
-		termPrint("term: failed to spawn shell\n");
+	ws.cols = (uint16_t)app.cols;
+	ws.rows = (uint16_t)app.rows;
+	ws.xpixel = (uint16_t)app.width;
+	ws.ypixel = (uint16_t)app.height;
+	ret = conCreate(&ws, &app.console);
+	if (ret != 0 || app.console.host < 0) {
+		fputs("term: failed to create console session\n", stderr);
 		term_cleanup(&app);
 		return (1);
 	}
+	app.host_handle = app.console.host;
+	app.io_queue = eventKqueue();
+	if (app.io_queue < 0 ||
+		term_io_interest(&app, EVFILT_READ, EV_ADD | EV_CLEAR) < 0) {
+		fputs("term: cannot register console I/O readiness\n", stderr);
+		term_cleanup(&app);
+		return (1);
+	}
+	app.read_ready = 1;
+	abi = API_PROC_SPAWN_ABI_NATIVE;
+	argument_index = 1;
+	if (argc > 1 && strcmp(arguments[1], "--posix") == 0) {
+		abi = API_PROC_SPAWN_ABI_POSIX;
+		argument_index++;
+	} else if (argc > 1 && strcmp(arguments[1], "--native") == 0) {
+		argument_index++;
+	}
+	default_arguments[0] = (char *)"/usr/bin/sh";
+	default_arguments[1] = NULL;
+	program = default_arguments[0];
+	child_arguments = default_arguments;
+	if (argc > argument_index) {
+		program = arguments[argument_index];
+		child_arguments = arguments + argument_index;
+	} else if (argument_index > 1) {
+		fputs("usage: term [--native|--posix] <program> [args...]\n",
+			stderr);
+		term_cleanup(&app);
+		return (1);
+	}
+	child_environment = term_child_environment(environment);
+	if (child_environment == NULL) {
+		term_cleanup(&app);
+		return (1);
+	}
+	standard_io[IO_STANDARD_INPUT] = app.console.input;
+	standard_io[IO_STANDARD_OUTPUT] = app.console.output;
+	standard_io[IO_STANDARD_ERROR] = app.console.output;
+	app.child_pid = procSpawnIo(program, child_arguments, child_environment,
+		standard_io, abi);
+	free(child_environment);
+	if (app.child_pid < 0) {
+		fputs("term: failed to spawn program\n", stderr);
+		term_cleanup(&app);
+		return (1);
+	}
+	app.child_handle = procOpen((uint32_t)app.child_pid);
+	if (app.child_handle < 0) {
+		fputs("term: failed to retain child process\n", stderr);
+		term_cleanup(&app);
+		return (1);
+	}
+	if (conAttach(app.console.control, (uint32_t)app.child_pid, 0) < 0) {
+		child_code = 0;
+		if (procExitCode(app.child_handle, &child_code) != 1) {
+			fputs("term: failed to attach program to console\n",
+				stderr);
+			term_cleanup(&app);
+			return (1);
+		}
+	} else {
+		(void)conSetForeground(app.console.control,
+			(uint32_t)app.child_pid);
+	}
+	/* Only the child owns client stream handles after launch. The GUI owns
+	 * the host and control handles, so final client close can report EOF.
+	 */
+	(void)entityClose(app.console.input);
+	(void)entityClose(app.console.output);
+	app.console.input = app.console.output = -1;
 
 	app.conn = sprot_connect(SPROT_DEFAULT_SERVICE);
 	if (app.conn == NULL) {
-		termPrint("term: cannot connect to Sprot\n");
+		fputs("term: cannot connect to Sprot\n", stderr);
 		term_cleanup(&app);
 		return (1);
 	}
 
 	app.surface = sprot_create_surface(app.conn, app.width, app.height);
 	if (app.surface == NULL ||
-	    term_wait_surface(app.conn, app.surface) != 0) {
-		termPrint("term: cannot create surface\n");
+		term_wait_surface(app.conn, app.surface) != 0) {
+		fputs("term: cannot create surface\n", stderr);
 		term_cleanup(&app);
 		return (1);
 	}
 
-	if (sprot_set_role(app.surface, SPROT_SURFACE_ROLE_TOPLEVEL, 0,
-	    60, 60) != 0 ||
-	    sprot_set_title(app.surface, "Terminal") != 0 ||
-	    sprot_set_visible(app.surface, 1) != 0) {
-		termPrint("term: failed to configure window surface\n");
+	if (sprot_set_role(app.surface, SPROT_SURFACE_ROLE_TOPLEVEL, 0, 60,
+		    60) != 0 ||
+		sprot_set_title(app.surface, "Terminal") != 0 ||
+		sprot_set_visible(app.surface, 1) != 0) {
+		fputs("term: failed to configure window surface\n", stderr);
 		term_cleanup(&app);
 		return (1);
 	}
 
 	libgDefaultStyle(&style);
 	style.background = app.default_bg;
-	ret = libgCreateForTarget(sprot_surface_pixels(app.surface),
-	    app.width, app.height, sprot_surface_stride(app.surface),
-	    term_present, app.surface, &style, &app.ui);
+	ret = libgCreateForTarget(sprot_surface_pixels(app.surface), app.width,
+		app.height, sprot_surface_stride(app.surface), term_present,
+		app.surface, &style, &app.ui);
 	if (ret != LIBG_OK || app.ui == NULL) {
-		termPrint("term: LibG initialization failed\n");
+		fputs("term: LibG initialization failed\n", stderr);
 		term_cleanup(&app);
 		return (1);
 	}
@@ -1137,32 +1586,52 @@ main(void)
 	app.dirty = 1;
 
 	while (app.running) {
-		while (sprot_poll_event(app.conn, &event, 0) > 0) {
+		while (app.running &&
+			sprot_poll_event(app.conn, &event, 0) > 0) {
 			(void)term_handle_event(&app, &event);
 		}
+		if (!app.running) {
+			break;
+		}
 
-		if (app.master_fd >= 0) {
-			avail = 0;
-			ret = entityIoctl(app.master_fd, API_FIONREAD, &avail);
-			if (ret == 0 && avail > 0) {
-				nread = dataRead(app.master_fd, read_buf,
-				    (size_t)avail > sizeof(read_buf) ?
-				    sizeof(read_buf) : (size_t)avail);
-				if (nread > 0) {
-					term_process_output(&app, read_buf,
-					    (size_t)nread);
-				} else if (nread == 0) {
-					app.running = 0;
-					break;
-				}
+		if (term_io_events(&app) < 0) {
+			app.running = 0;
+			break;
+		}
+		for (output_batch = 0;
+			app.read_ready && output_batch < TERM_OUTPUT_BATCH;
+			output_batch++) {
+			nread = ioReadFlags(app.host_handle, read_buf,
+				sizeof(read_buf), IO_F_NONBLOCK);
+			if (nread > 0) {
+				term_process_output(&app, read_buf,
+					(size_t)nread);
+			} else if (nread == 0) {
+				app.running = 0;
+				break;
+			} else if (errno == EAGAIN) {
+				app.read_ready = 0;
+				break;
+			} else if (errno == EINTR) {
+				break;
+			} else {
+				fputs("term: console output read failed\n",
+					stderr);
+				app.running = 0;
+				break;
 			}
+		}
+		if (app.running && term_flush_input(&app) < 0) {
+			app.running = 0;
 		}
 
 		if (sysTimeInfo(&ti) == 0) {
-			now_ms = ti.uptime_sec * 1000 +
-			    ti.uptime_nsec / 1000000;
-			if (now_ms - app.last_blink_time >= TERM_BLINK_INTERVAL) {
-				app.cursor_blink_state = !app.cursor_blink_state;
+			now_ms =
+				ti.uptime_sec * 1000 + ti.uptime_nsec / 1000000;
+			if (now_ms - app.last_blink_time >=
+				TERM_BLINK_INTERVAL) {
+				app.cursor_blink_state =
+					!app.cursor_blink_state;
 				app.last_blink_time = now_ms;
 				if (!app.dirty) {
 					app.cursor_only = 1;

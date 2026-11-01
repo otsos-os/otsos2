@@ -36,7 +36,7 @@ $define %func power_reboot as procedure with args void
 $define %func power_acpi_enable as function with args void
 $define %func power_get_info as function with args void
 $define %func power_is_initialized as function with args void
-$define %func parse_s5_from_dsdt as function with args acpi_fadt_t *
+$define %func parse_s5_from_dsdt as function with args void
 
 */
 
@@ -64,42 +64,27 @@ $space %internal parse_s5_from_dsdt
 static power_info_t	g_power;
 
 static int
-parse_s5_from_dsdt(acpi_fadt_t *fadt)
+parse_s5_from_dsdt(void)
 {
 	acpi_sdt_header_t	*dsdt;
 	u8			*aml, *s5_ptr;
-	u64			dsdt_addr;
-	u32			aml_length, i;
+	u32			length, aml_length, i;
 
-	if (!fadt) {
-		return (-1);
-	}
-
-	dsdt_addr = 0;
-	if (acpi_get_revision() >= 2 && fadt->x_dsdt) {
-		dsdt_addr = fadt->x_dsdt;
-	} else {
-		dsdt_addr = (u64)fadt->dsdt;
-	}
-
-	if (!dsdt_addr) {
+	dsdt = (acpi_sdt_header_t *)acpi_fadt_table("DSDT", &length);
+	if (dsdt == NULL) {
 		drivers_log("[POWER] no DSDT found\n");
 		return (-1);
 	}
 
-	dsdt = (acpi_sdt_header_t *)dsdt_addr;
-
-	if (dsdt->signature[0] != 'D' || dsdt->signature[1] != 'S' ||
-	    dsdt->signature[2] != 'D' || dsdt->signature[3] != 'T') {
-		drivers_log("[POWER] invalid DSDT signature\n");
+	if (length < sizeof(*dsdt) + 4) {
 		return (-1);
 	}
 
-	drivers_log("[POWER] DSDT at %p, length %u\n", (void *)dsdt_addr,
-	    dsdt->length);
+	drivers_log("[POWER] DSDT at %p, length %u\n", (void *)dsdt,
+	    length);
 
 	aml = (u8 *)dsdt + sizeof(acpi_sdt_header_t);
-	aml_length = dsdt->length - sizeof(acpi_sdt_header_t);
+	aml_length = length - sizeof(acpi_sdt_header_t);
 
 	for (i = 0; i < aml_length - 4; i++) {
 		if (aml[i] == '_' && aml[i + 1] == 'S' &&
@@ -176,7 +161,7 @@ power_init(void)
 		    (u32)fadt->reset_reg.address);
 	}
 
-	parse_s5_from_dsdt(fadt);
+	parse_s5_from_dsdt();
 
 	g_power.initialized = 1;
 

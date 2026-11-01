@@ -104,12 +104,12 @@ apic_timer_init(void)
 	u32	timer_hz;
 	char	default_timer[16];
 
-	enabled = cm_get_bool_default("SYSTEM", "Timer",
+	enabled = cm_get_bool_default(0, "SYSTEM", "Timer",
 	    "ApicEnabled", 1);
 	if (!enabled)
 		return (-1);
 	memset(default_timer, 0, sizeof(default_timer));
-	cm_get_string_default("SYSTEM", "Timer", "DefaultTimer",
+	cm_get_string_default(0, "SYSTEM", "Timer", "DefaultTimer",
 	    default_timer, sizeof(default_timer), "apic");
 	if (strcmp(default_timer, "apic") != 0)
 		return (-1);
@@ -123,7 +123,7 @@ apic_timer_init(void)
 		return (-1);
 	}
 
-	quality = (int)cm_get_u32_default("SYSTEM", "Timer",
+	quality = (int)cm_get_u32_default(0, "SYSTEM", "Timer",
 	    "ApicQuality", 1000);
 	max_ns = 0xFFFFFFFFULL * 1000000000ULL / apic_freq;
 
@@ -144,7 +144,7 @@ apic_timer_init(void)
 
 	et_register(&apic_et);
 
-	timer_hz = cm_get_u32_default("SYSTEM", "Timer", "Hz", 1000);
+	timer_hz = cm_get_u32_default(0, "SYSTEM", "Timer", "Hz", 1000);
 	drivers_log("[APIC] switching to lapic timer %u with hz "
 	    " %d\n", timer_hz, quality);
 	timer_reinit(timer_hz);

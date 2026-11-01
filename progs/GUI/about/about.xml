@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window Padding="24" MinWidth="420" MinHeight="240">
+  <DockPanel>
+    <Grid Dock="Top" ColumnDefinitions="Auto,*" Height="88" Spacing="20">
+      <Image Source="/usr/icons/programs/about.svg" Width="64" Height="64" />
+      <StackPanel Grid.Column="1" Spacing="8">
+        <TextBlock Text="About" Tone="Secondary" />
+        <TextBlock Text="{Binding SystemName}" Style="Title" />
+      </StackPanel>
+    </Grid>
+    <Button Dock="Bottom" Text="Close" Click="Close" Width="100"
+      HorizontalAlignment="Right" Margin="0,16,0,0" />
+    <ScrollViewer>
+      <StackPanel Spacing="16">
+        <Border Padding="16">
+          <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
+            Spacing="16">
+            <TextBlock Text="Version" Tone="Secondary" />
+            <TextBlock Grid.Column="1" Text="{Binding Version}" />
+            <TextBlock Grid.Row="1" Text="Architecture" Tone="Secondary" />
+            <TextBlock Grid.Column="1" Grid.Row="1" Text="{Binding Architecture}" />
+            <TextBlock Grid.Row="2" Text="Computer" Tone="Secondary" />
+            <TextBlock Grid.Column="1" Grid.Row="2" Text="{Binding Computer}" />
+            <TextBlock Grid.Row="3" Text="Processors" Tone="Secondary" />
+            <TextBlock Grid.Column="1" Grid.Row="3" Text="{Binding Processors}" />
+            <TextBlock Grid.Row="4" Text="Graphics" Tone="Secondary" />
+            <TextBlock Grid.Column="1" Grid.Row="4" Text="{Binding Graphics}" />
+            <TextBlock Grid.Row="5" Text="Uptime" Tone="Secondary" />
+            <TextBlock Grid.Column="1" Grid.Row="5" Text="{Binding Uptime}" />
+          </Grid>
+        </Border>
+        <Border Padding="16">
+          <StackPanel Spacing="12">
+            <TextBlock Text="Memory" Style="Subtitle" />
+            <TextBlock Text="{Binding Memory}" Tone="Secondary" />
+            <ProgressBar Value="{Binding MemoryUsage}" Minimum="0" Maximum="100"
+              Height="8" />
+          </StackPanel>
+        </Border>
+        <TextBlock Text="otsos is built by the otsos team." Tone="Secondary"
+          HorizontalAlignment="Center" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

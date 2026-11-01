@@ -63,9 +63,9 @@ sync_configure(void)
 	u32	spins;
 	int	on;
 
-	on = cm_get_bool_default("SYSTEM", "Sync", "Witness", 0);
+	on = cm_get_bool_default(0, "SYSTEM", "Sync", "Witness", 0);
 	witness_enable(on);
-	spins = cm_get_u32_default("SYSTEM", "Sync", "SpinTimeoutKcycles", 0);
+	spins = cm_get_u32_default(0, "SYSTEM", "Sync", "SpinTimeoutKcycles", 0);
 	if (spins != 0) {
 		spin_deadlock_spins = (u64)spins * 1000ULL;
 	}

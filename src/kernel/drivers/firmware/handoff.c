@@ -45,6 +45,7 @@ $space %export fw_handoff
 #include <kernel/drivers/firmware/firmware.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/multiboot2.h>
+#include <mm/vm/pmap.h>
 #include <mlibc/mlibc.h>
 
 #define	MB2_EFI64_PTR_OFF	8
@@ -74,7 +75,8 @@ fw_handoff_parse(multiboot2_info_t *mb, fw_handoff_t *out)
 		tag = multiboot2_find_tag(mb, MULTIBOOT2_TAG_TYPE_ACPI_OLD);
 	}
 	if (tag != NULL && tag->size > MB2_ACPI_RSDP_OFF) {
-		out->acpi_rsdp = (u64)((u8 *)tag + MB2_ACPI_RSDP_OFF);
+		out->acpi_rsdp = (u64)((u8 *)tag + MB2_ACPI_RSDP_OFF) -
+		    DMAP_BASE;
 	}
 
 
@@ -94,6 +96,7 @@ const fw_handoff_t *
 fw_handoff(void)
 {
 	const newbus_bootinfo_t	*boot;
+	multiboot2_info_t	*mb;
 
 	if (fw_handoff_ready) {
 		return (&fw_handoff_state);
@@ -102,8 +105,13 @@ fw_handoff(void)
 	if (boot == NULL || boot->mb2 == NULL) {
 		return (NULL);
 	}
+	mb = pmap_direct_map((u64)boot->mb2, sizeof(*mb));
+	if (mb == NULL || mb->total_size < sizeof(*mb) ||
+	    pmap_direct_map((u64)boot->mb2, mb->total_size) == NULL) {
+		return (NULL);
+	}
 	memset(&fw_handoff_state, 0, sizeof(fw_handoff_state));
-	fw_handoff_parse((multiboot2_info_t *)boot->mb2, &fw_handoff_state);
+	fw_handoff_parse(mb, &fw_handoff_state);
 	fw_handoff_ready = 1;
 	return (&fw_handoff_state);
 }

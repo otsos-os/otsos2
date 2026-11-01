@@ -1,0 +1,452 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window Padding="20" MinWidth="560" MinHeight="320">
+  <DockPanel>
+    <Grid Dock="Top" ColumnDefinitions="*,Auto" Height="64">
+      <StackPanel Spacing="4">
+        <TextBlock Text="Settings" Style="Title" />
+        <TextBlock Text="Make otsos work the way you want." Tone="Secondary" />
+      </StackPanel>
+      <Button Grid.Column="1" Text="About" Click="About" Width="100" Height="36" />
+    </Grid>
+    <Grid Dock="Bottom" ColumnDefinitions="*,Auto" Height="56" Spacing="16">
+      <TextBlock Text="{Binding Note}" Tone="Secondary" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Text="Close" Click="Close" Width="88" Height="36"
+        VerticalAlignment="Center" />
+    </Grid>
+    <TabView Dock="Fill" SelectedIndex="{Binding Page}"
+      Changed="PageChanged" TabWidth="174">
+      <TabItem Header="Network">
+        <ScrollViewer>
+          <StackPanel Padding="20,4,0,16" Spacing="16">
+            <TextBlock Text="Network" Style="Title" />
+            <Border Padding="16">
+              <StackPanel Spacing="12">
+                <TextBlock Text="{Binding NetworkStatus}" Style="Subtitle" Tone="Accent" />
+                <TextBlock Text="{Binding NetworkDetails}" Tone="Secondary" />
+                <CommandBar Spacing="8" IsEnabled="{Binding NetworkIdle}">
+                  <Button Text="Connect" Click="Connect" Style="Accent" Width="100" />
+                  <Button Text="Renew lease" Click="Renew" Width="118" />
+                  <Button Text="Release lease" Click="Release" Width="128" />
+                </CommandBar>
+                <CommandBar Spacing="8" IsEnabled="{Binding NetworkIdle}">
+                  <Button Text="Refresh status" Click="NetworkStatus" Width="132" />
+                  <Button Text="Stop DHCP" Click="StopDhcp" Width="112" />
+                </CommandBar>
+              </StackPanel>
+            </Border>
+            <Border Padding="16">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="Ping" Style="Subtitle" />
+                  <TextBlock Grid.Column="1" Text="{Binding PingStatus}" Tone="Accent" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" Spacing="12">
+                  <TextBox Text="{Binding PingTarget}" PlaceholderText="IPv4 address"
+                    Submit="Ping" />
+                  <Button Grid.Column="1" Text="Ping" Click="Ping" Width="88"
+                    IsEnabled="{Binding PingIdle}" />
+                </Grid>
+              </StackPanel>
+            </Border>
+            <Border Padding="16">
+              <StackPanel Spacing="12">
+                <TextBlock Text="DNS servers" Style="Subtitle" />
+                <ToggleSwitch Text="Use automatic DNS" IsOn="{Binding DnsAutomatic}"
+                  Changed="DnsMode" />
+                <TextBlock Text="{Binding EffectiveDns}" Tone="Secondary" />
+                <ListView ItemsSource="{Binding DnsRows}" SelectedIndex="{Binding DnsSelected}"
+                  Changed="DnsSelect" Height="152" IsEnabled="{Binding !DnsAutomatic}"
+                  PlaceholderText="No DNS servers" />
+                <StackPanel Spacing="10" IsEnabled="{Binding !DnsAutomatic}">
+                  <TextBox Name="DnsAddress" Text="{Binding DnsServer}"
+                    PlaceholderText="DNS server IPv4 address" Submit="DnsAdd" />
+                  <CommandBar Spacing="8">
+                    <Button Text="New" Click="DnsNew" Width="80" />
+                    <Button Text="Add / Update" Click="DnsAdd" Width="128" />
+                    <Button Text="Remove" Click="DnsRemove" Width="100"
+                      IsEnabled="{Binding DnsCanRemove}" />
+                  </CommandBar>
+                </StackPanel>
+                <Button Text="Save DNS settings" Click="DnsSave" Style="Accent"
+                  HorizontalAlignment="Left" Width="180" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Screen">
+        <ScrollViewer>
+          <StackPanel Padding="20,4,0,16" Spacing="16">
+            <TextBlock Text="Screen" Style="Title" />
+            <Border Padding="16">
+              <StackPanel Spacing="12">
+                <TextBlock Text="{Binding ScreenStatus}" Style="Subtitle" />
+                <TextBlock Text="{Binding ScreenDetails}" Tone="Secondary" />
+                <TextBlock Text="{Binding ScreenModes}" Tone="Secondary" />
+              </StackPanel>
+            </Border>
+            <Border Padding="16">
+              <StackPanel Spacing="16" IsEnabled="{Binding CanModeset}">
+                <TextBlock Text="Resolution" Style="Subtitle" />
+                <ToggleSwitch Text="AutoResize" IsOn="{Binding AutoResize}"
+                  Changed="ScreenEdit" />
+                <TextBlock Text="AutoResize uses the preferred display resolution." Tone="Secondary" />
+                <Grid ColumnDefinitions="*,*" Spacing="16" IsEnabled="{Binding !AutoResize}">
+                  <StackPanel Spacing="8">
+                    <TextBlock Text="Width" Tone="Secondary" />
+                    <TextBox Text="{Binding Width}" Changed="ScreenEdit" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="8">
+                    <TextBlock Text="Height" Tone="Secondary" />
+                    <TextBox Text="{Binding Height}" Changed="ScreenEdit" />
+                  </StackPanel>
+                </Grid>
+                <Button Text="Apply" Style="Accent" Click="ScreenSave"
+                  Width="100" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Interface">
+        <ScrollViewer>
+          <StackPanel Padding="20,4,0,16" Spacing="16">
+            <TextBlock Text="Interface" Style="Title" />
+            <TextBlock Text="Choose the font used by applications." Tone="Secondary" />
+            <Border Padding="16">
+              <StackPanel Spacing="12">
+                <TextBlock Text="Font" Style="Subtitle" />
+                <TextBlock Text="Font file" Tone="Secondary" />
+                <DockPanel Height="36">
+                  <Button Dock="Right" Text="Browse" Click="BrowseFont"
+                    Margin="8,0,0,0" />
+                  <TextBox Dock="Fill" Text="{Binding FontPath}"
+                    Changed="FontEdit"
+                    PlaceholderText="/usr/fonts/example.ttf" />
+                </DockPanel>
+                <TextBlock Text="Size in pixels" Tone="Secondary" />
+                <TextBox Text="{Binding FontSize}" Width="100" HorizontalAlignment="Left"
+                  Changed="FontEdit" Submit="FontSave" />
+                <Separator Margin="0,8" />
+                <TextBlock Text="The quick brown fox jumps over the lazy dog." />
+                <TextBlock Text="ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789" Tone="Secondary" />
+                <Button Text="Apply" Style="Accent" Click="FontSave"
+                  Width="100" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+    <TabItem Header="Desktop">
+      <ScrollViewer>
+      <StackPanel Spacing="16" Padding="20,4,0,16">
+        <TextBlock Text="Desktop" Style="Title" />
+        <TextBlock Text="Choose the programs and icons shown on your desktop." Tone="Secondary" />
+        <Grid Name="DesktopColumns" ColumnDefinitions="*,*"
+          RowDefinitions="Auto" Spacing="16">
+          <Border Grid.Column="0" Padding="12">
+            <StackPanel Spacing="12">
+              <TextBlock Text="Programs" Style="Subtitle" />
+              <ListView ItemsSource="{Binding DesktopRows}" Height="220"
+                SelectedIndex="{Binding DesktopSelected}" Changed="RecordSelect"
+                PlaceholderText="No items yet" />
+              <CommandBar Spacing="8">
+                <Button Text="New" Click="RecordNew" Width="80" />
+                <Button Text="Remove" Click="RecordRemove" Width="100"
+                  IsEnabled="{Binding DesktopCanRemove}" />
+              </CommandBar>
+            </StackPanel>
+          </Border>
+          <StackPanel Name="DesktopEditor" Grid.Column="1">
+            <Border Padding="16">
+              <StackPanel Spacing="10">
+                <TextBlock Text="Edit item" Style="Subtitle" />
+                <TextBlock Text="Name" Tone="Secondary" />
+            <TextBox Text="{Binding DesktopName}" PlaceholderText="Program name"
+              Changed="RecordEdit" />
+                <TextBlock Text="Program" Tone="Secondary" />
+                <DockPanel Height="36">
+                  <Button Dock="Right" Text="Browse" Click="BrowseProgram"
+                    Margin="8,0,0,0" />
+                  <TextBox Dock="Fill" Text="{Binding DesktopPath}"
+                    PlaceholderText="/usr/bin/program" Changed="RecordEdit" />
+                </DockPanel>
+                <TextBlock Text="Arguments" Tone="Secondary" />
+                <TextBox Text="{Binding DesktopArguments}" PlaceholderText="Optional arguments"
+                  Changed="RecordEdit" />
+                
+            <TextBlock Text="Icon" Tone="Secondary" />
+            <DockPanel Height="36">
+              <Button Dock="Right" Text="Browse" Click="BrowseIcon"
+                Margin="8,0,0,0" />
+              <TextBox Dock="Fill" Text="{Binding DesktopIcon}"
+                PlaceholderText="/usr/icons/programs/example.svg"
+                Changed="RecordEdit" />
+            </DockPanel>
+            <Image Source="{Binding DesktopIcon}" Width="56" Height="56"
+              HorizontalAlignment="Left" />
+                <TextBlock Text="Order" Tone="Secondary" />
+                <TextBox Text="{Binding DesktopOrder}" Width="96"
+                  HorizontalAlignment="Left" Changed="RecordEdit" />
+                <ToggleSwitch Text="Enabled" IsOn="{Binding DesktopEnabled}"
+                  Changed="RecordEdit" />
+                <ToggleSwitch Text="POSIX compatibility"
+                  IsOn="{Binding !DesktopNativeAbi}" Changed="RecordEdit" />
+                <Button Text="Save" Style="Accent" Click="RecordSave"
+                  Width="100" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+      </ScrollViewer>
+    </TabItem>
+
+    <TabItem Header="File Associations">
+      <ScrollViewer>
+      <StackPanel Spacing="16" Padding="20,4,0,16">
+        <TextBlock Text="File Associations" Style="Title" />
+        <TextBlock Text="Choose which program opens each file extension." Tone="Secondary" />
+        <Grid Name="AssociationColumns" ColumnDefinitions="*,*"
+          RowDefinitions="Auto" Spacing="16">
+          <Border Grid.Column="0" Padding="12">
+            <StackPanel Spacing="12">
+              <TextBlock Text="File types" Style="Subtitle" />
+              <ListView ItemsSource="{Binding AssociationRows}" Height="220"
+                SelectedIndex="{Binding AssociationSelected}" Changed="RecordSelect"
+                PlaceholderText="No items yet" />
+              <CommandBar Spacing="8">
+                <Button Text="New" Click="RecordNew" Width="80" />
+                <Button Text="Remove" Click="RecordRemove" Width="100"
+                  IsEnabled="{Binding AssociationCanRemove}" />
+              </CommandBar>
+            </StackPanel>
+          </Border>
+          <StackPanel Name="AssociationEditor" Grid.Column="1">
+            <Border Padding="16">
+              <StackPanel Spacing="10">
+                <TextBlock Text="Edit item" Style="Subtitle" />
+                <TextBlock Text="File extension" Tone="Secondary" />
+            <TextBox Text="{Binding AssociationExtension}" PlaceholderText=".txt"
+              Changed="RecordEdit" />
+                <TextBlock Text="Program" Tone="Secondary" />
+                <DockPanel Height="36">
+                  <Button Dock="Right" Text="Browse" Click="BrowseProgram"
+                    Margin="8,0,0,0" />
+                  <TextBox Dock="Fill" Text="{Binding AssociationPath}"
+                    PlaceholderText="/usr/bin/program" Changed="RecordEdit" />
+                </DockPanel>
+                <TextBlock Text="Arguments" Tone="Secondary" />
+                <TextBox Text="{Binding AssociationArguments}" PlaceholderText="Optional arguments"
+                  Changed="RecordEdit" />
+                
+                <TextBlock Text="Order" Tone="Secondary" />
+                <TextBox Text="{Binding AssociationOrder}" Width="96"
+                  HorizontalAlignment="Left" Changed="RecordEdit" />
+                <ToggleSwitch Text="Enabled" IsOn="{Binding AssociationEnabled}"
+                  Changed="RecordEdit" />
+                <ToggleSwitch Text="POSIX compatibility"
+                  IsOn="{Binding !AssociationNativeAbi}" Changed="RecordEdit" />
+                <Button Text="Save" Style="Accent" Click="RecordSave"
+                  Width="100" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+      </ScrollViewer>
+    </TabItem>
+
+    <TabItem Header="Autostart">
+      <ScrollViewer>
+      <StackPanel Spacing="16" Padding="20,4,0,16">
+        <TextBlock Text="Autostart" Style="Title" />
+        <TextBlock Text="Choose the programs and arguments used when the desktop starts." Tone="Secondary" />
+        <Grid Name="AutostartColumns" ColumnDefinitions="*,*"
+          RowDefinitions="Auto" Spacing="16">
+          <Border Grid.Column="0" Padding="12">
+            <StackPanel Spacing="12">
+              <TextBlock Text="Programs" Style="Subtitle" />
+              <ListView ItemsSource="{Binding AutostartRows}" Height="220"
+                SelectedIndex="{Binding AutostartSelected}" Changed="RecordSelect"
+                PlaceholderText="No items yet" />
+              <CommandBar Spacing="8">
+                <Button Text="New" Click="RecordNew" Width="80" />
+                <Button Text="Remove" Click="RecordRemove" Width="100"
+                  IsEnabled="{Binding AutostartCanRemove}" />
+              </CommandBar>
+            </StackPanel>
+          </Border>
+          <StackPanel Name="AutostartEditor" Grid.Column="1">
+            <Border Padding="16">
+              <StackPanel Spacing="10">
+                <TextBlock Text="Edit item" Style="Subtitle" />
+                <TextBlock Text="Name" Tone="Secondary" />
+            <TextBox Text="{Binding AutostartName}" PlaceholderText="Program name"
+              Changed="RecordEdit" />
+                <TextBlock Text="Program" Tone="Secondary" />
+                <DockPanel Height="36">
+                  <Button Dock="Right" Text="Browse" Click="BrowseProgram"
+                    Margin="8,0,0,0" />
+                  <TextBox Dock="Fill" Text="{Binding AutostartPath}"
+                    PlaceholderText="/usr/bin/program" Changed="RecordEdit" />
+                </DockPanel>
+                <TextBlock Text="Arguments" Tone="Secondary" />
+                <TextBox Text="{Binding AutostartArguments}" PlaceholderText="Optional arguments"
+                  Changed="RecordEdit" />
+                
+                <TextBlock Text="Order" Tone="Secondary" />
+                <TextBox Text="{Binding AutostartOrder}" Width="96"
+                  HorizontalAlignment="Left" Changed="RecordEdit" />
+                <ToggleSwitch Text="Enabled" IsOn="{Binding AutostartEnabled}"
+                  Changed="RecordEdit" />
+                <ToggleSwitch Text="POSIX compatibility"
+                  IsOn="{Binding !AutostartNativeAbi}" Changed="RecordEdit" />
+                <Button Text="Save" Style="Accent" Click="RecordSave"
+                  Width="100" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+      </ScrollViewer>
+    </TabItem>
+
+      <TabItem Header="KeyMaps">
+        <DockPanel Padding="20,4,0,16">
+          <StackPanel Dock="Top" Spacing="6" Margin="0,0,0,16">
+            <TextBlock Text="Keyboard layouts" Style="Title" />
+            <TextBlock Text="Drag to reorder. The first layout is used at startup."
+              Tone="Secondary" />
+          </StackPanel>
+          <StackPanel Dock="Bottom" Spacing="12" Margin="0,12,0,0">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Text="Add" Click="KeyMapAdd" Style="Accent"
+                Width="96" IsEnabled="{Binding !KeyMapAdding}" />
+              <Button Text="Delete" Click="KeyMapRemove" Width="96"
+                IsVisible="{Binding KeyMapHasSelection}"
+                IsEnabled="{Binding KeyMapCanRemove}" />
+              <Button Text="Cancel" Click="KeyMapCancel" Width="96"
+                IsVisible="{Binding KeyMapHasSelection}" />
+            </StackPanel>
+            <Border IsVisible="{Binding KeyMapAdding}" Padding="16">
+              <StackPanel Spacing="8">
+                <TextBlock Text="Add layout" Style="Subtitle" />
+                <Grid ColumnDefinitions="*,*" Spacing="12">
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="Code name" Tone="Secondary" />
+                    <TextBox Name="KeyMapCode" Text="{Binding KeyMapCode}"
+                      PlaceholderText="Unique identifier" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="6">
+                    <TextBlock Text="Display name" Tone="Secondary" />
+                    <TextBox Text="{Binding KeyMapName}"
+                      PlaceholderText="Name shown in the list" />
+                  </StackPanel>
+                </Grid>
+                <TextBlock Text="Layout file" Tone="Secondary" />
+                <DockPanel Height="36">
+                  <Button Dock="Right" Text="Browse" Click="BrowseKeyMap"
+                    Margin="8,0,0,0" />
+                  <TextBox Dock="Fill" Text="{Binding KeyMapPath}"
+                    PlaceholderText="Absolute path to a .kmap file" />
+                </DockPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8"
+                  Margin="0,4,0,0">
+                  <Button Text="Add layout" Click="KeyMapConfirm"
+                    Style="Accent" Width="112" />
+                  <Button Text="Cancel" Click="KeyMapCancel" Width="96" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <Separator />
+            <DockPanel>
+              <Button Dock="Right" Text="{Binding KeyMapShortcutText}"
+                Click="KeyMapRecord" HorizontalAlignment="Right"
+                VerticalAlignment="Center" Margin="16,0,0,0" />
+              <StackPanel Dock="Fill" Spacing="4">
+                <TextBlock Text="Switch layouts" Style="Subtitle" />
+                <TextBlock Text="Click the shortcut to record your own."
+                  Tone="Secondary" />
+              </StackPanel>
+            </DockPanel>
+            <StackPanel Spacing="8" IsVisible="{Binding KeyMapRecording}">
+              <TextBlock Text="Hold your combination, then release all keys to apply."
+                Tone="Secondary" />
+              <Button Text="Cancel recording" Click="KeyMapCancel"
+                HorizontalAlignment="Left" />
+            </StackPanel>
+            <TextBlock Text="{Binding KeyMapStatus}" Tone="Secondary" />
+          </StackPanel>
+          <ListView Name="KeyMapLayouts" Dock="Fill"
+            ItemsSource="{Binding KeyMapRows}"
+            SelectedIndex="{Binding KeyMapSelected}" Changed="KeyMapSelect"
+            CanReorderItems="true" Reordered="KeyMapReorder"
+            MinHeight="96" PlaceholderText="No layouts configured" />
+        </DockPanel>
+      </TabItem>
+      <TabItem Header="Customization">
+        <ScrollViewer>
+          <StackPanel Padding="20,4,0,16" Spacing="16">
+            <TextBlock Text="Customization" Style="Title" />
+            <TextBlock Text="Desktop background" Style="Subtitle" />
+            <Grid Name="CustomizationColumns" ColumnDefinitions="*,260"
+              RowDefinitions="Auto" Spacing="16">
+              <Border Padding="12">
+                <StackPanel Spacing="10">
+                  <TextBlock Text="Preview" Style="Subtitle" />
+                  <Canvas Name="DesktopPreview" Height="280" />
+                  <TextBlock Text="{Binding BackgroundStatus}"
+                    Tone="Secondary" />
+                </StackPanel>
+              </Border>
+              <StackPanel Name="CustomizationControls" Grid.Column="1"
+                Spacing="12">
+                <Border Padding="16">
+                  <StackPanel Spacing="10">
+                    <TextBlock Text="Image" Style="Subtitle" />
+                    <TextBox Text="{Binding Wallpaper}" IsReadOnly="true"
+                      PlaceholderText="No image selected" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Button Text="Choose image" Click="BrowseWallpaper" />
+                      <Button Text="Clear" Click="BackgroundClear" />
+                    </StackPanel>
+                    <TextBlock Text="PNG, JPEG or SVG" Tone="Secondary" />
+                  </StackPanel>
+                </Border>
+                <Border Padding="16">
+                  <StackPanel Spacing="8">
+                    <TextBlock Text="Background color" Style="Subtitle" />
+                    <TextBlock Text="Used when there is no image."
+                      Tone="Secondary" />
+                    <TextBlock Text="Red" Tone="Secondary" />
+                    <Slider Minimum="0" Maximum="255"
+                      Value="{Binding BackgroundRed}"
+                      Changed="BackgroundColor" />
+                    <TextBlock Text="Green" Tone="Secondary" />
+                    <Slider Minimum="0" Maximum="255"
+                      Value="{Binding BackgroundGreen}"
+                      Changed="BackgroundColor" />
+                    <TextBlock Text="Blue" Tone="Secondary" />
+                    <Slider Minimum="0" Maximum="255"
+                      Value="{Binding BackgroundBlue}"
+                      Changed="BackgroundColor" />
+                    <TextBox Text="{Binding BackgroundHex}"
+                      Changed="BackgroundHex" Submit="BackgroundSave"
+                      PlaceholderText="#181A20" />
+                  </StackPanel>
+                </Border>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Text="Apply" Click="BackgroundSave"
+                    Style="Accent" IsEnabled="{Binding BackgroundCanApply}" />
+                  <Button Text="Reset to default" Click="BackgroundReset" />
+                </StackPanel>
+              </StackPanel>
+            </Grid>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabView>
+  </DockPanel>
+</Window>

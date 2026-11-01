@@ -74,7 +74,7 @@ inst_slurp(inst_ctx_t *ctx, const char *path, uint64_t cap, void **out,
 	*size = 0;
 
 	memset(&st, 0, sizeof(st));
-	if (fsStat(path, &st) != 0) {
+	if (fsStat(path, &st, 0) != 0) {
 		inst_fail(ctx, "cannot stat %s: %s", path, strerror(errno));
 		return (-1);
 	}

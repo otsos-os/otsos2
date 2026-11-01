@@ -27,13 +27,16 @@
 /* !DEFINES!
 
 $define %type u32 as 32 bit unsigned
+$define %type size_t as unsigned address sized byte count
 $define %type int as 32 bit signed
 $define %type api_key_event as struct with normalized keyboard input event
 $define %type kbd_event as struct with kernel keyboard input event
 
 $define %func input_poll_hardware as procedure with args void
-$define %func input_copy_event as procedure with args api_key_event *, event *
-$define %func api_input_read as function with args api_key_event *, u32, u32
+$define %func input_copy_event as procedure with args struct api_key_event *dst,
+	struct kbd_event *src
+$define %func api_input_read as function with args struct api_key_event *buf,
+	u32 count, u32 flags
 $define %func api_input_poll as function with args void
 $define %func api_input_flush as function with args void
 
@@ -41,15 +44,16 @@ $define %func api_input_flush as function with args void
 
 /* !SPACE!
 
-$space %internal input_poll_hardware, input_copy_event
-$space %export api_input_read, api_input_poll, api_input_flush
+$space %internal input_poll_hardware
+$space %internal input_copy_event
+$space %export api_input_read
+$space %export api_input_poll
+$space %export api_input_flush
 
 */
 
 #include <kernel/api/api.h>
-#include <kernel/console/terminal.h>
 #include <kernel/drivers/keyboard/keyboard.h>
-#include <kernel/process.h>
 #include <kernel/useraddr.h>
 #include <mlibc/mlibc.h>
 
@@ -74,20 +78,24 @@ int
 api_input_read(struct api_key_event *buf, u32 count, u32 flags)
 {
 	struct kbd_event	ev;
-	process_t		*proc;
-	void			*channel;
+	size_t bytes;
 	u32			n;
+	int error;
 
 	if (count == 0) {
 		return (0);
 	}
-	if (!buf || !is_user_address(buf, count * sizeof(*buf))) {
+	bytes = (size_t)count * sizeof(*buf);
+	if (!buf || !is_user_address(buf, bytes)) {
 		return (-API_ERR_BAD_ADDR);
 	}
 
 	n = 0;
 	while (n < count) {
 		input_poll_hardware();
+		if (!user_range_fault_in(&buf[n], sizeof(*buf), 1)) {
+			return (n > 0 ? (int)n : -API_ERR_BAD_ADDR);
+		}
 		if (kbd_event_get(&ev) == 1) {
 			input_copy_event(&buf[n], &ev);
 			n++;
@@ -100,15 +108,9 @@ api_input_read(struct api_key_event *buf, u32 count, u32 flags)
 			break;
 		}
 
-		proc = process_current();
-		if (proc && (proc->sigpending & ~proc->sigmask)) {
-			return (-API_ERR_INTR);
-		}
-		channel = terminal_get_input_channel();
-		if (channel) {
-			proc_sleep(channel);
-		} else {
-			process_yield();
+		error = kbd_event_wait();
+		if (error != 0) {
+			return (error);
 		}
 	}
 
@@ -126,6 +128,5 @@ int
 api_input_flush(void)
 {
 	keyboard_flush_input();
-	terminal_flush_input_active();
 	return (0);
 }

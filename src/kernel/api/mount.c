@@ -91,8 +91,8 @@ api_fs_mnt(const char *source, const char *target, const char *fstype,
     u64 flags, const void *data)
 {
 	process_t	*proc;
-	char		ksource[256];
-	char		ktarget[256];
+	char		ksource[API_FS_PATH_MAX];
+	char		ktarget[API_FS_PATH_MAX];
 	char		kfstype[32];
 	int		ret;
 
@@ -136,7 +136,7 @@ int
 api_fs_umnt(const char *target, u64 flags)
 {
 	process_t	*proc;
-	char		ktarget[256];
+	char		ktarget[API_FS_PATH_MAX];
 	int		ret;
 
 	proc = process_current();

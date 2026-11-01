@@ -26,32 +26,47 @@
 
 /* !DEFINES!
 
+$define %type FILE as buffered diagnostics over an entity I/O handle
 $define %type cursor_output as struct with cursor backend state
+
+$define %func log_msg as procedure with args const char *msg
 $define %func daemonize as function with args void
-$define %func clamp_cursor as function with args int, int
-$define %func attach_input as function with args int
-$define %func arm_frame_timer as function with args int
-$define %func cursor_shape as function with args int, int
-$define %func cursor_outline as function with args int, int
-$define %func put_cursor_pixel as procedure with args pixels, position, color
-$define %func draw_cursor as procedure with args uint32_t *
-$define %func commit_cursor as function with args uint32_t, uint32_t, int, int
-$define %func send_terminal_mouse as function with args int, int, int, int, int
-$define %func sync_cursor_output as function with args output state, drm, pos, buttons
-$define %func main as start with args int, char **, char **
+$define %func clamp_cursor as function with args int value, int max
+$define %func attach_input as function with args int kq
+$define %func attach_display as function with args int kq
+$define %func arm_frame_timer as function with args int kq
+$define %func cursor_shape as function with args int x, int y
+$define %func cursor_outline as function with args int x, int y
+$define %func put_cursor_pixel as procedure with args uint32_t *pixels, uint32_t
+	x, uint32_t y, uint32_t color
+$define %func draw_cursor as procedure with args uint32_t *pixels
+$define %func commit_cursor as function with args uint32_t plane, uint32_t fb,
+	int x, int y
+$define %func sync_cursor_output as function with args struct cursor_output
+	*output, uint32_t plane, uint32_t fb, int x, int y
+$define %func main as start with args int argc, char **argv, char **envp
 
 */
 
 /* !SPACE!
 
-$space %internal daemonize, clamp_cursor, attach_input, arm_frame_timer
-$space %internal cursor_shape, cursor_outline
-$space %internal put_cursor_pixel, draw_cursor, commit_cursor
-$space %internal send_terminal_mouse, sync_cursor_output
+$space %internal log_msg
+$space %internal daemonize
+$space %internal clamp_cursor
+$space %internal attach_input
+$space %internal attach_display
+$space %internal arm_frame_timer
+$space %internal cursor_shape
+$space %internal cursor_outline
+$space %internal put_cursor_pixel
+$space %internal draw_cursor
+$space %internal commit_cursor
+$space %internal sync_cursor_output
 $space %export main
 
 */
 
+#include <stdio.h>
 #include <native.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -69,18 +84,13 @@ struct cursor_output {
 	int	drm_visible;
 	int	drm_x;
 	int	drm_y;
-	int	term_mouse_visible;
-	int	term_mouse_tty;
-	int	term_mouse_x;
-	int	term_mouse_y;
-	int	term_mouse_buttons;
 };
 
 static void
 log_msg(const char *msg)
 {
 	if (msg) {
-		termPrint(msg);
+		fputs(msg, stderr);
 	}
 }
 
@@ -140,6 +150,18 @@ attach_input(int kq)
 }
 
 static int
+attach_display(int kq)
+{
+	struct kevent change;
+
+	memset(&change, 0, sizeof(change));
+	change.filter = EVFILT_DRM;
+	change.flags = EV_ADD | EV_CLEAR;
+	change.fflags = NOTE_DRM_MODE;
+	return (eventWait(kq, &change, 1, NULL, 0, -1));
+}
+
+static int
 arm_frame_timer(int kq)
 {
 	struct kevent	change;
@@ -177,7 +199,7 @@ cursor_outline(int x, int y)
 		return (0);
 	}
 	if (!cursor_shape(x - 1, y) || !cursor_shape(x + 1, y) ||
-	    !cursor_shape(x, y - 1) || !cursor_shape(x, y + 1)) {
+		!cursor_shape(x, y - 1) || !cursor_shape(x, y + 1)) {
 		return (1);
 	}
 	return (0);
@@ -248,85 +270,24 @@ commit_cursor(uint32_t plane, uint32_t fb, int x, int y)
 }
 
 static int
-send_terminal_mouse(int tty, int visible, int x, int y, int buttons)
-{
-	struct api_term_mouse	mouse;
-
-	memset(&mouse, 0, sizeof(mouse));
-	mouse.op = API_TERM_MOUSE_UPDATE;
-	mouse.tty = tty;
-	mouse.flags = visible ? API_TERM_MOUSE_VISIBLE : 0;
-	mouse.x = x;
-	mouse.y = y;
-	mouse.buttons = buttons;
-	return (termMouse(&mouse));
-}
-
-static int
 sync_cursor_output(struct cursor_output *output, uint32_t plane, uint32_t fb,
-    int x, int y, int buttons)
+	int x, int y)
 {
-	struct api_term_info	term;
-	int			ret, use_term;
+	int ret;
 
 	if (!output) {
 		return (-1);
 	}
-
-	memset(&term, 0, sizeof(term));
-	use_term = 0;
-	if (termInfo(&term) == 0 && term.state == TERM_STATE_ACTIVE) {
-		use_term = 1;
-	}
-
-	if (use_term) {
-		if (output->term_mouse_visible &&
-		    output->term_mouse_tty != term.tty) {
-			(void)send_terminal_mouse(output->term_mouse_tty, 0,
-			    output->term_mouse_x, output->term_mouse_y,
-			    output->term_mouse_buttons);
-			output->term_mouse_visible = 0;
-		}
-
-		if (!output->term_mouse_visible ||
-		    output->term_mouse_x != x || output->term_mouse_y != y ||
-		    output->term_mouse_buttons != buttons) {
-			ret = send_terminal_mouse(term.tty, 1, x, y, buttons);
-			if (ret != 0) {
-				use_term = 0;
-			} else {
-				output->term_mouse_visible = 1;
-				output->term_mouse_tty = term.tty;
-				output->term_mouse_x = x;
-				output->term_mouse_y = y;
-				output->term_mouse_buttons = buttons;
-			}
-		}
-	}
-
-	if (use_term) {
-		if (output->drm_visible != 0) {
-			(void)commit_cursor(plane, 0, x, y);
-			output->drm_visible = 0;
-		}
-		return (0);
-	}
-
-	if (output->term_mouse_visible) {
-		(void)send_terminal_mouse(output->term_mouse_tty, 0,
-		    output->term_mouse_x, output->term_mouse_y,
-		    output->term_mouse_buttons);
-		output->term_mouse_visible = 0;
-	}
-
 	if (output->drm_visible != 1 || output->drm_x != x ||
-	    output->drm_y != y) {
-		(void)commit_cursor(plane, fb, x, y);
+		output->drm_y != y) {
+		ret = commit_cursor(plane, fb, x, y);
+		if (ret != 0) {
+			return (ret);
+		}
 		output->drm_visible = 1;
 		output->drm_x = x;
 		output->drm_y = y;
 	}
-
 	return (0);
 }
 
@@ -342,7 +303,8 @@ main(int argc, char **argv, char **envp)
 	uint32_t		gem, fb;
 	int			i, kq, n, x, y, target_x, target_y, dx, dy;
 	int			max_x, max_y, raw_x, raw_y, have_raw;
-	int			buttons, button_changed;
+	int			buttons, button_changed, absolute;
+	int			abs_x, abs_y, display_changed;
 	int			pending, timer_armed, timer_ready;
 
 	(void)argc;
@@ -374,13 +336,13 @@ main(int argc, char **argv, char **envp)
 
 	fb = 0;
 	if (drmFbCreate(gem, CURSOR_W, CURSOR_H, CURSOR_PITCH, 32, &fb) != 0 ||
-	    fb == 0) {
+		fb == 0) {
 		log_msg("cursord: fb create failed\n");
 		return (1);
 	}
 
 	cursor_pixels = drmGemMmap(gem, CURSOR_PITCH * CURSOR_H,
-	    API_MAP_READ | API_MAP_WRITE);
+		API_MAP_READ | API_MAP_WRITE);
 	if (!cursor_pixels) {
 		log_msg("cursord: cursor map failed\n");
 		return (1);
@@ -396,6 +358,8 @@ main(int argc, char **argv, char **envp)
 	raw_x = 0;
 	raw_y = 0;
 	have_raw = 0;
+	absolute = 0;
+	abs_x = abs_y = 0;
 	buttons = 0;
 	pending = 0;
 	timer_armed = 0;
@@ -403,7 +367,6 @@ main(int argc, char **argv, char **envp)
 	output.drm_visible = -1;
 	output.drm_x = -1;
 	output.drm_y = -1;
-	output.term_mouse_tty = API_TERM_ACTIVE;
 
 	kq = eventKqueue();
 	if (kq < 0) {
@@ -416,8 +379,12 @@ main(int argc, char **argv, char **envp)
 		return (1);
 	}
 
-	(void)sync_cursor_output(&output, objects.cursor_plane_id, fb, x, y,
-	    buttons);
+	if (attach_display(kq) < 0) {
+		log_msg("cursord: display event attach failed\n");
+		return (1);
+	}
+
+	(void)sync_cursor_output(&output, objects.cursor_plane_id, fb, x, y);
 	if (arm_frame_timer(kq) == 0) {
 		timer_armed = 1;
 	}
@@ -430,9 +397,31 @@ main(int argc, char **argv, char **envp)
 			continue;
 		}
 		timer_ready = 0;
+		display_changed = 0;
+		for (i = 0; i < n; i++) {
+			if (events[i].filter == EVFILT_DRM) {
+				display_changed = 1;
+			}
+		}
+		if (display_changed && drmInfo(&info) == 0 && info.available) {
+			max_x = info.width > 0 ? (int)info.width - 1 : 0;
+			max_y = info.height > 0 ? (int)info.height - 1 : 0;
+			(void)drmGetObjects(&objects);
+			if (absolute) {
+				target_x = (int)((uint64_t)abs_x * max_x /
+						 API_INPUT_ABSOLUTE_MAX);
+				target_y = (int)((uint64_t)abs_y * max_y /
+						 API_INPUT_ABSOLUTE_MAX);
+			} else {
+				target_x = clamp_cursor(target_x, max_x);
+				target_y = clamp_cursor(target_y, max_y);
+			}
+			output.drm_visible = -1;
+			pending = 1;
+		}
 		for (i = 0; i < n; i++) {
 			if (events[i].filter == EVFILT_TIMER &&
-			    events[i].ident == CURSOR_TIMER_IDENT) {
+				events[i].ident == CURSOR_TIMER_IDENT) {
 				timer_ready = 1;
 				timer_armed = 0;
 				continue;
@@ -446,10 +435,27 @@ main(int argc, char **argv, char **envp)
 			}
 			dx = 0;
 			dy = 0;
-			if (have_raw) {
+			if (input->flags & API_INPUT_MOUSE_ABSOLUTE) {
+				absolute = 1;
+				dx = clamp_cursor(input->x,
+					API_INPUT_ABSOLUTE_MAX);
+				dy = clamp_cursor(input->y,
+					API_INPUT_ABSOLUTE_MAX);
+				abs_x = dx;
+				abs_y = dy;
+				target_x = (int)((uint64_t)dx * max_x /
+						 API_INPUT_ABSOLUTE_MAX);
+				target_y = (int)((uint64_t)dy * max_y /
+						 API_INPUT_ABSOLUTE_MAX);
+				have_raw = 0;
+				dx = target_x - x;
+				dy = target_y - y;
+			} else if (have_raw) {
+				absolute = 0;
 				dx += input->x - raw_x;
 				dy += input->y - raw_y;
 			} else {
+				absolute = 0;
 				dx += input->dx;
 				dy += input->dy;
 				have_raw = 1;
@@ -461,7 +467,8 @@ main(int argc, char **argv, char **envp)
 			if (dx == 0 && dy == 0 && !button_changed) {
 				continue;
 			}
-			if (dx != 0 || dy != 0) {
+			if ((input->flags & API_INPUT_MOUSE_ABSOLUTE) == 0 &&
+				(dx != 0 || dy != 0)) {
 				target_x = clamp_cursor(target_x + dx, max_x);
 				target_y = clamp_cursor(target_y + dy, max_y);
 			}
@@ -473,7 +480,7 @@ main(int argc, char **argv, char **envp)
 				y = target_y;
 			}
 			(void)sync_cursor_output(&output,
-			    objects.cursor_plane_id, fb, x, y, buttons);
+				objects.cursor_plane_id, fb, x, y);
 			pending = 0;
 		}
 		if (!timer_armed && arm_frame_timer(kq) == 0) {

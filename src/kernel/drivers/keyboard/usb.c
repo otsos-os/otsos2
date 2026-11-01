@@ -1,33 +1,113 @@
 /* !DEFINES!
-$define %func usb_keyboard_probe as function with args device_t
-$define %func usb_keyboard_attach as function with args device_t
+
+$define %type usb_keyboard_t as HID reports and character queue
+$define %type keyboard_driver_t as registered keyboard operations
+
+$define %func usb_keyboard_has as function with args const u8 *report, u8
+usage
+$define %func usb_keyboard_publish as procedure with args usb_keyboard_t
+*keyboard, u8 usage, u32 mods, u32 flags
+$define %func usb_keyboard_complete as procedure with args usb_device_t *usb,
+void *buffer, u32 length, int status, void *arg
+$define %func usb_keyboard_probe as function with args device_t dev
+$define %func usb_keyboard_handler as procedure with args void
+$define %func usb_keyboard_getchar as function with args void
+$define %func usb_keyboard_attach as function with args device_t dev
+
 */
 /* !SPACE!
-$space %internal usb_keyboard_probe, usb_keyboard_attach
-$space %internal usb_keyboard_complete, usb_keyboard_getchar
+
+$space %internal usb_keyboard_has
+$space %internal usb_keyboard_publish
+$space %internal usb_keyboard_complete
+$space %internal usb_keyboard_probe
 $space %internal usb_keyboard_handler
+$space %internal usb_keyboard_getchar
+$space %internal usb_keyboard_attach
+
 */
+
+/*
+ * BSD 2-Clause License
+ *
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
+
 #include <kernel/drivers/HID/hid.h>
 #include <kernel/drivers/keyboard/keyboard.h>
 #include <kernel/drivers/keyboard/keycodes.h>
 #include <kernel/drivers/keyboard/keymap.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/mm/kmem.h>
-typedef struct { hid_interface_t *hid; u8 previous[8]; u8 buffer[64]; char cbuffer[64]; u8 chead; u8 ctail; } usb_keyboard_t;
+typedef struct {
+	hid_interface_t	*hid;
+	u8		previous[8], buffer[64];
+	char		cbuffer[64];
+	u8		chead, ctail;
+} usb_keyboard_t;
 static usb_keyboard_t	*usb_keyboard_state;
 static keyboard_driver_t usb_keyboard_kbd_driver;
 static int
 usb_keyboard_has(const u8 *report, u8 usage)
-{ u8 i; for (i = 2; i < 8; i++) if (report[i] == usage) return (1); return (0); }
+{
+	u8	index;
+
+	for (index = 2; index < 8; index++) {
+		if (report[index] == usage) {
+			return (1);
+		}
+	}
+	return (0);
+}
 static void
-usb_keyboard_complete(usb_device_t *usb, void *buffer, u32 length, int status, void *arg)
+usb_keyboard_publish(usb_keyboard_t *keyboard, u8 usage, u32 mods,
+    u32 flags)
+{
+	u32	ch;
+	u8	next;
+
+	ch = (flags & KEY_EVENT_PRESS) ? keymap_ascii(usage, mods) : 0;
+	if (!kbd_event_put(usage, usage, flags, mods, ch) || ch == 0) {
+		return;
+	}
+	next = (keyboard->chead + 1) % sizeof(keyboard->cbuffer);
+	if (next != keyboard->ctail) {
+		keyboard->cbuffer[keyboard->chead] = (char)ch;
+		keyboard->chead = next;
+	}
+	keyboard_char_put(&usb_keyboard_kbd_driver, (char)ch);
+}
+
+static void
+usb_keyboard_complete(usb_device_t *usb, void *buffer, u32 length,
+    int status, void *arg)
 {
 	usb_keyboard_t	*keyboard;
-	u8		 usage;
-	u8		 next;
-	u32		 mods;
-	u32		 ch;
-	int		 active;
+	u32		mods;
+	int		active, current, previous;
+	u8		usage;
 
 	(void)usb;
 	(void)buffer;
@@ -46,28 +126,16 @@ usb_keyboard_complete(usb_device_t *usb, void *buffer, u32 length, int status, v
 				mods |= MOD_ALT;
 			}
 			for (usage = 4; usage < 0xE0; usage++) {
-				if (usb_keyboard_has(keyboard->buffer, usage) &&
-				    !usb_keyboard_has(keyboard->previous, usage)) {
-					ch = keymap_ascii(usage, mods);
-					if (ch != 0) {
-						next = (keyboard->chead + 1) %
-						    sizeof(keyboard->cbuffer);
-						if (next != keyboard->ctail) {
-							keyboard->cbuffer[
-							    keyboard->chead] = (char)ch;
-							keyboard->chead = next;
-						}
-						keyboard_char_put(
-						    &usb_keyboard_kbd_driver,
-						    (char)ch);
-					}
-					kbd_event_put(usage, usage, KEY_EVENT_PRESS,
-					    mods, ch);
+				current = usb_keyboard_has(keyboard->buffer, usage);
+				previous = usb_keyboard_has(keyboard->previous,
+				    usage);
+				if (current && !previous) {
+					usb_keyboard_publish(keyboard, usage, mods,
+					    KEY_EVENT_PRESS);
 				}
-				if (!usb_keyboard_has(keyboard->buffer, usage) &&
-				    usb_keyboard_has(keyboard->previous, usage)) {
-					kbd_event_put(usage, usage, KEY_EVENT_RELEASE,
-					    mods, 0);
+				if (!current && previous) {
+					usb_keyboard_publish(keyboard, usage, mods,
+					    KEY_EVENT_RELEASE);
 				}
 			}
 		}
@@ -80,16 +148,34 @@ usb_keyboard_complete(usb_device_t *usb, void *buffer, u32 length, int status, v
 		keyboard_common_handler();
 	}
 }
+
 static int
 usb_keyboard_probe(device_t dev)
-{ usb_interface_t *usb = usb_interface_get(dev); return (usb != NULL && usb->class_code == USB_CLASS_HID && usb->subclass == 1 && usb->protocol == 1 ? 100 : -1); }
+{
+	usb_interface_t	*usb;
+
+	usb = usb_interface_get(dev);
+	return (usb != NULL && usb->class_code == USB_CLASS_HID &&
+	    usb->subclass == 1 && usb->protocol == 1 ? 100 : -1);
+}
 static void
 usb_keyboard_handler(void)
 {
 }
 static char
 usb_keyboard_getchar(void)
-{ usb_keyboard_t *keyboard; char c; keyboard = usb_keyboard_state; if (keyboard == NULL || keyboard->chead == keyboard->ctail) return (0); c = keyboard->cbuffer[keyboard->ctail]; keyboard->ctail = (keyboard->ctail + 1) % sizeof(keyboard->cbuffer); return (c); }
+{
+	usb_keyboard_t	*keyboard;
+	char		c;
+
+	keyboard = usb_keyboard_state;
+	if (keyboard == NULL || keyboard->chead == keyboard->ctail) {
+		return (0);
+	}
+	c = keyboard->cbuffer[keyboard->ctail];
+	keyboard->ctail = (keyboard->ctail + 1) % sizeof(keyboard->cbuffer);
+	return (c);
+}
 static keyboard_driver_t usb_keyboard_kbd_driver = {
 	.name		= "USB Keyboard",
 	.handler	= usb_keyboard_handler,
@@ -119,6 +205,14 @@ usb_keyboard_attach(device_t dev)
 	return (hid_interrupt_submit(hid, keyboard->buffer, 8,
 	    usb_keyboard_complete, keyboard));
 }
-static devclass_t usb_keyboard_devclass = { .name = "usb_keyboard", .maxunit = USB_MAX_DEVICES };
-static driver_t usb_keyboard_driver = { .name = "usb_keyboard", .probe = usb_keyboard_probe, .attach = usb_keyboard_attach };
-DRIVER_MODULE(usb_keyboard, usb, usb_keyboard_driver, usb_keyboard_devclass, NEWBUS_PASS_LATE, NEWBUS_ORDER_MIDDLE);
+static devclass_t usb_keyboard_devclass = {
+	.name		= "usb_keyboard",
+	.maxunit	= USB_MAX_DEVICES,
+};
+static driver_t usb_keyboard_driver = {
+	.name		= "usb_keyboard",
+	.probe		= usb_keyboard_probe,
+	.attach		= usb_keyboard_attach,
+};
+DRIVER_MODULE(usb_keyboard, usb, usb_keyboard_driver, usb_keyboard_devclass,
+    NEWBUS_PASS_LATE, NEWBUS_ORDER_MIDDLE);

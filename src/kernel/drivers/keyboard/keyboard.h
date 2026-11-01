@@ -32,12 +32,25 @@ $define %type u32 as 32 bit unsigned
 $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
 $define %type char as 8 bit signed
-$define %type keyboard_driver_t as struct with driver name and function pointers
-$define %type keyboard_scancode_callback_t as function pointer for raw scancode events
+$define %type keyboard_driver_t as struct with driver name and function
+pointers
+$define %type keyboard_scancode_callback_t as function pointer for raw
+scancode events
 $define %type kbd_event as struct with normalized keyboard input event
 
 $define %func keyboard_manager_init as procedure with args void
-$define %func keyboard_register_driver as function with args keyboard_driver_t *
+$define %func keyboard_register_driver as function with args keyboard_driver_t
+*driver
+$define %func keyboard_switch_driver as function with args keyboard_driver_t
+*driver
+$define %func keyboard_char_put as procedure with args keyboard_driver_t
+*driver, char c
+$define %func keyboard_driver_is_active as function with args
+keyboard_driver_t *driver
+$define %func keyboard_driver_handler as procedure with args keyboard_driver_t
+*driver
+$define %func keyboard_input_settle as procedure with args void
+$define %func keyboard_cm_update as function with args u32 flags
 $define %func keyboard_getchar as function with args void
 $define %func keyboard_getchar_blocking as function with args void
 $define %func keyboard_common_handler as procedure with args void
@@ -45,36 +58,45 @@ $define %func keyboard_poll as procedure with args void
 $define %func keyboard_reset_state as procedure with args void
 $define %func keyboard_flush_chars as procedure with args void
 $define %func keyboard_flush_input as procedure with args void
-$define %func scanf as function with args const char *, ...
-$define %func keyboard_set_scancode_callback as procedure with args keyboard_scancode_callback_t
-$define %func keyboard_handle_scancode as procedure with args u8, int, int
+$define %func keyboard_set_scancode_callback as procedure with args
+keyboard_scancode_callback_t cb
+$define %func keyboard_handle_scancode as procedure with args u8 scancode, int
+released, int extended
 $define %func keyboard_get_driver_name as function with args void
-$define %func keyboard_driver_is_active as function with args keyboard_driver_t *
-$define %func keyboard_driver_handler as procedure with args keyboard_driver_t *
-$define %func keyboard_input_settle as procedure with args void
-$define %func keyboard_cm_update as function with args u32
-$define %func kbd_event_put as procedure with args u16, u16, u32, u32, u32
-$define %func kbd_event_get as function with args struct kbd_event *
+$define %func kbd_event_put as function with args u16 key, u16 raw, u32 flags,
+u32 mods, u32 ch
+$define %func kbd_event_get as function with args struct kbd_event *out
 $define %func kbd_event_count as function with args void
 $define %func kbd_event_reset as procedure with args void
+$define %func kbd_event_wait as function with args void
 
 */
 
 /* !SPACE!
 
-$space %export keyboard_manager_init, keyboard_getchar
+$space %export keyboard_manager_init
 $space %export keyboard_register_driver
+$space %export keyboard_switch_driver
 $space %export keyboard_char_put
-$space %export keyboard_getchar_blocking, keyboard_common_handler
-$space %export keyboard_poll, keyboard_reset_state
-$space %export keyboard_flush_chars, keyboard_flush_input
-$space %export keyboard_start_direct_input, keyboard_stop_direct_input, scanf
-$space %export keyboard_set_scancode_callback, keyboard_handle_scancode
-$space %export keyboard_get_driver_name
-$space %export keyboard_driver_is_active, keyboard_driver_handler
+$space %export keyboard_driver_is_active
+$space %export keyboard_driver_handler
 $space %export keyboard_input_settle
 $space %export keyboard_cm_update
-$space %export kbd_event_put, kbd_event_get, kbd_event_count, kbd_event_reset
+$space %export keyboard_getchar
+$space %export keyboard_getchar_blocking
+$space %export keyboard_common_handler
+$space %export keyboard_poll
+$space %export keyboard_reset_state
+$space %export keyboard_flush_chars
+$space %export keyboard_flush_input
+$space %export keyboard_set_scancode_callback
+$space %export keyboard_handle_scancode
+$space %export keyboard_get_driver_name
+$space %export kbd_event_put
+$space %export kbd_event_get
+$space %export kbd_event_count
+$space %export kbd_event_reset
+$space %export kbd_event_wait
 
 */
 
@@ -130,19 +152,17 @@ void		keyboard_poll(void);
 void		keyboard_reset_state(void);
 void		keyboard_flush_chars(void);
 void		keyboard_flush_input(void);
-void		keyboard_start_direct_input(void);
-void		keyboard_stop_direct_input(void);
-int		scanf(const char *format, ...);
 void		keyboard_set_scancode_callback(
 		    keyboard_scancode_callback_t cb);
 void		keyboard_handle_scancode(u8 scancode, int released,
 		    int extended);
 const char	*keyboard_get_driver_name(void);
 
-void		kbd_event_put(u16 key, u16 raw, u32 flags, u32 mods,
+int		kbd_event_put(u16 key, u16 raw, u32 flags, u32 mods,
 		    u32 ch);
 int		kbd_event_get(struct kbd_event *out);
 int		kbd_event_count(void);
 void		kbd_event_reset(void);
+int		kbd_event_wait(void);
 
 #endif

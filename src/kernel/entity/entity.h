@@ -33,91 +33,181 @@ $define %type u64 as 64 bit unsigned
 $define %type s32 as 32 bit signed
 $define %type entity_id as 64 bit packed archetype/generation/index
 $define %type process as struct with process control block
+$define %type entity_io_ops as table of entity I/O callbacks
 
+$define %func entity_id_archetype as function with args entity_id_t id
+$define %func entity_id_generation as function with args entity_id_t id
+$define %func entity_id_index as function with args entity_id_t id
+$define %func entity_id_make as function with args u16 arch, u16 gen, u32 index
 $define %func entity_init as procedure with args void
 $define %func entity_is_initialized as function with args void
-$define %func entity_slot_used as function with args archetype, index
-$define %func entity_id_at as function with args archetype, index
-$define %func entity_retain_checked as function with args entity id
+$define %func entity_arch_release_register as function with args u16 arch,
+	entity_release_fn fn
+$define %func entity_slot_used as function with args u16 arch, u32 index
+$define %func entity_id_at as function with args u16 arch, u32 index
+$define %func entity_retain_checked as function with args entity_id_t id
+$define %func entity_pin as function with args entity_id_t id
 $define %func entity_saturations as function with args void
-$define %func entity_create as function with args archetype, flags, credentials
-$define %func entity_destroy as function with args entity id
-$define %func entity_retain as procedure with args entity id
-$define %func entity_release as procedure with args entity id
-$define %func entity_valid as function with args entity id
-$define %func entity_arch as function with args entity id
-$define %func entity_state as function with args entity id
-$define %func entity_refs as function with args entity id
-$define %func entity_flags as function with args entity id
-$define %func entity_owner as function with args entity id
-$define %func entity_uid as function with args entity id
-$define %func entity_gid as function with args entity id
-$define %func entity_euid as function with args entity id
-$define %func entity_egid as function with args entity id
-$define %func entity_size as function with args entity id
-$define %func entity_created as function with args entity id
-$define %func entity_set_size as function with args entity id, u64
-$define %func entity_get_data as function with args entity id, index, u64 *
-$define %func entity_set_data as function with args entity id, index, u64
-$define %func entity_get_i32 as function with args entity id, index, s32 *
-$define %func entity_set_i32 as function with args entity id, index, s32
-$define %func entity_name as function with args entity id, char *, u32
-$define %func entity_access as function with args process *, entity id, u32
-$define %func entity_foreach as function with args archetype, start, callback
+$define %func entity_create as function with args u16 arch, u32 flags, u32
+	owner_pid, u32 uid, u32 gid, u32 euid, u32 egid, int kusr
+$define %func entity_attach as function with args u16 arch, u32 index, u32
+	flags, u32 owner_pid, u32 uid, u32 gid, u32 euid, u32 egid, int kusr
+$define %func entity_meta_register as function with args u16 arch,
+	entity_meta_block_t *meta, u32 base, u32 count
+$define %func entity_destroy as function with args entity_id_t id
+$define %func entity_retain as procedure with args entity_id_t id
+$define %func entity_release as procedure with args entity_id_t id
+$define %func entity_valid as function with args entity_id_t id
+$define %func entity_arch as function with args entity_id_t id
+$define %func entity_state as function with args entity_id_t id
+$define %func entity_refs as function with args entity_id_t id
+$define %func entity_flags as function with args entity_id_t id
+$define %func entity_owner as function with args entity_id_t id
+$define %func entity_uid as function with args entity_id_t id
+$define %func entity_gid as function with args entity_id_t id
+$define %func entity_euid as function with args entity_id_t id
+$define %func entity_egid as function with args entity_id_t id
+$define %func entity_size as function with args entity_id_t id
+$define %func entity_created as function with args entity_id_t id
+$define %func entity_set_size as function with args entity_id_t id, u64 size
+$define %func entity_get_data as function with args entity_id_t id, u32 index,
+	u64 *value
+$define %func entity_set_data as function with args entity_id_t id, u32 index,
+	u64 value
+$define %func entity_data_compare_exchange as function with args entity_id_t id,
+	u32 index, u64 expected, u64 replacement, u64 *previous
+$define %func entity_get_i32 as function with args entity_id_t id, u32 index,
+	s32 *value
+$define %func entity_set_i32 as function with args entity_id_t id, u32 index,
+	s32 value
+$define %func entity_name as function with args entity_id_t id, char *buf, u32
+	bufsize
+$define %func entity_access as function with args const struct process *proc,
+	entity_id_t id, u32 want
+$define %func entity_foreach as function with args u16 arch, u32 start, int
+	(*cb)(entity_id_t id, void *ctx), void *ctx
 $define %func entity_dump as procedure with args void
-$define %func entity_event_set_notify as procedure with args callback
-
-$define %func entity_handle_init_process as procedure with args process *
+$define %func entity_event_set_notify as procedure with args void
+	(*fn)(entity_id_t id, u32 fflags)
+$define %func entity_handle_init_process as procedure with args struct process
+	*proc
 $define %func entity_handle_init as procedure with args void
-$define %func entity_handle_alloc as function with args process *, entity id, u32
-$define %func entity_handle_lookup as function with args process *, int, u64 *, u32 *
-$define %func entity_handle_free as function with args process *, int
-$define %func entity_handle_dup as function with args process *, int, u32
-$define %func entity_handle_copy_all as function with args process *, process *
-$define %func entity_handle_release_all as procedure with args process *
-$define %func entity_handle_drop as function with args process *, int, int
-$define %func entity_handle_foreach as function with args process *, callback
-
-$define %func entity_ns_is_path as function with args const char *
+$define %func entity_handle_alloc as function with args struct process *proc,
+	entity_id_t id, u32 access
+$define %func entity_handle_alloc_flags as function with args struct process
+	*proc, entity_id_t id, u32 access, u32 flags
+$define %func entity_handle_lookup as function with args const struct process
+	*proc, int handle, entity_id_t *id, u32 *access
+$define %func entity_handle_pin as function with args const struct process
+	*proc, int handle, entity_id_t *id, u32 *access
+$define %func entity_handle_find as function with args const struct process
+	*proc, entity_id_t id, u32 access
+$define %func entity_handle_get_flags as function with args const struct process
+	*proc, int handle, u32 *flags
+$define %func entity_handle_set_flags as function with args struct process
+	*proc, int handle, u32 flags
+$define %func entity_handle_free as function with args struct process *proc, int
+	handle
+$define %func entity_handle_dup as function with args struct process *proc, int
+	handle, u32 access
+$define %func entity_handle_copy_all as function with args struct process *dst,
+	const struct process *src
+$define %func entity_handle_copy_inheritable as function with args struct
+	process *dst, const struct process *src
+$define %func entity_handle_release_all as procedure with args struct process
+	*proc
+$define %func entity_handle_drop as function with args struct process *proc, int
+	handle, int release
+$define %func entity_handle_foreach as function with args const struct process
+	*proc, int (*cb)(int handle, entity_id_t id, u32 access, void *ctx),
+	void *ctx
+$define %func entity_ns_is_path as function with args const char *name
 $define %func entity_ns_init as procedure with args void
-$define %func entity_ns_name_copy as function with args entity id, char *, u32
-$define %func entity_ns_bind as function with args const char *, entity id
-$define %func entity_ns_unbind as function with args const char *
-$define %func entity_ns_unbind_id as function with args entity id
-$define %func entity_ns_unbind_all_id as function with args entity id
-$define %func entity_ns_lookup as function with args const char *, u64 *
-$define %func entity_ns_list as function with args path, entries, count
-
-$define %type entity_io_ops as table of entity I/O callbacks
-$define %func entity_arch_io_register as function with args archetype, ops
-$define %func entity_arch_io_get as function with args archetype
+$define %func entity_ns_name_copy as function with args entity_id_t id, char
+	*buf, u32 bufsize
+$define %func entity_ns_bind as function with args const char *name, entity_id_t
+	id
+$define %func entity_ns_unbind as function with args const char *name
+$define %func entity_ns_unbind_id as function with args entity_id_t id
+$define %func entity_ns_unbind_all_id as function with args entity_id_t id
+$define %func entity_ns_lookup as function with args const char *name,
+	entity_id_t *id
+$define %func entity_ns_list as function with args const char *path, struct
+	api_entity_entry *entries, u32 max_entries, u32 *count
+$define %func entity_arch_io_register as function with args u16 arch, const
+	entity_io_ops_t *ops
+$define %func entity_arch_io_get as function with args u16 arch
 
 */
 
 /* !SPACE!
 
-$space %export entity_init, entity_is_initialized
-$space %export entity_slot_used, entity_id_at
-$space %export entity_retain_checked, entity_saturations
-$space %export entity_create, entity_destroy, entity_retain, entity_release
-$space %export entity_valid, entity_arch, entity_state, entity_refs
-$space %export entity_flags, entity_owner, entity_size, entity_set_size
-$space %export entity_uid, entity_gid, entity_euid, entity_egid
+$space %internal entity_id_archetype
+$space %internal entity_id_generation
+$space %internal entity_id_index
+$space %internal entity_id_make
+$space %export entity_init
+$space %export entity_is_initialized
+$space %export entity_arch_release_register
+$space %export entity_slot_used
+$space %export entity_id_at
+$space %export entity_retain_checked
+$space %export entity_pin
+$space %export entity_saturations
+$space %export entity_create
+$space %export entity_attach
+$space %export entity_meta_register
+$space %export entity_destroy
+$space %export entity_retain
+$space %export entity_release
+$space %export entity_valid
+$space %export entity_arch
+$space %export entity_state
+$space %export entity_refs
+$space %export entity_flags
+$space %export entity_owner
+$space %export entity_uid
+$space %export entity_gid
+$space %export entity_euid
+$space %export entity_egid
+$space %export entity_size
 $space %export entity_created
-$space %export entity_get_data, entity_set_data
-$space %export entity_get_i32, entity_set_i32
-$space %export entity_name, entity_access, entity_foreach, entity_dump
+$space %export entity_set_size
+$space %export entity_get_data
+$space %export entity_set_data
+$space %export entity_data_compare_exchange
+$space %export entity_get_i32
+$space %export entity_set_i32
+$space %export entity_name
+$space %export entity_access
+$space %export entity_foreach
+$space %export entity_dump
 $space %export entity_event_set_notify
-$space %export entity_handle_init_process, entity_handle_alloc
+$space %export entity_handle_init_process
 $space %export entity_handle_init
-$space %export entity_handle_lookup, entity_handle_free, entity_handle_dup
-$space %export entity_handle_copy_all, entity_handle_release_all
+$space %export entity_handle_alloc
+$space %export entity_handle_alloc_flags
+$space %export entity_handle_lookup
+$space %export entity_handle_pin
+$space %export entity_handle_find
+$space %export entity_handle_get_flags
+$space %export entity_handle_set_flags
+$space %export entity_handle_free
+$space %export entity_handle_dup
+$space %export entity_handle_copy_all
+$space %export entity_handle_copy_inheritable
+$space %export entity_handle_release_all
 $space %export entity_handle_drop
 $space %export entity_handle_foreach
-$space %export entity_ns_is_path, entity_ns_init, entity_ns_name_copy
-$space %export entity_ns_bind, entity_ns_unbind
-$space %export entity_ns_unbind_id, entity_ns_unbind_all_id
-$space %export entity_ns_lookup, entity_ns_list
+$space %export entity_ns_is_path
+$space %export entity_ns_init
+$space %export entity_ns_name_copy
+$space %export entity_ns_bind
+$space %export entity_ns_unbind
+$space %export entity_ns_unbind_id
+$space %export entity_ns_unbind_all_id
+$space %export entity_ns_lookup
+$space %export entity_ns_list
 $space %export entity_arch_io_register
 $space %export entity_arch_io_get
 
@@ -146,8 +236,7 @@ $space %export entity_arch_io_get
  */
 #define	ENTITY_BLOCK_SHIFT		8
 #define	ENTITY_BLOCK_ENTRIES		(1U << ENTITY_BLOCK_SHIFT)
-#define	ENTITY_BLOCK_COUNT		(ENTITY_MAX_ENTITIES / \
-					    ENTITY_BLOCK_ENTRIES)
+#define ENTITY_BLOCK_COUNT (ENTITY_MAX_ENTITIES / ENTITY_BLOCK_ENTRIES)
 
 typedef struct entity_meta_block {
 	u16	arch[ENTITY_BLOCK_ENTRIES];
@@ -184,26 +273,38 @@ typedef struct entity_meta_block {
 #define	ENTITY_ARCH_NB_INTERFACE	13
 #define	ENTITY_ARCH_PROCESS		14
 #define	ENTITY_ARCH_THREAD		15
-#define	ENTITY_ARCH_TTY			16
 #define	ENTITY_ARCH_DRM			17
 #define	ENTITY_ARCH_PTY			18
 #define	ENTITY_ARCH_NB_DEVICE		19
 #define	ENTITY_ARCH_AUDIO		20
 #define	ENTITY_ARCH_AUDIO_STREAM	21
+#define ENTITY_ARCH_CON 22
 #define	ENTITY_ARCH_MAX			63
 
 #define	ENTITY_STATE_ACTIVE		1
 #define	ENTITY_STATE_DELETED		2
 #define	ENTITY_STATE_DYING		3
 
+#define ENTITY_F_PUBLIC_READ 0x0100U
+#define ENTITY_F_PUBLIC_WRITE 0x0200U
+
 #define	ENTITY_ACCESS_READ		0x00000001
 #define	ENTITY_ACCESS_WRITE		0x00000002
 #define	ENTITY_ACCESS_EXEC		0x00000004
-#define	ENTITY_ACCESS_ALL		(ENTITY_ACCESS_READ | \
-					    ENTITY_ACCESS_WRITE | \
-					    ENTITY_ACCESS_EXEC)
-#define	ENTITY_ACCESS_DEFAULT		(ENTITY_ACCESS_READ | \
-					    ENTITY_ACCESS_WRITE)
+#define ENTITY_ACCESS_ALL                                                      \
+	(ENTITY_ACCESS_READ | ENTITY_ACCESS_WRITE | ENTITY_ACCESS_EXEC)
+#define ENTITY_ACCESS_DEFAULT (ENTITY_ACCESS_READ | ENTITY_ACCESS_WRITE)
+
+/*
+ * Per-handle properties. A freshly created handle is never inherited by
+ * an exec-like spawn: capabilities are delegated explicitly, not leaked
+ * into every descendant. fork/clone copy the whole table (POSIX fd
+ * semantics), spawn keeps only ENTITY_HANDLE_F_INHERIT entries.
+ */
+#define	ENTITY_HANDLE_F_INHERIT		0x00000001
+
+#define	ENTITY_CTL_GET_FLAGS		10
+#define	ENTITY_CTL_SET_FLAGS		11
 
 #define	ENTITY_EVENT_CREATE		0x00000001
 #define	ENTITY_EVENT_DESTROY		0x00000002
@@ -222,10 +323,8 @@ typedef void (*entity_release_fn)(entity_id_t id);
 
 typedef struct entity_io_ops {
 	int	(*read)(entity_id_t id, void *buf, u64 count, u64 offset);
-	int	(*write)(entity_id_t id, const void *buf, u64 count,
-		    u64 offset);
-	int	(*seek)(entity_id_t id, s64 offset, int whence,
-		    s64 *result);
+	int (*write)(entity_id_t id, const void *buf, u64 count, u64 offset);
+	int (*seek)(entity_id_t id, s64 offset, int whence, s64 *result);
 	int	(*ioctl)(entity_id_t id, u64 cmd, void *arg);
 	int	(*stat)(entity_id_t id, u64 *size);
 } entity_io_ops_t;
@@ -252,77 +351,153 @@ static inline entity_id_t
 entity_id_make(u16 arch, u16 gen, u32 index)
 {
 	return (((entity_id_t)(arch & 0xFFFF) << 48) |
-	    ((entity_id_t)(gen & 0xFFFF) << 32) |
-	    (entity_id_t)(index & 0xFFFFFFFF));
+		((entity_id_t)(gen & 0xFFFF) << 32) |
+		(entity_id_t)(index & 0xFFFFFFFF));
 }
 
-void	entity_init(void);
-int	entity_is_initialized(void);
-int	entity_arch_release_register(u16 arch, entity_release_fn fn);
-int	entity_slot_used(u16 arch, u32 index);
-entity_id_t entity_id_at(u16 arch, u32 index);
-int	entity_retain_checked(entity_id_t id);
-u64	entity_saturations(void);
+void
+entity_init(void);
+int
+entity_is_initialized(void);
+int
+entity_arch_release_register(u16 arch, entity_release_fn fn);
+int
+entity_slot_used(u16 arch, u32 index);
+entity_id_t
+entity_id_at(u16 arch, u32 index);
+int
+entity_retain_checked(entity_id_t id);
+/* Transient memory pins do not publish retain notifications under locks. */
+int
+entity_pin(entity_id_t id);
+u64
+entity_saturations(void);
 
-entity_id_t entity_create(u16 arch, u32 flags, u32 owner_pid, u32 uid,
-	    u32 gid, u32 euid, u32 egid, int kusr);
-entity_id_t entity_attach(u16 arch, u32 index, u32 flags, u32 owner_pid,
-	    u32 uid, u32 gid, u32 euid, u32 egid, int kusr);
-int	entity_meta_register(u16 arch, entity_meta_block_t *meta, u32 base,
-	    u32 count);
-int	entity_destroy(entity_id_t id);
-void	entity_retain(entity_id_t id);
-void	entity_release(entity_id_t id);
-int	entity_valid(entity_id_t id);
-u16	entity_arch(entity_id_t id);
-u32	entity_state(entity_id_t id);
-s32	entity_refs(entity_id_t id);
-u32	entity_flags(entity_id_t id);
-u32	entity_owner(entity_id_t id);
-u32	entity_uid(entity_id_t id);
-u32	entity_gid(entity_id_t id);
-u32	entity_euid(entity_id_t id);
-u32	entity_egid(entity_id_t id);
-u64	entity_size(entity_id_t id);
-u64	entity_created(entity_id_t id);
-int	entity_set_size(entity_id_t id, u64 size);
-int	entity_get_data(entity_id_t id, u32 index, u64 *value);
-int	entity_set_data(entity_id_t id, u32 index, u64 value);
-int	entity_get_i32(entity_id_t id, u32 index, s32 *value);
-int	entity_set_i32(entity_id_t id, u32 index, s32 value);
-int	entity_name(entity_id_t id, char *buf, u32 bufsize);
-int	entity_access(const struct process *proc, entity_id_t id, u32 want);
-int	entity_foreach(u16 arch, u32 start,
-	    int (*cb)(entity_id_t id, void *ctx), void *ctx);
-void	entity_dump(void);
-void	entity_event_set_notify(void (*fn)(entity_id_t id, u32 fflags));
+/* Each newly created or attached generation starts with zero data/i32. */
+entity_id_t
+entity_create(u16 arch, u32 flags, u32 owner_pid, u32 uid, u32 gid, u32 euid,
+	u32 egid, int kusr);
+entity_id_t
+entity_attach(u16 arch, u32 index, u32 flags, u32 owner_pid, u32 uid, u32 gid,
+	u32 euid, u32 egid, int kusr);
+int
+entity_meta_register(u16 arch, entity_meta_block_t *meta, u32 base, u32 count);
+int
+entity_destroy(entity_id_t id);
+void
+entity_retain(entity_id_t id);
+void
+entity_release(entity_id_t id);
+int
+entity_valid(entity_id_t id);
+u16
+entity_arch(entity_id_t id);
+u32
+entity_state(entity_id_t id);
+s32
+entity_refs(entity_id_t id);
+u32
+entity_flags(entity_id_t id);
+u32
+entity_owner(entity_id_t id);
+u32
+entity_uid(entity_id_t id);
+u32
+entity_gid(entity_id_t id);
+u32
+entity_euid(entity_id_t id);
+u32
+entity_egid(entity_id_t id);
+u64
+entity_size(entity_id_t id);
+u64
+entity_created(entity_id_t id);
+int
+entity_set_size(entity_id_t id, u64 size);
+int
+entity_get_data(entity_id_t id, u32 index, u64 *value);
+int
+entity_set_data(entity_id_t id, u32 index, u64 value);
+int
+entity_data_compare_exchange(entity_id_t id, u32 index, u64 expected,
+	u64 replacement, u64 *previous);
+int
+entity_get_i32(entity_id_t id, u32 index, s32 *value);
+int
+entity_set_i32(entity_id_t id, u32 index, s32 value);
+int
+entity_name(entity_id_t id, char *buf, u32 bufsize);
+int
+entity_access(const struct process *proc, entity_id_t id, u32 want);
+int
+entity_foreach(u16 arch, u32 start, int (*cb)(entity_id_t id, void *ctx),
+	void *ctx);
+void
+entity_dump(void);
+void
+entity_event_set_notify(void (*fn)(entity_id_t id, u32 fflags));
 
-void	entity_handle_init_process(struct process *proc);
-void	entity_handle_init(void);
-int	entity_handle_alloc(struct process *proc, entity_id_t id, u32 access);
-int	entity_handle_lookup(const struct process *proc, int handle,
-	    entity_id_t *id, u32 *access);
-int	entity_handle_free(struct process *proc, int handle);
-int	entity_handle_dup(struct process *proc, int handle, u32 access);
-int	entity_handle_copy_all(struct process *dst, const struct process *src);
-void	entity_handle_release_all(struct process *proc);
-int	entity_handle_drop(struct process *proc, int handle, int release);
-int	entity_handle_foreach(const struct process *proc,
-	    int (*cb)(int handle, entity_id_t id, u32 access, void *ctx),
-	    void *ctx);
+void
+entity_handle_init_process(struct process *proc);
+void
+entity_handle_init(void);
+int
+entity_handle_alloc(struct process *proc, entity_id_t id, u32 access);
+int
+entity_handle_alloc_flags(struct process *proc, entity_id_t id, u32 access,
+	u32 flags);
+int
+entity_handle_lookup(const struct process *proc, int handle, entity_id_t *id,
+	u32 *access);
+int
+entity_handle_pin(const struct process *proc, int handle, entity_id_t *id,
+	u32 *access);
+int
+entity_handle_find(const struct process *proc, entity_id_t id, u32 access);
+int
+entity_handle_get_flags(const struct process *proc, int handle, u32 *flags);
+int
+entity_handle_set_flags(struct process *proc, int handle, u32 flags);
+int
+entity_handle_free(struct process *proc, int handle);
+int
+entity_handle_dup(struct process *proc, int handle, u32 access);
+int
+entity_handle_copy_all(struct process *dst, const struct process *src);
+int
+entity_handle_copy_inheritable(struct process *dst, const struct process *src);
+void
+entity_handle_release_all(struct process *proc);
+int
+entity_handle_drop(struct process *proc, int handle, int release);
+int
+entity_handle_foreach(const struct process *proc,
+	int (*cb)(int handle, entity_id_t id, u32 access, void *ctx),
+	void *ctx);
 
-int	entity_ns_is_path(const char *name);
-void	entity_ns_init(void);
-int	entity_ns_name_copy(entity_id_t id, char *buf, u32 bufsize);
-int	entity_ns_bind(const char *name, entity_id_t id);
-int	entity_ns_unbind(const char *name);
-int	entity_ns_unbind_id(entity_id_t id);
-int	entity_ns_unbind_all_id(entity_id_t id);
-int	entity_ns_lookup(const char *name, entity_id_t *id);
-int	entity_ns_list(const char *path, struct api_entity_entry *entries,
-	    u32 max_entries, u32 *count);
+int
+entity_ns_is_path(const char *name);
+void
+entity_ns_init(void);
+int
+entity_ns_name_copy(entity_id_t id, char *buf, u32 bufsize);
+int
+entity_ns_bind(const char *name, entity_id_t id);
+int
+entity_ns_unbind(const char *name);
+int
+entity_ns_unbind_id(entity_id_t id);
+int
+entity_ns_unbind_all_id(entity_id_t id);
+int
+entity_ns_lookup(const char *name, entity_id_t *id);
+int
+entity_ns_list(const char *path, struct api_entity_entry *entries,
+	u32 max_entries, u32 *count);
 
-int	entity_arch_io_register(u16 arch, const entity_io_ops_t *ops);
-const entity_io_ops_t	*entity_arch_io_get(u16 arch);
+int
+entity_arch_io_register(u16 arch, const entity_io_ops_t *ops);
+const entity_io_ops_t *
+entity_arch_io_get(u16 arch);
 
 #endif

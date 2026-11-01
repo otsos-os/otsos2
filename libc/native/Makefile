@@ -15,15 +15,18 @@ LIB = lib/libc.a
 SHARED = lib/native.so
 CRT0 = lib/crt0.o
 
-SRC = src/ctype.c src/data.c src/drm.c src/entity.c src/errno.c src/event.c \
-      src/fs.c src/futex.c src/input.c src/ipc.c src/kofo.c src/malloc.c \
+SRC = src/con.c src/con_key.c src/ctype.c src/data.c src/drm.c \
+      src/entity.c src/errno.c src/event.c src/fs.c src/futex.c \
+      src/input.c src/io.c src/ipc.c src/kofo.c src/malloc.c \
       src/mem.c src/net.c src/proc.c \
 	  src/power.c src/reg.c src/shm.c src/start.c src/stdio.c src/stdlib.c \
 	  src/string.c \
       src/sys.c \
-      src/syscall.c src/term.c src/trace.c
+      src/syscall.c src/trace.c
 OBJ = $(SRC:src/%.c=obj/%.o)
 PICOBJ = $(SRC:src/%.c=obj-pic/%.o)
+COMMON_HDR = $(wildcard include/*.h) ../../src/kernel/api/io_abi.h \
+             ../../src/kernel/api/con_abi.h
 
 all: $(CRT0) $(LIB) $(SHARED)
 
@@ -44,12 +47,12 @@ $(CRT0): crt/crt0.S
 	@echo "  CC      $<"
 	@$(CC) $(ASFLAGS) -c $< -o $@
 
-obj/%.o: src/%.c
+obj/%.o: src/%.c $(COMMON_HDR) src/private.h
 	@mkdir -p obj
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-obj-pic/%.o: src/%.c
+obj-pic/%.o: src/%.c $(COMMON_HDR) src/private.h
 	@mkdir -p obj-pic
 	@echo "  CC      $< (pic)"
 	@$(CC) $(CFLAGS) -fPIC -c $< -o $@

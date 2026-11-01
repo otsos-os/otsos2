@@ -60,8 +60,10 @@ input_ensure(srapi_device_t *device)
 
 static void
 input_convert_event(struct srapi_input_event *dst,
-    const struct api_input_event *src)
+    const struct api_input_event *src, const srapi_device_t *device)
 {
+	uint32_t x, y, width, height;
+
 	memset(dst, 0, sizeof(*dst));
 	dst->timestamp = src->timestamp;
 	dst->seq = src->seq;
@@ -79,6 +81,26 @@ input_convert_event(struct srapi_input_event *dst,
 	dst->raw = src->raw;
 	dst->mods = src->mods;
 	dst->ch = src->ch;
+	if (src->type == API_INPUT_TYPE_MOUSE &&
+	    (src->flags & API_INPUT_MOUSE_ABSOLUTE) != 0) {
+		/* The kernel reports normalized axes; display pixels belong here. */
+		x = src->x < 0 ? 0 : (uint32_t)src->x;
+		y = src->y < 0 ? 0 : (uint32_t)src->y;
+		if (x > API_INPUT_ABSOLUTE_MAX) {
+			x = API_INPUT_ABSOLUTE_MAX;
+		}
+		if (y > API_INPUT_ABSOLUTE_MAX) {
+			y = API_INPUT_ABSOLUTE_MAX;
+		}
+		width = device->info.width ? device->info.width - 1 : 0;
+		height = device->info.height ? device->info.height - 1 : 0;
+		dst->x = (int32_t)((uint64_t)x * width / API_INPUT_ABSOLUTE_MAX);
+		dst->y = (int32_t)((uint64_t)y * height / API_INPUT_ABSOLUTE_MAX);
+		dst->dx = (int32_t)((int64_t)src->dx * width /
+		    API_INPUT_ABSOLUTE_MAX);
+		dst->dy = (int32_t)((int64_t)src->dy * height /
+		    API_INPUT_ABSOLUTE_MAX);
+	}
 }
 
 void
@@ -129,7 +151,7 @@ srapiPollInput(srapi_device_t *device, struct srapi_input_event *events,
 		if (native_events[i].filter != EVFILT_INPUT) {
 			continue;
 		}
-		input_convert_event(&converted, &native_events[i].input);
+		input_convert_event(&converted, &native_events[i].input, device);
 		srapi_input_state_apply(&device->input_state, &converted);
 		if (events && copied < max_events) {
 			events[copied] = converted;

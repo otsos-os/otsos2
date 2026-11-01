@@ -26,22 +26,32 @@
 
 /* !DEFINES!
 
-$define %func tui_out as procedure with args const char *, int
-$define %func tui_out_str as procedure with args const char *
-$define %func tui_out_int as procedure with args int
-$define %func tui_clip_row as function with args int
-$define %func tui_clip_col as function with args int
-$define %func tui_wrap_line as function with args const char *, int, int *
-$define %func tui_dialog_width as function with args const char *, const char *
-$define %func tui_run_modal as function with args tui_win_t *, const char *, tui_buttons_t *
+$define %func tui_key_reset as procedure with args void
+$define %func tui_out as procedure with args const char *text, int len
+$define %func tui_out_str as procedure with args const char *text
+$define %func tui_out_int as procedure with args int value
+$define %func tui_clip_row as function with args int row
+$define %func tui_clip_col as function with args int col
+$define %func tui_wrap_line as function with args const char *text, int width,
+	int *skip
+$define %func tui_dialog_width as function with args const char *title, const
+	char *text
+$define %func tui_run_modal as function with args tui_win_t *win, const char
+	*text, tui_buttons_t *row
 
 */
 
 /* !SPACE!
 
-$space %internal tui_out, tui_out_str, tui_out_int
-$space %internal tui_clip_row, tui_clip_col, tui_wrap_line
-$space %internal tui_dialog_width, tui_run_modal
+$space %export tui_key_reset
+$space %export tui_out
+$space %export tui_out_str
+$space %export tui_out_int
+$space %export tui_clip_row
+$space %export tui_clip_col
+$space %export tui_wrap_line
+$space %export tui_dialog_width
+$space %export tui_run_modal
 
 */
 
@@ -63,15 +73,25 @@ $space %internal tui_dialog_width, tui_run_modal
 #define TUI_BOX_BL		'+'
 #define TUI_BOX_BR		'+'
 
-void	tui_out(const char *text, int len);
-void	tui_out_str(const char *text);
-void	tui_out_int(int value);
+void
+tui_key_reset(void);
+void
+tui_out(const char *text, int len);
+void
+tui_out_str(const char *text);
+void
+tui_out_int(int value);
 
-int	tui_clip_row(int row);
-int	tui_clip_col(int col);
+int
+tui_clip_row(int row);
+int
+tui_clip_col(int col);
 
-int	tui_wrap_line(const char *text, int width, int *skip);
-int	tui_dialog_width(const char *title, const char *text);
-int	tui_run_modal(tui_win_t *win, const char *text, tui_buttons_t *row);
+int
+tui_wrap_line(const char *text, int width, int *skip);
+int
+tui_dialog_width(const char *title, const char *text);
+int
+tui_run_modal(tui_win_t *win, const char *text, tui_buttons_t *row);
 
 #endif

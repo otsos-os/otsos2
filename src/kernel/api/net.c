@@ -1,3 +1,51 @@
+/* !DEFINES!
+
+$define %func api_net_get_endpoint as function with args int, net_endpoint_t **
+$define %func api_net_install_endpoint as function with args net_endpoint_t *
+$define %func api_net_from_user_addr as function with args const struct
+	api_net_addr *, net_endpoint_addr_t *
+$define %func api_net_to_user_addr as function with args struct api_net_addr *,
+	const net_endpoint_addr_t *
+$define %func api_net_iface_to_user as function with args struct api_net_iface *
+$define %func api_net_state_value as function with args u32
+$define %func api_net_state_to_user as function with args struct api_net_state
+	*, net_endpoint_t *
+$define %func api_net_ctl_privileged as function with args int
+$define %func api_net_open as function with args int, int, u32
+$define %func api_net_bind as function with args int, const struct api_net_addr
+	*
+$define %func api_net_connect as function with args int, const struct
+	api_net_addr *
+$define %func api_net_listen as function with args int, int
+$define %func api_net_accept as function with args int, struct api_net_addr *,
+	u32
+$define %func api_net_send as function with args int, const struct api_net_msg *
+$define %func api_net_recv as function with args int, struct api_net_msg *
+$define %func api_net_ctl as function with args int, int, void *
+
+*/
+
+/* !SPACE!
+
+$space %internal api_net_get_endpoint
+$space %internal api_net_install_endpoint
+$space %internal api_net_from_user_addr
+$space %internal api_net_to_user_addr
+$space %internal api_net_iface_to_user
+$space %internal api_net_state_value
+$space %internal api_net_state_to_user
+$space %internal api_net_ctl_privileged
+$space %export api_net_open
+$space %export api_net_bind
+$space %export api_net_connect
+$space %export api_net_listen
+$space %export api_net_accept
+$space %export api_net_send
+$space %export api_net_recv
+$space %export api_net_ctl
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -5,7 +53,7 @@
  * modification, are permitted provided that the following conditions are met:
  *
  * 1. Redistributions of source code must retain the above copyright notice,
- * this list of conditions and the following disclaimer.
+ *    this list of conditions and the following disclaimer.
  *
  * 2. Redistributions in binary form must reproduce the above copyright notice,
  *    this list of conditions and the following disclaimer in the documentation
@@ -24,54 +72,6 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* !DEFINES!
-
-$define %type u8 as 8 bit unsigned
-$define %type u16 as 16 bit unsigned
-$define %type u32 as 32 bit unsigned
-$define %type u64 as 64 bit unsigned
-$define %type int as 32 bit signed
-$define %type entity_id as 64 bit packed archetype/generation/index
-$define %type api_net_addr as native userspace network address
-$define %type api_net_iface as native userspace interface snapshot
-$define %type api_net_state as native userspace connection state snapshot
-$define %type api_net_msg as native userspace network message descriptor
-$define %type net_endpoint as native network endpoint state
-$define %type net_endpoint_addr as endpoint IPv4 address tuple
-$define %type net_iface as logical network interface state
-$define %type netdev as physical network device state
-
-$define %func api_net_get_endpoint as function with args int, net_endpoint **
-$define %func api_net_install_endpoint as function with args net_endpoint *
-$define %func api_net_from_user_addr as function with args api_net_addr *, addr
-$define %func api_net_to_user_addr as function with args api_net_addr *, addr
-$define %func api_net_iface_to_user as function with args api_net_iface *
-$define %func api_net_state_value as function with args u32
-$define %func api_net_state_to_user as function with args api_net_state *, net_endpoint *
-$define %func api_net_ctl_privileged as function with args int
-$define %func api_net_open as function with args int, int, u32
-$define %func api_net_bind as function with args int, api_net_addr *
-$define %func api_net_connect as function with args int, api_net_addr *
-$define %func api_net_listen as function with args int, int
-$define %func api_net_accept as function with args int, api_net_addr *, u32
-$define %func api_net_send as function with args int, api_net_msg *
-$define %func api_net_recv as function with args int, api_net_msg *
-$define %func api_net_ctl as function with args int, int, void *
-
-*/
-
-/* !SPACE!
-
-$space %internal api_net_get_endpoint, api_net_install_endpoint
-$space %internal api_net_from_user_addr, api_net_to_user_addr
-$space %internal api_net_iface_to_user, api_net_ctl_privileged
-$space %internal api_net_state_value, api_net_state_to_user
-$space %export api_net_open, api_net_bind, api_net_connect
-$space %export api_net_listen, api_net_accept
-$space %export api_net_send, api_net_recv, api_net_ctl
-
-*/
-
 #include <kernel/api/api.h>
 #include <kernel/api/errno.h>
 #include <kernel/entity/entity.h>
@@ -83,11 +83,11 @@ $space %export api_net_send, api_net_recv, api_net_ctl
 static int
 api_net_get_endpoint(int handle, net_endpoint_t **out_ep)
 {
-	process_t	*proc;
-	entity_id_t	id;
-	u32		access;
-	u16		arch;
-	int		ret;
+	process_t *proc;
+	entity_id_t id;
+	u32 access;
+	int ret;
+	u16 arch;
 
 	if (!out_ep) {
 		return (-API_ERR_BAD_ADDR);
@@ -102,8 +102,7 @@ api_net_get_endpoint(int handle, net_endpoint_t **out_ep)
 	if (arch != ENTITY_ARCH_NET) {
 		return (-API_ERR_BAD_HANDLE);
 	}
-	*out_ep = (net_endpoint_t *)entity_io_ptr(id,
-	    ENTITY_IO_PTR_BACKING);
+	*out_ep = (net_endpoint_t *)entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
 	if (!*out_ep) {
 		return (-API_ERR_BAD_HANDLE);
 	}
@@ -113,8 +112,8 @@ api_net_get_endpoint(int handle, net_endpoint_t **out_ep)
 static int
 api_net_install_endpoint(net_endpoint_t *ep)
 {
-	entity_id_t	id;
-	int		handle;
+	entity_id_t id;
+	int handle;
 
 	if (!ep) {
 		return (-API_ERR_BAD_HANDLE);
@@ -124,8 +123,7 @@ api_net_install_endpoint(net_endpoint_t *ep)
 		return (-API_ERR_NO_MEMORY);
 	}
 	entity_io_set_ptr(id, ENTITY_IO_PTR_BACKING, ep);
-	handle = entity_io_attach(id, ENTITY_ACCESS_READ |
-	    ENTITY_ACCESS_WRITE);
+	handle = entity_io_attach(id, ENTITY_ACCESS_READ | ENTITY_ACCESS_WRITE);
 	if (handle < 0) {
 		entity_destroy(id);
 		return (handle);
@@ -135,9 +133,9 @@ api_net_install_endpoint(net_endpoint_t *ep)
 
 static int
 api_net_from_user_addr(const struct api_net_addr *uaddr,
-    net_endpoint_addr_t *addr)
+		       net_endpoint_addr_t *addr)
 {
-	struct api_net_addr	tmp;
+	struct api_net_addr tmp;
 
 	if (!uaddr || !addr) {
 		return (-API_ERR_BAD_ADDR);
@@ -159,16 +157,16 @@ api_net_from_user_addr(const struct api_net_addr *uaddr,
 	addr->ip = tmp.ip;
 	addr->port = (u16)tmp.port;
 	addr->family = NET_ENDPOINT_ADDR_IP4;
-	addr->ifindex = tmp.ifindex == 0 ?
-	    NET_ENDPOINT_IF_AUTO : (int)tmp.ifindex - 1;
+	addr->ifindex =
+	    tmp.ifindex == 0 ? NET_ENDPOINT_IF_AUTO : (int)tmp.ifindex - 1;
 	return (0);
 }
 
 static int
 api_net_to_user_addr(struct api_net_addr *uaddr,
-    const net_endpoint_addr_t *addr)
+		     const net_endpoint_addr_t *addr)
 {
-	struct api_net_addr	tmp;
+	struct api_net_addr tmp;
 
 	if (!uaddr || !addr) {
 		return (-API_ERR_BAD_ADDR);
@@ -180,8 +178,9 @@ api_net_to_user_addr(struct api_net_addr *uaddr,
 	tmp.family = API_NET_ADDR_IP4;
 	tmp.port = addr->port;
 	tmp.ip = addr->ip;
-	tmp.ifindex = addr->ifindex == NET_ENDPOINT_IF_AUTO ?
-	    0 : (u32)(addr->ifindex + 1);
+	tmp.ifindex = addr->ifindex == NET_ENDPOINT_IF_AUTO
+			  ? 0
+			  : (u32)(addr->ifindex + 1);
 	memcpy(uaddr, &tmp, sizeof(tmp));
 	return (0);
 }
@@ -189,10 +188,10 @@ api_net_to_user_addr(struct api_net_addr *uaddr,
 static int
 api_net_iface_to_user(struct api_net_iface *uiface)
 {
-	struct api_net_iface	tmp;
-	net_iface_t		*iface;
-	netdev_t		*ndev;
-	int			i, count;
+	struct api_net_iface tmp;
+	net_iface_t *iface, *fallback;
+	netdev_t *ndev;
+	int i, count;
 
 	if (!uiface || !is_user_address(uiface, sizeof(*uiface)) ||
 	    !user_range_fault_in(uiface, sizeof(*uiface), 1)) {
@@ -209,14 +208,23 @@ api_net_iface_to_user(struct api_net_iface *uiface)
 			return (-API_ERR_NO_DEVICE);
 		}
 	} else {
+		fallback = NULL;
 		count = net_iface_count();
 		for (i = 0; i < count; i++) {
 			iface = net_iface_get(i);
+			if (iface != NULL &&
+			    (iface->flags & NET_IFF_LOOPBACK) == 0 &&
+			    fallback == NULL) {
+				fallback = iface;
+			}
 			if (iface && (iface->flags & NET_IFF_UP) &&
 			    !(iface->flags & NET_IFF_LOOPBACK)) {
 				break;
 			}
 			iface = NULL;
+		}
+		if (!iface) {
+			iface = fallback;
 		}
 		if (!iface && count > 0) {
 			iface = net_iface_get(0);
@@ -276,9 +284,9 @@ api_net_state_value(u32 state)
 static int
 api_net_state_to_user(struct api_net_state *ustate, net_endpoint_t *ep)
 {
-	struct api_net_state	tmp;
-	u32			state, error;
-	int			ret;
+	struct api_net_state tmp;
+	u32 state, error;
+	int ret;
 
 	if (!ustate || !is_user_address(ustate, sizeof(*ustate)) ||
 	    !user_range_fault_in(ustate, sizeof(*ustate), 1)) {
@@ -310,13 +318,12 @@ api_net_ctl_privileged(int op)
 int
 api_net_open(int proto, int mode, u32 flags)
 {
-	net_endpoint_t	*ep;
-	int		handle, kproto, kmode;
+	net_endpoint_t *ep;
+	int handle, kproto, kmode;
 
-	if (!((proto == API_NET_PROTO_UDP &&
-	    mode == API_NET_MODE_DGRAM) ||
-	    (proto == API_NET_PROTO_TCP &&
-	    mode == API_NET_MODE_STREAM))) {
+	if (!((proto == API_NET_PROTO_UDP && mode == API_NET_MODE_DGRAM) ||
+	      (proto == API_NET_PROTO_ICMP && mode == API_NET_MODE_DGRAM) ||
+	      (proto == API_NET_PROTO_TCP && mode == API_NET_MODE_STREAM))) {
 		return (-API_ERR_NOT_SUPPORTED);
 	}
 	if (flags & ~API_NET_OPEN_NONBLOCK) {
@@ -324,6 +331,9 @@ api_net_open(int proto, int mode, u32 flags)
 	}
 	kproto = NET_ENDPOINT_PROTO_UDP;
 	kmode = NET_ENDPOINT_MODE_DGRAM;
+	if (proto == API_NET_PROTO_ICMP) {
+		kproto = NET_ENDPOINT_PROTO_ICMP;
+	}
 	if (proto == API_NET_PROTO_TCP) {
 		kproto = NET_ENDPOINT_PROTO_TCP;
 		kmode = NET_ENDPOINT_MODE_STREAM;
@@ -343,9 +353,9 @@ api_net_open(int proto, int mode, u32 flags)
 int
 api_net_bind(int handle, const struct api_net_addr *uaddr)
 {
-	net_endpoint_t		*ep;
-	net_endpoint_addr_t	addr;
-	int			ret;
+	net_endpoint_t *ep;
+	net_endpoint_addr_t addr;
+	int ret;
 
 	ret = api_net_get_endpoint(handle, &ep);
 	if (ret != 0) {
@@ -361,9 +371,9 @@ api_net_bind(int handle, const struct api_net_addr *uaddr)
 int
 api_net_connect(int handle, const struct api_net_addr *uaddr)
 {
-	net_endpoint_t		*ep;
-	net_endpoint_addr_t	addr;
-	int			ret;
+	net_endpoint_t *ep;
+	net_endpoint_addr_t addr;
+	int ret;
 
 	ret = api_net_get_endpoint(handle, &ep);
 	if (ret != 0) {
@@ -379,8 +389,8 @@ api_net_connect(int handle, const struct api_net_addr *uaddr)
 int
 api_net_listen(int handle, int backlog)
 {
-	net_endpoint_t	*ep;
-	int		ret;
+	net_endpoint_t *ep;
+	int ret;
 
 	ret = api_net_get_endpoint(handle, &ep);
 	if (ret != 0) {
@@ -392,10 +402,9 @@ api_net_listen(int handle, int backlog)
 int
 api_net_accept(int handle, struct api_net_addr *uaddr, u32 flags)
 {
-	net_endpoint_t		*ep;
-	net_endpoint_t		*child;
-	net_endpoint_addr_t	addr;
-	int			ret, child_handle;
+	net_endpoint_t *ep, *child;
+	net_endpoint_addr_t addr;
+	int ret, child_handle;
 
 	ret = api_net_get_endpoint(handle, &ep);
 	if (ret != 0) {
@@ -405,12 +414,11 @@ api_net_accept(int handle, struct api_net_addr *uaddr, u32 flags)
 		return (-API_ERR_BAD_VALUE);
 	}
 	if (uaddr && (!is_user_address(uaddr, sizeof(*uaddr)) ||
-	    !user_range_fault_in(uaddr, sizeof(*uaddr), 1))) {
+		      !user_range_fault_in(uaddr, sizeof(*uaddr), 1))) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	child = NULL;
-	ret = net_endpoint_accept(ep, &child, uaddr ? &addr : NULL,
-	    flags);
+	ret = net_endpoint_accept(ep, &child, uaddr ? &addr : NULL, flags);
 	if (ret != 0) {
 		return (ret);
 	}
@@ -432,11 +440,11 @@ api_net_accept(int handle, struct api_net_addr *uaddr, u32 flags)
 int
 api_net_send(int handle, const struct api_net_msg *umsg)
 {
-	net_endpoint_t		*ep;
-	net_endpoint_addr_t	addr;
-	struct api_net_msg	msg;
+	struct api_net_msg msg;
+	net_endpoint_t *ep;
+	net_endpoint_addr_t addr;
 	const net_endpoint_addr_t *addrp;
-	int			ret;
+	int ret;
 
 	ret = api_net_get_endpoint(handle, &ep);
 	if (ret != 0) {
@@ -449,7 +457,7 @@ api_net_send(int handle, const struct api_net_msg *umsg)
 	memcpy(&msg, umsg, sizeof(msg));
 	if (msg.length != 0 &&
 	    (!is_user_address(msg.data, msg.length) ||
-	    !user_range_fault_in(msg.data, msg.length, 0))) {
+	     !user_range_fault_in(msg.data, msg.length, 0))) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	addrp = NULL;
@@ -460,18 +468,18 @@ api_net_send(int handle, const struct api_net_msg *umsg)
 		}
 		addrp = &addr;
 	}
-	return (net_endpoint_send(ep, (const u8 *)msg.data,
-	    msg.length, addrp, msg.flags));
+	return (net_endpoint_send(ep, (const u8 *)msg.data, msg.length, addrp,
+				  msg.flags));
 }
 
 int
 api_net_recv(int handle, struct api_net_msg *umsg)
 {
-	net_endpoint_t		*ep;
-	net_endpoint_addr_t	addr;
-	struct api_net_msg	msg;
-	u32			out_flags;
-	int			ret;
+	struct api_net_msg msg;
+	net_endpoint_t *ep;
+	net_endpoint_addr_t addr;
+	u32 out_flags;
+	int ret;
 
 	ret = api_net_get_endpoint(handle, &ep);
 	if (ret != 0) {
@@ -484,17 +492,17 @@ api_net_recv(int handle, struct api_net_msg *umsg)
 	memcpy(&msg, umsg, sizeof(msg));
 	if (msg.length != 0 &&
 	    (!is_user_address(msg.data, msg.length) ||
-	    !user_range_fault_in(msg.data, msg.length, 1))) {
+	     !user_range_fault_in(msg.data, msg.length, 1))) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	if (msg.addr &&
 	    (!is_user_address(msg.addr, sizeof(*msg.addr)) ||
-	    !user_range_fault_in(msg.addr, sizeof(*msg.addr), 1))) {
+	     !user_range_fault_in(msg.addr, sizeof(*msg.addr), 1))) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	out_flags = 0;
 	ret = net_endpoint_recv(ep, (u8 *)msg.data, msg.length,
-	    msg.addr ? &addr : NULL, msg.flags, &out_flags);
+				msg.addr ? &addr : NULL, msg.flags, &out_flags);
 	if (ret < 0) {
 		return (ret);
 	}
@@ -509,9 +517,9 @@ api_net_recv(int handle, struct api_net_msg *umsg)
 int
 api_net_ctl(int handle, int op, void *arg)
 {
-	net_endpoint_t		*ep;
-	net_endpoint_addr_t	addr;
-	int			ret;
+	net_endpoint_t *ep;
+	net_endpoint_addr_t addr;
+	int ret;
 
 	if (api_net_ctl_privileged(op) &&
 	    !proc_has_privilege(process_current())) {
@@ -524,20 +532,19 @@ api_net_ctl(int handle, int op, void *arg)
 	switch (op) {
 	case API_NET_CTL_GET_LOCAL:
 		net_endpoint_get_local(ep, &addr);
-		return (api_net_to_user_addr(
-		    (struct api_net_addr *)arg, &addr));
+		return (
+		    api_net_to_user_addr((struct api_net_addr *)arg, &addr));
 	case API_NET_CTL_GET_PEER:
 		ret = net_endpoint_get_peer(ep, &addr);
 		if (ret != 0) {
 			return (ret);
 		}
-		return (api_net_to_user_addr(
-		    (struct api_net_addr *)arg, &addr));
+		return (
+		    api_net_to_user_addr((struct api_net_addr *)arg, &addr));
 	case API_NET_CTL_GET_IFACE:
 		return (api_net_iface_to_user((struct api_net_iface *)arg));
 	case API_NET_CTL_GET_STATE:
-		return (api_net_state_to_user(
-		    (struct api_net_state *)arg, ep));
+		return (api_net_state_to_user((struct api_net_state *)arg, ep));
 	default:
 		return (-API_ERR_NOT_SUPPORTED);
 	}

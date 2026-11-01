@@ -30,12 +30,13 @@ $define %type u16 as 16 bit unsigned
 $define %type u32 as 32 bit unsigned
 $define %type u64 as 64 bit unsigned
 $define %type s32 as 32 bit signed
+$define %type s64 as 64 bit signed
 
 */
 
 /* !SPACE!
 
-$space %export u8, u16, u32, u64, s32
+$space %export u8, u16, u32, u64, s32, s64
 
 */
 
@@ -46,5 +47,6 @@ typedef unsigned short		u16;
 typedef unsigned int		u32;
 typedef unsigned long long	u64;
 typedef signed int		s32;
+typedef signed long long	s64;
 #define NULL ((void *)0)
 #endif

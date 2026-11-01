@@ -167,6 +167,14 @@ api_data_open(const char *path, int flags)
 		kmem_free(kpath);
 		return (-API_ERR_IS_DIR);
 	}
+	if ((flags & (API_OPEN_WRITE | API_OPEN_TRUNC)) != 0) {
+		ret = vnode_check_write(vn);
+		if (ret != 0) {
+			vnode_release(vn);
+			kmem_free(kpath);
+			return (ret);
+		}
+	}
 	if (vn->type == VCHR && strcmp(vn->name, "ptmx") == 0) {
 		vnode_t	*master_vn;
 

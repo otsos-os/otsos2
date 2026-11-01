@@ -34,27 +34,41 @@ $define %type thread_t as struct with per-thread CPU context and APC queue
 $define %type registers_t as struct with CPU register snapshot from interrupt
 
 $define %func apc_init as procedure with args void
-$define %func apc_queue_kernel as function with args thread_t *, apc_kernel_fn, u64, u64, u64
-$define %func apc_queue_user as function with args thread_t *, u64, int, u64, u64, u64
-$define %func apc_pending as function with args thread_t *, int
-$define %func apc_deliver as function with args thread_t *, registers_t *, int
-$define %func apc_return as function with args thread_t *, registers_t *
-$define %func apc_flush_thread as procedure with args thread_t *
-$define %func apc_enter_alertable as procedure with args thread_t *
-$define %func apc_leave_alertable as procedure with args thread_t *
-$define %func apc_stats as procedure with args u64 *, u64 *, u64 *
-$define %func api_apc_alert as function with args u64
-$define %func api_apc_queue as function with args u32, u64, u64
+$define %func apc_queue_kernel as function with args struct thread *td,
+	apc_kernel_fn fn, u64 arg1, u64 arg2, u64 arg3
+$define %func apc_queue_user as function with args struct thread *td, u64
+	handler, int special, u64 arg1, u64 arg2, u64 arg3
+$define %func apc_pending as function with args struct thread *td, int context
+$define %func apc_interrupt_pending as function with args struct thread *td
+$define %func apc_deliver as function with args struct thread *td, registers_t
+	*regs, int context
+$define %func apc_return as function with args struct thread *td, registers_t
+	*regs
+$define %func apc_flush_thread as procedure with args struct thread *td
+$define %func apc_enter_alertable as procedure with args struct thread *td
+$define %func apc_leave_alertable as procedure with args struct thread *td
+$define %func apc_stats as procedure with args u64 *queued, u64 *delivered, u64
+	*dropped
+$define %func api_apc_alert as function with args u64 spins
+$define %func api_apc_queue as function with args u32 tid, u64 handler, u64 arg
 
 */
 
 /* !SPACE!
 
-$space %export apc_init, apc_queue_kernel, apc_queue_user
-$space %export apc_pending, apc_deliver, apc_return
-$space %export apc_flush_thread, apc_enter_alertable, apc_leave_alertable
+$space %export apc_init
+$space %export apc_queue_kernel
+$space %export apc_queue_user
+$space %export apc_pending
+$space %export apc_interrupt_pending
+$space %export apc_deliver
+$space %export apc_return
+$space %export apc_flush_thread
+$space %export apc_enter_alertable
+$space %export apc_leave_alertable
 $space %export apc_stats
-$space %export api_apc_alert, api_apc_queue
+$space %export api_apc_alert
+$space %export api_apc_queue
 
 */
 
@@ -76,19 +90,33 @@ struct thread;
 
 typedef void (*apc_kernel_fn)(u64 arg1, u64 arg2, u64 arg3);
 
-void	apc_init(void);
-int	apc_queue_kernel(struct thread *td, apc_kernel_fn fn, u64 arg1,
-	    u64 arg2, u64 arg3);
-int	apc_queue_user(struct thread *td, u64 handler, int special, u64 arg1,
-	    u64 arg2, u64 arg3);
-int	apc_pending(struct thread *td, int context);
-int	apc_deliver(struct thread *td, registers_t *regs, int context);
-int	apc_return(struct thread *td, registers_t *regs);
-void	apc_flush_thread(struct thread *td);
-void	apc_enter_alertable(struct thread *td);
-void	apc_leave_alertable(struct thread *td);
-void	apc_stats(u64 *queued, u64 *delivered, u64 *dropped);
-int	api_apc_alert(u64 spins);
-int	api_apc_queue(u32 tid, u64 handler, u64 arg);
+void
+apc_init(void);
+int
+apc_queue_kernel(struct thread *td, apc_kernel_fn fn, u64 arg1, u64 arg2,
+	u64 arg3);
+int
+apc_queue_user(struct thread *td, u64 handler, int special, u64 arg1, u64 arg2,
+	u64 arg3);
+int
+apc_pending(struct thread *td, int context);
+int
+apc_interrupt_pending(struct thread *td);
+int
+apc_deliver(struct thread *td, registers_t *regs, int context);
+int
+apc_return(struct thread *td, registers_t *regs);
+void
+apc_flush_thread(struct thread *td);
+void
+apc_enter_alertable(struct thread *td);
+void
+apc_leave_alertable(struct thread *td);
+void
+apc_stats(u64 *queued, u64 *delivered, u64 *dropped);
+int
+api_apc_alert(u64 spins);
+int
+api_apc_queue(u32 tid, u64 handler, u64 arg);
 
 #endif

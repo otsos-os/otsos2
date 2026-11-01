@@ -30,8 +30,9 @@ $define %type u32 as 32 bit unsigned
 $define %type int as 32 bit signed
 $define %type drm_driver_t as struct with DRM driver vtable
 
-$define %func parse_nonneg_int as function with args const char *, int *
-$define %func kshell_drm_switch_command as function with args int, char *[]
+$define %func parse_nonneg_int as function with args const char *s, int *ok
+$define %func kshell_drm_switch_command as function with args int argc, char
+	*argv[]
 
 */
 
@@ -43,7 +44,6 @@ $space %export kshell_drm_switch_command
 */
 
 #include <kernel/drivers/video/drm/drm.h>
-#include <kernel/console/terminal.h>
 #include <kernel/kshell/kshell.h>
 
 static int
@@ -79,7 +79,7 @@ kshell_drm_switch_command(int argc, char *argv[])
 
 	if (argc != 2) {
 		kshell_console_write("drm_switch: usage: "
-		    "drm_switch <id>\n");
+				     "drm_switch <id>\n");
 		return (-1);
 	}
 
@@ -93,7 +93,7 @@ kshell_drm_switch_command(int argc, char *argv[])
 	drv = drm_driver_get_by_index((u32)id);
 	if (!drv) {
 		kshell_console_write("drm_switch: no driver with "
-		    "id ");
+				     "id ");
 		kshell_console_write_int(id);
 		kshell_console_write("\n");
 		return (-1);
@@ -101,8 +101,7 @@ kshell_drm_switch_command(int argc, char *argv[])
 
 	if (drv == drm_driver_get_selected()) {
 		kshell_console_write("drm_switch: already active: ");
-		kshell_console_write(drv->name ? drv->name :
-		    "unnamed");
+		kshell_console_write(drv->name ? drv->name : "unnamed");
 		kshell_console_write("\n");
 		return (0);
 	}
@@ -119,13 +118,10 @@ kshell_drm_switch_command(int argc, char *argv[])
 		return (-1);
 	}
 
-	terminal_reinit();
-
 	kshell_console_write("drm_switch: active driver: ");
 	kshell_console_write(drm_driver_get_selected_name());
 	kshell_console_write(" (id=");
-	kshell_console_write_int(
-	    drm_driver_get_selected_index());
+	kshell_console_write_int(drm_driver_get_selected_index());
 	kshell_console_write(")\n");
 
 	return (0);

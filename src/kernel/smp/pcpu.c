@@ -32,6 +32,7 @@ $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
 $define %type pcpu_t as per CPU data with identity, current thread, nesting counters and witness stack
 $define %type pcpu_idmode_t as enum with CPU identity read method
+$define %type pcpu_cpuinfo_t as immutable local CPUID metadata
 
 $define %func pcpu_init as procedure with args void
 $define %func pcpu_attach as procedure with args int, u8
@@ -45,6 +46,8 @@ $define %func pcpu_detect_mode as function with args void
 $define %func pcpu_set_syscall_stack as procedure with args u64
 $define %func pcpu_syscall_stack as function with args void
 $define %func pcpu_reload_gsbase as procedure with args void
+$define %func pcpu_cpuinfo_capture as procedure with args u32
+$define %func pcpu_cpuinfo_get as function with args u32, pcpu_cpuinfo_t *
 
 $define %const MSR_TSC_AUX as 0xC0000103
 $define %const CPUID_EXT_RDTSCP as bit 27 of leaf 0x80000001 edx
@@ -57,6 +60,8 @@ $define %const PCPU_LAPIC_NONE as 0xFFFFFFFF marking a never attached pcpu slot
 /* !SPACE!
 
 $space %internal pcpu_wrmsr, pcpu_cpuid, pcpu_detect_mode
+$space %internal pcpu_cpuinfo_capture
+$space %export pcpu_cpuinfo_get
 $space %export pcpu_init, pcpu_attach, pcpu_is_ready
 $space %export pcpu_set_syscall_stack, pcpu_syscall_stack
 $space %export pcpu_reload_gsbase
@@ -66,6 +71,7 @@ $space %export pcpu_data, pcpu_id_mode, pcpu_lapic_to_index
 */
 
 #include <kernel/interrupts/apic/lapic.h>
+#include <kernel/api/errno.h>
 #include <kernel/panic.h>
 #include <kernel/smp/pcpu.h>
 #include <mlibc/stdio.h>
@@ -84,6 +90,8 @@ pcpu_idmode_t	pcpu_id_mode = PCPU_ID_BOOT;
 u8		pcpu_lapic_to_index[256];
 
 static int	pcpu_ready;
+static pcpu_cpuinfo_t	pcpu_cpuinfo_data[PCPU_MAX_CPUS];
+static u32		pcpu_cpuinfo_ready[PCPU_MAX_CPUS];
 
 static void
 pcpu_wrmsr(u32 msr, u64 value)
@@ -146,6 +154,80 @@ pcpu_detect_mode(void)
 		}
 	}
 	return (PCPU_ID_LAPIC);
+}
+
+static void
+pcpu_cpuinfo_capture(u32 cpu_index)
+{
+	pcpu_cpuinfo_t	info;
+	u32		max_basic, max_extended, family;
+	u32		eax, ebx, ecx, edx, index;
+
+	if (__atomic_load_n(&pcpu_cpuinfo_ready[cpu_index],
+	    __ATOMIC_ACQUIRE) != 0) {
+		return;
+	}
+	memset(&info, 0, sizeof(info));
+	info.cpu_index = cpu_index;
+	pcpu_cpuid(0, 0, &max_basic, &ebx, &ecx, &edx);
+	memcpy(info.vendor, &ebx, sizeof(ebx));
+	memcpy(info.vendor + 4, &edx, sizeof(edx));
+	memcpy(info.vendor + 8, &ecx, sizeof(ecx));
+	if (max_basic >= 1) {
+		pcpu_cpuid(1, 0, &eax, &ebx, &ecx, &edx);
+		family = (eax >> 8) & 15U;
+		info.family = family;
+		if (family == 15) {
+			info.family += (eax >> 20) & 255U;
+		}
+		info.model = (eax >> 4) & 15U;
+		if (family == 6 || family == 15) {
+			info.model |= ((eax >> 16) & 15U) << 4;
+		}
+		info.stepping = eax & 15U;
+		info.leaf1_ecx = ecx;
+		info.leaf1_edx = edx;
+	}
+	if (max_basic >= CPUID_LEAF_STRUCT_EXT) {
+		pcpu_cpuid(CPUID_LEAF_STRUCT_EXT, 0, &eax, &ebx, &ecx, &edx);
+		info.leaf7_ebx = ebx;
+		info.leaf7_ecx = ecx;
+	}
+	pcpu_cpuid(CPUID_LEAF_EXT_MAX, 0, &max_extended, NULL, NULL, NULL);
+	if (max_extended >= CPUID_LEAF_EXT_FEAT) {
+		pcpu_cpuid(CPUID_LEAF_EXT_FEAT, 0, &eax, &ebx, &ecx, &edx);
+		info.ext1_ecx = ecx;
+		info.ext1_edx = edx;
+	}
+	if (max_extended >= 0x80000004U) {
+		for (index = 0; index < 3; index++) {
+			pcpu_cpuid(0x80000002U + index, 0, &eax, &ebx,
+			    &ecx, &edx);
+			memcpy(info.brand + index * 16, &eax, sizeof(eax));
+			memcpy(info.brand + index * 16 + 4, &ebx, sizeof(ebx));
+			memcpy(info.brand + index * 16 + 8, &ecx, sizeof(ecx));
+			memcpy(info.brand + index * 16 + 12, &edx, sizeof(edx));
+		}
+	}
+	pcpu_cpuinfo_data[cpu_index] = info;
+	__atomic_store_n(&pcpu_cpuinfo_ready[cpu_index], 1, __ATOMIC_RELEASE);
+}
+
+int
+pcpu_cpuinfo_get(u32 cpu_index, pcpu_cpuinfo_t *info)
+{
+	if (info == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	if (cpu_index >= PCPU_MAX_CPUS ||
+	    __atomic_load_n(&pcpu_cpuinfo_ready[cpu_index],
+	    __ATOMIC_ACQUIRE) == 0) {
+		return (-API_ERR_NOT_FOUND);
+	}
+	*info = pcpu_cpuinfo_data[cpu_index];
+	info->lapic_id = __atomic_load_n(&pcpu_data[cpu_index].lapic_id,
+	    __ATOMIC_RELAXED);
+	return (0);
 }
 
 u32
@@ -269,6 +351,7 @@ pcpu_attach(int cpu_index, u8 lapic_id)
 		panic("[PCPU] identity mismatch: read %u, expected %d (%s)\n",
 		    pcpu_id(), cpu_index, pcpu_idmode_name());
 	}
+	pcpu_cpuinfo_capture((u32)cpu_index);
 }
 
 void

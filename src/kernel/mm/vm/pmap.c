@@ -1,29 +1,3 @@
-/*
- * Copyright (c) 2026, otsos team
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice,
- * this list of conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice,
- *    this list of conditions and the following disclaimer in the documentation
- *    and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
- * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
- * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
- * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
- * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGE.
- */
-
 /* !DEFINES!
 
 $define %type u8 as 8 bit unsigned
@@ -56,6 +30,7 @@ $define %func pmap_destroy_page_tables_only as procedure with args u64
 $define %func pmap_cpuid as procedure with args u32, u32 *, u32 *, u32 *, u32 *
 $define %func pmap_pat_init as procedure with args void
 $define %func pmap_pat_is_wc_available as function with args void
+$define %func pmap_direct_map as function with args u64, u64
 $define %func pmap_map_range as function with args u64, u64, u64
 $define %func pmap_map_mmio as function with args u64, u64
 $define %func pmap_map_framebuffer as function with args u64, u64
@@ -75,9 +50,36 @@ $space %export pmap_create, pmap_kernel_cr3, pmap_extract_flags
 $space %export pmap_clear_user_range, pmap_clone, pmap_destroy
 $space %export pmap_destroy_page_tables_only
 $space %export pmap_pat_init, pmap_pat_is_wc_available
+$space %export pmap_direct_map
 $space %export pmap_map_mmio, pmap_map_framebuffer
 
 */
+
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ * this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
 
 #include <mm/vm/pmap.h>
 #include <mlibc/stdio.h>
@@ -95,6 +97,7 @@ $space %export pmap_map_mmio, pmap_map_framebuffer
 #define PAT_TYPE_WB		0x06ULL
 #define PAT_ENTRY(idx, type)	((type) << ((idx) * 8))
 #define CPUID_FEAT_EDX_PAT	(1U << 16)
+#define PMAP_DMAP_SIZE		(64ULL << 30)
 
 static u64	g_kernel_cr3 = 0;
 static int	pmap_initialized = 0;
@@ -366,6 +369,7 @@ pmap_enter(u64 vaddr, u64 paddr, u64 flags)
 	u64	pd_index;
 	u64	pt_index;
 	u64	pde;
+	u64	pte;
 
 	pml4_index = (vaddr >> 39) & 0x1FF;
 	pdpt_index = (vaddr >> 30) & 0x1FF;
@@ -401,6 +405,11 @@ pmap_enter(u64 vaddr, u64 paddr, u64 flags)
 	}
 
 	ptv = pmap_table_ptr((u64)pt);
+	pte = ptv[pt_index];
+	if ((pte & PTE_PRESENT) != 0 &&
+	    (pte & PTE_ADDR_MASK) == (paddr & PTE_ADDR_MASK)) {
+		flags |= pte & PTE_PMAP_REF;
+	}
 	ptv[pt_index] = (paddr & PTE_ADDR_MASK) |
 	    (flags & PTE_FLAGS_MASK) | PTE_PRESENT;
 
@@ -445,6 +454,16 @@ pmap_remove(u64 vaddr)
 	ptv = pmap_table_ptr((u64)pt);
 	ptv[pt_index] = 0;
 	pmap_invlpg(vaddr);
+}
+
+void *
+pmap_direct_map(u64 paddr, u64 size)
+{
+	if (paddr == 0 || size == 0 || paddr >= PMAP_DMAP_SIZE ||
+	    size > PMAP_DMAP_SIZE - paddr) {
+		return (NULL);
+	}
+	return ((void *)(DMAP_BASE + paddr));
 }
 
 static void *
@@ -903,7 +922,7 @@ pmap_share_user_pages_cow(u64 *dst_pml4, u64 *src_pml4)
 
 					dst_ptv[l] = (phys &
 					    PTE_ADDR_MASK) |
-					    ro_flags | PTE_PRESENT;
+					    ro_flags | PTE_PMAP_REF | PTE_PRESENT;
 					src_ptv[l] = (phys &
 					    PTE_ADDR_MASK) |
 					    ro_flags | PTE_PRESENT;

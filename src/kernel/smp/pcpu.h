@@ -33,8 +33,9 @@ $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
 $define %type thread_t as struct with per-thread CPU context and state
 $define %type tss_t as struct with task state segment
-$define %type pcpu_t as per CPU data with identity, current thread, nesting counters and witness stack
+$define %type pcpu_t as per CPU data with identity, current thread, local clock ticks, nesting counters and witness stack
 $define %type pcpu_idmode_t as enum with CPU identity read method
+$define %type pcpu_cpuinfo_t as immutable local CPUID metadata
 
 $define %func pcpu_init as procedure with args void
 $define %func pcpu_attach as procedure with args int, u8
@@ -47,6 +48,7 @@ $define %func pcpu_is_ready as function with args void
 $define %func pcpu_set_syscall_stack as procedure with args u64
 $define %func pcpu_syscall_stack as function with args void
 $define %func pcpu_reload_gsbase as procedure with args void
+$define %func pcpu_cpuinfo_get as function with args u32, pcpu_cpuinfo_t *
 
 $const PCPU_OFF_SYSCALL_SCRATCH as byte offset of syscall_scratch inside pcpu_t as seen from syscall_asm.asm
 $const PCPU_OFF_SYSCALL_STACK as byte offset of syscall_stack inside pcpu_t as seen from syscall_asm.asm
@@ -64,6 +66,7 @@ $space %export pcpu_init, pcpu_attach, pcpu_id, pcpu_current
 $space %export pcpu_by_index, pcpu_idmode, pcpu_idmode_name, pcpu_is_ready
 $space %export pcpu_set_syscall_stack, pcpu_syscall_stack
 $space %export pcpu_reload_gsbase
+$space %export pcpu_cpuinfo_get
 
 */
 
@@ -93,6 +96,13 @@ typedef enum pcpu_idmode {
 	PCPU_ID_LAPIC
 } pcpu_idmode_t;
 
+typedef struct pcpu_cpuinfo {
+	u32	cpu_index, lapic_id, family, model, stepping;
+	u32	leaf1_ecx, leaf1_edx, leaf7_ebx, leaf7_ecx;
+	u32	ext1_ecx, ext1_edx;
+	char	vendor[13], brand[49];
+} pcpu_cpuinfo_t;
+
 typedef struct pcpu {
 	struct thread	*curthread;
 	u64		syscall_scratch;
@@ -102,6 +112,7 @@ typedef struct pcpu {
 	u64		stack_top;
 	u64		ipi_count;
 	u64		switch_count;
+	u64		ticks;
 	u32		cpu_index;
 	u32		lapic_id;
 	u32		critnest;
@@ -136,6 +147,8 @@ u32		pcpu_id_lapic(void);
 void		pcpu_set_syscall_stack(u64 stack_top);
 u64		pcpu_syscall_stack(void);
 void		pcpu_reload_gsbase(void);
+int
+pcpu_cpuinfo_get(u32 cpu_index, pcpu_cpuinfo_t *info);
 
 static inline u32
 pcpu_id(void)

@@ -31,29 +31,35 @@ $define %type u16 as 16 bit unsigned
 $define %type u32 as 32 bit unsigned
 $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
-$define %type process as struct with process control block
+$define %type process as process control block with entity handles
 $define %type entity_id as 64 bit packed archetype/generation/index
 
 $define %func api_init as procedure with args void
-$define %func api_init_process as procedure with args process *
-$define %func api_copy_handles as procedure with args process *, process *
-$define %func api_release_handles as procedure with args process *
-$define %func api_term_write as function with args buffer, count
-$define %func api_data_write as function with args handle, buffer, count
+$define %func api_init_process as procedure with args struct process *proc
+$define %func api_copy_handles as function with args struct process *dst, const
+	struct process *src
+$define %func api_inherit_handles as function with args struct process *dst,
+	const struct process *src
+$define %func api_release_handles as procedure with args struct process *proc
+$define %func api_data_write as function with args int handle, const void *buf,
+	u32 count
 
 */
 
 /* !SPACE!
 
-$space %export api_init, api_init_process, api_copy_handles
-$space %export api_release_handles, api_term_write, api_data_write
+$space %export api_init
+$space %export api_init_process
+$space %export api_copy_handles
+$space %export api_inherit_handles
+$space %export api_release_handles
+$space %export api_data_write
 
 */
 
 #include <kernel/api/api.h>
 #include <kernel/api/errno.h>
-#include <kernel/console/terminal.h>
-#include <kernel/console/pty.h>
+#include <kernel/io/io.h>
 #include <kernel/entity/entity.h>
 #include <kernel/ipc/ipc.h>
 #include <kernel/process.h>
@@ -66,7 +72,6 @@ void
 api_init(void)
 {
 	printk("[API] Initializing native API (entity-backed)\n");
-	entity_io_init();
 	ipc_init();
 }
 
@@ -77,18 +82,25 @@ api_init_process(struct process *proc)
 		return;
 	}
 	entity_handle_init_process(proc);
+	io_standard_init(proc);
 }
 
-void
+int
 api_copy_handles(struct process *dst, const struct process *src)
 {
-	if (!dst || !src) {
-		return;
+	if (dst == NULL || src == NULL) {
+		return (-API_ERR_BAD_VALUE);
 	}
-	if (entity_handle_copy_all(dst, src) != 0) {
-		printk("[API] entity handle copy failed "
-		    "(pid %d -> pid %d)\n", src->pid, dst->pid);
+	return (entity_handle_copy_all(dst, src));
+}
+
+int
+api_inherit_handles(struct process *dst, const struct process *src)
+{
+	if (dst == NULL || src == NULL) {
+		return (-API_ERR_BAD_VALUE);
 	}
+	return (entity_handle_copy_inheritable(dst, src));
 }
 
 void
@@ -98,31 +110,6 @@ api_release_handles(struct process *proc)
 		return;
 	}
 	entity_handle_release_all(proc);
-}
-
-int
-api_term_write(const void *buf, u32 count)
-{
-	process_t	*proc;
-	thread_t	*td;
-	int		pty_id;
-
-	if (count == 0) {
-		return (0);
-	}
-	if (!is_user_address(buf, count)) {
-		td = thread_current();
-		if (td && (td->context.cs & 3) == 3) {
-			process_exit(-1);
-		}
-		return (-API_ERR_BAD_ADDR);
-	}
-	proc = process_current();
-	if (proc && proc->controlling_tty < -1) {
-		pty_id = -proc->controlling_tty - 2;
-		return (pty_slave_write_idx(pty_id, buf, count, 0));
-	}
-	return (terminal_write(buf, count));
 }
 
 int

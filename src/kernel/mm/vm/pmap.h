@@ -1,3 +1,49 @@
+/* !DEFINES!
+
+$define %type u8 as 8 bit unsigned
+$define %type u16 as 16 bit unsigned
+$define %type u32 as 32 bit unsigned
+$define %type u64 as 64 bit unsigned
+$define %type int as 32 bit signed
+
+$define %func pmap_init as procedure with args void
+$define %func pmap_is_initialized as function with args void
+$define %func pmap_enter as procedure with args u64, u64, u64
+$define %func pmap_remove as procedure with args u64
+$define %func pmap_extract as function with args u64
+$define %func pmap_extract_flags as function with args u64
+$define %func pmap_pat_init as procedure with args void
+$define %func pmap_pat_is_wc_available as function with args void
+$define %func pmap_direct_map as function with args u64, u64
+$define %func pmap_map_mmio as function with args u64, u64
+$define %func pmap_map_framebuffer as function with args u64, u64
+$define %func pmap_wc_fence as procedure with args void
+$define %func pmap_create as function with args void
+$define %func pmap_clone as function with args u64
+$define %func pmap_destroy as procedure with args u64
+$define %func pmap_destroy_page_tables_only as procedure with args u64
+$define %func pmap_enter_in as procedure with args u64 *, u64, u64, u64
+$define %func pmap_kernel_cr3 as function with args void
+$define %func pmap_clear_user_range as procedure with args u64, u64
+$define %func pmap_invlpg as procedure with args u64
+$define %func pmap_load as procedure with args u64
+$define %func pmap_get_cr3 as function with args void
+
+*/
+
+/* !SPACE!
+
+$space %export pmap_init, pmap_is_initialized, pmap_enter, pmap_remove
+$space %export pmap_extract, pmap_extract_flags, pmap_create, pmap_clone
+$space %export pmap_destroy, pmap_destroy_page_tables_only, pmap_enter_in
+$space %export pmap_kernel_cr3, pmap_clear_user_range
+$space %export pmap_invlpg, pmap_load, pmap_get_cr3
+$space %export pmap_pat_init, pmap_pat_is_wc_available
+$space %export pmap_direct_map
+$space %export pmap_map_mmio, pmap_map_framebuffer, pmap_wc_fence
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -24,50 +70,6 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* !DEFINES!
-
-$define %type u8 as 8 bit unsigned
-$define %type u16 as 16 bit unsigned
-$define %type u32 as 32 bit unsigned
-$define %type u64 as 64 bit unsigned
-$define %type int as 32 bit signed
-
-$define %func pmap_init as procedure with args void
-$define %func pmap_is_initialized as function with args void
-$define %func pmap_enter as procedure with args u64, u64, u64
-$define %func pmap_remove as procedure with args u64
-$define %func pmap_extract as function with args u64
-$define %func pmap_extract_flags as function with args u64
-$define %func pmap_pat_init as procedure with args void
-$define %func pmap_pat_is_wc_available as function with args void
-$define %func pmap_map_mmio as function with args u64, u64
-$define %func pmap_map_framebuffer as function with args u64, u64
-$define %func pmap_wc_fence as procedure with args void
-$define %func pmap_create as function with args void
-$define %func pmap_clone as function with args u64
-$define %func pmap_destroy as procedure with args u64
-$define %func pmap_destroy_page_tables_only as procedure with args u64
-$define %func pmap_enter_in as procedure with args u64 *, u64, u64, u64
-$define %func pmap_kernel_cr3 as function with args void
-$define %func pmap_clear_user_range as procedure with args u64, u64
-$define %func pmap_invlpg as procedure with args u64
-$define %func pmap_load as procedure with args u64
-$define %func pmap_get_cr3 as function with args void
-
-*/
-
-/* !SPACE!
-
-$space %export pmap_init, pmap_is_initialized, pmap_enter, pmap_remove
-$space %export pmap_extract, pmap_extract_flags, pmap_create, pmap_clone
-$space %export pmap_destroy, pmap_destroy_page_tables_only, pmap_enter_in
-$space %export pmap_kernel_cr3, pmap_clear_user_range
-$space %export pmap_invlpg, pmap_load, pmap_get_cr3
-$space %export pmap_pat_init, pmap_pat_is_wc_available
-$space %export pmap_map_mmio, pmap_map_framebuffer, pmap_wc_fence
-
-*/
-
 #ifndef PMAP_H
 #define PMAP_H
 
@@ -85,6 +87,8 @@ $space %export pmap_map_mmio, pmap_map_framebuffer, pmap_wc_fence
 #define PTE_HUGE		0x80
 #define PTE_GLOBAL		0x100
 #define PTE_COW			0x200
+/* A cloned PTE owns a physical reference in addition to its VM object. */
+#define PTE_PMAP_REF		0x400
 #define PTE_NX			(1ULL << 63)
 #define PTE_PAT			0x80
 #define PMAP_CACHE_UC		(PTE_PCD | PTE_PWT)
@@ -101,6 +105,9 @@ u64	pmap_extract(u64 vaddr);
 u64	pmap_extract_flags(u64 vaddr);
 void	pmap_pat_init(void);
 int	pmap_pat_is_wc_available(void);
+/* Bounded view of a nonzero physical range in the existing direct map. */
+/* No allocation, page-table changes or cache-attribute changes. */
+void	*pmap_direct_map(u64 paddr, u64 size);
 void	*pmap_map_mmio(u64 paddr, u64 size);
 void	*pmap_map_framebuffer(u64 paddr, u64 size);
 u64	pmap_create(void);

@@ -33,19 +33,28 @@ $define %type s64 as 64 bit signed
 $define %type int as 32 bit signed
 $define %type char as 8 bit signed
 $define %type vfs_dirent_t as struct with VFS directory entry data
-$define %type vnode_t as struct with type, refcount, size, mode, name, ops, data
-$define %type vfs_ops_t as struct with read, write, stat, listdir function pointers
+$define %type vnode_t as
+	struct with type, refcount, size, mode, name, ops, poll, data
+$define %type event_watch_t as resource readiness consumer subscription
+$define %type vfs_ops_t as
+	struct with read, write, stat, listdir function pointers
 $define %type vfs_back_ops as backend operation table forward declaration
 $define %type posix_stat_t as struct with POSIX stat fields
+$define %type vfs_attr_t as mutable VFS file attributes
+$define %type vfs_mount_info_t as copied mount identity, path and policy
+$define %type vfs_type_info_t as copied backend name and device requirement
 
 $define %func vfs_init as procedure with args void
-$define %func vfs_mount as function with args const char *, const struct vfs_back_ops *
-$define %func vfs_mount_named as function with args const char *, const char *, u64
+$define %func vfs_mount as function with args
+	const char *, const struct vfs_back_ops *
+$define %func vfs_mount_named as function with args
+	const char *, const char *, u64
 $define %func vfs_umount as function with args const char *
 $define %func vfs_unmount as function with args const char *
 $define %func vfs_mount_can_exec as function with args const char *
 $define %func vfs_resolve as function with args const char *, vnode_t **
-$define %func vfs_resolve_nofollow as function with args const char *, vnode_t **
+$define %func vfs_resolve_nofollow as function with args
+	const char *, vnode_t **
 $define %func vfs_create_file as function with args const char *
 $define %func vfs_mkdir as function with args const char *
 $define %func vfs_rmdir as function with args const char *
@@ -55,17 +64,32 @@ $define %func vfs_truncate as function with args const char *, u64
 $define %func vfs_symlink as function with args const char *, const char *
 $define %func vfs_link as function with args const char *, const char *
 $define %func vfs_readlink as function with args const char *, char *, size_t
+$define %func vfs_setattr as function with args
+	const char *, const vfs_attr_t *
 $define %func vnode_acquire as function with args vnode_t *
 $define %func vnode_release as procedure with args vnode_t *
 $define %func vnode_can_exec as function with args vnode_t *
+$define %func vnode_check_write as function with args vnode_t *
+$define %func vnode_can_mmap as function with args vnode_t *
+$define %func vfs_mount_list as function with args
+	u32, vfs_mount_info_t *, u32, u32 *
+$define %func vfs_type_list as function with args
+	u32, vfs_type_info_t *, u32, u32 *
 $define %func vnode_read as function with args vnode_t *, void *, u64, u64
-$define %func vnode_write as function with args vnode_t *, const void *, u64, u64
+$define %func vnode_write as function with args
+	vnode_t *, const void *, u64, u64
 $define %func vnode_stat as function with args vnode_t *, posix_stat_t *
+$define %func vnode_setattr as function with args
+	vnode_t *, const vfs_attr_t *
 $define %func vnode_readdir as function with args vnode_t *, u32, char *, int *
-$define %func vnode_listdir as function with args vnode_t *, u32, vfs_dirent_t *, u32, u32 *
+$define %func vnode_listdir as function with args
+	vnode_t *, u32, vfs_dirent_t *, u32, u32 *
 $define %func vnode_alloc as function with args int, const char *
 $define %func vfs_is_initialized as function with args void
 $define %func vnode_readlink as function with args vnode_t *, char *, size_t
+$define %type vfs_fsinfo_t as filesystem geometry and type metadata
+$define %func vnode_fsinfo as function with args vnode_t *, vfs_fsinfo_t *
+$define %func vnode_poll as function with args vnode_t *, event_watch_t *
 
 */
 
@@ -76,10 +100,16 @@ $space %export vfs_umount, vfs_unmount, vfs_mount_can_exec
 $space %export vfs_resolve, vfs_resolve_nofollow, vfs_create_file
 $space %export vfs_mkdir, vfs_rmdir, vfs_unlink, vfs_rename
 $space %export vfs_truncate, vfs_symlink, vfs_link, vfs_readlink
+$space %export vfs_setattr
 $space %export vnode_acquire, vnode_release, vnode_can_exec
-$space %export vnode_read, vnode_write, vnode_stat, vnode_readdir
+$space %export vnode_check_write, vnode_can_mmap
+$space %export vfs_mount_list, vfs_type_list
+$space %export vnode_read, vnode_write, vnode_stat, vnode_setattr
+$space %export vnode_readdir
 $space %export vnode_listdir
 $space %export vnode_readlink
+$space %export vnode_fsinfo
+$space %export vnode_poll
 $space %export vnode_alloc
 $space %export vfs_is_initialized
 
@@ -88,6 +118,7 @@ $space %export vfs_is_initialized
 #ifndef VFS_H
 #define VFS_H
 
+#include <kernel/event/poll.h>
 #include <mlibc/mlibc.h>
 
 #define VREG	1
@@ -97,7 +128,12 @@ $space %export vfs_is_initialized
 #define VLNK	5
 #define VSOCK	6
 
-#define VFS_MAX_VNODES	256
+#define VFS_NAME_MAX	256
+#define VFS_PATH_MAX	4096
+#define VFS_FSTYPE_MAX	32
+
+#define VNODE_F_DYNAMIC	0x00000001U
+#define VNODE_F_NOMMAP	0x00000002U
 
 #define	VFS_MNT_RDONLY		0x00000001ULL
 #define	VFS_MNT_NOSUID		0x00000002ULL
@@ -156,10 +192,47 @@ typedef struct posix_stat {
 	s64	__unused[3];
 } __attribute__((packed)) posix_stat_t;
 
+#define VFS_ATTR_MODE	0x00000001U
+#define VFS_ATTR_UID	0x00000002U
+#define VFS_ATTR_GID	0x00000004U
+#define VFS_ATTR_ATIME	0x00000008U
+#define VFS_ATTR_MTIME	0x00000010U
+#define VFS_ATTR_ALL	0x0000001FU
+
+typedef struct vfs_attr {
+	u32	mask;
+	u32	mode;
+	u32	uid;
+	u32	gid;
+	s64	atime;
+	s64	mtime;
+	u32	atime_nsec;
+	u32	mtime_nsec;
+} vfs_attr_t;
+
 typedef struct vfs_dirent {
-	char	name[32];
+	u64	inode;
+	char	name[VFS_NAME_MAX];
 	int	type;
 } vfs_dirent_t;
+
+typedef struct vfs_mount_info {
+	u64	flags;
+	u32	mount_id;
+	char	path[VFS_PATH_MAX];
+	char	fstype[VFS_FSTYPE_MAX];
+} vfs_mount_info_t;
+
+typedef struct vfs_type_info {
+	int	requires_device;
+	char	name[VFS_FSTYPE_MAX];
+} vfs_type_info_t;
+
+typedef struct vfs_fsinfo {
+	u64	type, block_size, blocks, blocks_free, blocks_available;
+	u64	files, files_free, flags;
+	u32	name_max, mount_id;
+} vfs_fsinfo_t;
 
 typedef struct vnode {
 	int		type;
@@ -170,19 +243,24 @@ typedef struct vnode {
 	u32		uid;
 	u32		gid;
 	u32		mount_id;
-	char		name[32];
+	u32		flags;
+	char		name[VFS_NAME_MAX];
 	void		*data;
 	u32		fs_entry_block;
 	u32		fs_entry_offset;
 	int		(*read_fn)(struct vnode *, void *, u64, u64);
 	int		(*write_fn)(struct vnode *, const void *, u64, u64);
 	int		(*stat_fn)(struct vnode *, posix_stat_t *);
+	int		(*setattr_fn)(struct vnode *, const vfs_attr_t *);
 	int		(*readdir_fn)(struct vnode *, u32, char *, int *);
 	int		(*listdir_fn)(struct vnode *, u32, vfs_dirent_t *,
 			    u32, u32 *);
 	int		(*ioctl_fn)(struct vnode *, u64, void *);
 	int		(*readlink_fn)(struct vnode *, char *, size_t);
+	u32		(*poll_fn)(struct vnode *, event_watch_t *);
 	void		(*release_fn)(struct vnode *);
+	/* Canonical VFS pathname, owned by the VFS and independent of data. */
+	char		*path;
 } vnode_t;
 
 struct vfs_back_ops;
@@ -196,6 +274,12 @@ int		vfs_mount_named(const char *path, const char *fstype,
 int		vfs_umount(const char *path);
 int		vfs_unmount(const char *path);
 int		vfs_mount_can_exec(const char *path);
+int
+vfs_mount_list(u32 start, vfs_mount_info_t *entries,
+	u32 maximum, u32 *count);
+int
+vfs_type_list(u32 start, vfs_type_info_t *entries,
+	u32 maximum, u32 *count);
 int		vfs_resolve(const char *path, vnode_t **out);
 int		vfs_resolve_nofollow(const char *path, vnode_t **out);
 int		vfs_create_file(const char *path);
@@ -207,25 +291,35 @@ int		vfs_truncate(const char *path, u64 length);
 int	vfs_symlink(const char *target, const char *linkpath);
 int	vfs_link(const char *oldpath, const char *newpath);
 int	vfs_readlink(const char *path, char *buf, size_t bufsize);
+int		vfs_setattr(const char *path, const vfs_attr_t *attr);
 int		vfs_chdir(const char *path);
 int		vfs_getcwd(char *buf, u32 size);
 int		vfs_read_file_full(const char *path, u8 *buf, u32 bufsize,
 		    u32 *bytes_read);
 int		vfs_write_file(const char *path, const u8 *data, u32 size);
 
+/* Allocation owns one reference; final release destroys and frees it. */
 vnode_t		*vnode_alloc(int type, const char *name);
 vnode_t		*vnode_acquire(vnode_t *vn);
 void		vnode_release(vnode_t *vn);
 int		vnode_can_exec(vnode_t *vn);
+int
+vnode_check_write(vnode_t *vn);
+int
+vnode_can_mmap(vnode_t *vn);
 int		vnode_read(vnode_t *vn, void *buf, u64 count, u64 offset);
 int		vnode_write(vnode_t *vn, const void *buf, u64 count,
 		    u64 offset);
 int		vnode_stat(vnode_t *vn, posix_stat_t *st);
+int		vnode_setattr(vnode_t *vn, const vfs_attr_t *attr);
 int		vnode_readdir(vnode_t *vn, u32 index, char *name,
 		    int *type);
 int		vnode_listdir(vnode_t *vn, u32 start, vfs_dirent_t *entries,
 		    u32 max_entries, u32 *count);
 int		vnode_ioctl(vnode_t *vn, u64 cmd, void *arg);
 int		vnode_readlink(vnode_t *vn, char *buf, size_t bufsize);
+int		vnode_fsinfo(vnode_t *vn, vfs_fsinfo_t *info);
+
+u32 vnode_poll(vnode_t *vn, event_watch_t *watch);
 
 #endif

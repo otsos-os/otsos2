@@ -34,13 +34,19 @@ $define %type int as 32 bit signed
 $define %type char as 8 bit signed
 $define %type vfs_dirent_t as VFS directory entry
 $define %type vnode_t as VFS vnode
+$define %type event_watch_t as resource readiness consumer subscription
 $define %type vfs_back_ops as backend operation table forward declaration
 $define %type posix_stat_t as POSIX stat fields
+$define %type vfs_attr_t as mutable VFS file attributes
+$define %type vfs_mount_info_t as copied mount identity, path and policy
+$define %type vfs_type_info_t as copied backend name and device requirement
 
 $define %func vfs_init as procedure with args void
 $define %func vfs_is_initialized as function with args void
-$define %func vfs_mount as function with args const char *, const struct vfs_back_ops *
-$define %func vfs_mount_named as function with args const char *, const char *, u64
+$define %func vfs_mount as function with args
+	const char *, const struct vfs_back_ops *
+$define %func vfs_mount_named as function with args
+	const char *, const char *, u64
 $define %func vfs_umount as function with args const char *
 $define %func vfs_unmount as function with args const char *
 $define %func vfs_mount_can_exec as function with args const char *
@@ -48,15 +54,28 @@ $define %func vnode_alloc as function with args int, const char *
 $define %func vnode_acquire as function with args vnode_t *
 $define %func vnode_release as procedure with args vnode_t *
 $define %func vnode_can_exec as function with args vnode_t *
+$define %func vnode_check_write as function with args vnode_t *
+$define %func vnode_can_mmap as function with args vnode_t *
+$define %func vfs_mount_list as function with args
+	u32, vfs_mount_info_t *, u32, u32 *
+$define %func vfs_type_list as function with args
+	u32, vfs_type_info_t *, u32, u32 *
 $define %func vnode_read as function with args vnode_t *, void *, u64, u64
-$define %func vnode_write as function with args vnode_t *, const void *, u64, u64
+$define %func vnode_write as function with args
+	vnode_t *, const void *, u64, u64
 $define %func vnode_stat as function with args vnode_t *, posix_stat_t *
+$define %func vnode_setattr as function with args
+	vnode_t *, const vfs_attr_t *
 $define %func vnode_readdir as function with args vnode_t *, u32, char *, int *
-$define %func vnode_listdir as function with args vnode_t *, u32, vfs_dirent_t *, u32, u32 *
+$define %func vnode_listdir as function with args
+	vnode_t *, u32, vfs_dirent_t *, u32, u32 *
 $define %func vnode_ioctl as function with args vnode_t *, u64, void *
 $define %func vnode_readlink as function with args vnode_t *, char *, size_t
+$define %func vnode_fsinfo as function with args vnode_t *, vfs_fsinfo_t *
+$define %func vnode_poll as function with args vnode_t *, event_watch_t *
 $define %func vfs_resolve as function with args const char *, vnode_t **
-$define %func vfs_resolve_nofollow as function with args const char *, vnode_t **
+$define %func vfs_resolve_nofollow as function with args
+	const char *, vnode_t **
 $define %func vfs_create_file as function with args const char *
 $define %func vfs_mkdir as function with args const char *
 $define %func vfs_rmdir as function with args const char *
@@ -66,9 +85,12 @@ $define %func vfs_truncate as function with args const char *, u64
 $define %func vfs_symlink as function with args const char *, const char *
 $define %func vfs_link as function with args const char *, const char *
 $define %func vfs_readlink as function with args const char *, char *, size_t
+$define %func vfs_setattr as function with args
+	const char *, const vfs_attr_t *
 $define %func vfs_chdir as function with args const char *
 $define %func vfs_getcwd as function with args char *, u32
-$define %func vfs_read_file_full as function with args const char *, u8 *, u32, u32 *
+$define %func vfs_read_file_full as function with args
+	const char *, u8 *, u32, u32 *
 $define %func vfs_write_file as function with args const char *, const u8 *, u32
 
 */
@@ -79,11 +101,17 @@ $space %export vfs_init, vfs_is_initialized
 $space %export vfs_mount, vfs_mount_named
 $space %export vfs_umount, vfs_unmount, vfs_mount_can_exec
 $space %export vnode_alloc, vnode_acquire, vnode_release, vnode_can_exec
-$space %export vnode_read, vnode_write, vnode_stat, vnode_readdir
+$space %export vnode_check_write, vnode_can_mmap
+$space %export vfs_mount_list, vfs_type_list
+$space %export vnode_read, vnode_write, vnode_stat, vnode_setattr
+$space %export vnode_readdir
 $space %export vnode_listdir, vnode_ioctl, vnode_readlink
+$space %export vnode_fsinfo
+$space %export vnode_poll
 $space %export vfs_resolve, vfs_resolve_nofollow, vfs_create_file
 $space %export vfs_mkdir, vfs_rmdir, vfs_unlink, vfs_rename
 $space %export vfs_truncate, vfs_symlink, vfs_link, vfs_readlink
+$space %export vfs_setattr
 $space %export vfs_chdir, vfs_getcwd
 $space %export vfs_read_file_full, vfs_write_file
 
@@ -98,19 +126,13 @@ $space %export vfs_read_file_full, vfs_write_file
 #include <mlibc/stdio.h>
 #include <mm/kmem.h>
 
-static vnode_t	vnode_pool[VFS_MAX_VNODES];
 static int	vfs_initialized;
 
 void
 vfs_init(void)
 {
-	int	i;
-
 	if (vfs_initialized) {
 		return;
-	}
-	for (i = 0; i < VFS_MAX_VNODES; i++) {
-		memset(&vnode_pool[i], 0, sizeof(vnode_t));
 	}
 
 	if (vfs_back_init() != 0) {
@@ -119,8 +141,7 @@ vfs_init(void)
 	}
 
 	vfs_initialized = 1;
-	drivers_log("[VFS] initialized (vnode pool: %d slots)\n",
-	    VFS_MAX_VNODES);
+	drivers_log("[VFS] initialized (dynamic vnodes)\n");
 }
 
 static void
@@ -258,20 +279,13 @@ vnode_t *
 vnode_alloc(int type, const char *name)
 {
 	vnode_t	*vn;
-	int	i, j;
+	int	i;
 
-	vn = NULL;
-	for (i = 0; i < VFS_MAX_VNODES; i++) {
-		if (vnode_pool[i].refcount == 0) {
-			vn = &vnode_pool[i];
-			break;
-		}
-	}
-	if (!vn) {
+	vn = kmem_calloc(1, sizeof(*vn));
+	if (vn == NULL) {
 		return (NULL);
 	}
 
-	memset(vn, 0, sizeof(vnode_t));
 	vn->type = type;
 	vn->refcount = 1;
 	vn->data_owned = 0;
@@ -279,10 +293,10 @@ vnode_alloc(int type, const char *name)
 	vn->gid = 0;
 
 	if (name) {
-		for (j = 0; j < 31 && name[j] != '\0'; j++) {
-			vn->name[j] = name[j];
+		for (i = 0; i < VFS_NAME_MAX - 1 && name[i] != '\0'; i++) {
+			vn->name[i] = name[i];
 		}
-		vn->name[j] = '\0';
+		vn->name[i] = '\0';
 	}
 
 	switch (type) {
@@ -315,29 +329,45 @@ vnode_alloc(int type, const char *name)
 vnode_t *
 vnode_acquire(vnode_t *vn)
 {
-	if (vn && vn->refcount > 0) {
-		vn->refcount++;
-		vfs_back_mount_ref(vn->mount_id);
+	int	references, desired;
+
+	if (vn == NULL) {
+		return (NULL);
 	}
-	return (vn);
+	references = __atomic_load_n(&vn->refcount, __ATOMIC_RELAXED);
+	while (references > 0) {
+		if (__builtin_add_overflow(references, 1, &desired)) {
+			return (NULL);
+		}
+		if (__atomic_compare_exchange_n(&vn->refcount, &references,
+		    desired, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+			vfs_back_mount_ref(vn->mount_id);
+			return (vn);
+		}
+	}
+	return (NULL);
 }
 
 void
 vnode_release(vnode_t *vn)
 {
 	u32	mount_id;
+	int	references;
 
-	if (!vn) {
-		return;
-	}
-	if (vn->refcount <= 0) {
+	if (vn == NULL) {
 		return;
 	}
 
 	mount_id = vn->mount_id;
-	vn->refcount--;
-	vfs_back_mount_unref(mount_id);
-	if (vn->refcount > 0) {
+	references = __atomic_load_n(&vn->refcount, __ATOMIC_RELAXED);
+	do {
+		if (references <= 0) {
+			return;
+		}
+	} while (!__atomic_compare_exchange_n(&vn->refcount, &references,
+	    references - 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED));
+	if (references != 1) {
+		vfs_back_mount_unref(mount_id);
 		return;
 	}
 
@@ -347,7 +377,9 @@ vnode_release(vnode_t *vn)
 	if (vn->data_owned && vn->data) {
 		kmem_free(vn->data);
 	}
-	memset(vn, 0, sizeof(vnode_t));
+	kmem_free(vn->path);
+	kmem_free(vn);
+	vfs_back_mount_unref(mount_id);
 }
 
 int
@@ -357,6 +389,36 @@ vnode_can_exec(vnode_t *vn)
 		return (0);
 	}
 	return (vfs_back_mount_can_exec_id(vn->mount_id));
+}
+
+int
+vnode_check_write(vnode_t *vn)
+{
+	if (vn == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	return (vfs_back_mount_check_write(vn->mount_id));
+}
+
+int
+vnode_can_mmap(vnode_t *vn)
+{
+	return (vn != NULL && vn->type == VREG &&
+	    (vn->flags & VNODE_F_NOMMAP) == 0);
+}
+
+int
+vfs_mount_list(u32 start, vfs_mount_info_t *entries, u32 maximum,
+    u32 *count)
+{
+	return (vfs_back_mount_list(start, entries, maximum, count));
+}
+
+int
+vfs_type_list(u32 start, vfs_type_info_t *entries, u32 maximum,
+    u32 *count)
+{
+	return (vfs_back_type_list(start, entries, maximum, count));
 }
 
 int
@@ -377,14 +439,17 @@ vnode_read(vnode_t *vn, void *buf, u64 count, u64 offset)
 int
 vnode_write(vnode_t *vn, const void *buf, u64 count, u64 offset)
 {
+	int	ret;
+
 	if (!vn || !buf) {
 		return (-API_ERR_BAD_VALUE);
 	}
+	ret = vnode_check_write(vn);
+	if (ret != 0) {
+		return (ret);
+	}
 	if (!vn->write_fn) {
 		return (-API_ERR_NOT_SUPPORTED);
-	}
-	if (!vfs_back_mount_can_write(vn->mount_id)) {
-		return (-API_ERR_ACCESS);
 	}
 	return (vn->write_fn(vn, buf, count, offset));
 }
@@ -415,6 +480,38 @@ vnode_stat(vnode_t *vn, posix_stat_t *st)
 }
 
 int
+vnode_setattr(vnode_t *vn, const vfs_attr_t *attr)
+{
+	int	ret;
+
+	if (vn == NULL || attr == NULL || attr->mask == 0 ||
+	    (attr->mask & ~VFS_ATTR_ALL) != 0) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	ret = vnode_check_write(vn);
+	if (ret != 0) {
+		return (ret);
+	}
+	if (vn->setattr_fn == NULL) {
+		return (-API_ERR_NOT_SUPPORTED);
+	}
+	ret = vn->setattr_fn(vn, attr);
+	if (ret == 0) {
+		if ((attr->mask & VFS_ATTR_MODE) != 0) {
+			vn->mode = (vn->mode & POSIX_S_IFMT) |
+			    (attr->mode & ~POSIX_S_IFMT);
+		}
+		if ((attr->mask & VFS_ATTR_UID) != 0) {
+			vn->uid = attr->uid;
+		}
+		if ((attr->mask & VFS_ATTR_GID) != 0) {
+			vn->gid = attr->gid;
+		}
+	}
+	return (ret);
+}
+
+int
 vnode_readdir(vnode_t *vn, u32 index, char *name, int *type)
 {
 	vfs_dirent_t	entry;
@@ -437,6 +534,7 @@ vnode_readdir(vnode_t *vn, u32 index, char *name, int *type)
 		return (vn->readdir_fn(vn, index, name, type));
 	}
 
+	memset(&entry, 0, sizeof(entry));
 	count = 0;
 	ret = vn->listdir_fn(vn, index, &entry, 1, &count);
 	if (ret != 0) {
@@ -475,6 +573,7 @@ vnode_listdir(vnode_t *vn, u32 start, vfs_dirent_t *entries,
 	if (max_entries == 0) {
 		return (0);
 	}
+	memset(entries, 0, (size_t)max_entries * sizeof(*entries));
 	if (vn->listdir_fn) {
 		return (vn->listdir_fn(vn, start, entries, max_entries,
 		    count));
@@ -521,6 +620,15 @@ vnode_ioctl(vnode_t *vn, u64 cmd, void *arg)
 }
 
 int
+vnode_fsinfo(vnode_t *vn, vfs_fsinfo_t *info)
+{
+	if (vn == NULL || info == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	return (vfs_back_fsinfo(vn->mount_id, info));
+}
+
+int
 vnode_readlink(vnode_t *vn, char *buf, size_t bufsize)
 {
 	if (!vn || !buf || bufsize == 0) {
@@ -545,6 +653,24 @@ int
 vfs_resolve(const char *path, vnode_t **out)
 {
 	return (vfs_back_resolve(path, out, 1));
+}
+
+int
+vfs_setattr(const char *path, const vfs_attr_t *attr)
+{
+	vnode_t	*vn;
+	int	ret;
+
+	if (path == NULL || attr == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	ret = vfs_resolve_nofollow(path, &vn);
+	if (ret != 0) {
+		return (ret);
+	}
+	ret = vnode_setattr(vn, attr);
+	vnode_release(vn);
+	return (ret);
 }
 
 int
@@ -640,10 +766,11 @@ int
 vfs_read_file_full(const char *path, u8 *buf, u32 bufsize,
     u32 *bytes_read)
 {
-	vnode_t		*vn;
 	posix_stat_t	st;
-	u32		file_size;
+	vnode_t		*vn;
+	u32		file_size, total, want;
 	int		n, ret;
+	u8		extra;
 
 	if (!bytes_read || (!buf && bufsize != 0)) {
 		return (-API_ERR_BAD_VALUE);
@@ -658,6 +785,36 @@ vfs_read_file_full(const char *path, u8 *buf, u32 bufsize,
 	if (vn->type == VDIR) {
 		vnode_release(vn);
 		return (-API_ERR_IS_DIR);
+	}
+	if ((vn->flags & VNODE_F_DYNAMIC) != 0) {
+		total = 0;
+		ret = 0;
+		while (total < bufsize) {
+			want = bufsize - total;
+			if (want > 0x7fffffffU) {
+				want = 0x7fffffffU;
+			}
+			n = vnode_read(vn, buf + total, want, total);
+			if (n <= 0) {
+				ret = n;
+				break;
+			}
+			if ((u32)n > want) {
+				ret = -API_ERR_IO;
+				break;
+			}
+			total += (u32)n;
+		}
+		if (ret == 0 && total == bufsize) {
+			n = vnode_read(vn, &extra, 1, total);
+			ret = n > 0 ? -API_ERR_TOO_BIG : n;
+		}
+		vnode_release(vn);
+		if (ret != 0) {
+			return (ret);
+		}
+		*bytes_read = total;
+		return (0);
 	}
 	ret = vnode_stat(vn, &st);
 	if (ret != 0) {
@@ -691,4 +848,21 @@ int
 vfs_write_file(const char *path, const u8 *data, u32 size)
 {
 	return (vfs_back_write_file(path, data, size));
+}
+
+/* Caller owns event_lock; resource callbacks may only query and subscribe. */
+u32
+vnode_poll(vnode_t *vn, event_watch_t *watch)
+{
+	if (!vn) {
+		return (EVENT_INVALID);
+	}
+	if (vn->poll_fn) {
+		return (vn->poll_fn(vn, watch));
+	}
+	if (vn->type == VREG || vn->type == VDIR || vn->type == VCHR) {
+		return (EVENT_READ | EVENT_READ_NORMAL |
+		    EVENT_WRITE | EVENT_WRITE_NORMAL);
+	}
+	return (EVENT_INVALID);
 }

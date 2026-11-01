@@ -20,7 +20,7 @@ CFLAGS = $(TARGET_CFLAGS) -ffreestanding -fno-pic -fno-stack-protector -nostdlib
          -I$(SPROT_DIR)/include -I$(SRC_DIR)
 
 LDFLAGS = -m elf_x86_64 -pie --oformat=elf64-x86-64 -nostdlib \
-          -dynamic-linker /lib/drld --export-dynamic
+          -dynamic-linker /usr/lib/drld --export-dynamic
 
 NATIVE_CRT0 = $(NATIVE_DIR)/lib/crt0.o
 NATIVE_SO = $(NATIVE_DIR)/lib/native.so

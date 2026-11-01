@@ -51,6 +51,7 @@ $space %export signal_fatal_pending, signal_clear_pending
 #include <kernel/thread.h>
 #include <kernel/signal.h>
 #include <kernel/api/posix/posix.h>
+#include <kernel/event/event.h>
 int
 signal_default(int sig)
 {
@@ -73,15 +74,31 @@ signal_default(int sig)
 int
 signal_pending(struct process *proc)
 {
+	u64	pending, handler;
+	int	sig;
+
 	if (!proc) {
 		return (0);
 	}
-	return ((int)(proc->sigpending & ~proc->sigmask));
+	pending = proc->sigpending & ~proc->sigmask;
+	if (proc->personality != PERSONALITY_POSIX) {
+		return (pending != 0);
+	}
+	for (sig = 1; sig <= MAX_POSIX_SIGS; sig++) {
+		if (!(pending & (1ULL << (sig - 1)))) continue;
+		handler = proc->sigaction[sig - 1].handler;
+		if (handler != POSIX_SIG_IGN && (handler != POSIX_SIG_DFL ||
+		    signal_default(sig) != SIG_DFL_IGNORE)) {
+			return (1);
+		}
+	}
+	return (0);
 }
 int
 signal_send(u32 pid, int sig)
 {
 	process_t	*proc;
+	int		owned;
 
 	if (sig < 1 || sig > MAX_POSIX_SIGS) {
 		return (-1);
@@ -92,34 +109,17 @@ signal_send(u32 pid, int sig)
 		return (-1);
 	}
 
-	if (sig == SIGKILL || sig == SIGSTOP) {
-		proc->sigpending |= (1ULL << (sig - 1));
-		{
-			thread_t	*td;
-			for (td = proc->thread_list; td != NULL; td = td->next) {
-				if (td->used && td->state == PROC_STATE_SLEEPING) {
-					td->state = PROC_STATE_RUNNABLE;
-					td->wait_channel = NULL;
-				}
-			}
-		}
-		return (0);
+	owned = event_lock_owned();
+	if (!owned) {
+		event_lock();
 	}
-
-	if (proc->sigmask & (1ULL << (sig - 1))) {
-		return (0);
-	}
-
 	proc->sigpending |= (1ULL << (sig - 1));
-
-	{
-		thread_t	*td;
-		for (td = proc->thread_list; td != NULL; td = td->next) {
-			if (td->used && td->state == PROC_STATE_SLEEPING) {
-				td->state = PROC_STATE_RUNNABLE;
-				td->wait_channel = NULL;
-			}
-		}
+	if (sig == SIGKILL || sig == SIGSTOP ||
+	    !(proc->sigmask & (1ULL << (sig - 1)))) {
+		thread_wake_sleeping(proc);
+	}
+	if (!owned) {
+		event_unlock();
 	}
 
 	return (0);

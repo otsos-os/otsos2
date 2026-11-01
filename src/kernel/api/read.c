@@ -30,54 +30,27 @@ $define %type u8 as 8 bit unsigned
 $define %type u16 as 16 bit unsigned
 $define %type u32 as 32 bit unsigned
 $define %type int as 32 bit signed
-$define %type process as struct with process control block
+$define %type process as process control block with entity handles
 $define %type entity_id as 64 bit packed archetype/generation/index
 
-$define %func api_term_read as function with args buffer, count, flags
-$define %func api_data_read as function with args handle, buffer, count
+$define %func api_data_read as function with args int handle, void *buf, u32
+	count
 
 */
 
 /* !SPACE!
 
-$space %export api_term_read, api_data_read
+$space %export api_data_read
 
 */
 
 #include <kernel/api/api.h>
 #include <kernel/api/errno.h>
-#include <kernel/console/terminal.h>
-#include <kernel/console/pty.h>
 #include <kernel/entity/entity.h>
 #include <kernel/process.h>
 #include <kernel/thread.h>
 #include <kernel/useraddr.h>
 #include <mlibc/mlibc.h>
-
-int
-api_term_read(void *buf, u32 count, u32 flags)
-{
-	process_t	*proc;
-	thread_t	*td;
-	int		pty_id;
-
-	if (count == 0) {
-		return (0);
-	}
-	if (!is_user_address(buf, count)) {
-		td = thread_current();
-		if (td && (td->context.cs & 3) == 3) {
-			process_exit(-1);
-		}
-		return (-API_ERR_BAD_ADDR);
-	}
-	proc = process_current();
-	if (proc && proc->controlling_tty < -1) {
-		pty_id = -proc->controlling_tty - 2;
-		return (pty_slave_read_idx(pty_id, buf, count, 0));
-	}
-	return (terminal_read(buf, count, flags));
-}
 
 int
 api_data_read(int handle, void *buf, u32 count)

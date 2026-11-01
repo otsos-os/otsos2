@@ -1,3 +1,60 @@
+/* !DEFINES!
+
+$define %type u32 as 32 bit unsigned
+$define %type u64 as 64 bit unsigned
+$define %type s32 as 32 bit signed
+$define %type s64 as 64 bit signed
+$define %type int as 32 bit signed
+$define %type char as 8 bit character
+$define %type registers_t as CPU register snapshot
+$define %type vnode_t as reference counted filesystem node
+$define %type posix_fd_t as POSIX descriptor with entity or vnode ownership
+$define %type posix_stat_t as POSIX file metadata
+$define %type vm_map_entry_t as mapped range and its backing object
+$define %type vm_object_t as reference counted VM backing object
+
+$define %func align_up as function with args u64, u64
+$define %func align_length as function with args u64, u64 *
+$define %func posix_mmap_fbdev as function with args struct process *,
+	vnode_t *, u64, u64, u64, u64, u64
+$define %func posix_errno_from_api as function with args int
+$define %func posix_unmap_pages as procedure with args struct process *,
+	u64, u64
+$define %func posix_resize_mremap_object as function with args
+	vm_map_entry_t *, u64
+$define %func posix_mremap_move as function with args struct process *,
+	vm_map_entry_t *, u64, u64, u64, u64
+$define %func posix_mmap as function with args u64, u64, u64, u64, u64,
+	u64, registers_t *
+$define %func posix_munmap as function with args u64, u64, u64, u64,
+	u64, u64, registers_t *
+$define %func posix_mremap as function with args u64, u64, u64, u64,
+	u64, u64, registers_t *
+$define %func posix_mprotect as function with args u64, u64, u64, u64,
+	u64, u64, registers_t *
+$define %func posix_shmget as function with args u64, u64, u64, u64,
+	u64, u64, registers_t *
+$define %func posix_shmat as function with args u64, u64, u64, u64, u64,
+	u64, registers_t *
+$define %func posix_shmdt as function with args u64, u64, u64, u64, u64,
+	u64, registers_t *
+$define %func posix_shmctl as function with args u64, u64, u64, u64,
+	u64, u64, registers_t *
+$define %func posix_brk as function with args u64, u64, u64, u64, u64,
+	u64, registers_t *
+
+*/
+
+/* !SPACE!
+
+$space %internal align_up, align_length, posix_mmap_fbdev
+$space %internal posix_errno_from_api, posix_unmap_pages
+$space %internal posix_resize_mremap_object, posix_mremap_move
+$space %export posix_mmap, posix_munmap, posix_mremap, posix_mprotect
+$space %export posix_shmget, posix_shmat, posix_shmdt, posix_shmctl, posix_brk
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -67,21 +124,6 @@ align_length(u64 length, u64 *aligned)
 		return (-1);
 	}
 	return (0);
-}
-
-static u64
-page_flags_for_prot(u64 prot)
-{
-	u64	flags;
-
-	flags = PTE_PRESENT | PTE_USER;
-	if (prot & POSIX_PROT_WRITE) {
-		flags |= PTE_RW;
-	}
-	if (!(prot & POSIX_PROT_EXEC)) {
-		flags |= PTE_NX;
-	}
-	return (flags);
 }
 
 static void	posix_unmap_pages(struct process *proc, u64 start, u64 end);
@@ -199,24 +241,10 @@ posix_errno_from_api(int error)
 static void
 posix_unmap_pages(struct process *proc, u64 start, u64 end)
 {
-	vm_map_entry_t	*vma;
-	u64	va;
-	u64	phys;
-
 	if (proc == NULL || end <= start) {
 		return;
 	}
-
-	for (va = start; va < end; va += PAGE_SIZE) {
-		vma = vm_map_lookup(&proc->vm_map, va);
-		if (vma != NULL && vma->object == NULL) {
-			phys = pmap_extract(va);
-			if (phys != 0) {
-				vm_page_free_phys(phys);
-			}
-		}
-		pmap_remove(va);
-	}
+	vm_map_unmap_pages(&proc->vm_map, start, end);
 }
 
 static int
@@ -358,7 +386,6 @@ posix_mmap(u64 addr_u, u64 length, u64 prot, u64 flags, u64 fd_u,
 		posix_fd_t	*pfd;
 		vnode_t		*vn;
 		vm_object_t	*obj;
-		char		*path;
 		u32		api_prot;
 		u32		api_flags;
 
@@ -375,14 +402,12 @@ posix_mmap(u64 addr_u, u64 length, u64 prot, u64 flags, u64 fd_u,
 			}
 			return (-POSIX_ENODEV);
 		}
+		if (!vnode_can_mmap(vn)) {
+			return (-POSIX_ENODEV);
+		}
 
 		if (vnode_stat(vn, &st) != 0) {
 			return (-POSIX_EIO);
-		}
-
-		path = (char *)vn->data;
-		if (!path) {
-			return (-POSIX_EINVAL);
 		}
 
 		api_prot = 0;
@@ -393,8 +418,7 @@ posix_mmap(u64 addr_u, u64 length, u64 prot, u64 flags, u64 fd_u,
 		api_flags = API_MAP_PRIVATE;
 		if (flags & POSIX_MAP_FIXED) api_flags |= API_MAP_FIXED;
 
-		obj = vm_object_create(VM_OBJ_FILE, aligned,
-		    (void *)path);
+		obj = vm_object_create(VM_OBJ_FILE, aligned, vn);
 		if (!obj) {
 			return (-POSIX_ENOMEM);
 		}
@@ -575,55 +599,40 @@ posix_mprotect(u64 addr_u, u64 length, u64 prot, u64 a4, u64 a5,
     u64 a6, registers_t *regs)
 {
 	struct process	*proc;
-	u64		vaddr;
 	u64		aligned;
-	vm_map_entry_t	*vma;
-	u64		pflags;
-	u64		off;
-	int		any_mapped;
+	u32		api_prot;
 
 	(void)a4; (void)a5; (void)a6; (void)regs;
 
 	proc = process_current();
-	if (!proc || length == 0) {
+	if (!proc || (addr_u & (PAGE_SIZE - 1)) != 0 ||
+	    (prot & ~(u64)(POSIX_PROT_READ | POSIX_PROT_WRITE |
+	    POSIX_PROT_EXEC)) != 0) {
 		return (-POSIX_EINVAL);
 	}
-
-	vaddr = addr_u;
-	if ((vaddr & (PAGE_SIZE - 1)) != 0) {
-		return (-POSIX_EINVAL);
+	if (length == 0) {
+		return (0);
 	}
-
 	if (align_length(length, &aligned) != 0) {
 		return (-POSIX_EINVAL);
 	}
-	pflags = page_flags_for_prot(prot);
-
-	any_mapped = 0;
-	for (off = 0; off < aligned; off += PAGE_SIZE) {
-		u64	va;
-		u64	phys;
-		va = vaddr + off;
-		phys = pmap_extract(va);
-		if (phys) {
-			any_mapped = 1;
-			pmap_remove(va);
-			pmap_enter(va, phys, pflags);
-		}
-	}
-
-	if (!any_mapped) {
+	if (!is_user_address((void *)addr_u, aligned)) {
 		return (-POSIX_ENOMEM);
 	}
-
-	vma = vm_map_lookup(&proc->vm_map, vaddr);
-	if (vma) {
-		vma->prot = 0;
-		if (prot & POSIX_PROT_READ) vma->prot |= API_MAP_READ;
-		if (prot & POSIX_PROT_WRITE) vma->prot |= API_MAP_WRITE;
-		if (prot & POSIX_PROT_EXEC) vma->prot |= API_MAP_EXEC;
+	api_prot = 0;
+	if (prot & POSIX_PROT_READ) {
+		api_prot |= API_MAP_READ;
 	}
-
+	if (prot & POSIX_PROT_WRITE) {
+		api_prot |= API_MAP_WRITE;
+	}
+	if (prot & POSIX_PROT_EXEC) {
+		api_prot |= API_MAP_EXEC;
+	}
+	if (vm_map_protect(&proc->vm_map, addr_u, addr_u + aligned,
+	    api_prot) != 0) {
+		return (-POSIX_ENOMEM);
+	}
 	return (0);
 }
 
@@ -787,9 +796,15 @@ posix_brk(u64 addr_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 	}
 
 	old_brk = proc->brk;
+	/* Linux brk reports the unchanged break when a request fails. */
+	if (proc->brk_min == 0 || addr_u < proc->brk_min ||
+	    addr_u > ~(u64)0 - (PAGE_SIZE - 1)) {
+		return ((s64)old_brk);
+	}
 	new_brk = (addr_u + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-	if (new_brk < proc->brk_min) {
-		new_brk = proc->brk_min;
+	if (!is_user_address((void *)proc->brk_min,
+	    new_brk - proc->brk_min)) {
+		return ((s64)old_brk);
 	}
 	if (new_brk == old_brk) {
 		return ((s64)proc->brk);
@@ -799,8 +814,21 @@ posix_brk(u64 addr_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 	if (old_brk > proc->brk_min) {
 		vma = vm_map_lookup(&proc->vm_map, old_brk - 1);
 	}
-	if (vma == NULL && new_brk > proc->brk_min) {
-		vma = vm_map_lookup(&proc->vm_map, new_brk - 1);
+	if (vma != NULL && (vma->start > proc->brk_min ||
+	    vma->end != old_brk || vma->object == NULL ||
+	    (vma->flags & API_MAP_ANON) == 0)) {
+		return ((s64)old_brk);
+	}
+	if (new_brk > old_brk) {
+		if (!vm_map_range_free(&proc->vm_map, old_brk, new_brk, vma)) {
+			return ((s64)old_brk);
+		}
+		/* ELF pages need checking too: spawn has no VMA for them. */
+		for (va = old_brk; va < new_brk; va += PAGE_SIZE) {
+			if ((pmap_extract_flags(va) & PTE_PRESENT) != 0) {
+				return ((s64)old_brk);
+			}
+		}
 	}
 
 	if (vma == NULL) {
@@ -809,19 +837,20 @@ posix_brk(u64 addr_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 			for (va = old_brk; va < new_brk; va += PAGE_SIZE) {
 				phys = vm_page_alloc_phys(0);
 				if (phys == 0) {
-					for (va = old_brk; va < new_brk;
-					    va += PAGE_SIZE) {
-						p = pmap_extract(va);
+					/* Undo only allocations from this call. */
+					for (idx = old_brk; idx < va;
+					    idx += PAGE_SIZE) {
+						p = pmap_extract(idx);
 						if (p) {
-							pmap_remove(va);
+							pmap_remove(idx);
 							vm_page_free_phys(p);
 						}
 					}
-					return (-POSIX_ENOMEM);
+					return ((s64)old_brk);
 				}
 				memset((void *)(phys + DMAP_BASE), 0, PAGE_SIZE);
 				pmap_enter(va, phys,
-				    PTE_PRESENT | PTE_RW | PTE_USER);
+				    PTE_PRESENT | PTE_RW | PTE_USER | PTE_NX);
 			}
 		} else {
 			for (va = new_brk; va < old_brk; va += PAGE_SIZE) {
@@ -837,8 +866,11 @@ posix_brk(u64 addr_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 	}
 
 	obj_size = new_brk - vma->start;
+	if (new_brk < old_brk) {
+		posix_unmap_pages(proc, new_brk, old_brk);
+	}
 	if (vm_object_resize(vma->object, obj_size) != 0) {
-		return (-POSIX_ENOMEM);
+		return ((s64)old_brk);
 	}
 	vma->end = new_brk;
 
@@ -847,21 +879,14 @@ posix_brk(u64 addr_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 			idx = (va - vma->start) / PAGE_SIZE;
 			phys = vm_object_get_page(vma->object, idx, 0);
 			if (phys == 0) {
+				posix_unmap_pages(proc, old_brk, new_brk);
 				vm_object_resize(vma->object,
 				    old_brk - vma->start);
 				vma->end = old_brk;
-				for (va = old_brk; va < new_brk;
-				    va += PAGE_SIZE) {
-					pmap_remove(va);
-				}
-				return (-POSIX_ENOMEM);
+				return ((s64)old_brk);
 			}
 			pmap_enter(va, phys,
-			    PTE_PRESENT | PTE_RW | PTE_USER);
-		}
-	} else {
-		for (va = new_brk; va < old_brk; va += PAGE_SIZE) {
-			pmap_remove(va);
+			    PTE_PRESENT | PTE_RW | PTE_USER | PTE_NX);
 		}
 	}
 

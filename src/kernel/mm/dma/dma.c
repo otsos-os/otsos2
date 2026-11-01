@@ -67,11 +67,11 @@ dma_cm_update(u32 flags)
 
 	(void)flags;
 
-	reserve_kb = cm_get_u32_default("SYSTEM", "Dma", "BounceReserveKb",
+	reserve_kb = cm_get_u32_default(0, "SYSTEM", "Dma", "BounceReserveKb",
 	    DMA_BOUNCE_RESERVE_KB_DEFAULT);
-	max_kb = cm_get_u32_default("SYSTEM", "Dma", "BounceMaxKb",
+	max_kb = cm_get_u32_default(0, "SYSTEM", "Dma", "BounceMaxKb",
 	    DMA_BOUNCE_MAX_KB_DEFAULT);
-	verbose = (u32)cm_get_bool_default("SYSTEM", "Dma", "Verbose", 0);
+	verbose = (u32)cm_get_bool_default(0, "SYSTEM", "Dma", "Verbose", 0);
 
 	if (max_kb > DMA_BOUNCE_MAX_KB_LIMIT) {
 		max_kb = DMA_BOUNCE_MAX_KB_LIMIT;

@@ -130,7 +130,8 @@ enum srapi_result {
 	SRAPI_ERR_DRIVER = -5,
 	SRAPI_ERR_STATE = -6,
 	SRAPI_ERR_RANGE = -7,
-	SRAPI_ERR_SHADER = -8
+	SRAPI_ERR_SHADER = -8,
+	SRAPI_ERR_BUSY = -9
 };
 
 enum srapi_buffer_usage {

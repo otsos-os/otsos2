@@ -32,20 +32,32 @@
 #include <mlibc/mlibc.h>
 
 /* Initialize userspace subsystem */
-void userspace_init(void);
+void
+userspace_init(void);
 
-/* Load init process from multiboot module */
-void userspace_load_init(void *module_start, u64 module_size);
+/* Prepare owned, unqueued init with root credentials; NULL cleans failure. */
+process_t *
+userspace_prepare_init(void *module_start, u64 module_size);
 
-/* Load ELF and create userspace process */
-process_t *userspace_load_elf(const char *name, void *elf_data, u64 elf_size);
-void register_data_bss(process_t *proc, u64 data_start, u64 data_end);
+/* Load ELF into an owned process whose main thread remains an EMBRYO. */
+process_t *
+userspace_load_elf(const char *name, void *elf_data, u64 elf_size);
+void
+register_data_bss(process_t *proc, u64 data_start, u64 data_end);
 
-/* Jump to userspace (starts executing the process) */
-void userspace_jump(process_t *proc);
+/*
+ * Claim prepared init under CLI/thread_lock, then call after_claim while the
+ * kernel CR3 is still active. The optional callback only allocates, initializes
+ * and publishes; it must not sleep or replace the current thread. Failure
+ * before the claim restores incoming IRQ state and never calls the callback.
+ * Success enters Ring 3 and never returns, including callback allocation
+ * failure.
+ */
+void
+userspace_jump(process_t *proc, void (*after_claim)(void));
 
 /* Assembly function to switch to Ring 3 */
-extern void userspace_enter(u64 entry, u64 user_stack, u64 user_cs,
-                            u64 user_ds);
+void
+userspace_enter(u64 entry, u64 user_stack, u64 user_cs, u64 user_ds);
 
 #endif

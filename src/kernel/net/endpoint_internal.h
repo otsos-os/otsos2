@@ -32,7 +32,7 @@ $define %type u64 as 64 bit unsigned
 $define %type s32 as 32 bit signed
 $define %type int as 32 bit signed
 $define %type size_t as unsigned word
-$define %type net_endpoint_t as native network endpoint state
+$define %type net_endpoint_t as native endpoint state and readiness subscriptions
 $define %type net_endpoint_rx_t as queued UDP datagram
 $define %type net_endpoint_tcp_ooo_seg_t as held out-of-order TCP segment
 $define %type net_endpoint_tcp_ooo_t as TCP reassembly holding area
@@ -73,6 +73,7 @@ $space %export net_endpoint_hash_remove
 #include <kernel/net/ipv4.h>
 #include <kernel/net/tcp.h>
 #include <kernel/net/udp.h>
+#include <kernel/event/poll.h>
 #include <kernel/time.h>
 #include <mlibc/mlibc.h>
 
@@ -171,6 +172,7 @@ typedef struct {
 } net_endpoint_tcp_txseg_t;
 
 struct net_endpoint {
+	event_source_t		event_source;
 	net_endpoint_rx_t	rx[NET_ENDPOINT_RX_QUEUE];
 
 

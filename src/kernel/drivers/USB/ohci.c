@@ -450,6 +450,9 @@ static int ohci_submit(void *arg, usb_device_t *d, usb_endpoint_t *e, void *b,
 			return (-1);
 		}
 		request->ed = request->desc_dma.virt;
+		if ((e->address & USB_DIR_IN) == 0) {
+			memcpy(request->payload_dma.virt, b, n);
+		}
 		request->td = (ohci_td_t *)((u8 *)request->desc_dma.virt +
 		    sizeof(ohci_ed_t));
 		info = (e->address & USB_DIR_IN) ? OHCI_TD_DP_IN :

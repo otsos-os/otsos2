@@ -56,7 +56,7 @@ $space %export main
 
 #define	DHCPC_CONNECT_TRIES	40
 #define	DHCPC_CONNECT_MS	50
-#define	DHCPD_PATH		"/bin/dhcpd"
+#define	DHCPD_PATH		"/usr/bin/dhcpd"
 
 static void
 sleep_ms(int ms)

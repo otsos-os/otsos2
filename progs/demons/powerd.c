@@ -26,21 +26,26 @@
 
 /* !DEFINES!
 
+$define %type FILE as buffered diagnostics over an entity I/O handle
 $define %type kevent as native event descriptor
+
 $define %func daemonize as function with args void
-$define %func attach_power as function with args int
-$define %func serve as function with args int
-$define %func main as start with args int, char **, char **
+$define %func attach_power as function with args int kq
+$define %func serve as function with args int kq
+$define %func main as start with args int argc, char **argv, char **envp
 
 */
 
 /* !SPACE!
 
-$space %internal daemonize, attach_power, serve
+$space %internal daemonize
+$space %internal attach_power
+$space %internal serve
 $space %export main
 
 */
 
+#include <stdio.h>
 #include <native.h>
 #include <stdint.h>
 #include <string.h>
@@ -52,7 +57,7 @@ daemonize(void)
 
 	pid = procCopy();
 	if (pid < 0) {
-		termPrint("powerd: first fork failed\n");
+		fputs("powerd: first fork failed\n", stderr);
 		return (-1);
 	}
 	if (pid > 0) {
@@ -60,13 +65,13 @@ daemonize(void)
 	}
 
 	if (procSetsid() < 0) {
-		termPrint("powerd: setsid failed\n");
+		fputs("powerd: setsid failed\n", stderr);
 		return (-1);
 	}
 
 	pid = procCopy();
 	if (pid < 0) {
-		termPrint("powerd: second fork failed\n");
+		fputs("powerd: second fork failed\n", stderr);
 		return (-1);
 	}
 	if (pid > 0) {
@@ -97,17 +102,17 @@ serve(int kq)
 	for (;;) {
 		n = eventWait(kq, NULL, 0, &event, 1, -1);
 		if (n < 0) {
-			termPrint("powerd: event wait failed\n");
+			fputs("powerd: event wait failed\n", stderr);
 			(void)eventClose(kq);
 			return (1);
 		}
 		if (n == 0 || event.filter != EVFILT_POWER ||
-		    (event.fflags & NOTE_POWER_BUTTON) == 0) {
+			(event.fflags & NOTE_POWER_BUTTON) == 0) {
 			continue;
 		}
 
 		if (powerState(API_POWER_STATE_SHUTDOWN) < 0) {
-			termPrint("powerd: shutdown request failed\n");
+			fputs("powerd: shutdown request failed\n", stderr);
 			(void)eventClose(kq);
 			return (1);
 		}
@@ -125,7 +130,7 @@ main(int argc, char **argv, char **envp)
 	(void)personality(API_PERSONALITY_NATIVE);
 
 	if (procPerm(0) != API_PROC_PERM_KUSR) {
-		termPrint("powerd: kusr privilege required\n");
+		fputs("powerd: kusr privilege required\n", stderr);
 		return (1);
 	}
 	if (daemonize() != 0) {
@@ -134,11 +139,11 @@ main(int argc, char **argv, char **envp)
 
 	kq = eventKqueue();
 	if (kq < 0) {
-		termPrint("powerd: kqueue creation failed\n");
+		fputs("powerd: kqueue creation failed\n", stderr);
 		return (1);
 	}
 	if (attach_power(kq) < 0) {
-		termPrint("powerd: power event subscription failed\n");
+		fputs("powerd: power event subscription failed\n", stderr);
 		(void)eventClose(kq);
 		return (1);
 	}

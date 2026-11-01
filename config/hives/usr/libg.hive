@@ -1,0 +1,7 @@
+
+hive libg @access(read=user, add=user, edit=user) {
+	key Font {
+		string Path = "/usr/fonts/Google_Sans/Google_Sans/static/GoogleSans-Regular.ttf"
+		u32 Size = 16
+	}
+}

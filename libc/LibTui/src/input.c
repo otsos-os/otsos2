@@ -26,25 +26,41 @@
 
 /* !DEFINES!
 
-$define %type api_key_event as native keyboard event
+$define %type con_key_reader as the screen console byte decoder
+$define %type api_key_event as a key decoded from the caller console stream
 
-$define %func tui_key_from as procedure with args tui_key_t *, const api_key_event *
-$define %func tui_key_read as procedure with args tui_key_t *
-$define %func tui_key_poll as function with args tui_key_t *
+$define %func tui_key_reset as procedure with args void
+$define %func tui_key_from as procedure with args tui_key_t *key, const struct
+	api_key_event *ev
+$define %func tui_key_read as function with args tui_key_t *key
+$define %func tui_key_poll as function with args tui_key_t *key
 
 */
 
 /* !SPACE!
 
+$space %export tui_key_reset
 $space %internal tui_key_from
-$space %export tui_key_read, tui_key_poll
+$space %export tui_key_read
+$space %export tui_key_poll
 
 */
 
 #include <native.h>
+#include <errno.h>
 #include <stddef.h>
 #include <string.h>
 #include "tui_int.h"
+
+static struct con_key_reader tui_reader;
+static int tui_reader_ready;
+
+void
+tui_key_reset(void)
+{
+	conKeyInit(&tui_reader, ioGetStandard(IO_STANDARD_INPUT));
+	tui_reader_ready = 1;
+}
 
 static void
 tui_key_from(tui_key_t *key, const struct api_key_event *ev)
@@ -55,58 +71,60 @@ tui_key_from(tui_key_t *key, const struct api_key_event *ev)
 	key->mods = ev->mods;
 }
 
-
-void
+int
 tui_key_read(tui_key_t *key)
 {
-	struct api_key_event	ev;
-	int			ret;
+	struct api_key_event event;
+	int status, handle;
 
 	if (key == NULL) {
-		return;
+		errno = EINVAL;
+		return (-1);
+	}
+	handle = ioGetStandard(IO_STANDARD_INPUT);
+	if (!tui_reader_ready || tui_reader.handle != handle) {
+		tui_key_reset();
 	}
 	for (;;) {
-		memset(&ev, 0, sizeof(ev));
-		ret = inputRead(&ev, 1, 0);
-		if (ret < 0) {
+		status = conReadKey(&tui_reader, &event, 0);
+		if (status < 0 && errno == EINTR) {
+			continue;
+		}
+		if (status <= 0) {
 			memset(key, 0, sizeof(*key));
 			key->code = TUI_KEY_ESC;
-			return;
+			return (status);
 		}
-		if (ret != 1) {
+		if (event.key == 0 && event.ch == 0) {
 			continue;
 		}
-		if ((ev.flags & TUI_EVENT_PRESS) == 0) {
-			continue;
-		}
-		tui_key_from(key, &ev);
-		return;
+		tui_key_from(key, &event);
+		return (1);
 	}
 }
-
 
 int
 tui_key_poll(tui_key_t *key)
 {
-	struct api_key_event	ev;
-	int			ret;
+	struct api_key_event event;
+	int status, handle;
 
 	if (key == NULL) {
 		return (-1);
 	}
+	handle = ioGetStandard(IO_STANDARD_INPUT);
+	if (!tui_reader_ready || tui_reader.handle != handle) {
+		tui_key_reset();
+	}
 	for (;;) {
-		memset(&ev, 0, sizeof(ev));
-		ret = inputRead(&ev, 1, API_INPUT_NONBLOCK);
-		if (ret < 0) {
-			return (-1);
+		status = conReadKey(&tui_reader, &event, IO_F_NONBLOCK);
+		if (status <= 0) {
+			return (status);
 		}
-		if (ret != 1) {
-			return (0);
-		}
-		if ((ev.flags & TUI_EVENT_PRESS) == 0) {
+		if (event.key == 0 && event.ch == 0) {
 			continue;
 		}
-		tui_key_from(key, &ev);
+		tui_key_from(key, &event);
 		return (1);
 	}
 }

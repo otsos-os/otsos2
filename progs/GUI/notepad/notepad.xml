@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Notepad's chrome, loaded through libgLoadXmlFile().
+
+  A document window, not a form: a command bar, the page, a status line, and
+  a dialog for unsaved changes. There is deliberately no labelled
+  text field sitting in the window - a notepad asks for a file name when it
+  saves or opens, not on every frame, and the find bar is only the field and
+  only while it is being used.
+
+  The root is the panel itself and not a Window element: a Window paints its
+  whole rect as a card, and it does so after the program has drawn the
+  document, which would erase it.  Every element below paints its own band.
+-->
+<DockPanel Name="root">
+
+	<CommandBar Name="bar" Dock="Top" Padding="10,8" Spacing="4">
+		<Button Name="btn_new" Text="New" Style="Subtle" />
+		<Button Name="btn_open" Text="Open" Style="Subtle" />
+		<Button Name="btn_save" Text="Save" Style="Subtle" />
+		<Separator />
+		<Button Name="btn_undo" Text="Undo" Style="Subtle" />
+		<Button Name="btn_redo" Text="Redo" Style="Subtle" />
+		<Separator />
+		<Button Name="btn_find" Text="Find" Style="Subtle" />
+		<Button Name="btn_smaller" Text="A-" Style="Subtle" />
+		<Button Name="btn_larger" Text="A+" Style="Subtle" />
+		<ToggleSwitch Name="toggle_wrap" Text="Wrap" />
+	</CommandBar>
+
+	<!-- Only the field, and only while searching. -->
+	<DockPanel Name="findrow" Dock="Top" Height="38" Margin="10,6,10,0">
+		<TextBox Name="box_find" Dock="Fill" />
+	</DockPanel>
+
+	<TextBlock Name="status" Dock="Bottom" Height="24" Style="Caption"
+	    Margin="10,0" Text="Ready" />
+
+	<Canvas Name="editor" Dock="Fill" />
+
+	<!-- Unsaved changes: the one modal thing here. -->
+	<ContentDialog Name="confirm" Dock="Fill" Align="Center"
+	    Valign="Center" Width="440" Height="176">
+		<StackPanel Name="confirm_body" Margin="18,16" Spacing="14">
+			<TextBlock Name="confirm_text"
+			    Text="Unsaved changes." />
+			<CommandBar Name="confirm_buttons" Spacing="8">
+				<Button Name="btn_confirm_save" Text="Save"
+				    Style="Accent" />
+				<Button Name="btn_confirm_discard"
+				    Text="Discard" />
+				<Button Name="btn_confirm_cancel"
+				    Text="Cancel" />
+			</CommandBar>
+		</StackPanel>
+	</ContentDialog>
+
+</DockPanel>

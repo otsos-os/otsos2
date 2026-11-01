@@ -33,6 +33,9 @@ $define %type re_keys as bounded list of child key names
 $define %type re_values as bounded list of registry values
 
 $define %func re_open as function with args re_path *, uint32_t
+$define %func re_store_select as procedure with args uint32_t
+$define %func re_store_which as function with args void
+$define %func re_store_decided as function with args void
 $define %func re_name_copy as function with args char *, const char *
 $define %func re_keys_sort as procedure with args re_keys *
 $define %func re_values_sort as procedure with args re_values *
@@ -50,6 +53,7 @@ $define %func re_value_delete as function with args re_path *, const char *
 
 $space %internal re_open, re_name_copy, re_keys_sort, re_values_sort
 $space %internal re_value_preview, re_enumerate
+$space %export re_store_select, re_store_which, re_store_decided
 $space %export re_keys_load, re_values_load
 $space %export re_key_create, re_key_delete, re_value_delete
 
@@ -65,6 +69,28 @@ $space %export re_key_create, re_key_delete, re_value_delete
 
 #define RE_PREVIEW_DATA		256
 
+static uint32_t	re_which = 0;
+static int	re_decided = 0;
+
+void
+re_store_select(uint32_t which)
+{
+	re_which = (which != 0) ? 1 : 0;
+	re_decided = 1;
+}
+
+uint32_t
+re_store_which(void)
+{
+	return (re_which);
+}
+
+int
+re_store_decided(void)
+{
+	return (re_decided);
+}
+
 static int
 re_open(const re_path_t *path, uint32_t flags)
 {
@@ -72,7 +98,7 @@ re_open(const re_path_t *path, uint32_t flags)
 		errno = EINVAL;
 		return (-1);
 	}
-	return (regOpen(path->hive, path->key, flags));
+	return (regOpen(path->hive, path->key, flags, re_which));
 }
 
 static void

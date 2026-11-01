@@ -1,5 +1,28 @@
 /*
+ * BSD 2-Clause License
+ *
  * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 #ifndef DRM_KMS_ATOMIC_H
@@ -12,30 +35,36 @@
 #include <drm/kms/property.h>
 
 typedef struct {
-  drm_id_t obj_id;
-  u32 prop_id;
-  u64 value;
+	drm_id_t obj_id;
+	u32 prop_id;
+	u64 value;
 } drm_atomic_req_t;
 
 /* Initialize the KMS topology: register primary plane/crtc/connector. */
-int drm_kms_init(void);
+int
+drm_kms_init(void);
 
 /* Load the current KMS state into a flat DOD structure. */
-int drm_kms_state_load_current(drm_kms_state_t *out);
+int
+drm_kms_state_load_current(drm_kms_state_t *out);
 
 /* Apply a batch of property changes to a state. Returns DRM_OK on success. */
-int drm_kms_state_apply_reqs(drm_kms_state_t *state,
-                              const drm_atomic_req_t *reqs, u32 count);
+int
+drm_kms_state_apply_reqs(drm_kms_state_t *state, const drm_atomic_req_t *reqs,
+	u32 count);
 
 /* Validate a state for consistency. */
-int drm_kms_state_validate(const drm_kms_state_t *state);
+int
+drm_kms_state_validate(const drm_kms_state_t *state);
 
 /* Commit a validated state to hardware. */
-int drm_kms_state_commit(const drm_kms_state_t *state, u32 flags);
+int
+drm_kms_state_commit(const drm_kms_state_t *state, u32 flags);
 
 /* Apply a batch of property changes atomically. Returns DRM_OK on success.
  * A non-modeset commit (only PLANE_FB_ID / damage on an active CRTC) is a
  * page-flip and does not require master. Anything else requires master. */
-int drm_atomic_commit(const drm_atomic_req_t *reqs, u32 count, u32 flags);
+int
+drm_atomic_commit(const drm_atomic_req_t *reqs, u32 count, u32 flags);
 
 #endif

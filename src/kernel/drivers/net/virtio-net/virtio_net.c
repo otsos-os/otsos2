@@ -503,6 +503,7 @@ virtio_net_pci_probe(pci_device_t *dev, const pci_match_t *match)
 	st->ndev.ops = &virtio_net_ndev_ops;
 	virtio_net_read_link(st);
 
+	st->ndev.dev = dev->nb_device;
 	if (netdev_register(&st->ndev) != 0) {
 		drivers_log("[VIRTIO_NET] netdev registration "
 		    "failed\n");

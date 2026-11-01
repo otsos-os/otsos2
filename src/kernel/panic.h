@@ -27,20 +27,36 @@
 /* !DEFINES!
 
 $define %type char as 8 bit signed
+$define %type registers_t as CPU exception register snapshot
 
-$define %func panic as procedure with args const char *, ...
+$define %func panic as procedure with args const char *format, ...
+$define %func kernel_panic as procedure with args registers_t *regs
+$define %func dump_memory as procedure with args u64 address, int count
+$define %func print_stack_trace as procedure with args u64 frame
 
 */
 
 /* !SPACE!
 
 $space %export panic
+$space %export kernel_panic
+$space %export dump_memory
+$space %export print_stack_trace
 
 */
 
 #ifndef PANIC_H
 #define PANIC_H
 
-void	panic(const char *format, ...);
+#include <kernel/interrupts/idt.h>
+#include <mlibc/mlibc.h>
 
+void
+panic(const char *format, ...);
+void
+kernel_panic(registers_t *regs);
+void
+dump_memory(u64 address, int count);
+void
+print_stack_trace(u64 frame);
 #endif

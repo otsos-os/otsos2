@@ -31,23 +31,27 @@ $define %type u16 as 16 bit unsigned
 $define %type u32 as 32 bit unsigned
 $define %type int as 32 bit signed
 $define %type entity_id as 64 bit packed archetype/generation/index
-$define %type pipe as struct with pipe ring buffer
+$define %type pipe_t as shared generic io_stream_t byte queue
 
-$define %func pipe_read as function with args pipe *, void *, u32
-$define %func pipe_write as function with args pipe *, const void *, u32
-$define %func api_data_pipe as function with args int *
+$define %func pipe_read as function with args pipe_t *pipe, void *buffer, u32
+	count
+$define %func pipe_write as function with args pipe_t *pipe, const void *buffer,
+	u32 count
+$define %func api_data_pipe as function with args int handles_out[2]
 
 */
 
 /* !SPACE!
 
-$space %export pipe_read, pipe_write, api_data_pipe
+$space %export pipe_read
+$space %export pipe_write
+$space %export api_data_pipe
 
 */
 
 #include <kernel/api/api.h>
 #include <kernel/api/errno.h>
-#include <kernel/api/posix/posix.h>
+#include <kernel/io/pipe.h>
 #include <kernel/entity/entity.h>
 #include <kernel/event/event.h>
 #include <kernel/process.h>
@@ -55,109 +59,48 @@ $space %export pipe_read, pipe_write, api_data_pipe
 #include <mm/kmem.h>
 
 int
-pipe_read(pipe_t *p, void *buf, u32 count)
+pipe_read(pipe_t *pipe, void *buffer, u32 count)
 {
-	u32	to_read;
-	u32	i;
-	u8	*out;
-
-	if (!p || !buf || count == 0) {
-		return (0);
-	}
-	while (p->size == 0) {
-		if (p->writers == 0) {
-			return (0);
-		}
-		proc_sleep((void *)p);
-	}
-	to_read = count;
-	if (to_read > p->size) {
-		to_read = p->size;
-	}
-	out = (u8 *)buf;
-	for (i = 0; i < to_read; i++) {
-		out[i] = p->buffer[p->read_pos];
-		p->read_pos = (p->read_pos + 1) % PIPE_BUF_SIZE;
-	}
-	p->size -= to_read;
-	event_notify_pipe_change(p);
-	proc_wakeup((void *)p);
-	posix_poll_notify();
-	return ((int)to_read);
+	return (io_stream_read(pipe, buffer, count, NULL));
 }
 
 int
-pipe_write(pipe_t *p, const void *buf, u32 count)
+pipe_write(pipe_t *pipe, const void *buffer, u32 count)
 {
-	u32	space;
-	u32	to_write;
-	u32	i;
-	const u8	*in;
+	io_request_t	request;
 
-	if (!p || !buf || count == 0) {
-		return (0);
-	}
-	if (p->readers == 0) {
-		return (-API_ERR_PIPE_CLOSED);
-	}
-	while (PIPE_BUF_SIZE - p->size == 0) {
-		if (p->readers == 0) {
-			return (-API_ERR_PIPE_CLOSED);
-		}
-		proc_sleep((void *)p);
-	}
-	space = PIPE_BUF_SIZE - p->size;
-	to_write = count;
-	if (to_write > space) {
-		to_write = space;
-	}
-	in = (const u8 *)buf;
-	for (i = 0; i < to_write; i++) {
-		p->buffer[p->write_pos] = in[i];
-		p->write_pos = (p->write_pos + 1) % PIPE_BUF_SIZE;
-	}
-	p->size += to_write;
-	event_notify_pipe_change(p);
-	proc_wakeup((void *)p);
-	posix_poll_notify();
-	return ((int)to_write);
+	(void)io_request_init(&request, IO_OP_WRITE, (void *)buffer, count,
+	    count <= PIPE_BUF_SIZE ? IO_F_ATOMIC : 0, -1);
+	return (io_stream_write(pipe, buffer, count, &request));
 }
 
 int
 api_data_pipe(int handles_out[2])
 {
-	pipe_t		*p;
-	entity_id_t	id;
-	int		read_handle, write_handle;
+	entity_id_t	endpoints[2];
+	int		handles[2];
+	int		error;
 
-	if (!is_user_address(handles_out, sizeof(int) * 2)) {
+	if (!is_user_address(handles_out, sizeof(handles)) ||
+	    !user_range_fault_in(handles_out, sizeof(handles), 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	id = entity_io_create_raw(ENTITY_ARCH_PIPE, 0);
-	if (id == 0) {
-		return (-API_ERR_NO_MEMORY);
+	error = io_pipe_create(endpoints);
+	if (error != 0) {
+		return (error);
 	}
-	p = (pipe_t *)kmem_alloc(sizeof(pipe_t));
-	if (!p) {
-		entity_destroy(id);
-		return (-API_ERR_NO_MEMORY);
+	handles[0] = entity_io_attach(endpoints[0], ENTITY_ACCESS_READ);
+	if (handles[0] < 0) {
+		entity_destroy(endpoints[0]);
+		entity_destroy(endpoints[1]);
+		return (handles[0]);
 	}
-	memset(p, 0, sizeof(pipe_t));
-	p->readers = 1;
-	p->writers = 1;
-	entity_io_set_ptr(id, ENTITY_IO_PTR_BACKING, p);
-
-	read_handle = entity_io_attach(id, ENTITY_ACCESS_READ);
-	if (read_handle < 0) {
-		entity_destroy(id);
-		return (read_handle);
+	handles[1] = entity_io_attach(endpoints[1], ENTITY_ACCESS_WRITE);
+	if (handles[1] < 0) {
+		entity_handle_free(process_current(), handles[0]);
+		entity_destroy(endpoints[1]);
+		return (handles[1]);
 	}
-	write_handle = entity_io_open_id(id, ENTITY_ACCESS_WRITE);
-	if (write_handle < 0) {
-		entity_handle_free(process_current(), read_handle);
-		return (write_handle);
-	}
-	handles_out[0] = read_handle;
-	handles_out[1] = write_handle;
+	memcpy(handles_out, handles, sizeof(handles));
 	return (0);
 }

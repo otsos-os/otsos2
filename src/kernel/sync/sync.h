@@ -77,7 +77,10 @@ $define %func witness_sleep_unlock as procedure with args const char *, u32
 $define %func sync_init as procedure with args void
 $define %func sync_configure as procedure with args void
 
+$const LO_CM as lock order level of userspace registry initialization
+$const LO_HIVEFS as lock order level of the registry hive store lock
 $const LO_APC as lock order level of the APC pool lock
+$const LO_TIMER as lock order level of the system tick lock
 $const LO_SCHED as lock order level of the scheduler lock
 $const LO_PROC as lock order level of the process table lock
 $const LO_EVENT as lock order level of the kqueue lock
@@ -127,6 +130,9 @@ $space %export sync_init, sync_configure
 #include <kernel/smp/pcpu.h>
 #include <mlibc/mlibc.h>
 
+#define	LO_CM		8
+#define	LO_HIVEFS	16
+#define	LO_TIMER	24
 #define	LO_SCHED	32
 #define	LO_APC		36
 #define	LO_PROC		40

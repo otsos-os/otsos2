@@ -1,3 +1,25 @@
+/* !DEFINES!
+$define %type swm_buffer as shared client pixels and compositor snapshot
+$define %func swm_buffer_create as function with args handle, width, height,
+	stride, size
+$define %func swm_buffer_destroy as procedure with args buffer
+$define %func swm_buffer_snapshot as procedure with args buffer
+$define %func swm_buffer_snapshot_rect as procedure with args buffer, x, y,
+	width, height
+$define %func swm_buffer_width as function with args buffer
+$define %func swm_buffer_height as function with args buffer
+$define %func swm_buffer_stride as function with args buffer
+$define %func swm_buffer_size as function with args buffer
+$define %func swm_buffer_pixels as function with args buffer
+*/
+/* !SPACE!
+$space %internal swm_buffer
+$space %export swm_buffer_create, swm_buffer_destroy
+$space %export swm_buffer_snapshot, swm_buffer_snapshot_rect
+$space %export swm_buffer_width, swm_buffer_height, swm_buffer_stride
+$space %export swm_buffer_size, swm_buffer_pixels
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -29,6 +51,7 @@
 #include <native.h>
 
 #include <stdlib.h>
+#include <string.h>
 
 struct swm_buffer {
 	uint32_t width;
@@ -37,12 +60,14 @@ struct swm_buffer {
 	size_t size;
 	int handle;
 	void *map;
+	void *pixels;
 };
 
 swm_buffer_t *
 swm_buffer_create(int handle, uint32_t width, uint32_t height,
     uint32_t stride, size_t size)
 {
+	struct mem_map_args args;
 	swm_buffer_t *buffer;
 	uint64_t minimum;
 
@@ -73,6 +98,17 @@ swm_buffer_create(int handle, uint32_t width, uint32_t height,
 	buffer->stride = stride;
 	buffer->size = size;
 	buffer->handle = handle;
+	/* Resize snapshots must release their pages, not grow malloc's heap. */
+	memset(&args, 0, sizeof(args));
+	args.length = (size_t)minimum;
+	args.prot = API_MAP_READ | API_MAP_WRITE;
+	args.flags = API_MAP_PRIVATE | API_MAP_ANON;
+	args.fd = -1;
+	buffer->pixels = memMap(&args);
+	if (buffer->pixels == NULL) {
+		swm_buffer_destroy(buffer);
+		return (NULL);
+	}
 	return (buffer);
 }
 
@@ -88,7 +124,45 @@ swm_buffer_destroy(swm_buffer_t *buffer)
 	if (buffer->handle >= 0) {
 		(void)shmClose(buffer->handle);
 	}
+	if (buffer->pixels != NULL) {
+		(void)memUnmap(buffer->pixels,
+		    (size_t)buffer->stride * buffer->height);
+	}
 	free(buffer);
+}
+
+void
+swm_buffer_snapshot(swm_buffer_t *buffer)
+{
+	if (buffer != NULL) {
+		memcpy(buffer->pixels, buffer->map,
+		    (size_t)buffer->stride * buffer->height);
+	}
+}
+
+void
+swm_buffer_snapshot_rect(swm_buffer_t *buffer, uint32_t x, uint32_t y,
+    uint32_t width, uint32_t height)
+{
+	size_t offset, bytes;
+	uint32_t row;
+
+	if (buffer == NULL || x >= buffer->width || y >= buffer->height) {
+		return;
+	}
+	if (width > buffer->width - x) {
+		width = buffer->width - x;
+	}
+	if (height > buffer->height - y) {
+		height = buffer->height - y;
+	}
+	bytes = (size_t)width * sizeof(uint32_t);
+	for (row = y; row < y + height; row++) {
+		offset = (size_t)row * buffer->stride +
+		    (size_t)x * sizeof(uint32_t);
+		memcpy((uint8_t *)buffer->pixels + offset,
+		    (const uint8_t *)buffer->map + offset, bytes);
+	}
 }
 
 uint32_t
@@ -118,5 +192,5 @@ swm_buffer_size(const swm_buffer_t *buffer)
 const void *
 swm_buffer_pixels(const swm_buffer_t *buffer)
 {
-	return (buffer != NULL ? buffer->map : NULL);
+	return (buffer != NULL ? buffer->pixels : NULL);
 }

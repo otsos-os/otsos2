@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Layout, controls and actions live here; Canvas hosts conversation drawing. -->
+<DockPanel Name="root" MinWidth="400" MinHeight="360">
+	<DockPanel Name="upload_row" Dock="Bottom" Height="42"
+	    Margin="12,2" IsVisible="False">
+		<Button Name="cancel_upload" Dock="Right" Text="Cancel upload"
+		    Click="cancel_upload" Style="Default" />
+		<DockPanel Dock="Fill" Margin="0,0,10,0">
+			<Canvas Name="upload_progress" Dock="Bottom" Height="4" />
+			<TextBlock Name="upload_status" Dock="Fill" Style="Caption" />
+		</DockPanel>
+	</DockPanel>
+	<DockPanel Dock="Bottom" Height="28" Margin="12,2">
+		<Button Name="reconnect" Dock="Right" Text="Reconnect"
+		    Click="reconnect" Style="Default" IsVisible="False" />
+		<TextBlock Name="status" Dock="Fill" Text="{Binding status}"
+		    Style="Caption" />
+	</DockPanel>
+	<ScrollViewer Name="login_panel" Dock="Fill" Align="Center" Valign="Center"
+	    Width="440" Height="470" Margin="24">
+		<StackPanel Dock="Fill" Spacing="14">
+			<TextBlock Text="Telegram" Style="Title" />
+			<TextBlock Text="Your conversations, on otsos" Style="Subtitle" />
+			<StackPanel Name="credentials" Spacing="10">
+				<TextBlock Text="Application credentials" />
+				<TextBox Name="api_id" Text="{Binding api_id}"
+				    PlaceholderText="API ID" MaxLength="15" />
+				<PasswordBox Text="{Binding api_hash}" MaxLength="32"
+				    PlaceholderText="API hash" Submit="connect" />
+				<Button Text="Connect" Click="connect" Style="Accent" />
+			</StackPanel>
+			<StackPanel Name="phone_step" IsVisible="False" Spacing="10">
+				<TextBlock Text="Sign in with your phone number" />
+				<TextBox Name="phone" Text="{Binding phone}" MaxLength="31"
+				    PlaceholderText="+380..." Submit="send_code" />
+				<Button Name="send_code" Text="Send code" Click="send_code"
+				    Style="Accent" />
+			</StackPanel>
+			<StackPanel Name="code_step" IsVisible="False" Spacing="10">
+				<TextBlock Text="Check the Telegram service chat for your code" />
+				<TextBox Text="{Binding code}" PlaceholderText="Login code"
+				    MaxLength="31" Submit="login" />
+				<Button Name="sign_in" Text="Sign in" Click="login"
+				    Style="Accent" />
+				<Button Text="Change phone number" Click="change_phone"
+				    Style="Default" />
+			</StackPanel>
+			<StackPanel Name="password_step" IsVisible="False" Spacing="10">
+				<TextBlock Text="Cloud password" />
+				<TextBlock Name="password_hint" Style="Caption" />
+				<PasswordBox Text="{Binding password}" MaxLength="127"
+				    PlaceholderText="Password" Submit="password" />
+				<Button Name="check_password" Text="Unlock"
+				    Click="password" Style="Accent" />
+			</StackPanel>
+		</StackPanel>
+	</ScrollViewer>
+	<DockPanel Name="workspace" Dock="Fill" IsVisible="False">
+		<DockPanel Name="sidebar" Dock="Left" Width="360">
+			<StackPanel Dock="Top" Spacing="8" Margin="14,12">
+				<TextBlock Name="list_title" Text="Chats" Style="Subtitle" />
+				<TextBox Name="search" Text="{Binding search}"
+				    PlaceholderText="Search"
+				    MaxLength="127" Changed="search_changed"
+				    Submit="global_search" />
+			</StackPanel>
+			<StackPanel Dock="Bottom" Orientation="Horizontal" Margin="14,8">
+				<Button Text="Log out" Click="logout" Style="Default" />
+			</StackPanel>
+			<Canvas Name="dialogs" Dock="Fill" />
+		</DockPanel>
+		<DockPanel Name="profile_panel" Dock="Right" Width="300"
+		    Margin="12" IsVisible="False">
+			<DockPanel Dock="Top" Height="36" Margin="0,0,0,8">
+				<Button Dock="Right" Text="Close" Click="close_profile"
+				    Style="Default" />
+				<TextBlock Name="profile_kind" Dock="Fill" Style="Subtitle" />
+			</DockPanel>
+			<ScrollViewer Name="profile_scroll" Dock="Fill">
+				<StackPanel Spacing="8">
+					<Canvas Name="profile_avatar" Height="116" />
+					<TextBlock Name="profile_title" Style="Subtitle"
+					    Align="Center" />
+					<TextBlock Name="profile_presence" Style="Caption"
+					    Align="Center" />
+					<TextBlock Name="profile_identity" Style="Caption"
+					    Align="Center" />
+					<Button Name="message_peer" Text="Message"
+					    Click="message_peer" Style="Accent" />
+					<TextBlock Name="about_label" Text="Bio" Style="Caption" />
+					<Canvas Name="about" Height="110" />
+					<TextBlock Name="member_count" Style="Caption"
+					    IsVisible="False" />
+					<CommandBar Name="profile_chat_actions" Spacing="6">
+						<Button Name="mute" Text="Mute" Click="mute" />
+						<Button Name="pin_chat" Text="Pin chat" Click="pin_chat" />
+					</CommandBar>
+					<DockPanel Name="rename_row" IsVisible="False" Height="34">
+						<Button Dock="Right" Text="Rename" Click="rename" />
+						<TextBox Dock="Fill" Text="{Binding rename}"
+						    PlaceholderText="New title"
+						    MaxLength="127" Submit="rename" />
+					</DockPanel>
+					<Button Name="unpin_message" Text="Unpin message"
+					    Click="unpin_message" IsVisible="False" />
+					<Button Name="join" Text="Join" Click="join" IsVisible="False"
+					    Style="Accent" />
+					<Button Name="leave" Text="Leave chat" Click="leave" />
+					<CommandBar Name="member_tools" Spacing="6" IsVisible="False">
+						<Button Name="participants" Text="Participants"
+						    Click="members" />
+						<Button Name="next_members" Text="Next" Click="next_members" />
+					</CommandBar>
+					<ListView Name="member_list" Height="220" Changed="member"
+					    IsVisible="False" />
+				</StackPanel>
+			</ScrollViewer>
+		</DockPanel>
+		<DockPanel Name="thread" Dock="Fill">
+			<DockPanel Name="chat_header" Dock="Top" Height="66"
+			    Margin="12,6" IsVisible="False">
+				<Button Dock="Left" Text="Back" Click="back" Style="Default" />
+				<Button Dock="Right" Text="Profile" Click="profile"
+				    Style="Default" />
+				<Button Name="topics" Dock="Right" Text="Topics" Click="topics"
+				    Style="Default" IsVisible="False" />
+				<StackPanel Dock="Fill" Margin="10,2" Spacing="4">
+					<TextBlock Name="chat_title" Style="Subtitle" />
+					<TextBlock Name="chat_info" Style="Caption" />
+				</StackPanel>
+			</DockPanel>
+			<DockPanel Name="find_row" Dock="Top" Height="34" Margin="14,0,14,8"
+			    IsVisible="False">
+				<Button Dock="Right" Text="Clear" Click="clear_find"
+				    Style="Default" />
+				<Button Dock="Right" Text="Find" Click="find" Style="Default" />
+				<TextBox Name="query" Dock="Fill" Text="{Binding query}"
+				    PlaceholderText="Search messages"
+				    MaxLength="127" Submit="find" />
+			</DockPanel>
+			<DockPanel Name="composer_row" Dock="Bottom" Height="54"
+			    Margin="14,8" IsVisible="False">
+				<Button Name="attach" Dock="Left" Width="76" Text="Attach"
+				    Click="attach" Style="Default" Margin="0,0,8,0" />
+				<Button Name="send" Dock="Right" Width="86" Text="Send"
+				    Click="send" Style="Accent" Margin="8,0,0,0" />
+				<TextBox Name="compose" Dock="Fill" Text="{Binding message}"
+				    Submit="send"
+				    PlaceholderText="Write a message..." MaxLength="4095" />
+			</DockPanel>
+			<DockPanel Name="attachment_row" Dock="Bottom" Height="72"
+			    Margin="14,0" IsVisible="False">
+				<Button Name="remove_attachment" Dock="Right" Text="Remove"
+				    Click="remove_attachment" Style="Default" />
+				<Button Name="attachment_mode" Dock="Right"
+				    Click="attachment_mode" Style="Default"
+				    Margin="8,0" IsVisible="False" />
+				<Canvas Name="attachment_preview" Dock="Left" Width="56"
+				    Margin="0,8,10,8" />
+				<StackPanel Dock="Fill" Spacing="4" Valign="Center">
+					<TextBlock Name="attachment_name" />
+					<TextBlock Name="attachment_info" Style="Caption" />
+				</StackPanel>
+			</DockPanel>
+			<DockPanel Name="context_row" Dock="Bottom" Height="30"
+			    Margin="14,0" IsVisible="False">
+				<Button Dock="Right" Text="Cancel" Click="cancel_context"
+				    Style="Default" />
+				<TextBlock Dock="Fill" Text="{Binding context}" Style="Caption" />
+			</DockPanel>
+			<CommandBar Name="message_actions" Dock="Bottom"
+			    Spacing="4" Margin="14,2"
+			    IsVisible="False">
+				<Button Text="Reply" Click="reply" Style="Default" />
+				<Button Name="edit" Text="Edit" Click="edit" Style="Default" />
+				<Button Name="pin_message" Text="Pin" Click="pin_message"
+				    Style="Default" IsVisible="False" />
+				<Button Text="Delete" Click="delete" Style="Default" />
+				<Button Text="Close" Click="dismiss" Style="Default" />
+			</CommandBar>
+			<Canvas Name="messages" Dock="Fill" />
+		</DockPanel>
+	</DockPanel>
+	<DockPanel Name="photo_panel" Dock="Fill" IsVisible="False">
+		<DockPanel Dock="Top" Height="48" Margin="14,8">
+			<Button Dock="Left" Text="Back to chat" Click="close_photo" />
+			<TextBlock Dock="Fill" Text="Photo" Style="Subtitle" Margin="16,0" />
+		</DockPanel>
+		<Canvas Name="photo_canvas" Dock="Fill" />
+	</DockPanel>
+	<ContentDialog Name="confirm_dialog" Dock="Fill" Width="480" Height="180"
+	    Align="Center" Valign="Center" IsVisible="False">
+		<StackPanel Spacing="16">
+			<TextBlock Name="confirm_text" />
+			<CommandBar Spacing="8">
+				<Button Name="confirm" Text="Delete" Click="confirm"
+				    Style="Accent" />
+				<Button Name="confirm_everyone" Text="For everyone"
+				    Click="confirm_everyone" />
+				<Button Text="Cancel" Click="cancel_confirm" />
+			</CommandBar>
+		</StackPanel>
+	</ContentDialog>
+</DockPanel>

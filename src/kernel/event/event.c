@@ -32,7 +32,7 @@ $define %type u64 as 64 bit unsigned
 $define %type s16 as 16 bit signed
 $define %type s64 as 64 bit signed
 $define %type int as 32 bit signed
-$define %type kqueue_t as struct with event queue, knote pool, ready list
+$define %type kqueue_t as entity-backed queue with a resource readiness source
 $define %type knote_t as struct with registered event state
 $define %type filter_ops_t as struct with filter callbacks vtable
 $define %type process_t as struct with process control block
@@ -41,66 +41,154 @@ $define %type entity_id as 64 bit packed archetype/generation/index
 $define %type net_endpoint_t as native network endpoint state
 $define %type ipc_endpoint_t as native IPC endpoint state
 
-$define %func filter_index as function with args s16
-$define %func filter_register as procedure with args const filter_ops_t *
-$define %func filter_lookup as function with args s16
-$define %func proc_sleep as procedure with args void *
-$define %func proc_sleep_interlock as procedure with args void *, spin_t *
-$define %func proc_sleep_wait as procedure with args thread_t *
-$define %func proc_wakeup as procedure with args void *
-$define %func proc_wakeup_one as procedure with args void *
-$define %func event_init as procedure with args void
+$define %func knote_filter_link as procedure with args knote_t *kn
+$define %func knote_filter_unlink as procedure with args knote_t *kn
+$define %func event_filter_armed as function with args s16 filter
+$define %func filter_index as function with args s16 filter
+$define %func filter_register as procedure with args const filter_ops_t *ops
+$define %func filter_lookup as function with args s16 filter
 $define %func event_lock as procedure with args void
+$define %func event_lock_owned as function with args void
+$define %func event_sleep_locked as procedure with args void *channel
 $define %func event_unlock as procedure with args void
+$define %func event_knote_retire as procedure with args knote_t *kn
+$define %func event_knote_release as procedure with args knote_t *kn, u64 entity
+$define %func proc_sleep_wait as procedure with args thread_t *td
+$define %func proc_sleep_common as function with args void *channel, spin_t
+	*interlock, const volatile u32 *cancelled, int interruptible
+$define %func proc_sleep_interlock as procedure with args void *channel, spin_t
+	*interlock
+$define %func proc_sleep_interruptible as function with args void *channel,
+	spin_t *interlock, const volatile u32 *cancelled
+$define %func event_sleep_interruptible as function with args void *channel,
+	const volatile u32 *cancelled
+$define %func proc_sleep as procedure with args void *channel
+$define %func proc_wakeup as procedure with args void *channel
+$define %func proc_wakeup_one as procedure with args void *channel
+$define %func event_init as procedure with args void
+$define %func kqueue_alloc as function with args struct process *owner
+$define %func kqueue_reserve as function with args kqueue_t *kq, u32 count
 $define %func kqueue_create as function with args void
-$define %func kqueue_destroy as function with args int
-$define %func kqueue_get as function with args int
-$define %func knote_find as function with args kqueue_t *, u64, s16
-$define %func knote_alloc as function with args kqueue_t *
-$define %func knote_add_to_ready as procedure with args kqueue_t *, knote_t *
-$define %func knote_remove_from_ready as procedure with args kqueue_t *, knote_t *
-$define %func knote_ready as procedure with args knote_t *
-$define %func kqueue_wakeup as procedure with args kqueue_t *
-$define %func knote_notify_all as procedure with args s16, u64, u32, s64
-$define %func process_change as function with args kqueue_t *, struct kevent *
-$define %func collect_events as function with args kqueue_t *, struct kevent *, int
-$define %func kevent_process as function with args int, struct kevent *, int, struct kevent *, int, s64
+$define %func kqueue_destroy as function with args int kq_idx
+$define %func kqueue_get as function with args int kq_idx
+$define %func kqueue_entity_release as procedure with args entity_id_t entity
+$define %func knote_find as function with args kqueue_t *kq, u64 ident, s16
+	filter
+$define %func knote_alloc as function with args kqueue_t *kq
+$define %func knote_free as procedure with args kqueue_t *kq, knote_t *kn
+$define %func knote_add_to_ready as procedure with args kqueue_t *kq, knote_t
+	*kn
+$define %func knote_remove_from_ready as procedure with args kqueue_t *kq,
+	knote_t *kn
+$define %func knote_ready_locked as procedure with args knote_t *kn
+$define %func knote_ready as procedure with args knote_t *kn
+$define %func kqueue_wakeup_locked as procedure with args kqueue_t *kq
+$define %func kqueue_wakeup as procedure with args kqueue_t *kq
+$define %func knote_notify_all as procedure with args s16 filter, u64 ident, u32
+	fflags, s64 data
+$define %func event_ipc_watch_attach as procedure with args knote_t *kn, struct
+	ipc_endpoint *endpoint
+$define %func event_ipc_watch_detach as procedure with args knote_t *kn
+$define %func event_ipc_watch_notify as procedure with args struct ipc_endpoint
+	*endpoint, u32 fflags
+$define %func event_ipc_watch_release as procedure with args struct ipc_endpoint
+	*endpoint
+$define %func process_change as function with args kqueue_t *kq, struct kevent
+	*kev, void *object
+$define %func collect_events as function with args kqueue_t *kq, struct kevent
+	*eventlist, int nevents
+$define %func kevent_process as function with args int kq_idx, struct kevent
+	*changelist, int nchanges, struct kevent *eventlist, int nevents, s64
+	timeout_ms
+$define %func kqueue_change as function with args kqueue_t *kq, struct kevent
+	*change, void *object
+$define %func kqueue_poll as function with args kqueue_t *kq, event_watch_t
+	*watch
+$define %func kqueue_wait as function with args kqueue_t *kq, struct kevent
+	*events, int nevents, s64 timeout_ms, int interruptible
 $define %func event_timer_tick as procedure with args void
-$define %func event_cleanup_process as procedure with args struct process *
-$define %func event_fork_process as procedure with args struct process *, struct process *
-$define %func event_notify_pipe_change as procedure with args pipe_t *
-$define %func event_notify_net_change as procedure with args net_endpoint_t *
-$define %func event_notify_ipc_change as procedure with args ipc_endpoint_t *
+$define %func cleanup_proc_cb as function with args entity_id_t id, void *ctx
+$define %func event_cleanup_process as procedure with args struct process *proc
+$define %func event_fork_process as procedure with args struct process *parent,
+	struct process *child
+$define %func event_notify_ipc_change as procedure with args struct ipc_endpoint
+	*endpoint
+$define %func event_entity_id_cb as function with args int handle, entity_id_t
+	id, u32 access, void *ctx
+$define %func event_notify_entity as procedure with args u64 entity, u32 fflags
 
 */
 
 /* !SPACE!
 
-$space %internal filter_index, knote_find, knote_alloc
-$space %internal knote_add_to_ready, knote_remove_from_ready
-$space %internal process_change, collect_events
-$space %internal proc_sleep_wait, kqueue_destroy_locked
-$space %export filter_register, filter_lookup
-$space %export proc_sleep, proc_sleep_interlock
-$space %export proc_wakeup, proc_wakeup_one
-$space %export event_lock, event_unlock, event_spin
-$space %export knote_ready_locked, kqueue_wakeup_locked
-$space %export event_init, kqueue_create, kqueue_destroy
-$space %export kqueue_get, knote_ready, kqueue_wakeup
-$space %export knote_notify_all, kevent_process
-$space %export event_timer_tick, event_cleanup_process
-$space %export event_fork_process, event_notify_pipe_change
-$space %export event_notify_net_change, event_notify_ipc_change
+$space %internal knote_filter_link
+$space %internal knote_filter_unlink
+$space %internal event_filter_armed
+$space %internal filter_index
+$space %export filter_register
+$space %export filter_lookup
+$space %export event_lock
+$space %export event_lock_owned
+$space %export event_sleep_locked
+$space %export event_unlock
+$space %internal event_knote_retire
+$space %export event_knote_release
+$space %internal proc_sleep_wait
+$space %internal proc_sleep_common
+$space %export proc_sleep_interlock
+$space %export proc_sleep_interruptible
+$space %export event_sleep_interruptible
+$space %export proc_sleep
+$space %export proc_wakeup
+$space %export proc_wakeup_one
+$space %export event_init
+$space %export kqueue_alloc
+$space %export kqueue_reserve
+$space %export kqueue_create
+$space %export kqueue_destroy
+$space %export kqueue_get
+$space %export kqueue_entity_release
+$space %internal knote_find
+$space %internal knote_alloc
+$space %internal knote_free
+$space %internal knote_add_to_ready
+$space %internal knote_remove_from_ready
+$space %export knote_ready_locked
+$space %export knote_ready
+$space %export kqueue_wakeup_locked
+$space %export kqueue_wakeup
+$space %export knote_notify_all
+$space %export event_ipc_watch_attach
+$space %export event_ipc_watch_detach
+$space %export event_ipc_watch_notify
+$space %export event_ipc_watch_release
+$space %internal process_change
+$space %internal collect_events
+$space %export kevent_process
+$space %export kqueue_change
+$space %export kqueue_poll
+$space %export kqueue_wait
+$space %export event_timer_tick
+$space %internal cleanup_proc_cb
+$space %export event_cleanup_process
+$space %export event_fork_process
+$space %export event_notify_ipc_change
+$space %internal event_entity_id_cb
+$space %export event_notify_entity
+$space %internal event_retired
+$space %export event_spin
 
 */
 
 #include <kernel/event/event.h>
+#include <kernel/apc.h>
 #include <kernel/api/api.h>
 #include <kernel/ipc/ipc.h>
 #include <kernel/interrupts/irq.h>
 #include <kernel/drivers/timer.h>
 #include <kernel/process.h>
 #include <kernel/thread.h>
+#include <kernel/api/signal.h>
 #include <kernel/smp/smp.h>
 #include <kernel/sync/sync.h>
 #include <kernel/panic.h>
@@ -109,11 +197,25 @@ $space %export event_notify_net_change, event_notify_ipc_change
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
-static kqueue_t			kqueue_pool[MAX_KQUEUES];
 static int			event_initialized;
 static const filter_ops_t	*filter_table[EVFILT_SYSCOUNT];
-static spin_t			event_spin =
-				    SPIN_INITIALIZER("event", LO_EVENT);
+static spin_t event_spin = SPIN_INITIALIZER("event", LO_EVENT);
+static knote_t *event_retired;
+
+/*
+ * Knotes are also kept on a per-filter list. Readiness notifications for
+ * filters without a dedicated object registry (read/write/input/kbd/proc/
+ * signal/entity) match on filter+ident, so they only need to walk the
+ * knotes of that one filter instead of every kqueue and entity.
+ */
+static knote_t			*filter_knotes[EVFILT_SYSCOUNT];
+
+static void
+knote_filter_link(knote_t *kn);
+static void
+knote_filter_unlink(knote_t *kn);
+static int
+event_filter_armed(s16 filter);
 
 static int
 filter_index(s16 filter)
@@ -135,12 +237,14 @@ filter_register(const filter_ops_t *ops)
 	idx = filter_index(ops->filter);
 	if (idx < 0) {
 		printk("[EVENT] filter_register: invalid "
-		    "filter %d\n", ops->filter);
+		       "filter %d\n",
+			ops->filter);
 		return;
 	}
 	filter_table[idx] = ops;
 	printk("[EVENT] registered filter '%s' "
-	    "(id=%d)\n", ops->name, ops->filter);
+	       "(id=%d)\n",
+		ops->name, ops->filter);
 }
 
 const filter_ops_t *
@@ -161,51 +265,149 @@ event_lock(void)
 	spin_lock(&event_spin);
 }
 
+int
+event_lock_owned(void)
+{
+	return (spin_owned(&event_spin));
+}
+
+void
+event_sleep_locked(void *channel)
+{
+	proc_sleep_interlock(channel, &event_spin);
+}
+
 void
 event_unlock(void)
 {
+	knote_t *retired, *next;
+	entity_id_t id;
+	u32 dispose;
+
+	retired = event_retired;
+	event_retired = NULL;
 	spin_unlock(&event_spin);
+	while (retired != NULL) {
+		/* The retired flag owns this node until this batch releases it.
+		 * Other CPUs can mark disposal but cannot free or relink it.
+		 */
+		next = retired->retired_next;
+		id = retired->retired_entity;
+		if (id != 0) {
+			entity_release(id);
+		}
+		spin_lock(&event_spin);
+		dispose = retired->dispose;
+		retired->retired_entity = 0;
+		retired->retired_next = NULL;
+		retired->retired = 0;
+		spin_unlock(&event_spin);
+		if (dispose != 0) {
+			kmem_free(retired);
+		}
+		retired = next;
+	}
 }
 
 static void
-proc_sleep_wait(thread_t *td)
+event_knote_retire(knote_t *kn)
 {
-	while (__atomic_load_n(&td->wait_channel, __ATOMIC_ACQUIRE) != NULL) {
-		__asm__ volatile("sti");
-		__asm__ volatile("int %0" :: "i"(IRQ_VECTOR_YIELD)
-		    : "memory");
-		__asm__ volatile("cli");
-		if (__atomic_load_n(&td->wait_channel,
-		    __ATOMIC_ACQUIRE) == NULL) {
-			break;
-		}
-		__asm__ volatile("sti; hlt; cli");
+	spin_assert_owned(&event_spin, "event_knote_retire");
+	if (kn->retired == 0) {
+		kn->retired = 1;
+		kn->retired_next = event_retired;
+		event_retired = kn;
 	}
 }
 
 void
-proc_sleep_interlock(void *channel, spin_t *interlock)
+event_knote_release(knote_t *kn, u64 entity)
+{
+	spin_assert_owned(&event_spin, "event_knote_release");
+	if (entity != 0) {
+		if (kn->retired_entity != 0) {
+			panic("[EVENT] multiple retired pins on one note\n");
+		}
+		kn->retired_entity = entity;
+		event_knote_retire(kn);
+	}
+}
+
+/*
+ * The thread is already off every run queue, unlinked from its wait
+ * channel and marked SLEEPING. Hand the CPU to another runnable thread
+ * once; if there is none, halt until an interrupt (timer tick or a wakeup
+ * from another CPU) makes this thread runnable again.
+ */
+static void
+proc_sleep_wait(thread_t *td)
+{
+	__asm__ volatile("sti");
+	__asm__ volatile("int %0" ::"i"(IRQ_VECTOR_YIELD) : "memory");
+	__asm__ volatile("cli");
+	while (__atomic_load_n(&td->wait_channel, __ATOMIC_ACQUIRE) != NULL) {
+		__asm__ volatile("sti; hlt; cli");
+	}
+}
+
+static int
+proc_sleep_common(void *channel, spin_t *interlock,
+	const volatile u32 *cancelled, int interruptible)
 {
 	thread_t	*td;
+	process_t *proc;
 	u64		flags;
+	u64		deadline;
 	u32		depth;
+	int error;
 
 	td = thread_current();
 	if (!td) {
 		if (interlock != NULL) {
 			spin_unlock(interlock);
 		}
-		return;
+		return (-API_ERR_RETRY);
 	}
 
-	__atomic_store_n(&td->wait_channel, channel, __ATOMIC_RELEASE);
-	thread_state_set(td, PROC_STATE_SLEEPING);
+	deadline = td->sleep_target_ticks;
+	td->sleep_target_ticks = 0;
+
+	/* Keep IRQs masked from publishing SLEEPING through releasing the BKL. */
+	flags = 0;
+	if (interlock == NULL) {
+		__asm__ volatile("pushfq; pop %0; cli" : "=r"(flags)::"memory");
+	}
+	thread_lock();
+	__atomic_store_n(&td->wait_interruptible, interruptible,
+		__ATOMIC_RELEASE);
+	proc = td->proc;
+	error = 0;
+	if (interruptible &&
+		((cancelled != NULL &&
+			 __atomic_load_n(cancelled, __ATOMIC_ACQUIRE) != 0) ||
+			(proc != NULL &&
+				(__atomic_load_n(&proc->sigpending,
+					 __ATOMIC_ACQUIRE) &
+					~__atomic_load_n(&proc->sigmask,
+						__ATOMIC_ACQUIRE)) != 0) ||
+			apc_interrupt_pending(td))) {
+		error = -API_ERR_INTR;
+	}
+	if (error != 0) {
+		__atomic_store_n(&td->wait_interruptible, 0, __ATOMIC_RELEASE);
+		thread_unlock();
+		if (interlock != NULL) {
+			spin_unlock(interlock);
+		} else {
+			spin_flags_restore(flags);
+		}
+		return (error);
+	}
+	thread_sleep_enqueue(td, channel, deadline);
+	thread_unlock();
 
 	if (interlock != NULL) {
 		flags = spin_unlock_nocli(interlock);
-	} else {
-		__asm__ volatile("pushfq; pop %0; cli"
-		    : "=r"(flags) :: "memory");
 	}
 
 	depth = smp_lock_release_all();
@@ -214,8 +416,38 @@ proc_sleep_interlock(void *channel, spin_t *interlock)
 	if (depth != 0) {
 		smp_lock_acquire_depth(depth);
 	}
+
+	/*
+	 * A waker normally unlinks us; do it again so a spurious wakeup
+	 * cannot leave the thread on a queue it no longer belongs to.
+	 */
+	thread_lock();
+	thread_sleep_dequeue(td);
+	__atomic_store_n(&td->wait_interruptible, 0, __ATOMIC_RELEASE);
+	thread_unlock();
+
 	thread_state_set(td, PROC_STATE_RUNNING);
 	spin_flags_restore(flags);
+	return (0);
+}
+
+void
+proc_sleep_interlock(void *channel, spin_t *interlock)
+{
+	(void)proc_sleep_common(channel, interlock, NULL, 0);
+}
+
+int
+proc_sleep_interruptible(void *channel, spin_t *interlock,
+	const volatile u32 *cancelled)
+{
+	return (proc_sleep_common(channel, interlock, cancelled, 1));
+}
+
+int
+event_sleep_interruptible(void *channel, const volatile u32 *cancelled)
+{
+	return (proc_sleep_interruptible(channel, &event_spin, cancelled));
 }
 
 void
@@ -227,44 +459,13 @@ proc_sleep(void *channel)
 void
 proc_wakeup(void *channel)
 {
-	int		i;
-	thread_t	*td;
-
-	thread_lock();
-	for (i = 0; i < MAX_THREADS; i++) {
-		td = &thread_table[i];
-		if (td->used &&
-		    thread_state_get(td) == PROC_STATE_SLEEPING &&
-		    __atomic_load_n(&td->wait_channel,
-		    __ATOMIC_ACQUIRE) == channel) {
-			thread_state_set(td, PROC_STATE_RUNNABLE);
-			__atomic_store_n(&td->wait_channel, NULL,
-			    __ATOMIC_RELEASE);
-		}
-	}
-	thread_unlock();
+	(void)thread_wake_channel(channel, 0);
 }
 
 void
 proc_wakeup_one(void *channel)
 {
-	int		i;
-	thread_t	*td;
-
-	thread_lock();
-	for (i = 0; i < MAX_THREADS; i++) {
-		td = &thread_table[i];
-		if (td->used &&
-		    thread_state_get(td) == PROC_STATE_SLEEPING &&
-		    __atomic_load_n(&td->wait_channel,
-		    __ATOMIC_ACQUIRE) == channel) {
-			thread_state_set(td, PROC_STATE_RUNNABLE);
-			__atomic_store_n(&td->wait_channel, NULL,
-			    __ATOMIC_RELEASE);
-			break;
-		}
-	}
-	thread_unlock();
+	(void)thread_wake_channel(channel, 1);
 }
 
 void
@@ -272,8 +473,8 @@ event_init(void)
 {
 	printk("[EVENT] Initializing event subsystem...\n");
 
-	memset(kqueue_pool, 0, sizeof(kqueue_pool));
 	memset(filter_table, 0, sizeof(filter_table));
+	memset(filter_knotes, 0, sizeof(filter_knotes));
 
 	{
 		extern const filter_ops_t filter_read_ops;
@@ -287,6 +488,8 @@ event_init(void)
 		extern const filter_ops_t filter_input_ops;
 		extern const filter_ops_t filter_entity_ops;
 		extern const filter_ops_t filter_power_ops;
+		extern const filter_ops_t filter_drm_ops;
+		extern const filter_ops_t filter_poll_ops;
 
 		filter_register(&filter_read_ops);
 		filter_register(&filter_write_ops);
@@ -299,116 +502,121 @@ event_init(void)
 		filter_register(&filter_input_ops);
 		filter_register(&filter_entity_ops);
 		filter_register(&filter_power_ops);
+		filter_register(&filter_drm_ops);
+		filter_register(&filter_poll_ops);
 	}
 
 	entity_event_set_notify(event_notify_entity);
 	event_initialized = 1;
-	printk("[EVENT] Event subsystem initialized "
-	    "(%d kqueue slots)\n", MAX_KQUEUES);
+	printk("[EVENT] Event subsystem initialized\n");
+}
+
+kqueue_t *
+kqueue_alloc(struct process *owner)
+{
+	kqueue_t	*kq;
+	entity_id_t	id;
+
+	if (!event_initialized) {
+		return (NULL);
+	}
+	kq = kmem_calloc(1, sizeof(*kq));
+	if (!kq) {
+		return (NULL);
+	}
+	id = entity_io_create_raw(ENTITY_ARCH_KQUEUE, 0);
+	if (!id) {
+		kmem_free(kq);
+		return (NULL);
+	}
+	kq->used = 1;
+	kq->owner = owner;
+	kq->entity = id;
+	kq->entity_handle = -1;
+	kq->wait_channel = kq;
+	event_source_init(&kq->source);
+	entity_io_set_ptr(id, ENTITY_IO_PTR_BACKING, kq);
+	return (kq);
+}
+
+int
+kqueue_reserve(kqueue_t *kq, u32 count)
+{
+	knote_t *allocated, *kn, *next;
+	u32 missing, i;
+	int error;
+
+	if (kq == NULL || event_lock_owned()) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	event_lock();
+	error = !kq->used || kq->dying ||
+				(kq->owner != NULL &&
+					__atomic_load_n(
+						&kq->owner->resources_closing,
+						__ATOMIC_ACQUIRE) != 0)
+			? -API_ERR_BAD_HANDLE
+			: 0;
+	missing = count > kq->spare_count ? count - kq->spare_count : 0;
+	event_unlock();
+	if (error != 0 || missing == 0) {
+		return (error);
+	}
+	allocated = NULL;
+	for (i = 0; i < missing; i++) {
+		kn = kmem_alloc(sizeof(*kn));
+		if (kn == NULL) {
+			error = -API_ERR_NO_MEMORY;
+			break;
+		}
+		kn->all_next = allocated;
+		allocated = kn;
+	}
+	if (error == 0) {
+		event_lock();
+		if (!kq->used || kq->dying ||
+			(kq->owner != NULL &&
+				__atomic_load_n(&kq->owner->resources_closing,
+					__ATOMIC_ACQUIRE) != 0)) {
+			error = -API_ERR_BAD_HANDLE;
+		} else {
+			while (allocated != NULL) {
+				next = allocated->all_next;
+				allocated->all_next = kq->spares;
+				kq->spares = allocated;
+				kq->spare_count++;
+				allocated = next;
+			}
+		}
+		event_unlock();
+	}
+	while (allocated != NULL) {
+		next = allocated->all_next;
+		kmem_free(allocated);
+		allocated = next;
+	}
+	return (error);
 }
 
 int
 kqueue_create(void)
 {
-	process_t	*owner;
-	entity_id_t	id;
-	int		i, slot, handle;
+	kqueue_t	*kq;
+	int		handle;
 
-	if (!event_initialized) {
-		return (-1);
+	kq = kqueue_alloc(process_current());
+	if (!kq) {
+		return (-API_ERR_NO_MEMORY);
 	}
-
-	owner = process_current();
-	slot = -1;
-	spin_lock(&event_spin);
-	for (i = 0; i < MAX_KQUEUES; i++) {
-		if (!kqueue_pool[i].used) {
-			memset(&kqueue_pool[i], 0, sizeof(kqueue_t));
-			kqueue_pool[i].used = 1;
-			kqueue_pool[i].owner = owner;
-			kqueue_pool[i].wait_channel = &kqueue_pool[i];
-			slot = i;
-			break;
-		}
-	}
-	spin_unlock(&event_spin);
-
-	if (slot < 0) {
-		printk("[EVENT] kqueue_create: no free slots\n");
-		return (-1);
-	}
-
-	id = entity_io_create_raw(ENTITY_ARCH_KQUEUE, 0);
-	if (id == 0) {
-		spin_lock(&event_spin);
-		kqueue_pool[slot].used = 0;
-		spin_unlock(&event_spin);
-		return (-1);
-	}
-	entity_io_set_ptr(id, ENTITY_IO_PTR_BACKING, &kqueue_pool[slot]);
-	handle = entity_io_attach(id,
-	    ENTITY_ACCESS_READ | ENTITY_ACCESS_WRITE);
+	handle = entity_io_attach(kq->entity,
+		ENTITY_ACCESS_READ | ENTITY_ACCESS_WRITE);
 	if (handle < 0) {
-		spin_lock(&event_spin);
-		kqueue_pool[slot].used = 0;
-		spin_unlock(&event_spin);
-		entity_destroy(id);
+		entity_release(kq->entity);
 		return (handle);
 	}
-
-	spin_lock(&event_spin);
-	kqueue_pool[slot].entity = id;
-	kqueue_pool[slot].entity_handle = handle;
-	spin_unlock(&event_spin);
-
-	printk("[EVENT] Created kqueue idx=%d owner_pid=%d\n", slot,
-	    owner ? (int)owner->pid : 0);
-	trace_kqueue_create(slot, owner ? owner->pid : 0);
+	kq->entity_handle = handle;
+	trace_kqueue_create(handle, kq->owner ? kq->owner->pid : 0);
 	return (handle);
-}
-
-static int
-kqueue_destroy_locked(int kq_idx, int force)
-{
-	kqueue_t		*kq;
-	int			i;
-	const filter_ops_t	*ops;
-	process_t		*owner;
-
-	if (kq_idx < 0 || kq_idx >= MAX_KQUEUES) {
-		return (-1);
-	}
-
-	kq = &kqueue_pool[kq_idx];
-	if (!kq->used) {
-		return (-1);
-	}
-	owner = process_current();
-	if (!force && owner && kq->owner != owner) {
-		return (-API_ERR_PERM);
-	}
-
-	for (i = 0; i < MAX_KNOTES; i++) {
-		knote_t	*kn;
-
-		kn = &kq->knotes[i];
-		if (!kn->used) {
-			continue;
-		}
-
-		ops = filter_lookup(kn->filter);
-		if (ops && ops->detach) {
-			ops->detach(kn);
-		}
-		memset(kn, 0, sizeof(knote_t));
-	}
-
-	proc_wakeup(kq->wait_channel);
-	trace_kqueue_destroy(kq_idx);
-
-	memset(kq, 0, sizeof(kqueue_t));
-	printk("[EVENT] Destroyed kqueue idx=%d\n", kq_idx);
-	return (0);
 }
 
 int
@@ -455,35 +663,63 @@ kqueue_get(int kq_idx)
 void
 kqueue_entity_release(entity_id_t entity)
 {
-	kqueue_t	*kq;
-	int		idx;
+	kqueue_t		*kq;
+	knote_t *kn, *next, *spares;
+	const filter_ops_t	*ops;
 
 	kq = (kqueue_t *)entity_io_ptr(entity, ENTITY_IO_PTR_BACKING);
 	if (!kq) {
 		return;
 	}
-	idx = (int)(kq - kqueue_pool);
-	if (idx < 0 || idx >= MAX_KQUEUES) {
+
+	spin_lock(&event_spin);
+	if (!kq->used || kq->dying) {
+		event_unlock();
 		return;
 	}
-	spin_lock(&event_spin);
-	if (kqueue_pool[idx].used) {
-		kqueue_destroy_locked(idx, 1);
+	kq->dying = 1;
+	event_source_destroy(&kq->source);
+	trace_kqueue_destroy(kq->entity_handle);
+
+	for (kn = kq->knotes; kn != NULL; kn = next) {
+		next = kn->all_next;
+		ops = filter_lookup(kn->filter);
+		if (ops && ops->detach) {
+			ops->detach(kn);
+		}
+		knote_filter_unlink(kn);
+		kn->used = 0;
+		kn->dispose = 1;
+		event_knote_retire(kn);
 	}
-	spin_unlock(&event_spin);
+	kq->knotes = NULL;
+	kq->ready_head = NULL;
+	kq->ready_tail = NULL;
+	kq->ready_count = 0;
+	kq->used = 0;
+	spares = kq->spares;
+	kq->spares = NULL;
+	kq->spare_count = 0;
+
+	proc_wakeup(kq->wait_channel);
+	event_unlock();
+	while (spares != NULL) {
+		next = spares->all_next;
+		kmem_free(spares);
+		spares = next;
+	}
+
+	entity_io_set_ptr(entity, ENTITY_IO_PTR_BACKING, NULL);
+	kmem_free(kq);
 }
 
 static knote_t *
 knote_find(kqueue_t *kq, u64 ident, s16 filter)
 {
-	int	i;
+	knote_t	*kn;
 
-	for (i = 0; i < MAX_KNOTES; i++) {
-		knote_t	*kn;
-
-		kn = &kq->knotes[i];
-		if (kn->used && kn->ident == ident &&
-		    kn->filter == filter) {
+	for (kn = kq->knotes; kn != NULL; kn = kn->all_next) {
+		if (kn->ident == ident && kn->filter == filter) {
 			return (kn);
 		}
 	}
@@ -493,14 +729,43 @@ knote_find(kqueue_t *kq, u64 ident, s16 filter)
 static knote_t *
 knote_alloc(kqueue_t *kq)
 {
-	int	i;
+	knote_t	*kn;
 
-	for (i = 0; i < MAX_KNOTES; i++) {
-		if (!kq->knotes[i].used) {
-			return (&kq->knotes[i]);
-		}
+	kn = kq->spares;
+	if (!kn) {
+		return (NULL);
 	}
-	return (NULL);
+	kq->spares = kn->all_next;
+	kq->spare_count--;
+	memset(kn, 0, sizeof(*kn));
+	kn->all_next = kq->knotes;
+	kq->knotes = kn;
+	return (kn);
+}
+
+static void
+knote_free(kqueue_t *kq, knote_t *kn)
+{
+	knote_t	*prev, *cur;
+
+	prev = NULL;
+	cur = kq->knotes;
+	while (cur != NULL && cur != kn) {
+		prev = cur;
+		cur = cur->all_next;
+	}
+	if (cur == NULL) {
+		return;
+	}
+	if (prev != NULL) {
+		prev->all_next = kn->all_next;
+	} else {
+		kq->knotes = kn->all_next;
+	}
+	knote_filter_unlink(kn);
+	kn->used = 0;
+	kn->dispose = 1;
+	event_knote_retire(kn);
 }
 
 static void
@@ -521,6 +786,9 @@ knote_add_to_ready(kqueue_t *kq, knote_t *kn)
 		kq->ready_tail = kn;
 	}
 	kq->ready_count++;
+	if (kq->ready_count == 1) {
+		event_source_notify(&kq->source, EVENT_READ);
+	}
 }
 
 static void
@@ -547,6 +815,9 @@ knote_remove_from_ready(kqueue_t *kq, knote_t *kn)
 			kn->next = NULL;
 			kn->pending = 0;
 			kq->ready_count--;
+			if (kq->ready_count == 0) {
+				event_source_notify(&kq->source, EVENT_READ);
+			}
 			return;
 		}
 		prev = cur;
@@ -578,7 +849,7 @@ knote_ready(knote_t *kn)
 {
 	spin_lock(&event_spin);
 	knote_ready_locked(kn);
-	spin_unlock(&event_spin);
+	event_unlock();
 }
 
 void
@@ -594,67 +865,231 @@ kqueue_wakeup(kqueue_t *kq)
 {
 	spin_lock(&event_spin);
 	kqueue_wakeup_locked(kq);
-	spin_unlock(&event_spin);
+	event_unlock();
+}
+
+static void
+knote_filter_link(knote_t *kn)
+{
+	int	idx;
+
+	idx = filter_index(kn->filter);
+	if (idx < 0) {
+		return;
+	}
+	kn->flt_index = (s16)idx;
+	kn->flt_prev = NULL;
+	kn->flt_next = filter_knotes[idx];
+	if (filter_knotes[idx] != NULL) {
+		filter_knotes[idx]->flt_prev = kn;
+	}
+	filter_knotes[idx] = kn;
+}
+
+static void
+knote_filter_unlink(knote_t *kn)
+{
+	int	idx;
+
+	idx = kn->flt_index;
+	if (idx < 0 || idx >= EVFILT_SYSCOUNT) {
+		return;
+	}
+	if (kn->flt_prev != NULL) {
+		kn->flt_prev->flt_next = kn->flt_next;
+	} else if (filter_knotes[idx] == kn) {
+		filter_knotes[idx] = kn->flt_next;
+	}
+	if (kn->flt_next != NULL) {
+		kn->flt_next->flt_prev = kn->flt_prev;
+	}
+	kn->flt_next = NULL;
+	kn->flt_prev = NULL;
+	kn->flt_index = -1;
+}
+
+static int
+event_filter_armed(s16 filter)
+{
+	int	idx;
+	int	locked;
+	int	armed;
+
+	idx = filter_index(filter);
+	if (idx < 0) {
+		return (0);
+	}
+	locked = spin_owned(&event_spin);
+	if (!locked) {
+		spin_lock(&event_spin);
+	}
+	armed = filter_knotes[idx] != NULL;
+	if (!locked) {
+		event_unlock();
+	}
+	return (armed);
 }
 
 void
 knote_notify_all(s16 filter, u64 ident, u32 fflags, s64 data)
 {
-	int		locked;
-	int		i, j;
+	knote_t	*kn;
+	knote_t	*next;
+	int	idx;
+	int	locked;
 
+	idx = filter_index(filter);
+	if (idx < 0) {
+		return;
+	}
 	locked = spin_owned(&event_spin);
 	if (!locked) {
 		spin_lock(&event_spin);
 	}
-	for (i = 0; i < MAX_KQUEUES; i++) {
-		kqueue_t	*kq;
-		knote_t		*kn;
-
-		kq = &kqueue_pool[i];
-		if (!kq->used) {
+	for (kn = filter_knotes[idx]; kn != NULL; kn = next) {
+		next = kn->flt_next;
+		if (!kn->used || kn->ident != ident) {
 			continue;
 		}
-
-		for (j = 0; j < MAX_KNOTES; j++) {
-			kn = &kq->knotes[j];
-			if (!kn->used ||
-			    kn->filter != filter ||
-			    kn->ident != ident) {
+		if (fflags) {
+			if (kn->sfflags != 0 && (kn->sfflags & fflags) == 0) {
 				continue;
 			}
-
-			if (fflags) {
-				if (kn->sfflags != 0 &&
-				    (kn->sfflags & fflags) == 0) {
-					continue;
-				}
-				kn->fflags |= (kn->sfflags != 0) ?
-				    (fflags & kn->sfflags) : fflags;
-			}
-			if (data) {
-				kn->data = data;
-			}
-
-			knote_ready_locked(kn);
+			kn->fflags |= (kn->sfflags != 0)
+					      ? (kn->sfflags & fflags)
+					      : fflags;
 		}
+		if (data) {
+			kn->data = data;
+		}
+		knote_ready_locked(kn);
 	}
 	if (!locked) {
-		spin_unlock(&event_spin);
+		event_unlock();
+	}
+}
+
+/*
+ * IPC readiness is edge-driven through a per-endpoint watcher list. Only
+ * the knotes registered on an endpoint are touched, so the cost of an IPC
+ * message is proportional to the endpoint's waiters instead of the number
+ * of processes, handles and kqueues in the whole system.
+ *
+ * The watcher list is protected by event_spin. attach/detach are always
+ * called from the kqueue machinery with that lock held; notify/release
+ * arrive from the IPC core and acquire it themselves.
+ */
+void
+event_ipc_watch_attach(knote_t *kn, struct ipc_endpoint *endpoint)
+{
+	if (!kn || !endpoint) {
+		return;
+	}
+	kn->object = endpoint;
+	kn->watch_prev = NULL;
+	kn->watch_next = endpoint->watchers;
+	if (endpoint->watchers != NULL) {
+		endpoint->watchers->watch_prev = kn;
+	}
+	endpoint->watchers = kn;
+}
+
+void
+event_ipc_watch_detach(knote_t *kn)
+{
+	struct ipc_endpoint	*endpoint;
+
+	if (!kn || kn->object == NULL) {
+		return;
+	}
+	endpoint = (struct ipc_endpoint *)kn->object;
+	if (kn->watch_prev != NULL) {
+		kn->watch_prev->watch_next = kn->watch_next;
+	} else if (endpoint->watchers == kn) {
+		endpoint->watchers = kn->watch_next;
+	}
+	if (kn->watch_next != NULL) {
+		kn->watch_next->watch_prev = kn->watch_prev;
+	}
+	kn->watch_prev = NULL;
+	kn->watch_next = NULL;
+	kn->object = NULL;
+}
+
+void
+event_ipc_watch_notify(struct ipc_endpoint *endpoint, u32 fflags)
+{
+	knote_t	*kn;
+	int	locked;
+
+	if (!endpoint) {
+		return;
+	}
+	locked = spin_owned(&event_spin);
+	if (!locked) {
+		spin_lock(&event_spin);
+	}
+	for (kn = endpoint->watchers; kn != NULL; kn = kn->watch_next) {
+		if (!kn->used) {
+			continue;
+		}
+		if (fflags != 0) {
+			if (kn->sfflags != 0 && (kn->sfflags & fflags) == 0) {
+				continue;
+			}
+			kn->fflags |= (kn->sfflags != 0)
+					      ? (fflags & kn->sfflags)
+					      : fflags;
+		}
+		knote_ready_locked(kn);
+	}
+	if (!locked) {
+		event_unlock();
+	}
+}
+
+void
+event_ipc_watch_release(struct ipc_endpoint *endpoint)
+{
+	knote_t	*kn;
+	knote_t	*next;
+	int	locked;
+
+	if (!endpoint) {
+		return;
+	}
+	locked = spin_owned(&event_spin);
+	if (!locked) {
+		spin_lock(&event_spin);
+	}
+	for (kn = endpoint->watchers; kn != NULL; kn = next) {
+		next = kn->watch_next;
+		event_ipc_watch_detach(kn);
+		kn->flags |= EV_EOF;
+		kn->fflags = NOTE_IPC_HUP;
+		kn->data = 0;
+		knote_ready_locked(kn);
+	}
+	if (!locked) {
+		event_unlock();
 	}
 }
 
 static int
-process_change(kqueue_t *kq, struct kevent *kev)
+process_change(kqueue_t *kq, struct kevent *kev, void *object)
 {
 	const filter_ops_t	*ops;
 	knote_t			*kn;
 	int			ret, pending;
 
+	if ((kev->flags & EV_ADD) != 0 && kq->owner != NULL &&
+		__atomic_load_n(&kq->owner->resources_closing,
+			__ATOMIC_ACQUIRE) != 0) {
+		return (-API_ERR_BAD_HANDLE);
+	}
 	ops = filter_lookup(kev->filter);
 	if (!ops) {
-		printk("[EVENT] unknown filter %d\n",
-		    kev->filter);
+		printk("[EVENT] unknown filter %d\n", kev->filter);
 		return (-API_ERR_INVAL);
 	}
 
@@ -667,7 +1102,7 @@ process_change(kqueue_t *kq, struct kevent *kev)
 			ops->detach(kn);
 		}
 		knote_remove_from_ready(kq, kn);
-		memset(kn, 0, sizeof(knote_t));
+		knote_free(kq, kn);
 		return (0);
 	}
 
@@ -675,6 +1110,7 @@ process_change(kqueue_t *kq, struct kevent *kev)
 
 	if (kev->flags & EV_ADD) {
 		if (kn) {
+			kn->flags = kev->flags;
 			kn->fflags = kev->fflags;
 			kn->sfflags = kev->fflags;
 			kn->data = kev->data;
@@ -690,24 +1126,29 @@ process_change(kqueue_t *kq, struct kevent *kev)
 			} else if (kev->flags & EV_ENABLE) {
 				kn->disabled = 0;
 			}
+			if (!kn->disabled && ops->event &&
+				ops->event(kn, 0) > 0) {
+				knote_ready_locked(kn);
+			}
 		} else {
 			kn = knote_alloc(kq);
 			if (!kn) {
-				printk("[EVENT] no free knote "
-				    "slots\n");
+				printk("[EVENT] no memory for knote\n");
 				return (-API_ERR_NO_MEMORY);
 			}
 
-			memset(kn, 0, sizeof(knote_t));
 			kn->used = 1;
 			kn->ident = kev->ident;
 			kn->filter = kev->filter;
+			kn->flt_index = -1;
+			knote_filter_link(kn);
 			kn->flags = kev->flags;
 			kn->fflags = kev->fflags;
 			kn->sfflags = kev->fflags;
 			kn->data = kev->data;
 			kn->udata = kev->udata;
 			kn->kq = kq;
+			kn->object = object;
 
 			if (kev->flags & EV_DISABLE) {
 				kn->disabled = 1;
@@ -716,11 +1157,13 @@ process_change(kqueue_t *kq, struct kevent *kev)
 			if (ops->attach) {
 				ret = ops->attach(kn);
 				if (ret != 0) {
-					memset(kn, 0,
-					    sizeof(knote_t));
+					if (ops->detach) {
+						ops->detach(kn);
+					}
+					knote_free(kq, kn);
 					printk("[EVENT] filter "
-					    "attach failed: %d\n",
-					    ret);
+					       "attach failed: %d\n",
+						ret);
 					return (ret);
 				}
 			}
@@ -766,14 +1209,15 @@ process_change(kqueue_t *kq, struct kevent *kev)
 static int
 collect_events(kqueue_t *kq, struct kevent *eventlist, int nevents)
 {
-	int			count;
 	knote_t			*kn;
 	const filter_ops_t	*ops;
+	int			count, remaining;
 	int			result, requeue;
 
 	count = 0;
+	remaining = kq->ready_count;
 
-	while (kq->ready_head && count < nevents) {
+	while (kq->ready_head && count < nevents && remaining-- > 0) {
 		kn = kq->ready_head;
 		requeue = 0;
 
@@ -808,7 +1252,7 @@ collect_events(kqueue_t *kq, struct kevent *eventlist, int nevents)
 				ops->detach(kn);
 			}
 			knote_remove_from_ready(kq, kn);
-			memset(kn, 0, sizeof(knote_t));
+			knote_free(kq, kn);
 			continue;
 		}
 
@@ -823,41 +1267,65 @@ collect_events(kqueue_t *kq, struct kevent *eventlist, int nevents)
 			requeue = 0;
 		}
 
-		knote_remove_from_ready(kq, kn);
 		if (requeue && !kn->disabled) {
-			knote_ready_locked(kn);
+			if (kq->ready_tail != kn) {
+				kq->ready_head = kn->next;
+				kn->next = NULL;
+				kq->ready_tail->next = kn;
+				kq->ready_tail = kn;
+			}
+		} else {
+			knote_remove_from_ready(kq, kn);
 		}
 	}
 
+	if (kq->ready_count) {
+		kqueue_wakeup_locked(kq);
+	}
 	return (count);
 }
 
 int
-kevent_process(int kq_idx, struct kevent *changelist,
-    int nchanges, struct kevent *eventlist, int nevents,
-    s64 timeout_ms)
+kevent_process(int kq_idx, struct kevent *changelist, int nchanges,
+	struct kevent *eventlist, int nevents, s64 timeout_ms)
 {
 	kqueue_t	*kq;
 	process_t	*owner;
-	thread_t	*td;
+	entity_id_t	id;
+	u32 access, required;
 	int		i, count, ret;
-	u64		start_ticks, timeout_ticks, elapsed, now_ticks;
-	u64		remaining_ticks;
-	u32		frequency;
 
 	if (!event_initialized) {
 		return (-API_ERR_NOT_SUPPORTED);
 	}
 
-	kq = kqueue_get(kq_idx);
-	if (!kq) {
+	owner = process_current();
+	ret = entity_handle_pin(owner, kq_idx, &id, &access);
+	if (ret != 0) {
+		return (ret);
+	}
+	kq = entity_arch(id) == ENTITY_ARCH_KQUEUE
+		     ? entity_io_ptr(id, ENTITY_IO_PTR_BACKING)
+		     : NULL;
+	if (!kq || !kq->used) {
+		entity_release(id);
 		return (-API_ERR_BAD_HANDLE);
 	}
-	owner = process_current();
 	if (owner && kq->owner != owner) {
+		entity_release(id);
 		return (-API_ERR_PERM);
 	}
-	td = thread_current();
+	required = (nchanges > 0 ? ENTITY_ACCESS_WRITE : 0) |
+		   (nevents > 0 ? ENTITY_ACCESS_READ : 0);
+	if ((required & ~access) != 0) {
+		entity_release(id);
+		return (-API_ERR_ACCESS);
+	}
+	ret = kqueue_reserve(kq, nchanges > 0 ? (u32)nchanges : 0);
+	if (ret != 0) {
+		entity_release(id);
+		return (ret);
+	}
 	trace_kevent_wait(kq_idx, nchanges, nevents, timeout_ms);
 
 	spin_lock(&event_spin);
@@ -865,7 +1333,7 @@ kevent_process(int kq_idx, struct kevent *changelist,
 		struct kevent	*kev;
 
 		kev = &changelist[i];
-		ret = process_change(kq, kev);
+		ret = process_change(kq, kev, NULL);
 
 		if (kev->flags & EV_RECEIPT) {
 			if (nevents > 0 && eventlist) {
@@ -889,80 +1357,106 @@ kevent_process(int kq_idx, struct kevent *changelist,
 	}
 
 	if (nevents <= 0) {
-		spin_unlock(&event_spin);
+		event_unlock();
+		entity_release(id);
 		trace_kevent_return(kq_idx, 0, timeout_ms);
 		return (0);
 	}
 
-	count = collect_events(kq, eventlist, nevents);
-	if (count > 0) {
-		spin_unlock(&event_spin);
-		trace_kevent_return(kq_idx, count, timeout_ms);
-		return (count);
-	}
+	event_unlock();
+	count = kqueue_wait(kq, eventlist, nevents, timeout_ms, 0);
+	entity_release(id);
+	trace_kevent_return(kq_idx, count, timeout_ms);
+	return (count);
+}
 
-	if (timeout_ms == 0) {
-		spin_unlock(&event_spin);
-		trace_kevent_return(kq_idx, 0, timeout_ms);
-		return (0);
+int
+kqueue_change(kqueue_t *kq, struct kevent *change, void *object)
+{
+	/* Caller owns event_lock and the queue's entity reference. */
+	if (!kq || !kq->used || kq->dying) {
+		return (-API_ERR_BAD_HANDLE);
 	}
+	return (process_change(kq, change, object));
+}
 
-	start_ticks = timer_get_ticks();
-	timeout_ticks = 0;
+u32
+kqueue_poll(kqueue_t *kq, event_watch_t *watch)
+{
+	knote_t			*kn, *next;
+	const filter_ops_t	*ops;
+
+	if (!kq || kq->dying) {
+		return (EVENT_HUP);
+	}
+	if (watch && event_watch_attach(watch, &kq->source) != 0) {
+		return (EVENT_INVALID);
+	}
+	for (kn = kq->ready_head; kn; kn = next) {
+		next = kn->next;
+		ops = filter_lookup(kn->filter);
+		if (ops && ops->event && ops->event(kn, 0) <= 0) {
+			knote_remove_from_ready(kq, kn);
+		}
+	}
+	return (kq->ready_count ? EVENT_READ : 0);
+}
+
+int
+kqueue_wait(kqueue_t *kq, struct kevent *events, int nevents, s64 timeout_ms,
+	int interruptible)
+{
+	thread_t	*td;
+	u64		start, ticks, elapsed, ms, frequency;
+	int		count;
+
+	td = thread_current();
+	start = timer_get_ticks();
+	frequency = timer_get_frequency();
+	if (!frequency) {
+		frequency = 1000;
+	}
+	ticks = 0;
 	if (timeout_ms > 0) {
-		frequency = timer_get_frequency();
-		if (frequency == 0) {
-			frequency = 1000;
-		}
-		timeout_ticks = ((u64)timeout_ms * frequency + 999) /
-		    1000;
-		if (timeout_ticks == 0) {
-			timeout_ticks = 1;
+		ms = (u64)timeout_ms;
+		/* Saturate before multiplication and addition. */
+		ticks = ms > (0x7fffffffffffffffULL - 999) / frequency
+				? 0x7fffffffffffffffULL
+				: (ms * frequency + 999) / 1000;
+		if (!ticks) {
+			ticks = 1;
 		}
 	}
-
-	while (1) {
-		if (!kq->used) {
-			spin_unlock(&event_spin);
-			trace_kevent_return(kq_idx, 0, timeout_ms);
-			return (-API_ERR_BAD_HANDLE);
+	event_lock();
+	for (;;) {
+		if (!kq->used || kq->dying) {
+			count = -API_ERR_BAD_HANDLE;
+			break;
 		}
-
-		if (kq->ready_count > 0) {
-			count = collect_events(kq, eventlist,
-			    nevents);
-			spin_unlock(&event_spin);
-			trace_kevent_return(kq_idx, count, timeout_ms);
-			return (count);
+		count = collect_events(kq, events, nevents);
+		if (count || timeout_ms == 0) {
+			break;
 		}
-
-		if (timeout_ms > 0) {
-			elapsed = timer_get_ticks() - start_ticks;
-			if (elapsed >= timeout_ticks) {
-				spin_unlock(&event_spin);
-				trace_kevent_return(kq_idx, 0,
-				    timeout_ms);
-				return (0);
-			}
+		if (interruptible && signal_pending(process_current())) {
+			count = -API_ERR_INTR;
+			break;
 		}
-
-		if (timeout_ms > 0 && td != NULL) {
-			now_ticks = timer_get_ticks();
-			elapsed = now_ticks - start_ticks;
-			if (elapsed >= timeout_ticks) {
-				spin_unlock(&event_spin);
-				trace_kevent_return(kq_idx, 0, timeout_ms);
-				return (0);
-			}
-			remaining_ticks = timeout_ticks - elapsed;
-			td->sleep_target_ticks = now_ticks + remaining_ticks;
+		elapsed = timer_get_ticks() - start;
+		if (timeout_ms > 0 && elapsed >= ticks) {
+			break;
 		}
-		proc_sleep_interlock(kq->wait_channel, &event_spin);
-		if (td != NULL) {
+		if (td && timeout_ms > 0) {
+			td->sleep_target_ticks =
+				timer_get_ticks() + ticks - elapsed;
+		}
+		event_sleep_locked(kq->wait_channel);
+		if (td) {
 			td->sleep_target_ticks = 0;
 		}
-		spin_lock(&event_spin);
+		event_lock();
 	}
+	event_unlock();
+	return (count);
 }
 
 void
@@ -980,48 +1474,54 @@ event_timer_tick(void)
 	ipc_timer_tick();
 }
 
+struct cleanup_proc_ctx {
+	process_t	*proc;
+};
+
+static int
+cleanup_proc_cb(entity_id_t id, void *ctx)
+{
+	struct cleanup_proc_ctx	*cpc;
+	kqueue_t		*kq;
+	knote_t			*kn;
+	const filter_ops_t	*ops;
+
+	cpc = (struct cleanup_proc_ctx *)ctx;
+	kq = (kqueue_t *)entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
+	if (!kq || !kq->used) {
+		return (0);
+	}
+
+	for (kn = kq->knotes; kn != NULL; kn = kn->all_next) {
+		if (!kn->used || kn->filter != EVFILT_PROC ||
+			kn->ident != (u64)cpc->proc->pid) {
+			continue;
+		}
+		ops = filter_lookup(kn->filter);
+		if (ops && ops->detach) {
+			ops->detach(kn);
+		}
+	}
+	return (0);
+}
+
 void
 event_cleanup_process(struct process *proc)
 {
-	int		i, j;
-	kqueue_t	*kq;
+	struct cleanup_proc_ctx	cpc;
 
 	if (!proc || !event_initialized) {
 		return;
 	}
 
+	if (proc->pid == 0) {
+		return;
+	}
+
 	spin_lock(&event_spin);
-	for (i = 0; i < MAX_KQUEUES; i++) {
-		kq = &kqueue_pool[i];
-		if (kq->used && kq->owner == proc) {
-			kqueue_destroy_locked(i, 1);
-		}
-	}
-
-	if (proc->pid != 0) {
-		for (i = 0; i < MAX_KQUEUES; i++) {
-			kq = &kqueue_pool[i];
-			if (!kq->used) {
-				continue;
-			}
-			for (j = 0; j < MAX_KNOTES; j++) {
-				knote_t			*kn;
-				const filter_ops_t	*ops;
-
-				kn = &kq->knotes[j];
-				if (!kn->used ||
-				    kn->filter != EVFILT_PROC ||
-				    kn->ident != proc->pid) {
-					continue;
-				}
-				ops = filter_lookup(kn->filter);
-				if (ops && ops->detach) {
-					ops->detach(kn);
-				}
-			}
-		}
-	}
-	spin_unlock(&event_spin);
+	cpc.proc = proc;
+	entity_foreach(ENTITY_ARCH_KQUEUE, 0, cleanup_proc_cb, &cpc);
+	event_unlock();
 }
 
 void
@@ -1035,73 +1535,13 @@ event_fork_process(struct process *parent, struct process *child)
 	(void)child;
 }
 
-struct event_entity_ctx {
-	u16	arch;
-	void	*ptr;
-	s16	filter;
-	u32	fflags;
-};
-
-static int
-event_entity_notify_cb(int handle, entity_id_t id, u32 access, void *ctx)
-{
-	struct event_entity_ctx	*ec;
-
-	(void)access;
-	ec = (struct event_entity_ctx *)ctx;
-	if (entity_arch(id) != ec->arch) {
-		return (0);
-	}
-	if (entity_io_ptr(id, ENTITY_IO_PTR_BACKING) != ec->ptr) {
-		return (0);
-	}
-	knote_notify_all(ec->filter, (u64)handle, ec->fflags, 0);
-	return (0);
-}
-
-static void
-event_entity_notify(u16 arch, void *ptr, s16 filter, u32 fflags)
-{
-	struct event_entity_ctx	ec;
-	int			i;
-
-	if (!event_initialized || !ptr) {
-		return;
-	}
-	ec.arch = arch;
-	ec.ptr = ptr;
-	ec.filter = filter;
-	ec.fflags = fflags;
-	for (i = 0; i < MAX_PROCESSES; i++) {
-		process_t	*proc;
-
-		proc = &process_table[i];
-		if (proc->pid == 0) {
-			continue;
-		}
-		entity_handle_foreach(proc, event_entity_notify_cb, &ec);
-	}
-}
-
-void
-event_notify_pipe_change(pipe_t *p)
-{
-	event_entity_notify(ENTITY_ARCH_PIPE, p, EVFILT_READ, 0);
-	event_entity_notify(ENTITY_ARCH_PIPE, p, EVFILT_WRITE, 0);
-}
-
-void
-event_notify_net_change(struct net_endpoint *ep)
-{
-	event_entity_notify(ENTITY_ARCH_NET, ep, EVFILT_READ, 0);
-	event_entity_notify(ENTITY_ARCH_NET, ep, EVFILT_WRITE, 0);
-}
-
 void
 event_notify_ipc_change(struct ipc_endpoint *endpoint)
 {
-	event_entity_notify(ENTITY_ARCH_IPC, endpoint, EVFILT_IPC,
-	    NOTE_IPC_ALL);
+	event_ipc_watch_notify(endpoint, NOTE_IPC_ALL);
+	if (endpoint != NULL) {
+		event_source_notify(&endpoint->source, EVENT_ALL);
+	}
 }
 
 struct event_entity_id_ctx {
@@ -1130,6 +1570,9 @@ event_notify_entity(u64 entity, u32 fflags)
 	int				i;
 
 	if (!event_initialized) {
+		return;
+	}
+	if (!event_filter_armed(EVFILT_ENTITY)) {
 		return;
 	}
 	ec.id = (entity_id_t)entity;

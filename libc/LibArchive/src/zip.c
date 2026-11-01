@@ -182,7 +182,7 @@ la_is_dir_path(const char *path)
 {
 	struct api_fs_stat	st;
 
-	if (fsStat(path, &st) < 0) {
+	if (fsStat(path, &st, 0) < 0) {
 		return (0);
 	}
 	return (st.type == API_FS_TYPE_DIR);
@@ -194,7 +194,7 @@ la_mkdir_one(const char *path)
 	struct api_fs_stat	st;
 	int			code;
 
-	if (fsStat(path, &st) == 0) {
+	if (fsStat(path, &st, 0) == 0) {
 		if (st.type == API_FS_TYPE_DIR) {
 			return (0);
 		}
@@ -789,7 +789,7 @@ la_zip_extract(const char *zip_path, const struct la_zip_options *opts)
 	if (dest_dir[0] == '\0') {
 		return (la_fail(EINVAL));
 	}
-	if (fsStat(zip_path, &st) < 0) {
+	if (fsStat(zip_path, &st, 0) < 0) {
 		return (-1);
 	}
 	if (st.type == API_FS_TYPE_DIR) {

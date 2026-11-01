@@ -278,7 +278,10 @@ cfsr_read(cfsr_volume_t *vol, const cfsr_entry_t *entry, void *dst, u32 limit,
 	if (entry->type == CFSR_TYPE_DIR) {
 		return (-1);
 	}
-	remaining = entry->size;
+	if (entry->size > 0xFFFFFFFFULL) {
+		return (-1);
+	}
+	remaining = (u32)entry->size;
 	if (remaining > limit) {
 		return (-1);
 	}
@@ -287,8 +290,10 @@ cfsr_read(cfsr_volume_t *vol, const cfsr_entry_t *entry, void *dst, u32 limit,
 	block = entry->start_block;
 
 	while (remaining > 0 && block != CFSR_EOF_MARKER) {
-		needed = (remaining + CFSR_CLUSTER_SIZE - 1) /
-		    CFSR_CLUSTER_SIZE;
+		needed = remaining / CFSR_CLUSTER_SIZE;
+		if (remaining % CFSR_CLUSTER_SIZE != 0) {
+			needed++;
+		}
 		run = 1;
 		last = block;
 		while (run < needed) {

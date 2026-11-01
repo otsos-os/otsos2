@@ -31,31 +31,39 @@ $define %type u32 as 32 bit unsigned
 $define %type int as 32 bit signed
 $define %type char as 8 bit signed
 
-$define %func kshell_set_boot_info as procedure with args int
+$define %func kshell_set_boot_info as procedure with args int is_multiboot2
 $define %func kshell_is_multiboot2 as function with args void
 $define %func kshell_run as procedure with args void
 $define %func kshell_request_open as procedure with args void
 $define %func kshell_try_open_if_requested as function with args void
 $define %func kshell_console_clear as procedure with args void
-$define %func kshell_console_putc as procedure with args char
-$define %func kshell_console_write as procedure with args const char *
-$define %func kshell_console_write_int as procedure with args int
-$define %func kshell_console_write_ptr as procedure with args const void *
-$define %func kshell_parse_line as function with args char *, char *[], int
-$define %func kshell_echo_command as function with args int, char *[]
-$define %func kshell_drm_switch_command as function with args int, char *[]
+$define %func kshell_console_putc as procedure with args char c
+$define %func kshell_console_write as procedure with args const char *s
+$define %func kshell_console_write_int as procedure with args int value
+$define %func kshell_console_write_ptr as procedure with args const void *ptr
+$define %func kshell_parse_line as function with args char *line, char
+*argv[], int max_args
+$define %func kshell_echo_command as function with args int argc, char *argv[]
+$define %func kshell_drm_switch_command as function with args int argc, char
+*argv[]
 
 */
 
 /* !SPACE!
 
-$space %export kshell_set_boot_info, kshell_is_multiboot2
+$space %export kshell_set_boot_info
+$space %export kshell_is_multiboot2
 $space %export kshell_run
-$space %export kshell_request_open, kshell_try_open_if_requested
-$space %export kshell_console_clear, kshell_console_putc
-$space %export kshell_console_write, kshell_console_write_int
-$space %export kshell_console_write_ptr, kshell_parse_line
-$space %export kshell_echo_command, kshell_drm_switch_command
+$space %export kshell_request_open
+$space %export kshell_try_open_if_requested
+$space %export kshell_console_clear
+$space %export kshell_console_putc
+$space %export kshell_console_write
+$space %export kshell_console_write_int
+$space %export kshell_console_write_ptr
+$space %export kshell_parse_line
+$space %export kshell_echo_command
+$space %export kshell_drm_switch_command
 
 */
 

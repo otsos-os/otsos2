@@ -107,6 +107,7 @@ disk_manager_is_initialized(void)
 int
 disk_register(disk_t *disk)
 {
+	static u64 next_identity = 1;
 	int	i;
 
 	if (disk == NULL) {
@@ -144,6 +145,7 @@ disk_register(disk_t *disk)
 	}
 
 	disk->index = disk_count_val;
+	disk->id = next_identity++;
 	disks[disk_count_val] = disk;
 	drivers_log("[DISK] Registered %s: %s, %u x %u-byte sectors "
 	    "(%u MB), max io %u sectors%s\n", disk->name,

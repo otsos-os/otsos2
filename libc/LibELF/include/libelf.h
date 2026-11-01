@@ -64,6 +64,7 @@ $space %export elf64_write_executable
 
 #define ELF64_ET_REL	1
 #define ELF64_ET_EXEC	2
+#define ELF64_ET_DYN	3
 #define ELF64_EM_X86_64	62
 #define ELF64_EV_CURRENT 1
 
@@ -75,14 +76,66 @@ $space %export elf64_write_executable
 #define ELF64_SHT_PROGBITS	1
 #define ELF64_SHT_SYMTAB	2
 #define ELF64_SHT_STRTAB	3
-#define ELF64_SHT_NOBITS	8
 #define ELF64_SHT_RELA		4
+#define ELF64_SHT_HASH		5
+#define ELF64_SHT_DYNAMIC	6
+#define ELF64_SHT_NOBITS	8
+#define ELF64_SHT_DYNSYM	11
+#define ELF64_SHT_GNU_HASH	0x6ffffff6
 
 #define ELF64_PT_LOAD		1
+#define ELF64_PT_DYNAMIC	2
+#define ELF64_PT_INTERP		3
+#define ELF64_PT_PHDR		6
+#define ELF64_PT_GNU_RELRO	0x6474e552
 
 #define ELF64_PF_X		0x1
 #define ELF64_PF_W		0x2
 #define ELF64_PF_R		0x4
+
+/*
+ * The dynamic section.  Only the tags this system's loader and the linker
+ * itself use are named; the numbers are the ones of the x86-64 psABI, so an
+ * object built here means the same thing to a foreign loader.
+ */
+#define ELF64_DT_NULL		0
+#define ELF64_DT_NEEDED		1
+#define ELF64_DT_PLTRELSZ	2
+#define ELF64_DT_PLTGOT		3
+#define ELF64_DT_HASH		4
+#define ELF64_DT_STRTAB		5
+#define ELF64_DT_SYMTAB		6
+#define ELF64_DT_RELA		7
+#define ELF64_DT_RELASZ		8
+#define ELF64_DT_RELAENT	9
+#define ELF64_DT_STRSZ		10
+#define ELF64_DT_SYMENT		11
+#define ELF64_DT_INIT		12
+#define ELF64_DT_FINI		13
+#define ELF64_DT_SONAME		14
+#define ELF64_DT_RPATH		15
+#define ELF64_DT_PLTREL		20
+#define ELF64_DT_DEBUG		21
+#define ELF64_DT_TEXTREL	22
+#define ELF64_DT_JMPREL		23
+#define ELF64_DT_BIND_NOW	24
+#define ELF64_DT_INIT_ARRAY	25
+#define ELF64_DT_INIT_ARRAYSZ	27
+#define ELF64_DT_RUNPATH	29
+#define ELF64_DT_FLAGS		30
+#define ELF64_DT_RELACOUNT	0x6ffffff9
+#define ELF64_DT_FLAGS_1	0x6ffffffb
+#define ELF64_DT_RELRSZ		35
+#define ELF64_DT_GNU_HASH	0x6ffffef5
+#define ELF64_DT_VERSYM		0x6ffffff0
+#define ELF64_DT_VERNEED	0x6ffffffe
+#define ELF64_DT_VERNEEDNUM	0x6fffffff
+
+#define ELF64_DF_BIND_NOW	0x8
+#define ELF64_DF_1_NOW		0x1
+#define ELF64_DF_1_PIE		0x08000000
+
+#define ELF64_STV_DEFAULT	0
 
 #define ELF64_SHF_WRITE		0x1
 #define ELF64_SHF_ALLOC		0x2
@@ -90,21 +143,43 @@ $space %export elf64_write_executable
 
 #define ELF64_STB_LOCAL		0
 #define ELF64_STB_GLOBAL	1
+#define ELF64_STB_WEAK		2
 
 #define ELF64_STT_NOTYPE	0
 #define ELF64_STT_OBJECT	1
 #define ELF64_STT_FUNC		2
 #define ELF64_STT_SECTION	3
+#define ELF64_STT_GNU_IFUNC	10
 
 #define ELF64_SHN_UNDEF		0
 #define ELF64_SHN_ABS		0xfff1
+#define ELF64_SHN_COMMON	0xfff2
 
+/*
+ * The relocation numbers of the x86-64 psABI.  They are not free to choose:
+ * a GNU tool - readelf, ld, a loader - reads an object written here and has to
+ * see the same meaning, so these come straight from the ABI.
+ */
 #define ELF64_R_X86_64_NONE	0
 #define ELF64_R_X86_64_64	1
 #define ELF64_R_X86_64_PC32	2
+#define ELF64_R_X86_64_GOT32	3
 #define ELF64_R_X86_64_PLT32	4
+#define ELF64_R_X86_64_COPY	5
+#define ELF64_R_X86_64_GLOB_DAT	6
+#define ELF64_R_X86_64_JUMP_SLOT 7
+#define ELF64_R_X86_64_RELATIVE	8
+#define ELF64_R_X86_64_GOTPCREL	9
 #define ELF64_R_X86_64_32	10
 #define ELF64_R_X86_64_32S	11
+#define ELF64_R_X86_64_16	12
+#define ELF64_R_X86_64_PC16	13
+#define ELF64_R_X86_64_8	14
+#define ELF64_R_X86_64_PC8	15
+#define ELF64_R_X86_64_PC64	24
+#define ELF64_R_X86_64_IRELATIVE 37
+#define ELF64_R_X86_64_GOTPCRELX 41
+#define ELF64_R_X86_64_REX_GOTPCRELX 42
 
 #define ELF64_ST_INFO(bind, type) \
 	((uint8_t)((((bind) & 0xf) << 4) | ((type) & 0xf)))
@@ -170,6 +245,14 @@ typedef struct elf64_rela {
 	uint64_t	r_info;
 	int64_t		r_addend;
 } __attribute__((packed)) elf64_rela;
+
+typedef struct elf64_dyn {
+	int64_t		d_tag;
+	union {
+		uint64_t	d_val;
+		uint64_t	d_ptr;
+	} d_un;
+} __attribute__((packed)) elf64_dyn;
 
 typedef struct elf64_section_desc {
 	const char	*name;

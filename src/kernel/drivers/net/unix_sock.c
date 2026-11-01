@@ -66,6 +66,7 @@ unix_sock_alloc(int domain, int type, int protocol)
 		s = &unix_socks[i];
 		if (s->state == UNIX_SOCK_FREE) {
 			memset(s, 0, sizeof(*s));
+		event_source_init(&s->event_source);
 			s->id = sock_alloc_id();
 			s->state = UNIX_SOCK_UNBOUND;
 			s->domain = domain;
@@ -101,6 +102,9 @@ sock_cleanup(unix_sock_t *s)
 		s->peer->peer = NULL;
 		proc_wakeup(&s->peer->read_wait);
 		proc_wakeup(&s->peer->write_wait);
+		event_source_notify(&s->peer->event_source,
+		    EVENT_READ | EVENT_WRITE | EVENT_ERR | EVENT_HUP |
+		    EVENT_READ_HUP);
 		s->peer = NULL;
 	}
 
@@ -127,6 +131,8 @@ unix_sock_put(unix_sock_t *s)
 	if (s->refcount > 0)
 		return;
 
+	s->state = UNIX_SOCK_CLOSED;
+	event_source_destroy(&s->event_source);
 	sock_cleanup(s);
 	s->state = UNIX_SOCK_FREE;
 	memset(s, 0, sizeof(*s));
@@ -173,6 +179,8 @@ unix_sock_bind(unix_sock_t *s, const char *path)
 	}
 
 	s->state = UNIX_SOCK_BOUND;
+	event_source_notify(&s->event_source, EVENT_READ | EVENT_WRITE |
+	    EVENT_ERR | EVENT_HUP | EVENT_READ_HUP);
 	return (0);
 }
 
@@ -194,6 +202,8 @@ unix_sock_listen(unix_sock_t *s)
 		return (-POSIX_EINVAL);
 
 	s->state = UNIX_SOCK_LISTENING;
+	event_source_notify(&s->event_source, EVENT_READ | EVENT_WRITE |
+	    EVENT_ERR | EVENT_HUP | EVENT_READ_HUP);
 	return (0);
 }
 
@@ -225,7 +235,11 @@ unix_sock_connect_stream(unix_sock_t *c, unix_sock_t *target)
 	unix_sock_hold(n);
 
 	proc_wakeup(&target->accept_wait);
-	posix_poll_notify();
+	event_source_notify(&c->event_source, EVENT_READ | EVENT_WRITE |
+	    EVENT_ERR | EVENT_HUP | EVENT_READ_HUP);
+	event_source_notify(&n->event_source, EVENT_READ | EVENT_WRITE |
+	    EVENT_ERR | EVENT_HUP | EVENT_READ_HUP);
+	event_source_notify(&target->event_source, EVENT_READ);
 	return (0);
 }
 
@@ -278,8 +292,10 @@ unix_sock_stream_read(unix_sock_t *s, void *buf, u32 count, int nonblock)
 			s->stream_tail = (s->stream_tail + 1) %
 			    UNIX_SOCK_BUF_SIZE;
 			s->stream_count--;
-			proc_wakeup(&s->peer->write_wait);
-			posix_poll_notify();
+			if (s->peer) {
+				proc_wakeup(&s->peer->write_wait);
+				event_source_notify(&s->peer->event_source, EVENT_WRITE);
+			}
 		} else if (nonblock) {
 			if (n == 0)
 				return (-POSIX_EAGAIN);
@@ -337,7 +353,7 @@ unix_sock_stream_write(unix_sock_t *s, const void *buf, u32 count,
 		s->peer->stream_head = next;
 		s->peer->stream_count++;
 		proc_wakeup(&s->peer->read_wait);
-		posix_poll_notify();
+		event_source_notify(&s->peer->event_source, EVENT_READ);
 	}
 	return ((int)count);
 }
@@ -380,7 +396,7 @@ unix_sock_dgram_sendto(unix_sock_t *s, const void *buf, u32 len,
 	target->msg_count++;
 
 	proc_wakeup(&target->read_wait);
-	posix_poll_notify();
+	event_source_notify(&target->event_source, EVENT_READ);
 	return ((int)len);
 }
 
@@ -441,6 +457,10 @@ unix_sock_pair(unix_sock_t *a, unix_sock_t *b)
 	b->peer = a;
 	a->state = UNIX_SOCK_CONNECTED;
 	b->state = UNIX_SOCK_CONNECTED;
+	event_source_notify(&a->event_source, EVENT_READ | EVENT_WRITE |
+	    EVENT_ERR | EVENT_HUP | EVENT_READ_HUP);
+	event_source_notify(&b->event_source, EVENT_READ | EVENT_WRITE |
+	    EVENT_ERR | EVENT_HUP | EVENT_READ_HUP);
 
 	return (0);
 }
@@ -575,11 +595,19 @@ unix_sock_shutdown(unix_sock_t *s, int how)
 
 	proc_wakeup(&s->read_wait);
 	proc_wakeup(&s->write_wait);
-	posix_poll_notify();
+	event_source_notify(&s->event_source, EVENT_READ | EVENT_WRITE |
+	    EVENT_ERR | EVENT_HUP | EVENT_READ_HUP);
 
 	if (s->peer) {
 		proc_wakeup(&s->peer->read_wait);
 		proc_wakeup(&s->peer->write_wait);
-		posix_poll_notify();
+		event_source_notify(&s->peer->event_source, EVENT_READ |
+		    EVENT_WRITE | EVENT_ERR | EVENT_HUP | EVENT_READ_HUP);
 	}
+}
+
+event_source_t *
+unix_sock_event_source(unix_sock_t *s)
+{
+	return (s ? &s->event_source : NULL);
 }

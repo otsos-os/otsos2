@@ -62,6 +62,10 @@ static const char	*rg_consumer_names[] = {
 	"net", "scheduler", "kusr", "console", "input"
 };
 
+static const char	*rg_store_names[] = {
+	"System", "Userspace"
+};
+
 void
 rg_status(rg_state_t *st, const char *text)
 {
@@ -137,6 +141,10 @@ rg_choice_count(int kind)
 		return ((int)(sizeof(rg_consumer_names) /
 		    sizeof(rg_consumer_names[0])));
 	}
+	if (kind == RG_CHOICE_STORE) {
+		return ((int)(sizeof(rg_store_names) /
+		    sizeof(rg_store_names[0])));
+	}
 	return ((int)(sizeof(rg_type_names) / sizeof(rg_type_names[0])));
 }
 
@@ -149,6 +157,9 @@ rg_choice_item(int kind, int index)
 	if (kind == RG_CHOICE_CONSUMER) {
 		return (rg_consumer_names[index]);
 	}
+	if (kind == RG_CHOICE_STORE) {
+		return (rg_store_names[index]);
+	}
 	return (rg_type_names[index]);
 }
 
@@ -160,6 +171,12 @@ rg_choice_hint(int kind, int index)
 	}
 	if (kind == RG_CHOICE_CONSUMER) {
 		return ("re-read this subsystem's registry settings");
+	}
+	if (kind == RG_CHOICE_STORE) {
+		if (index == 0) {
+			return ("/conf/registry.hpk");
+		}
+		return ("/usr/conf/registry.hpk");
 	}
 	return (re_type_hint(re_type_id(rg_type_names[index])));
 }

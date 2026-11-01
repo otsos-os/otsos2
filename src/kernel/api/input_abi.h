@@ -36,6 +36,10 @@
 #define	API_INPUT_DEVICE_KEYBOARD0	1
 #define	API_INPUT_DEVICE_MOUSE0		2
 
+/* Absolute mouse coordinates use the inclusive range [0, 65535]. */
+#define	API_INPUT_MOUSE_ABSOLUTE		0x00000010
+#define	API_INPUT_ABSOLUTE_MAX		65535
+
 #define	API_INPUT_FLAG_DROPPED		0x80000000
 
 struct api_input_event {

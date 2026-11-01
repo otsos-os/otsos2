@@ -1,3 +1,34 @@
+/* !DEFINES!
+
+$define %type uint32_t as 32 bit unsigned
+$define %type uint64_t as 64 bit unsigned
+$define %type int32_t as 32 bit signed
+$define %type sprot_event as one compositor event
+$define %type rg_layout as per frame pixel geometry of every hit region
+$define %type rg_state as regedit gui global state
+
+$define %func rg_move_pane as procedure with args rg_state *, pane, delta
+$define %func rg_focus_pane as procedure with args rg_state *, int
+$define %func rg_toolbar_action as procedure with args rg_state *, int
+$define %func rg_hit_row as function with args libg_rect, int32_t, off, count
+$define %func rg_hot_update as function with args rg_state *, rg_layout *
+$define %func rg_click_row as procedure with args rg_state *, pane, row
+$define %func rg_bar_jump as procedure with args rg_state *, pane, rect, y, rows
+$define %func rg_click as procedure with args rg_state *, layout, x, y
+$define %func rg_wheel as procedure with args rg_state *, layout, int32_t
+$define %func rg_key as procedure with args rg_state *, layout, key, mods
+$define %func rg_dispatch as procedure with args rg_state *, sprot_event *
+
+*/
+
+/* !SPACE!
+
+$space %internal rg_move_pane, rg_focus_pane, rg_toolbar_action, rg_hit_row
+$space %internal rg_click_row, rg_bar_jump, rg_click, rg_wheel, rg_key
+$space %export rg_dispatch
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -24,38 +55,6 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* !DEFINES!
-
-$define %type uint32_t as 32 bit unsigned
-$define %type uint64_t as 64 bit unsigned
-$define %type int32_t as 32 bit signed
-$define %type sprot_event as one compositor event
-$define %type rg_layout as per frame pixel geometry of every hit region
-$define %type rg_state as regedit gui global state
-
-$define %func rg_key_char as function with args uint32_t, uint32_t
-$define %func rg_move_pane as procedure with args rg_state *, pane, delta
-$define %func rg_focus_pane as procedure with args rg_state *, int
-$define %func rg_toolbar_action as procedure with args rg_state *, int
-$define %func rg_hit_row as function with args libg_rect, int32_t, off, count
-$define %func rg_hot_update as function with args rg_state *, rg_layout *
-$define %func rg_click_row as procedure with args rg_state *, pane, row
-$define %func rg_bar_jump as procedure with args rg_state *, pane, rect, y, rows
-$define %func rg_click as procedure with args rg_state *, layout, x, y
-$define %func rg_wheel as procedure with args rg_state *, layout, int32_t
-$define %func rg_key as procedure with args rg_state *, layout, key, mods
-$define %func rg_dispatch as procedure with args rg_state *, sprot_event *
-
-*/
-
-/* !SPACE!
-
-$space %internal rg_move_pane, rg_focus_pane, rg_toolbar_action, rg_hit_row
-$space %internal rg_click_row, rg_bar_jump, rg_click, rg_wheel, rg_key
-$space %export rg_key_char, rg_dispatch
-
-*/
-
 #include <stdint.h>
 #include <string.h>
 #include "gui.h"
@@ -63,64 +62,6 @@ $space %export rg_key_char, rg_dispatch
 
 #define RG_WHEEL_ROWS	3
 
-
-uint32_t
-rg_key_char(uint32_t key, uint32_t mods)
-{
-	uint32_t	shift, caps;
-
-	shift = (mods & RG_MOD_SHIFT) != 0;
-	caps = (mods & RG_MOD_CAPS) != 0;
-
-	if (key >= RG_KEY_A && key <= RG_KEY_Z) {
-		if (shift ^ caps) {
-			return ('A' + (key - RG_KEY_A));
-		}
-		return ('a' + (key - RG_KEY_A));
-	}
-
-	switch (key) {
-	case RG_KEY_1: return (shift ? '!' : '1');
-	case RG_KEY_2: return (shift ? '@' : '2');
-	case RG_KEY_3: return (shift ? '#' : '3');
-	case RG_KEY_4: return (shift ? '$' : '4');
-	case RG_KEY_5: return (shift ? '%' : '5');
-	case RG_KEY_6: return (shift ? '^' : '6');
-	case RG_KEY_7: return (shift ? '&' : '7');
-	case RG_KEY_8: return (shift ? '*' : '8');
-	case RG_KEY_9: return (shift ? '(' : '9');
-	case RG_KEY_0: return (shift ? ')' : '0');
-	case RG_KEY_SPACE: return (' ');
-	case RG_KEY_MINUS: return (shift ? '_' : '-');
-	case RG_KEY_EQUAL: return (shift ? '+' : '=');
-	case RG_KEY_LEFTBRACE: return (shift ? '{' : '[');
-	case RG_KEY_RIGHTBRACE: return (shift ? '}' : ']');
-	case RG_KEY_BACKSLASH: return (shift ? '|' : '\\');
-	case RG_KEY_SEMICOLON: return (shift ? ':' : ';');
-	case RG_KEY_APOSTROPHE: return (shift ? '"' : '\'');
-	case RG_KEY_GRAVE: return (shift ? '~' : '`');
-	case RG_KEY_COMMA: return (shift ? '<' : ',');
-	case RG_KEY_DOT: return (shift ? '>' : '.');
-	case RG_KEY_SLASH: return (shift ? '?' : '/');
-	case RG_KEY_KP_0: return ('0');
-	case RG_KEY_KP_1: return ('1');
-	case RG_KEY_KP_2: return ('2');
-	case RG_KEY_KP_3: return ('3');
-	case RG_KEY_KP_4: return ('4');
-	case RG_KEY_KP_5: return ('5');
-	case RG_KEY_KP_6: return ('6');
-	case RG_KEY_KP_7: return ('7');
-	case RG_KEY_KP_8: return ('8');
-	case RG_KEY_KP_9: return ('9');
-	case RG_KEY_KP_DOT: return ('.');
-	case RG_KEY_KP_SLASH: return ('/');
-	case RG_KEY_KP_ASTERISK: return ('*');
-	case RG_KEY_KP_MINUS: return ('-');
-	case RG_KEY_KP_PLUS: return ('+');
-	default:
-		return (0);
-	}
-}
 
 static void
 rg_move_pane(rg_state_t *st, int pane, int delta)
@@ -475,6 +416,8 @@ rg_dispatch(rg_state_t *st, const sprot_event_t *ev)
 		    ev->u.configure.height != 0) {
 			(void)rg_window_resize(st, ev->u.configure.width,
 			    ev->u.configure.height);
+			rg_layout_compute(st, &lay);
+			rg_clamp_view(st, &lay);
 		}
 		st->dirty = 1;
 		break;
@@ -510,6 +453,9 @@ rg_dispatch(rg_state_t *st, const sprot_event_t *ev)
 		break;
 	case SPROT_EVENT_POINTER_AXIS:
 		rg_wheel(st, &lay, ev->u.pointer_axis.dy);
+		break;
+	case SPROT_EVENT_TEXT:
+		rg_dialog_input_text(st, ev->u.text.utf8, ev->u.text.length);
 		break;
 	case SPROT_EVENT_KEY:
 		if (ev->u.key.state == SPROT_KEY_STATE_PRESSED) {

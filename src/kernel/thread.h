@@ -30,55 +30,107 @@ $define %type u64 as 64 bit unsigned
 $define %type u32 as 32 bit unsigned
 $define %type u8 as 8 bit unsigned
 $define %type int as 32 bit signed
-$define %type cpu_context_t as struct with saved CPU registers for context switch
+$define %type cpu_context_t as struct with saved CPU registers for context
+	switch
 $define %type fpu_context_t as aligned 512 byte FXSAVE image
 $define %type process_state_t as enum with thread scheduling states
-$define %type thread_t as struct with per-thread CPU context, kernel stack, state, wait channel
+$define %type thread_t as CPU context, wait interlock state and APC counters
+$define %type thread_snapshot_t as copied thread identity and placement
 $define %type registers_t as struct with CPU register snapshot from interrupt
+$define %const THREAD_WITNESS_DEPTH as ceiling on nested sleepable locks per
+	thread
 
 $define %func thread_init as procedure with args void
-$define %func thread_alloc as function with args void
-$define %func thread_create as function with args process_t *, u64, u64, u64, u64
-$define %func thread_current as function with args void
-$define %func thread_set_current as procedure with args thread_t *
-$define %func thread_save_context as procedure with args thread_t *, registers_t *
-$define %func thread_load_context as procedure with args thread_t *, registers_t *
-$define %func thread_load_fpu_context as procedure with args thread_t *
-$define %func thread_copy_fpu_context as procedure with args thread_t *, thread_t *
-$define %func thread_get_by_proc as function with args process_t *
-$define %func thread_destroy as procedure with args thread_t *
 $define %func thread_is_initialized as function with args void
-$define %func thread_get as function with args u32
-$define %func thread_exit as procedure with args int
-$define %func thread_join as function with args u32, int *
-$define %func thread_count_alive as function with args process_t *
-$define %func thread_kill_all as procedure with args process_t *
-$define %func thread_mark_dead as procedure with args thread_t *
+$define %func thread_alloc as function with args void
+$define %func thread_create as function with args struct process *proc, u64 rip,
+	u64 rsp, u64 cs, u64 ss
+$define %func thread_create_suspended as function with args struct process
+	*proc, u64 rip, u64 rsp, u64 cs, u64 ss
+$define %func thread_publish as function with args thread_t *td
+$define %func thread_current as function with args void
+$define %func thread_set_current as procedure with args thread_t *td
+$define %func thread_save_context as procedure with args thread_t *td,
+	registers_t *regs
+$define %func thread_load_context as procedure with args thread_t *td,
+	registers_t *regs
+$define %func thread_load_fpu_context as procedure with args thread_t *td
+$define %func thread_copy_fpu_context as procedure with args thread_t *dst,
+	thread_t *src
+$define %func thread_get_by_proc as function with args struct process *proc
+$define %func thread_get as function with args u32 tid
+$define %func thread_snapshot_get as function with args entity_id_t, u32,
+	entity_id_t, thread_snapshot_t *
+$define %func thread_snapshot_list as function with args entity_id_t, u32,
+	thread_snapshot_t *, u32, u32 *
+$define %func thread_destroy as procedure with args thread_t *td
+$define %func thread_exit as procedure with args int code
+$define %func thread_clear_tid_address as procedure with args thread_t *td
+$define %func thread_join as function with args u32 tid, int *status
+$define %func thread_count_alive as function with args struct process *proc
+$define %func thread_kill_all as procedure with args struct process *proc
+$define %func thread_mark_dead as procedure with args thread_t *td
 $define %func thread_has_dead as function with args void
 $define %func thread_retired_dead as procedure with args void
 $define %func thread_lock as procedure with args void
 $define %func thread_unlock as procedure with args void
 $define %func thread_lock_held as function with args void
-$define %func thread_state_set as procedure with args thread_t *, process_state_t
-$define %func thread_state_get as function with args thread_t *
-
-$define %const THREAD_WITNESS_DEPTH as ceiling on nested sleepable locks per thread
+$define %func thread_state_set as procedure with args thread_t *td,
+	process_state_t state
+$define %func thread_state_get as function with args thread_t *td
+$define %func thread_runq_enqueue as procedure with args thread_t *td
+$define %func thread_runq_remove as procedure with args thread_t *td
+$define %func thread_runq_head as function with args void
+$define %func thread_sleep_enqueue as procedure with args thread_t *td, void
+	*channel, u64 deadline
+$define %func thread_sleep_dequeue as procedure with args thread_t *td
+$define %func thread_wake_unit as procedure with args thread_t *td
+$define %func thread_wake_channel as function with args void *channel, int one
+$define %func thread_wake_deadlines as function with args u64 now
+$define %func thread_wake_sleeping as procedure with args struct process *proc
 
 */
 
 /* !SPACE!
 
-$space %export thread_init, thread_alloc, thread_create
-$space %export thread_current, thread_set_current
-$space %export thread_save_context, thread_load_context
-$space %export thread_load_fpu_context, thread_copy_fpu_context
-$space %export thread_get_by_proc, thread_destroy
-$space %export thread_is_initialized, thread_get
-$space %export thread_exit, thread_join
-$space %export thread_count_alive, thread_kill_all
-$space %export thread_mark_dead, thread_has_dead, thread_retired_dead
-$space %export thread_lock, thread_unlock, thread_lock_held
-$space %export thread_state_set, thread_state_get
+$space %export thread_init
+$space %export thread_is_initialized
+$space %export thread_alloc
+$space %export thread_create
+$space %export thread_create_suspended
+$space %export thread_publish
+$space %export thread_current
+$space %export thread_set_current
+$space %export thread_save_context
+$space %export thread_load_context
+$space %export thread_load_fpu_context
+$space %export thread_copy_fpu_context
+$space %export thread_get_by_proc
+$space %export thread_get
+$space %export thread_snapshot_get, thread_snapshot_list
+$space %export thread_destroy
+$space %export thread_exit
+$space %export thread_clear_tid_address
+$space %export thread_join
+$space %export thread_count_alive
+$space %export thread_kill_all
+$space %export thread_mark_dead
+$space %export thread_has_dead
+$space %export thread_retired_dead
+$space %export thread_lock
+$space %export thread_unlock
+$space %export thread_lock_held
+$space %export thread_state_set
+$space %export thread_state_get
+$space %export thread_runq_enqueue
+$space %export thread_runq_remove
+$space %export thread_runq_head
+$space %export thread_sleep_enqueue
+$space %export thread_sleep_dequeue
+$space %export thread_wake_unit
+$space %export thread_wake_channel
+$space %export thread_wake_deadlines
+$space %export thread_wake_sleeping
 
 */
 
@@ -93,6 +145,7 @@ $space %export thread_state_set, thread_state_get
 #define FPU_FXSAVE_SIZE 512
 #define THREAD_MAX_APCS 16
 #define THREAD_WITNESS_DEPTH 8
+#define THREAD_WAITQ_BUCKETS 128
 
 struct process;
 
@@ -120,6 +173,13 @@ typedef enum {
 	PROC_STATE_TERMINATED
 } process_state_t;
 
+typedef struct thread_snapshot {
+	entity_id_t	process_entity, entity;
+	u32		tid;
+	process_state_t	state;
+	int		cpu;
+} thread_snapshot_t;
+
 typedef struct thread {
 	int			used;
 	u32			tid;
@@ -130,19 +190,37 @@ typedef struct thread {
 	fpu_context_t		fpu_context;
 	u64			kernel_stack;
 	void			*wait_channel;
+	struct thread		*rq_next;
+	struct thread		*wq_next;
+	struct thread		*wq_prev;
+	struct thread		*sleep_next;
+	struct thread		*sleep_prev;
+	u32			wq_bucket;
+	int			rq_queued;
+	int			wq_queued;
+	int			sleep_queued;
 	cpu_context_t		saved_context;
 	u64			saved_sigmask;
 	int			exit_code;
-	u64			tid_address;	/* set_tid_address: cleared on exit */
+	/* set_tid_address: cleared on exit. */
+	u64 tid_address;
 	u64			fs_base;	/* FS segment base (TLS) */
-	u64			sleep_target_ticks; /* nanosleep wakeup target */
+	/* Absolute wakeup tick; zero means none. */
+	u64 sleep_target_ticks;
 	u64			trace_last_tsc;
 	u64			trace_runtime_cycles;
 	u64			trace_switches;
-	int			running_cpu;	/* -1 when not running on any CPU */
+	/* -1 when not running on any CPU. */
+	int running_cpu;
 	int			fpu_valid;
 	int			apc_head;
 	int			apc_count;
+	u32 apc_kernel_count;
+	u32 apc_special_count;
+	u32 wait_interruptible;
+	struct io_request *io_requests;
+	u32 io_retire_pending;
+	u32 retiring;
 	int			apc_alertable;
 	int			apc_in_user;
 	cpu_context_t		apc_saved_context;
@@ -154,32 +232,89 @@ typedef struct thread {
 	struct thread		*prev;
 } thread_t;
 
-void		thread_init(void);
-int		thread_is_initialized(void);
-thread_t	*thread_alloc(void);
-thread_t	*thread_create(struct process *proc, u64 rip, u64 rsp,
-			    u64 cs, u64 ss);
-thread_t	*thread_current(void);
-void		thread_set_current(thread_t *td);
-void		thread_save_context(thread_t *td, registers_t *regs);
-void		thread_load_context(thread_t *td, registers_t *regs);
-void		thread_load_fpu_context(thread_t *td);
-void		thread_copy_fpu_context(thread_t *dst, thread_t *src);
-thread_t	*thread_get_by_proc(struct process *proc);
-thread_t	*thread_get(u32 tid);
-void		thread_destroy(thread_t *td);
-void		thread_exit(int code);
-int		thread_join(u32 tid, int *status);
-int		thread_count_alive(struct process *proc);
-void		thread_kill_all(struct process *proc);
-void		thread_mark_dead(thread_t *td);
-int		thread_has_dead(void);
-void		thread_retired_dead(void);
-void		thread_lock(void);
-void		thread_unlock(void);
-int		thread_lock_held(void);
-void		thread_state_set(thread_t *td, process_state_t state);
-process_state_t	thread_state_get(thread_t *td);
+void
+thread_init(void);
+int
+thread_is_initialized(void);
+thread_t *
+thread_alloc(void);
+thread_t *
+thread_create(struct process *proc, u64 rip, u64 rsp, u64 cs, u64 ss);
+/* Caller owns the unqueued EMBRYO and completes its context before publish. */
+thread_t *
+thread_create_suspended(struct process *proc, u64 rip, u64 rsp, u64 cs, u64 ss);
+/* Atomically publish once; a rejected thread remains owned by the caller. */
+int
+thread_publish(thread_t *td);
+thread_t *
+thread_current(void);
+void
+thread_set_current(thread_t *td);
+void
+thread_save_context(thread_t *td, registers_t *regs);
+void
+thread_load_context(thread_t *td, registers_t *regs);
+void
+thread_load_fpu_context(thread_t *td);
+void
+thread_copy_fpu_context(thread_t *dst, thread_t *src);
+thread_t *
+thread_get_by_proc(struct process *proc);
+thread_t *
+thread_get(u32 tid);
+/* Copy while the thread interlock protects slots; no thread pointer escapes. */
+int
+thread_snapshot_get(entity_id_t process_entity, u32 tid,
+    entity_id_t identity, thread_snapshot_t *snapshot);
+int
+thread_snapshot_list(entity_id_t process_entity, u32 start,
+    thread_snapshot_t *entries, u32 maximum, u32 *count);
+void
+thread_destroy(thread_t *td);
+void
+thread_exit(int code);
+void
+thread_clear_tid_address(thread_t *td);
+int
+thread_join(u32 tid, int *status);
+int
+thread_count_alive(struct process *proc);
+void
+thread_kill_all(struct process *proc);
+void
+thread_mark_dead(thread_t *td);
+int
+thread_has_dead(void);
+void
+thread_retired_dead(void);
+void
+thread_lock(void);
+void
+thread_unlock(void);
+int
+thread_lock_held(void);
+void
+thread_state_set(thread_t *td, process_state_t state);
+process_state_t
+thread_state_get(thread_t *td);
+void
+thread_runq_enqueue(thread_t *td);
+void
+thread_runq_remove(thread_t *td);
+thread_t *
+thread_runq_head(void);
+void
+thread_sleep_enqueue(thread_t *td, void *channel, u64 deadline);
+void
+thread_sleep_dequeue(thread_t *td);
+void
+thread_wake_unit(thread_t *td);
+int
+thread_wake_channel(void *channel, int one);
+int
+thread_wake_deadlines(u64 now);
+void
+thread_wake_sleeping(struct process *proc);
 
 /*
  * AoSoA: threads and their entity metadata live in one block so the

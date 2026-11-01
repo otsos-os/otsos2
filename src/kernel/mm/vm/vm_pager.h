@@ -29,10 +29,10 @@
 $define %type u32 as 32 bit unsigned
 $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
-$define %type vm_pager_t as struct with type, size, handle, vnode, path, getpage, putpage, haspage
+$define %type vm_pager_t as backing operations retaining a vnode or device
 
 $define %func vm_pager_create_default as function with args u64
-$define %func vm_pager_create_vnode as function with args const char *, u64
+$define %func vm_pager_create_vnode as function with args struct vnode *, u64
 $define %func vm_pager_create_device as function with args void *, u64
 $define %func vm_pager_destroy as procedure with args vm_pager_t *
 
@@ -54,8 +54,6 @@ $space %export vm_pager_create_device, vm_pager_destroy
 #define VM_PAGER_VNODE		0x02
 #define VM_PAGER_DEVICE		0x04
 
-#define VM_PAGER_PATH_MAX	256
-
 struct vnode;
 
 typedef struct vm_pager {
@@ -63,7 +61,6 @@ typedef struct vm_pager {
 	u64		size;
 	void		*handle;
 	struct vnode	*vn;
-	char		path[VM_PAGER_PATH_MAX];
 	int	(*getpage)(struct vm_pager *pager, u64 offset,
 		    u64 *out_phys);
 	int	(*putpage)(struct vm_pager *pager, u64 offset,
@@ -72,7 +69,7 @@ typedef struct vm_pager {
 } vm_pager_t;
 
 vm_pager_t	*vm_pager_create_default(u64 size);
-vm_pager_t	*vm_pager_create_vnode(const char *path, u64 size);
+vm_pager_t	*vm_pager_create_vnode(struct vnode *vn, u64 size);
 vm_pager_t	*vm_pager_create_device(void *data, u64 size);
 void		vm_pager_destroy(vm_pager_t *pager);
 

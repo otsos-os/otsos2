@@ -41,41 +41,66 @@ $define %type api_entity_data as native entity data access descriptor
 $define %type api_entity_list as native entity namespace list descriptor
 $define %type api_entity_query as native entity query descriptor
 
-$define %func entity_copy_user_string as function with args const char *, char *, u32
-$define %func entity_access_valid as function with args u32
-$define %func entity_fill_stat as procedure with args entity id, stat
-$define %func entity_fill_entry as procedure with args entity id, entry
-$define %func entity_query_cb as function with args entity id, void *
-$define %func entity_ns_kernel_reserved as function with args const char *
-$define %func api_entity_create as function with args create args
-$define %func api_entity_open as function with args const char *, u32
-$define %func api_entity_close as function with args int
-$define %func api_entity_dup as function with args int, u32
-$define %func api_entity_stat as function with args int, stat *
-$define %func api_entity_list as function with args list *
-$define %func api_entity_query as function with args query *
-$define %func api_entity_ctl as function with args int, u32, void *
-$define %func api_entity_read as function with args int, buffer, count
-$define %func api_entity_write as function with args int, buffer, count
-$define %func api_entity_seek as function with args int, offset, whence
+$define %func entity_ns_kernel_reserved as function with args const char *name
+$define %func entity_copy_user_string as function with args const char *user,
+	char *buf, u32 bufsize
+$define %func entity_access_valid as function with args u32 access
+$define %func entity_fill_stat as procedure with args entity_id_t id, struct
+	api_entity_stat *st
+$define %func entity_fill_entry as procedure with args entity_id_t id, struct
+	api_entity_entry *entry
+$define %func entity_query_cb as function with args entity_id_t id, void *ctx
+$define %func api_entity_create as function with args const struct
+	api_entity_create_args *uargs
+$define %func api_entity_open as function with args const char *uname, u32
+	access
+$define %func api_entity_close as function with args int handle
+$define %func api_entity_dup as function with args int handle, u32 access
+$define %func api_entity_stat as function with args int handle, struct
+	api_entity_stat *ustat
+$define %func api_entity_list as function with args const struct api_entity_list
+	*ulist
+$define %func api_entity_query as function with args const struct
+	api_entity_query *uquery
+$define %func api_entity_read as function with args int handle, void *buf, u32
+	count
+$define %func api_entity_write as function with args int handle, const void
+	*buf, u32 count
+$define %func api_entity_seek as function with args int handle, long offset, int
+	whence
+$define %func api_entity_ctl_inner as function with args int handle, u32 op,
+	void *uarg
+$define %func api_entity_ctl as function with args int handle, u32 op, void
+	*argument
 
 */
 
 /* !SPACE!
 
-$space %internal entity_copy_user_string, entity_access_valid
-$space %internal entity_fill_stat, entity_fill_entry, entity_query_cb
 $space %internal entity_ns_kernel_reserved
-$space %export api_entity_create, api_entity_open, api_entity_close
-$space %export api_entity_dup, api_entity_stat, api_entity_list
-$space %export api_entity_query, api_entity_ctl
-$space %export api_entity_read, api_entity_write, api_entity_seek
+$space %internal entity_copy_user_string
+$space %internal entity_access_valid
+$space %internal entity_fill_stat
+$space %internal entity_fill_entry
+$space %internal entity_query_cb
+$space %export api_entity_create
+$space %export api_entity_open
+$space %export api_entity_close
+$space %export api_entity_dup
+$space %export api_entity_stat
+$space %export api_entity_list
+$space %export api_entity_query
+$space %export api_entity_read
+$space %export api_entity_write
+$space %export api_entity_seek
+$space %internal api_entity_ctl_inner
+$space %export api_entity_ctl
 
 */
 
 #include <kernel/api/api.h>
 #include <kernel/api/errno.h>
-#include <kernel/console/pty.h>
+#include <kernel/io/io.h>
 #include <kernel/entity/entity.h>
 #include <kernel/process.h>
 #include <kernel/thread.h>
@@ -184,11 +209,11 @@ entity_query_cb(entity_id_t id, void *ctx)
 int
 api_entity_create(const struct api_entity_create_args *uargs)
 {
+	char				name[ENTITY_PATH_MAX];
 	struct api_entity_create_args	args;
 	process_t			*proc;
 	vnode_t				*master_vn;
 	entity_id_t			id;
-	char				name[ENTITY_PATH_MAX];
 	u32				uid, gid, euid, egid;
 	int				handle, kusr, ret;
 
@@ -200,7 +225,8 @@ api_entity_create(const struct api_entity_create_args *uargs)
 		return (-API_ERR_BAD_VALUE);
 	}
 	if (args.archetype == ENTITY_ARCH_NB_DEVICE ||
-	    args.archetype == ENTITY_ARCH_NB_INTERFACE) {
+		args.archetype == ENTITY_ARCH_NB_INTERFACE ||
+		args.archetype == ENTITY_ARCH_CON) {
 		return (-API_ERR_PERM);
 	}
 	if (!entity_access_valid(args.access)) {
@@ -209,8 +235,7 @@ api_entity_create(const struct api_entity_create_args *uargs)
 	proc = process_current();
 	name[0] = '\0';
 	if (args.name) {
-		ret = entity_copy_user_string(args.name, name,
-		    sizeof(name));
+		ret = entity_copy_user_string(args.name, name, sizeof(name));
 		if (ret != 0) {
 			return (ret);
 		}
@@ -218,7 +243,7 @@ api_entity_create(const struct api_entity_create_args *uargs)
 			return (-API_ERR_BAD_VALUE);
 		}
 		if (name[0] != '\0' && entity_ns_kernel_reserved(name) &&
-		    (proc == NULL || !proc->kusr_auth)) {
+			(proc == NULL || !proc->kusr_auth)) {
 			return (-API_ERR_PERM);
 		}
 	}
@@ -227,20 +252,12 @@ api_entity_create(const struct api_entity_create_args *uargs)
 	euid = proc ? proc->euid : 0;
 	egid = proc ? proc->egid : 0;
 	kusr = proc ? proc->kusr_auth : 0;
-	id = entity_create(args.archetype, args.flags,
-	    proc ? proc->pid : 0, uid, gid, euid, egid, kusr);
+	id = entity_create(args.archetype, args.flags, proc ? proc->pid : 0,
+		uid, gid, euid, egid, kusr);
 	if (id == 0) {
 		return (-API_ERR_NO_MEMORY);
 	}
-	if (args.archetype == ENTITY_ARCH_PTY) {
-		master_vn = NULL;
-		ret = pty_open_master(&master_vn);
-		if (ret != 0 || master_vn == NULL) {
-			entity_destroy(id);
-			return (-API_ERR_NO_DEVICE);
-		}
-		(void)entity_set_data(id, 0, (u64)master_vn);
-	}
+
 	if (name[0] != '\0') {
 		ret = entity_ns_bind(name, id);
 		if (ret != 0) {
@@ -260,9 +277,9 @@ api_entity_create(const struct api_entity_create_args *uargs)
 int
 api_entity_open(const char *uname, u32 access)
 {
+	char		name[ENTITY_PATH_MAX];
 	process_t	*proc;
 	entity_id_t	id;
-	char		name[ENTITY_PATH_MAX];
 	int		ret;
 
 	if (!entity_access_valid(access)) {
@@ -309,7 +326,7 @@ api_entity_stat(int handle, struct api_entity_stat *ustat)
 	int			ret;
 
 	if (!ustat || !is_user_address(ustat, sizeof(out)) ||
-	    !user_range_fault_in(ustat, sizeof(out), 1)) {
+		!user_range_fault_in(ustat, sizeof(out), 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	proc = process_current();
@@ -332,18 +349,18 @@ api_entity_stat(int handle, struct api_entity_stat *ustat)
 int
 api_entity_list(const struct api_entity_list *ulist)
 {
-	struct api_entity_list	list;
 	char			path[ENTITY_PATH_MAX];
+	struct api_entity_list	list;
 	size_t			bytes;
 	int			ret;
 
 	if (!ulist || !is_user_address(ulist, sizeof(list)) ||
-	    !user_range_fault_in(ulist, sizeof(list), 0)) {
+		!user_range_fault_in(ulist, sizeof(list), 0)) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	memcpy(&list, ulist, sizeof(list));
 	if (list.max_entries == 0 ||
-	    list.max_entries > API_ENTITY_LIST_MAX_ENTRIES) {
+		list.max_entries > API_ENTITY_LIST_MAX_ENTRIES) {
 		return (-API_ERR_BAD_VALUE);
 	}
 	if (!list.entries) {
@@ -351,7 +368,7 @@ api_entity_list(const struct api_entity_list *ulist)
 	}
 	bytes = (size_t)list.max_entries * sizeof(*list.entries);
 	if (!is_user_address(list.entries, bytes) ||
-	    !user_range_fault_in(list.entries, bytes, 1)) {
+		!user_range_fault_in(list.entries, bytes, 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	ret = entity_copy_user_string(list.path, path, sizeof(path));
@@ -362,8 +379,7 @@ api_entity_list(const struct api_entity_list *ulist)
 		return (-API_ERR_BAD_VALUE);
 	}
 	list.count = 0;
-	ret = entity_ns_list(path, list.entries, list.max_entries,
-	    &list.count);
+	ret = entity_ns_list(path, list.entries, list.max_entries, &list.count);
 	memcpy((void *)ulist, &list, sizeof(list));
 	return (ret);
 }
@@ -377,7 +393,7 @@ api_entity_query(const struct api_entity_query *uquery)
 	int			ret;
 
 	if (!uquery || !is_user_address(uquery, sizeof(query)) ||
-	    !user_range_fault_in(uquery, sizeof(query), 0)) {
+		!user_range_fault_in(uquery, sizeof(query), 0)) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	memcpy(&query, uquery, sizeof(query));
@@ -385,7 +401,7 @@ api_entity_query(const struct api_entity_query *uquery)
 		return (-API_ERR_BAD_VALUE);
 	}
 	if (query.max_entries == 0 ||
-	    query.max_entries > API_ENTITY_LIST_MAX_ENTRIES) {
+		query.max_entries > API_ENTITY_LIST_MAX_ENTRIES) {
 		return (-API_ERR_BAD_VALUE);
 	}
 	if (!query.entries) {
@@ -393,15 +409,15 @@ api_entity_query(const struct api_entity_query *uquery)
 	}
 	bytes = (size_t)query.max_entries * sizeof(*query.entries);
 	if (!is_user_address(query.entries, bytes) ||
-	    !user_range_fault_in(query.entries, bytes, 1)) {
+		!user_range_fault_in(query.entries, bytes, 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	qc.entries = query.entries;
 	qc.max_entries = query.max_entries;
 	qc.count = &query.count;
 	query.count = 0;
-	ret = entity_foreach(query.archetype, query.start,
-	    entity_query_cb, &qc);
+	ret = entity_foreach(query.archetype, query.start, entity_query_cb,
+		&qc);
 	(void)ret;
 	memcpy((void *)uquery, &query, sizeof(query));
 	return (0);
@@ -410,94 +426,30 @@ api_entity_query(const struct api_entity_query *uquery)
 int
 api_entity_read(int handle, void *buf, u32 count)
 {
-	process_t	*proc;
-	entity_id_t	id;
-	u32		access;
-	int		ret;
-
-	proc = process_current();
-	ret = entity_handle_lookup(proc, handle, &id, &access);
-	if (ret != 0) {
-		return (-API_ERR_BAD_HANDLE);
-	}
-	if ((access & ENTITY_ACCESS_READ) == 0) {
-		return (-API_ERR_BAD_HANDLE);
-	}
-	if (count == 0) {
-		return (0);
-	}
-	if (!is_user_address(buf, count)) {
-		thread_t	*td;
-
-		td = thread_current();
-		if (td && (td->context.cs & 3) == 3) {
-			process_exit(-1);
-		}
-		return (-API_ERR_BAD_ADDR);
-	}
-	if (!user_range_fault_in(buf, count, 1)) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	return (entity_io_read(id, buf, count));
+	return (io_user_transfer(process_current(), handle, IO_OP_READ, buf,
+		count));
 }
 
 int
 api_entity_write(int handle, const void *buf, u32 count)
 {
-	process_t	*proc;
-	entity_id_t	id;
-	u32		access;
-	int		ret;
-
-	proc = process_current();
-	ret = entity_handle_lookup(proc, handle, &id, &access);
-	if (ret != 0) {
-		return (-API_ERR_BAD_HANDLE);
-	}
-	if ((access & ENTITY_ACCESS_WRITE) == 0) {
-		return (-API_ERR_BAD_HANDLE);
-	}
-	if (count == 0) {
-		return (0);
-	}
-	if (!is_user_address(buf, count)) {
-		thread_t	*td;
-
-		td = thread_current();
-		if (td && (td->context.cs & 3) == 3) {
-			process_exit(-1);
-		}
-		return (-API_ERR_BAD_ADDR);
-	}
-	if (!user_range_fault_in(buf, count, 0)) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	return (entity_io_write(id, buf, count));
+	return (io_user_transfer(process_current(), handle, IO_OP_WRITE,
+		(void *)buf, count));
 }
 
 long
 api_entity_seek(int handle, long offset, int whence)
 {
-	process_t	*proc;
-	entity_id_t	id;
-	s64		new_off;
-	u32		access;
-	int		ret;
+	io_request_t request;
 
-	proc = process_current();
-	ret = entity_handle_lookup(proc, handle, &id, &access);
-	if (ret != 0) {
-		return (-API_ERR_BAD_HANDLE);
-	}
-	ret = entity_io_seek(id, (s64)offset, whence, &new_off);
-	if (ret != 0) {
-		return (ret);
-	}
-	return ((long)new_off);
+	(void)io_request_init(&request, IO_OP_SEEK, NULL, 0, 0, -1);
+	request.offset = (u64)offset;
+	request.command = (u64)whence;
+	return ((long)io_handle_request(process_current(), handle, &request));
 }
 
-int
-api_entity_ctl(int handle, u32 op, void *uarg)
+static int
+api_entity_ctl_inner(int handle, u32 op, void *uarg)
 {
 	process_t	*proc;
 	entity_id_t	id;
@@ -509,10 +461,21 @@ api_entity_ctl(int handle, u32 op, void *uarg)
 	if (ret != 0) {
 		return (ret);
 	}
+	if ((op == ENTITY_CTL_GET_DATA || op == ENTITY_CTL_SET_DATA ||
+		    op == ENTITY_CTL_SET_I32) &&
+		entity_arch(id) != ENTITY_ARCH_GENERIC) {
+		return (-API_ERR_PERM);
+	}
+	if ((op == ENTITY_CTL_BIND || op == ENTITY_CTL_UNBIND ||
+		    op == ENTITY_CTL_DELETE) &&
+		io_provider_get(entity_arch(id)) != NULL &&
+		!proc_has_privilege(proc)) {
+		return (-API_ERR_PERM);
+	}
 	switch (op) {
 	case ENTITY_CTL_GET_INFO:
 		return (api_entity_stat(handle,
-		    (struct api_entity_stat *)uarg));
+			(struct api_entity_stat *)uarg));
 	case ENTITY_CTL_GET_DATA: {
 		struct api_entity_data	data;
 		u64			value;
@@ -525,7 +488,7 @@ api_entity_ctl(int handle, u32 op, void *uarg)
 			return (ret);
 		}
 		if (!uarg || !is_user_address(uarg, sizeof(data)) ||
-		    !user_range_fault_in(uarg, sizeof(data), 1)) {
+			!user_range_fault_in(uarg, sizeof(data), 1)) {
 			return (-API_ERR_BAD_ADDR);
 		}
 		memcpy(&data, uarg, sizeof(data));
@@ -548,7 +511,7 @@ api_entity_ctl(int handle, u32 op, void *uarg)
 			return (ret);
 		}
 		if (!uarg || !is_user_address(uarg, sizeof(data)) ||
-		    !user_range_fault_in(uarg, sizeof(data), 0)) {
+			!user_range_fault_in(uarg, sizeof(data), 0)) {
 			return (-API_ERR_BAD_ADDR);
 		}
 		memcpy(&data, uarg, sizeof(data));
@@ -566,7 +529,7 @@ api_entity_ctl(int handle, u32 op, void *uarg)
 			return (ret);
 		}
 		if (!uarg || !is_user_address(uarg, sizeof(data)) ||
-		    !user_range_fault_in(uarg, sizeof(data), 1)) {
+			!user_range_fault_in(uarg, sizeof(data), 1)) {
 			return (-API_ERR_BAD_ADDR);
 		}
 		memcpy(&data, uarg, sizeof(data));
@@ -589,7 +552,7 @@ api_entity_ctl(int handle, u32 op, void *uarg)
 			return (ret);
 		}
 		if (!uarg || !is_user_address(uarg, sizeof(data)) ||
-		    !user_range_fault_in(uarg, sizeof(data), 0)) {
+			!user_range_fault_in(uarg, sizeof(data), 0)) {
 			return (-API_ERR_BAD_ADDR);
 		}
 		memcpy(&data, uarg, sizeof(data));
@@ -602,7 +565,7 @@ api_entity_ctl(int handle, u32 op, void *uarg)
 			return (-API_ERR_ACCESS);
 		}
 		if (entity_arch(id) == ENTITY_ARCH_NB_DEVICE ||
-		    entity_arch(id) == ENTITY_ARCH_NB_INTERFACE) {
+			entity_arch(id) == ENTITY_ARCH_NB_INTERFACE) {
 			if (!proc || !proc->kusr_auth) {
 				return (-API_ERR_PERM);
 			}
@@ -612,7 +575,7 @@ api_entity_ctl(int handle, u32 op, void *uarg)
 			return (ret);
 		}
 		ret = entity_copy_user_string((const char *)uarg, name,
-		    sizeof(name));
+			sizeof(name));
 		if (ret != 0) {
 			return (ret);
 		}
@@ -620,7 +583,7 @@ api_entity_ctl(int handle, u32 op, void *uarg)
 			return (-API_ERR_BAD_VALUE);
 		}
 		if (entity_ns_kernel_reserved(name) &&
-		    (proc == NULL || !proc->kusr_auth)) {
+			(proc == NULL || !proc->kusr_auth)) {
 			return (-API_ERR_PERM);
 		}
 		return (entity_ns_bind(name, id));
@@ -630,7 +593,7 @@ api_entity_ctl(int handle, u32 op, void *uarg)
 			return (-API_ERR_ACCESS);
 		}
 		if (entity_arch(id) == ENTITY_ARCH_NB_DEVICE ||
-		    entity_arch(id) == ENTITY_ARCH_NB_INTERFACE) {
+			entity_arch(id) == ENTITY_ARCH_NB_INTERFACE) {
 			if (!proc || !proc->kusr_auth) {
 				return (-API_ERR_PERM);
 			}
@@ -645,7 +608,7 @@ api_entity_ctl(int handle, u32 op, void *uarg)
 			return (-API_ERR_ACCESS);
 		}
 		if (entity_arch(id) == ENTITY_ARCH_NB_DEVICE ||
-		    entity_arch(id) == ENTITY_ARCH_NB_INTERFACE) {
+			entity_arch(id) == ENTITY_ARCH_NB_INTERFACE) {
 			if (!proc || !proc->kusr_auth) {
 				return (-API_ERR_PERM);
 			}
@@ -659,20 +622,58 @@ api_entity_ctl(int handle, u32 op, void *uarg)
 			return (ret);
 		}
 		return (entity_handle_drop(proc, handle, 0));
+	case ENTITY_CTL_GET_FLAGS: {
+		u32	flags;
+
+		if (!uarg || !is_user_address(uarg, sizeof(flags)) ||
+			!user_range_fault_in(uarg, sizeof(flags), 1)) {
+			return (-API_ERR_BAD_ADDR);
+		}
+		ret = entity_handle_get_flags(proc, handle, &flags);
+		if (ret != 0) {
+			return (ret);
+		}
+		memcpy(uarg, &flags, sizeof(flags));
+		return (0);
+	}
+	case ENTITY_CTL_SET_FLAGS: {
+		u32	flags;
+
+		if (!uarg || !is_user_address(uarg, sizeof(flags)) ||
+			!user_range_fault_in(uarg, sizeof(flags), 0)) {
+			return (-API_ERR_BAD_ADDR);
+		}
+		memcpy(&flags, uarg, sizeof(flags));
+		return (entity_handle_set_flags(proc, handle, flags));
+	}
 	case ENTITY_CTL_IOCTL: {
 		struct api_entity_ioctl	io;
 
-		if ((access & ENTITY_ACCESS_WRITE) == 0) {
-			return (-API_ERR_ACCESS);
-		}
 		if (!uarg || !is_user_address(uarg, sizeof(io)) ||
-		    !user_range_fault_in(uarg, sizeof(io), 0)) {
+			!user_range_fault_in(uarg, sizeof(io), 0)) {
 			return (-API_ERR_BAD_ADDR);
 		}
 		memcpy(&io, uarg, sizeof(io));
-		return (entity_io_ioctl(id, io.cmd, (void *)io.arg));
+		return (io_handle_control(proc, handle, io.cmd,
+			(void *)io.arg));
 	}
 	default:
 		return (-API_ERR_NOT_SUPPORTED);
 	}
+}
+
+int
+api_entity_ctl(int handle, u32 op, void *argument)
+{
+	entity_id_t id;
+	u32 access;
+	int error;
+
+	error = entity_handle_pin(process_current(), handle, &id, &access);
+	if (error != 0) {
+		return (error);
+	}
+	error = api_entity_ctl_inner(handle, op, argument);
+	entity_release(id);
+	return (error);
 }

@@ -55,7 +55,11 @@ filt_ipc_endpoint(knote_t *kn)
 	process_t	*proc;
 	entity_id_t	id;
 	u32		access;
+	ipc_endpoint_t	*endpoint;
 
+	if (kn->object != NULL) {
+		return ((ipc_endpoint_t *)kn->object);
+	}
 	proc = process_current();
 	if (entity_handle_lookup(proc, (int)kn->ident, &id, &access) != 0) {
 		return (NULL);
@@ -63,25 +67,30 @@ filt_ipc_endpoint(knote_t *kn)
 	if (entity_arch(id) != ENTITY_ARCH_IPC) {
 		return (NULL);
 	}
-	return ((ipc_endpoint_t *)entity_io_ptr(id,
-	    ENTITY_IO_PTR_BACKING));
+	endpoint = (ipc_endpoint_t *)entity_io_ptr(id,
+	    ENTITY_IO_PTR_BACKING);
+	return (endpoint);
 }
 
 static int
 filt_ipc_attach(knote_t *kn)
 {
-	if (!filt_ipc_endpoint(kn)) {
+	ipc_endpoint_t	*endpoint;
+
+	endpoint = filt_ipc_endpoint(kn);
+	if (!endpoint) {
 		return (-API_ERR_BAD_HANDLE);
 	}
-	kn->fpriv = ((u64)filt_ipc_endpoint(kn)->peer_generation << 32) |
+	kn->fpriv = ((u64)endpoint->peer_generation << 32) |
 	    (kn->fflags != 0 ? kn->fflags : NOTE_IPC_ALL);
+	event_ipc_watch_attach(kn, endpoint);
 	return (0);
 }
 
 static void
 filt_ipc_detach(knote_t *kn)
 {
-	(void)kn;
+	event_ipc_watch_detach(kn);
 }
 
 static int
@@ -128,6 +137,11 @@ filt_ipc_touch(knote_t *kn, struct kevent *kev)
 {
 	kn->fpriv = (kn->fpriv & 0xFFFFFFFF00000000ULL) |
 	    (kev->fflags != 0 ? kev->fflags : NOTE_IPC_ALL);
+	if (kn->object == NULL) {
+		kn->flags &= (u16)~EV_EOF;
+		kn->fflags = 0;
+		(void)filt_ipc_attach(kn);
+	}
 }
 
 const filter_ops_t filter_ipc_ops = {

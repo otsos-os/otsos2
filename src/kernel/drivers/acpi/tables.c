@@ -233,7 +233,7 @@ acpi_dump_tables(void)
 	acpi_madt_t		*madt;
 	acpi_sdt_header_t	*hpet, *mcfg;
 	int			cpus;
-	u32			ioapic;
+	u32			ioapic, cursor;
 
 	if (!acpi_is_initialized()) {
 		drivers_log("[ACPI] not initialized\n");
@@ -293,7 +293,8 @@ acpi_dump_tables(void)
 		}
 	}
 
-	hpet = acpi_find_table("HPET");
+	cursor = 0;
+	hpet = acpi_table_next("HPET", &cursor);
 	if (hpet) {
 		acpi_hpet_t	*h;
 
@@ -302,7 +303,8 @@ acpi_dump_tables(void)
 		    (u32)h->address.address);
 	}
 
-	mcfg = acpi_find_table("MCFG");
+	cursor = 0;
+	mcfg = acpi_table_next("MCFG", &cursor);
 	if (mcfg) {
 		drivers_log("[ACPI] MCFG (PCIe) found, "
 		    "len=%u\n", mcfg->length);

@@ -48,6 +48,7 @@ $define %func scheduler_user_return_work as procedure with args registers_t *
 $define %func scheduler_switch as procedure with args registers_t *, int
 $define %func scheduler_tick as procedure with args registers_t *
 $define %func scheduler_yield as procedure with args registers_t *
+$define %func scheduler_return_frame as function with args registers_t *
 
 */
 
@@ -61,6 +62,7 @@ $space %internal scheduler_reap_apc, scheduler_retire_dead
 $space %internal scheduler_redirect_to_death, scheduler_user_return_work
 $space %internal scheduler_switch
 $space %export scheduler_cm_update, scheduler_tick, scheduler_yield
+$space %export scheduler_return_frame
 
 */
 
@@ -85,17 +87,38 @@ static int	sched_migration_threshold = 2;
 static int	sched_next_cpu;
 static spin_t	sched_spin = SPIN_INITIALIZER("sched", LO_SCHED);
 
+static u8	sched_return_stack[PCPU_MAX_CPUS][KERNEL_STACK_SIZE]
+		    __attribute__((aligned(16)));
+static registers_t *sched_return_pending[PCPU_MAX_CPUS];
+
+registers_t *
+scheduler_return_frame(registers_t *regs)
+{
+	registers_t	*frame;
+	u32		cpu;
+
+	cpu = pcpu_id();
+	if (sched_return_pending[cpu] != regs) {
+		return (regs);
+	}
+	sched_return_pending[cpu] = NULL;
+	frame = (registers_t *)&sched_return_stack[cpu]
+	    [KERNEL_STACK_SIZE - sizeof(*frame)];
+	memcpy(frame, regs, sizeof(*frame));
+	return (frame);
+}
+
 static void
 scheduler_load_config(void)
 {
 	sched_strict_process_separation =
-	    cm_get_bool_default("SYSTEM", "Scheduler",
+	    cm_get_bool_default(0, "SYSTEM", "Scheduler",
 	    "StrictProcessSeparation", 0);
 	sched_smart_migration =
-	    cm_get_bool_default("SYSTEM", "Scheduler",
+	    cm_get_bool_default(0, "SYSTEM", "Scheduler",
 	    "SmartMigration", 1);
 	sched_migration_threshold =
-	    (int)cm_get_u32_default("SYSTEM", "Scheduler",
+	    (int)cm_get_u32_default(0, "SYSTEM", "Scheduler",
 	    "MigrationThreshold", 0);
 	if (sched_migration_threshold < 0) {
 		sched_migration_threshold = 0;
@@ -252,24 +275,24 @@ scheduler_assign_process(process_t *proc)
 static thread_t *
 pick_next_thread(thread_t *current)
 {
-	thread_t	*cand;
+	thread_t	*td;
+	thread_t	*next;
 	int		load[PCPU_MAX_CPUS];
-	int		start, i, idx, cpu;
+	int		use_load, cpu;
 
-	start = 0;
 	cpu = (int)pcpu_current()->cpu_index;
-	if (current) {
-		start = (int)(current - thread_table) + 1;
+	use_load = sched_smart_migration && !sched_strict_process_separation;
+	if (use_load) {
+		scheduler_load_snapshot(load);
 	}
-
-	scheduler_load_snapshot(load);
-	for (i = 0; i < MAX_THREADS; i++) {
-		idx = (start + i) % MAX_THREADS;
-		cand = &thread_table[idx];
-		if (cand->used &&
-		    cand->state == PROC_STATE_RUNNABLE &&
-		    scheduler_thread_can_run_on(cand, cpu, load)) {
-			return (cand);
+	for (td = thread_runq_head(); td != NULL; td = next) {
+		next = td->rq_next;
+		if (!td->used || thread_state_get(td) != PROC_STATE_RUNNABLE) {
+			continue;
+		}
+		if (scheduler_thread_can_run_on(td, cpu, load)) {
+			thread_runq_remove(td);
+			return (td);
 		}
 	}
 
@@ -279,25 +302,20 @@ pick_next_thread(thread_t *current)
 static thread_t *
 pick_any_runnable_thread(thread_t *current)
 {
-	thread_t	*cand;
-	int	start, i, idx, cpu;
+	thread_t	*td;
+	thread_t	*next;
 
-	start = 0;
-	cpu = (int)pcpu_current()->cpu_index;
-	if (current) {
-		start = (int)(current - thread_table) + 1;
-	}
-
-	for (i = 0; i < MAX_THREADS; i++) {
-		idx = (start + i) % MAX_THREADS;
-		cand = &thread_table[idx];
-		if (!cand->used || cand->state != PROC_STATE_RUNNABLE) {
+	for (td = thread_runq_head(); td != NULL; td = next) {
+		next = td->rq_next;
+		if (!td->used || thread_state_get(td) != PROC_STATE_RUNNABLE) {
 			continue;
 		}
-		if (cand->running_cpu >= 0 && cand->running_cpu != cpu) {
+		if (td->running_cpu >= 0 &&
+		    td->running_cpu != (int)pcpu_id()) {
 			continue;
 		}
-		return (cand);
+		thread_runq_remove(td);
+		return (td);
 	}
 
 	return (current);
@@ -329,7 +347,8 @@ scheduler_retire_dead(thread_t *current)
 		td = &thread_table[i];
 		if (td->used && td != current &&
 		    thread_state_get(td) == PROC_STATE_TERMINATED &&
-		    td->running_cpu == cpu) {
+		    td->running_cpu == cpu &&
+		    !smp_thread_is_current_anywhere(td)) {
 			__atomic_store_n(&td->running_cpu, -1,
 			    __ATOMIC_RELEASE);
 			thread_retired_dead();
@@ -349,6 +368,7 @@ static void
 scheduler_redirect_to_death(thread_t *td, registers_t *regs, int code)
 {
 	u64	rsp;
+
 	rsp = (td->kernel_stack - 64) & ~0xFULL;
 	rsp -= 8;
 
@@ -356,6 +376,7 @@ scheduler_redirect_to_death(thread_t *td, registers_t *regs, int code)
 	regs->cs = KERNEL_CS;
 	regs->ss = KERNEL_DS;
 	regs->rsp = rsp;
+	regs->err_code = 0;
 	regs->rflags = 0x202;
 	regs->rdi = (u64)(u32)code;
 }
@@ -394,10 +415,12 @@ static void
 scheduler_switch(registers_t *regs, int voluntary)
 {
 	thread_t	*current, *next;
-	process_t	*cur_proc;
 	u32		trace_reason;
 	int		cpu;
 
+	if (smp_lock_depth() > 1) {
+		return;
+	}
 	scheduler_user_return_work(regs);
 
 	cpu = (int)pcpu_current()->cpu_index;
@@ -414,16 +437,14 @@ scheduler_switch(registers_t *regs, int voluntary)
 		thread_set_current(next);
 		thread_unlock();
 		spin_unlock(&sched_spin);
-		if (next->proc && next->proc->owns_address_space &&
-		    next->proc->cr3 != 0) {
+		if (next->proc && next->proc->cr3 != 0) {
 			pmap_load(next->proc->cr3);
 		}
 		trace_sched_switch(NULL, next, TRACE_SCHED_BOOT, regs);
 		thread_load_context(next, regs);
+		sched_return_pending[cpu] = regs;
 		return;
 	}
-
-	cur_proc = current->proc;
 
 	if (!voluntary && (regs->cs & 3) == 0 &&
 	    thread_state_get(current) == PROC_STATE_RUNNING) {
@@ -433,25 +454,25 @@ scheduler_switch(registers_t *regs, int voluntary)
 	if (thread_state_get(current) == PROC_STATE_SLEEPING) {
 		spin_lock(&sched_spin);
 		thread_lock();
-		current->running_cpu = -1;
 		next = pick_next_thread(current);
 		if (!next || next == current) {
-			current->running_cpu = cpu;
+			thread_runq_remove(current);
 			thread_unlock();
 			spin_unlock(&sched_spin);
 			return;
 		}
 		thread_save_context(current, regs);
+		current->running_cpu = -1;
 		thread_set_current(next);
 		thread_unlock();
 		spin_unlock(&sched_spin);
 		trace_sched_switch(current, next, TRACE_SCHED_SLEEP, regs);
-		if (next->proc && next->proc->owns_address_space &&
-		    next->proc->cr3 != 0 &&
+		if (next->proc && next->proc->cr3 != 0 &&
 		    next->proc->cr3 != pmap_get_cr3()) {
 			pmap_load(next->proc->cr3);
 		}
 		thread_load_context(next, regs);
+		sched_return_pending[cpu] = regs;
 		return;
 	}
 
@@ -466,6 +487,7 @@ scheduler_switch(registers_t *regs, int voluntary)
 	if (current->state == PROC_STATE_RUNNING) {
 		thread_state_set(current, PROC_STATE_RUNNABLE);
 		current->running_cpu = -1;
+		thread_runq_enqueue(current);
 	} else if (current->state != PROC_STATE_TERMINATED) {
 		current->running_cpu = -1;
 	}
@@ -478,6 +500,7 @@ scheduler_switch(registers_t *regs, int voluntary)
 	}
 
 	if (!next || next == current) {
+		thread_runq_remove(current);
 		if (current->state == PROC_STATE_TERMINATED) {
 			current->running_cpu = cpu;
 			thread_unlock();
@@ -498,13 +521,13 @@ scheduler_switch(registers_t *regs, int voluntary)
 	thread_unlock();
 	spin_unlock(&sched_spin);
 	trace_sched_switch(current, next, trace_reason, regs);
-	if (next->proc && next->proc->owns_address_space &&
-	    next->proc->cr3 != 0 &&
+	if (next->proc && next->proc->cr3 != 0 &&
 	    next->proc->cr3 != pmap_get_cr3()) {
 		pmap_load(next->proc->cr3);
 	}
 
 	thread_load_context(next, regs);
+	sched_return_pending[cpu] = regs;
 }
 
 void

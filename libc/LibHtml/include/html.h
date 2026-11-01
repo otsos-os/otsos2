@@ -4,12 +4,19 @@ $define %type html_tag as enum of HTML tags
 $define %type html_node as DOM tree node
 $define %type html_doc as parsed HTML document
 $define %type html_layout as formatted document layout
+$define %type html_profile_fn as optional synchronous layout phase callback
+$define %func html_layout_create_profiled as function with args document,
+	viewport width, viewport height, image callback, text callback, profiler
 $define %func html_parse as function with args const char *, size_t
 $define %func html_doc_free as procedure with args html_doc *
 $define %func html_node_find as function with args const html_node *, html_tag
 $define %func html_node_text as function with args const html_node *
 $define %func html_layout_create as function with args const html_doc *, int32_t
-$define %func html_layout_create_ex as function with args const html_doc *, int32_t, int32_t, html_image_size_fn, void *
+$define %func html_layout_create_ex as function with args const html_doc *, int32_t, int32_t, html_image_size_fn, void *, html_text_measure_fn, void *
+$define %func html_layout_text_width as function with args const html_layout_t *, const char *, uint32_t
+$define %func html_layout_text_metrics as function with args const html_layout_t *, const char *, uint32_t, html_text_metrics_t *
+$define %type html_text_metrics_t as measured text size
+$define %type html_text_measure_fn as host callback measuring text the way it draws it
 $define %type html_image_size_fn as host callback answering intrinsic image size
 $define %func html_layout_free as procedure with args html_layout *
 $define %type html_box_kind as enum of non-text box kinds
@@ -31,16 +38,44 @@ $define %func html_doc_stylesheet_link as function with args const html_doc *, i
 $space %export html_tag_t, html_attr_t, html_node_t, html_doc_t
 $space %export html_link_box_t, html_layout_line_t, html_layout_t
 $space %export html_box_kind_t, html_layout_box_t, html_image_draw_fn
-$space %export html_image_size_fn
+$space %export html_image_size_fn, html_text_measure_fn, html_text_metrics_t
 $space %export html_ctrl_kind_t, html_ctrl_box_t
 $space %export html_parse, html_doc_free, html_node_get_attr
 $space %export html_node_find, html_node_text, html_node_set_attr
 $space %export html_layout_create, html_layout_create_ex, html_layout_free
+$space %export html_layout_create_profiled, html_profile_fn
+$space %export html_layout_text_width, html_layout_text_metrics
 $space %export html_layout_render, html_layout_hit_test
 $space %export html_layout_ctrl_at, html_node_form, html_form_submit_url
 $space %export html_doc_append_css, html_doc_stylesheet_link
 
 */
+
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
 
 #ifndef _HTML_H
 #define _HTML_H
@@ -89,11 +124,7 @@ typedef enum html_tag {
 	HTML_TAG_BLOCKQUOTE,
 	HTML_TAG_STYLE,
 	HTML_TAG_SCRIPT,
-	/*
-	 * HTML only.  STYLE/SCRIPT/NOSCRIPT/TEMPLATE exist as tags so the
-	 * parser can skip their bodies -- LibHtml deliberately implements no
-	 * CSS and no scripting, so their contents are never interpreted.
-	 */
+	/* Script source is retained for the embedder, never executed here. */
 	HTML_TAG_NOSCRIPT,
 	HTML_TAG_TEMPLATE,
 	HTML_TAG_TEXTAREA,
@@ -176,19 +207,21 @@ typedef struct html_doc {
 } html_doc_t;
 
 typedef struct html_link_box {
+	const html_node_t *node;
 	libg_rect_t		rect;
 	char			*href;
 	struct html_link_box	*next;
 } html_link_box_t;
 
 typedef struct html_layout_line {
+	const html_node_t *node;
 	char			*text;
 	int32_t			x;
 	int32_t			y;
 	int32_t			width;
 	int32_t			height;
 	uint32_t		color;
-	uint32_t		scale;
+	int32_t			font_px;
 	int			bold;
 	int			underline;
 	int			strike;
@@ -209,6 +242,7 @@ typedef enum html_box_kind {
  * pass, without sorting.
  */
 typedef struct html_layout_box {
+	const html_node_t *node;
 	libg_rect_t		rect;
 	uint32_t		color;
 	html_box_kind_t		kind;
@@ -249,12 +283,39 @@ typedef struct html_ctrl_box {
 	int32_t			border_width;
 	int32_t			pad_left;
 	int32_t			pad_top;
-	uint32_t		scale;
+	int32_t			font_px;
 	html_ctrl_kind_t	kind;
 	int			disabled;
 	int			password;
 	struct html_ctrl_box	*next;
 } html_ctrl_box_t;
+
+/*
+ * What a run of text measures at a given font size, in pixels.  The layout
+ * needs the width and the line box; the renderer needs the cap height to put
+ * an underline under the glyphs rather than through them, so both come out of
+ * the same measurement.
+ */
+typedef struct html_text_metrics {
+	int32_t	width;
+	int32_t	height;		/* the line box, leading included */
+	int32_t	ascent;
+	int32_t	descent;
+	int32_t	cap_height;
+} html_text_metrics_t;
+
+/*
+ * Measures a run of text the way the embedder will draw it.  A layout that
+ * guesses at glyph widths instead disagrees with the rendering the moment
+ * the renderer uses a real font -- the page draws its words on top of each
+ * other -- so the host hands its own measurer in, the same way it hands in
+ * the image sizer.  `font_px` is the size the draw call will take.
+ *
+ * A layout built without one falls back to the fixed advance below, which is
+ * what keeps LibHtml usable with no renderer attached at all.
+ */
+typedef int (*html_text_measure_fn)(void *userdata, const char *text,
+	    int32_t font_px, html_text_metrics_t *out);
 
 typedef struct html_layout {
 	html_layout_line_t	*lines;
@@ -285,11 +346,29 @@ typedef struct html_layout {
 	size_t			caret;
 	int			caret_on;
 	int			images_estimated;
+	/*
+	 * Kept on the layout as well as in the build context: the embedder's
+	 * measurer answers questions about the document it laid out
+	 * (html_layout_text_width), long after the context is gone.
+	 */
+	html_text_measure_fn	text_measure;
+	void			*text_measure_user;
 } html_layout_t;
 
 html_doc_t	*html_parse(const char *source, size_t len);
 void		html_doc_free(html_doc_t *doc);
 const char	*html_node_get_attr(const html_node_t *node, const char *key);
+html_node_t *
+html_node_create(const char *name);
+void
+html_node_free(html_node_t *node);
+void
+html_node_detach(html_node_t *node);
+int
+html_node_append(html_node_t *parent, html_node_t *child);
+int
+html_node_insert_before(html_node_t *parent, html_node_t *child,
+			html_node_t *reference);
 int		html_node_set_attr(html_node_t *node, const char *key,
 		    const char *value);
 const html_node_t *html_node_find(const html_node_t *root, html_tag_t tag);
@@ -329,6 +408,17 @@ int		html_form_submit_url(const html_node_t *form,
 typedef int (*html_image_size_fn)(void *userdata, const char *ref,
 	    int32_t *out_w, int32_t *out_h);
 
+enum html_profile_stage {
+	HTML_PROFILE_CSS_PARSE,
+	HTML_PROFILE_CSS_MATCH,
+	HTML_PROFILE_TREE,
+	HTML_PROFILE_ALLOC
+};
+
+/* Callback must not mutate the document or reenter layout construction. */
+typedef void (*html_profile_fn)(void *userdata, enum html_profile_stage stage,
+    int begin, size_t units);
+
 /*
  * viewport_w is the wrap width; viewport_h is only used to answer @media
  * height queries.  `doc` is not const because a text field's value attribute
@@ -338,8 +428,24 @@ html_layout_t	*html_layout_create(html_doc_t *doc, int32_t viewport_w,
 		    int32_t viewport_h);
 html_layout_t	*html_layout_create_ex(html_doc_t *doc, int32_t viewport_w,
 		    int32_t viewport_h, html_image_size_fn size,
-		    void *size_user);
+		    void *size_user, html_text_measure_fn measure,
+		    void *measure_user);
+html_layout_t	*html_layout_create_profiled(html_doc_t *doc,
+		    int32_t viewport_w, int32_t viewport_h,
+		    html_image_size_fn size, void *size_user,
+		    html_text_measure_fn measure, void *measure_user,
+		    html_profile_fn profile, void *profile_user);
 void		html_layout_free(html_layout_t *layout);
+/*
+ * The measurement the layout used for a run of text at a font size, so an
+ * embedder placing a caret, an underline or a selection uses the same numbers
+ * the page was laid out with rather than a second guess at them.
+ */
+int		html_layout_text_metrics(const html_layout_t *layout,
+		    const char *text, int32_t font_px,
+		    html_text_metrics_t *out);
+int32_t		html_layout_text_width(const html_layout_t *layout,
+		    const char *text, int32_t font_px);
 typedef int (*html_image_draw_fn)(void *userdata, libg_context_t *ctx,
 	    libg_rect_t rect, const char *ref);
 
@@ -356,5 +462,7 @@ const char	*html_layout_hit_test(const html_layout_t *layout, int32_t doc_x, int
  */
 html_ctrl_box_t	*html_layout_ctrl_at(const html_layout_t *layout,
 		    int32_t doc_x, int32_t doc_y);
+const html_node_t *
+html_layout_node_at(const html_layout_t *layout, int32_t doc_x, int32_t doc_y);
 
 #endif

@@ -63,6 +63,12 @@ typedef struct {
 	u64	at_entry;
 	u64	at_base;
 	u64	at_pagesz;
+	u64	at_uid;
+	u64	at_euid;
+	u64	at_gid;
+	u64	at_egid;
+	u64	at_secure;
+	const char *execfn;
 } auxv_desc_t;
 
 #endif

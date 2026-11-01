@@ -28,7 +28,7 @@ copy_one(const char *src, const char *dst)
 	size_t			n, w;
 	int			code;
 
-	if (fsStat(src, &st) == 0 && st.type == API_FS_TYPE_DIR) {
+	if (fsStat(src, &st, 0) == 0 && st.type == API_FS_TYPE_DIR) {
 		ybx_error("cp", src, EISDIR);
 		return (1);
 	}

@@ -1,5 +1,5 @@
 # AGENTS
-
+* The agent must strictly adhere to the approved plan: it is forbidden to add, modify, or remove anything that was not explicitly specified in the plan.
 ## Project
 
 otsos2 is a hobbyist x86-64 operating system built from scratch. It has a custom
@@ -40,8 +40,11 @@ Monolithic kernel with the following rough layers:
    kmem size-class/page-run facade, VM object/page/map/pager, page tables (`pmap`).
 4. Process/threading (`src/kernel/process.c`, `thread.c`, `scheduler.c`) —
    process table, threads, context switch, round-robin scheduler, signals, futex.
+   Runnable threads sit on a single run queue (`thread_runq_*`), sleepers on
+   hashed wait channels, and timed sleepers on a sorted deadline list
+   (`thread.c`).
 5. Drivers (`src/kernel/drivers/*`) — newbus-managed storage, filesystems,
-   devfs nodes, input, console, UART, timers, RTC, watchdog, PMU, ACPI, PCI,
+   devfs nodes, input, UART, timers, RTC, watchdog, PMU, ACPI, PCI,
    network, DRM/KMS, and display backends.
 6. Syscalls (`src/kernel/syscall.c`, `src/kernel/api/*`) — native ABI plus
    optional Linux/POSIX personality layer.
@@ -57,8 +60,10 @@ Monolithic kernel with the following rough layers:
 
 - `kernel.c` — entry point `kmain()`, boot sequence, module extraction, status
   lines, and hand-off to userspace.
-- `api/` — native syscall implementations (`term_*`, `data_*`, `proc_*`,
+- `api/` — native syscall implementations (`data_*`, `proc_*`,
   `fs_*`, `mem_*`, `sys_*`, `drm_*`, `event_*`, `kusr_*`, `posix/*`).
+- `io/` — common Entity I/O requests, providers, readiness, standard handles,
+  and pipes.
 - `api/posix/` — Linux-compatible syscall personality when process
   `personality == PERSONALITY_POSIX`.  Syscall numbers track Linux x86-64.
   POSIX sockets support AF_UNIX and AF_INET TCP/UDP; AF_INET routes through the
@@ -115,6 +120,13 @@ Monolithic kernel with the following rough layers:
   controllers and class drivers remain separate modules.  USB interfaces are
   dynamically enumerated, so their newbus drivers must support reprobe/hot-plug.
 - `drivers/firmware/` — the platform firmware driver. (uefi/bios abstraction)
+- Firmware descriptors store physical table addresses. MM's `pmap_direct_map()`
+  returns bounded views through the shared kernel direct map without changing
+  page tables or cache attributes; ACPI caches/returns kernel
+  virtual pointers, and SMBIOS/EFI consumers map physical ranges before reading.
+  Never dereference firmware physical addresses through boot identity mappings:
+  they are absent in process page tables. Multiboot anchors are retained as
+  direct-map pointers while addresses reported by the firmware API stay physical.
 - `drivers/acpi/` — ACPI tables plus a from-scratch AML interpreter.
 - `drivers/pmu/` — CPU performance monitoring driver. Owns CPUID/MSR PMU
   detection, counter programming, per-CPU counter state, and `drivers_log`
@@ -125,32 +137,102 @@ Monolithic kernel with the following rough layers:
 - `drivers/fs/hivefs/` — read-only registry hive filesystem. It validates the
   `cmseed` boot module and exposes hives/keys/values as VFS nodes.
 - `drivers/fs/vfs/` — tiny vnode-based VFS; used by POSIX personality and devfs.
-- `drivers/fs/devfs/` — device nodes: `/dev/null`, `/dev/zero`, `/dev/random`,
+- `drivers/fs/posix/devfs.c` — device nodes: `/dev/null`, `/dev/zero`, `/dev/random`,
   `/dev/urandom`, `/dev/tty`, `/dev/console`, `/dev/fb0`, `/dev/ptmx`,
   `/dev/pts/*`. `/dev/fb0` is a root-only Linux fbdev-compatible character
   device backed by the boot linear framebuffer.
+- `drivers/fs/posix/procfs.c` — read-only process/system metadata, mounted
+  at `/proc` by its own newbus module. Static definitions dispatch checked
+  process/thread/fd snapshots; open vnodes own byte/directory snapshots and
+  validate Entity generations and credentials. Includes self/thread-self,
+  status/comm, saved startup cmdline, known exe/cwd/root links, fd/fdinfo,
+  task directories, version/meminfo/cpuinfo/mounts/filesystems. Process image
+  metadata is immutable, shared on fork/copy/clone, replaced on successful
+  exec and released on teardown. CPU descriptions are captured locally by
+  PCPU attach. cwd remains shared; magic links, CPU-time accounting and
+  complete maps/statm are outside this version.
+- `drivers/fs/posix/sysfs/` — Linux-compatible metadata filesystem mounted
+  at `/sys` by its own newbus module. Its private adapters read general
+  PCI, CPU, network, block/NVMe, graphics, USB, ACPI/SMBIOS/EFI and physical
+  memory metadata APIs. No subsystem registers sysfs objects or includes
+  sysfs headers. Keep exported paths/attributes compatible with Linux;
+  do not add an `otsos` namespace or advertise unsupported hardware controls.
+  Namespace catalogs are atomically replaced and pinned by open vnodes.
+  General registry identities distinguish replaced devices from reused slots.
+  Native `/Entity` remains independent. Details and guest checks live in
+  `src/kernel/drivers/fs/posix/sysfs/README.md`.
+- VFS tracks canonical vnode paths and a filesystem-independent working
+  directory, resolves relative symlink targets, and supplies mount-relative
+  backend lookup plus filesystem metadata. POSIX openat/newfstatat use vnode
+  paths instead of casting backend data; readlinkat and statfs/fstatfs consume
+  these general VFS operations.
+- VFS backends may return checked lookup errors and mandatory mount flags,
+  and expose a general block-device requirement for metadata. Mount/type
+  enumeration returns copied registry information. Directory entries can
+  supply getdents64 inode values. Dynamic vnodes have size zero but full-file
+  reads stream to EOF; no-mmap vnodes are rejected by both file-mapping
+  adapters. Common vnode write checks report read-only policy.
+- VFS alone owns the working directory; filesystem backends have no chdir or
+  getcwd callbacks. ChainFS resolves paths from the selected volume root and
+  has a single path resolver and directory-range enumeration API.
+- ACPI root discovery, AML, power management and metadata consumers share
+  table enumeration and FADT auxiliary-table access. BIOS/UEFI vendor detection
+  uses the common bounded SMBIOS record/string parser. Network configuration
+  and external MTU writes use one interface setter and the same validation.
 - `drivers/video/drm/` — minimal DRM: GEM buffers, KMS objects, primary/cursor
-  planes, atomic commit, fbdev, render helpers (`rapi`), and a virtio-gpu
-  backend.
-- `drivers/video/evr/` — early video renderer for the Multiboot linear
-  framebuffer. It works before DRM/KMS is ready, then stops through
-  `evr_handoff()` only after a successful DRM initialization.
+  planes, atomic commit, fbdev, RAPI raster adapters, and a virtio-gpu
+  backend.  Display modes are owned by the driver: `drm_driver_t.get_modes`
+  reports what the connector can drive (virtio-gpu asks the host for EDID and
+  parses it with `drm/edid.c`; without EDID it reports the modes it can
+  allocate), and `drm_driver_t.set_mode` programs a mode and updates the CRTC
+  geometry.  `drm/modes.c` caches the list on the primary connector, picks the
+  preferred mode, applies the `SYSTEM\Drm.Screen` policy, bumps
+  `drm_mode_generation()` on every successful change and unbinds the plane
+  framebuffers that no longer match the mode.  A driver that cannot change the
+  mode (the firmware framebuffer) must not set `DRM_DRIVER_F_MODESET`; the
+  core then rejects `DRM_OP_SET_MODE` instead of pretending.
+- `drivers/video/drm/rapi/` — the shared kernel GUI library: surfaces, drawing,
+  widgets, layout, focus, input dispatch, and black minimalist styling.
+- `drivers/video/evr/` — early video render. RAPI uses it
+  before DRM initialization and for an allocation-free panic screen. It
+  contains pixel operations and backend setup, without terminal or widget
+  policy. Preserve emergency rendering after an ordinary DRM handoff.
+  BIOS and UEFI loaders emit complete 38-byte RGB framebuffer tags with the
+  actual VBE/GOP channel bit ranges; EVR validates these before mapping.
+  Newbus `mb1`/`mb2` fields contain physical addresses. EVR obtains bounded
+  direct-map views with `pmap_direct_map()` before reading those structures.
 - `net/` — polling Ethernet/ARP/IPv4/ICMP/UDP stack with a native TCP stream
   MVP; virtio-net supports modern PCI and legacy/transitional PCI I/O
   transports. RX is polled from timer IRQs after the network subsystem has
   initialized.
-- `console/` — kernel terminal, pty, and console rendering.
+- `console/` — Con Entity stream sessions, PTYs, and retained termios line
+  discipline. These streams do not render. Con sessions use archetype 22
+  and the native `/Entity/Interface/Con` namespace, with Factory, Log, and
+  per-session Host/Input/Output/Control endpoints. Userspace terminals render
+  session output. Kernel logs are shown through RAPI.
 - `event/` — kqueue-style event system (read, write, timer, proc, signal, user,
-  keyboard, mouse, and native IPC filters).
+  keyboard, mouse, native IPC, power and DRM filters).  `EVFILT_DRM` reports
+  display mode changes, edge-triggered on the DRM mode generation
+  (`NOTE_DRM_MODE`, `data` = generation).
   Positive `kevent` timeouts arm the current thread's `sleep_target_ticks`;
   `time_tick()` wakes the waiter at its deadline.  A timed wait must never call
   `proc_sleep()` without arming and later clearing that deadline.
+  Knotes live on two intrusive lists: the owning kqueue's list, and a
+  per-filter list
+- POSIX epoll lives in `kernel/api/posix/epoll/` and binds the neutral
+  `EVFILT_POLL` kqueue filter to vnode readiness operations. Resource-owned
+  sources in `kernel/event/poll.*` deliver pipe/socket/Con/PTY readiness;
+  poll/select use temporary queues through `api/posix/readiness.c`.
+  `api/posix/descriptor.c` distinguishes actual descriptor counts from entity
+  memory pins and removes final-close interests via per-file reverse lists.
+  Ownership, locking and runtime validation are documented in the epoll README.
 - `ipc/` — named native IPC services and connected sessions with atomic
   messages, credentials, correlation IDs, bounded queues, backpressure, timed
   calls, handle lifecycle integration, and `EVFILT_IPC` readiness. Messages
   may transfer up to `IPC_MAX_HANDLES` entity capabilities; queued messages
   retain their entities, and receivers get process-local handles preserving
-  the sender's access mask.
+  the sender's access mask.  Readiness is delivered through
+  `ipc_endpoint_t.watchers`, not by scanning process handle tables.
 - `trace/` — kernel observability core: DTrace-like providers/probes, safe
   per-session programs with predicates/actions, per-session per-CPU buffers,
   kernel aggregations, PMU samples from `drivers/pmu`, and syscall/IRQ/
@@ -164,10 +246,10 @@ Monolithic kernel with the following rough layers:
   syscalls and the POSIX fd layer are backed by entity handles. kqueue ids
   and `EVFILT_ENTITY` are entity-aware; SHM segments and trace sessions are
   registered as entities (`ENTITY_ARCH_SHM`, `ENTITY_ARCH_TRACE`). GEM
-  buffers, KOFO modules, newbus devices/interfaces, DRM KMS objects, TTYs,
+  buffers, KOFO modules, newbus devices/interfaces, DRM KMS objects, Con sessions,
   processes and threads are registered as observable entities
   (`ENTITY_ARCH_GEM`, `ENTITY_ARCH_KOFO`, `ENTITY_ARCH_NB_INTERFACE`,
-  `ENTITY_ARCH_NB_DEVICE`, `ENTITY_ARCH_DRM`, `ENTITY_ARCH_TTY`,
+  `ENTITY_ARCH_NB_DEVICE`, `ENTITY_ARCH_DRM`, `ENTITY_ARCH_CON`,
   `ENTITY_ARCH_PTY`, `ENTITY_ARCH_PROCESS`, `ENTITY_ARCH_THREAD`). GEM, KOFO
   and newbus handles are entity kernel handles (pid 0) with raw-slot fallback
   before entity init. Handles are `(generation << 16) | slot`; entity IDs
@@ -177,8 +259,16 @@ Monolithic kernel with the following rough layers:
   FILE/VNODE/PIPE handlers, `drivers/newbus/interface.c` owns the newbus
   handlers.
   Access policy is runtime-configurable via `SYSTEM.Entity.EnforceOwnership`.
-- `kshell/` — optional kernel debug shell; runtime command metadata and prompt
-  live in the `SYSTEM` registry hive.
+  Handles carry per-handle properties (`entity_handle_props`); the only
+  property today is `ENTITY_HANDLE_F_INHERIT` (`ENTITY_CTL_GET_FLAGS` /
+  `ENTITY_CTL_SET_FLAGS`).  A new handle is NOT inheritable: `fork`/`clone`
+  duplicate the whole table (`entity_handle_copy_all`), but an exec-like
+  `spawn` keeps only inheritable handles (`entity_handle_copy_inheritable`,
+  used through `api_inherit_handles`).  This is what keeps a spawned child
+  from pinning an unrelated service endpoint; `posix_inherit_fds()` applies
+  the same rule to POSIX fds via `FD_CLOEXEC`.
+- `kshell/` — optional kernel debug shell in a RAPI GUI window; runtime command
+  metadata and prompt live in the `SYSTEM` registry hive.
 - `crypto/` — SHA-256, HMAC-SHA256, PBKDF2, ChaCha20, RNG, plus `kusr`
   authentication.
 - `interrupts/`, `gdt.c`, `time.c`, `futex.c`, `syscall.c`, `process.c`,
@@ -203,25 +293,35 @@ Monolithic kernel with the following rough layers:
 ### Minimal C library (`src/mlibc/`)
 
 - Kernel-only C library: string, stdio, stdlib, hardware I/O, `kprintf`, `itoa`,
-  and a small TOML parser still used by legacy kusr credential storage.
+  and a small TOML parser. Kusr credential storage uses the CM registry.
 - Simple mlibc routines may be written in Kato and compiled through
   `etc/kato/src/main.py` into generated C objects during the kernel build.
 
 ### ELF loader (`src/userland/`)
 
 - `elf.zig` — ELF parsing/loading in Zig.
-- `userspace.c` — address-space setup, user stack allocation, and process
-  creation.
+- `userspace.c` — address-space setup, user stack allocation, and prepared ELF
+  process creation. Init remains unqueued until `userspace_jump()` claims it
+  under CLI/thread_lock; its optional postclaim callback starts the kernel UI
+  worker before loading init's CR3. Ordinary process/thread creation still
+  publishes through the existing callers after full context initialization.
 - `userspace.asm` — assembly to enter Ring 3.
 
 ### Userspace programs (`init/`, `progs/`, `ports/`)
 
-- `init/init.c` — first userspace process, event-driven program spawner via
-  `procSpawn` and `procWait`.
+- `init/init.c` — first userspace process. It starts `/usr/bin/swm` with
+  three Entity standard handles and supervises it through kqueue process
+  notifications and delayed restart timers. There is no per-TTY init hive
+  or kernel terminal binding. Native and POSIX children inherit explicit
+  standard streams through the spawn and descriptor adapters.
 - `progs/yes.c`, `fetch.c`, `shell.c`, `udp_echo.c`, `tcp_echo.c`, `send.c`,
   `ssh/main.c`, `posix_hello.c`, `musl_test.c`, `demons/cursord.c` — small test/utility
   binaries and daemons. `dhcpc` is an IPC control client; `dhcpd` owns the
   DHCP lease lifecycle and publishes `system.network.dhcpd`.
+- `progs/oven.c` uses public `native.h` ABI structs and constants, with an
+  explicit header dependency in its build rule. Do not copy `api_fs_stat`:
+  its inode/link fields, nanoseconds and 256-byte name must fit the buffer
+  passed to the kernel, including stat calls for parent directories.
 - `progs/posix_hello.c` uses Linux x86-64 syscall numbers and expects the
   POSIX personality.
 - `progs/musl_test.c` uses real musl headers and is statically linked against
@@ -231,7 +331,12 @@ Monolithic kernel with the following rough layers:
 - `progs/toolchain/` contains native OTSOS toolchain programs such as `as` and
   `ld`.
 - `progs/regedit/` is the registry editor.
-- `progs/GUI/browser/` is the native web browser.
+- `progs/GUI/browser/` is the native web browser. It uses LibHtml/LibCSS
+  for documents and styles, LibG for rendering, LibTLS for HTTPS and LibJS
+  for JavaScript. Browser-specific DOM, events, timers and other Web API
+  bindings live in `progs/GUI/browser/web_api/`, separately from LibJS.
+- `progs/GUI/settings/` and `progs/GUI/about/` are native GUI applications.
+- `progs/GUI/fm/` is the native graphical file manager (`/bin/fm`).
 - `ports/lua/` — Lua interpreter port, uses musl's `Scrt1.o` and is dynamically
   linked as a PIE against shared `libc.so` (via `-pie -dynamic-linker /lib/ld-musl-x86_64.so.1`).
   Patched via `ports/lua/diff.patch`, set up by `ports/lua/setup.sh`.
@@ -249,30 +354,85 @@ Monolithic kernel with the following rough layers:
 
 - Native C runtime for the native userspace ABI, separate from musl and separate from
   POSIX compatibility.
-- Public API uses kernel-native names: `term*`, `data*`, `fs*`, `proc*`,
+- Public API uses kernel-native names: `io*`, `con*`, `data*`, `fs*`, `proc*`,
   `event*`, `sys*`, `drm*`.
 - Source files are split by subsystem (`data.c`, `fs.c`, `proc.c`,
   `event.c`, `sys.c`, `drm.c`, etc.); do not collapse them into one wrapper
   file.
-- Native terminal mode control is exposed through `CALL_TERM_MODE` and
-  `termMode()`/`termGetMode()`/`termSetMode()`/`termEnterRaw()`/
-  `termRestoreMode()`.  Interactive native programs such as SSH should save the
-  current `struct api_term_mode`, enter raw mode for byte-granular terminal IO,
-  and restore the saved mode before exit.
+- `ioRead`/`ioWrite` and typed requests operate on Entity handles. Standard
+  streams contain three actual process-local Entity handles; `-1` means
+  closed. `ioGetStandard()` returns a borrowed handle, which callers must
+  not close unless intentionally closing that standard stream.
+- Con mode, size, foreground group, and session controls use `con*` helpers
+  on a Control handle. Interactive native programs such as SSH save an
+  `api_con_mode`, enter raw mode, and restore it before exit. `conReadKey`
+  decodes UTF-8/ANSI stream input; raw hardware input remains a separate API.
 - Native shared memory uses process-local entity handles. `shmGet()` creates or
   opens a segment, `shmMap()` maps it, `shmCtl()` provides `STAT`/`RMID`, and
   `shmClose()` releases the handle. SHM handles can be transferred through
   native IPC capability slots; raw SysV SHM ids remain internal to the POSIX
   personality.
 - `stdio` is buffered
-- Builds `lib/crt0.o` and `lib/libc.a` for freestanding userspace binaries.
+- Builds `lib/crt0.o`, static `lib/libc.a` and shared `lib/native.so`.
+  Native GUI programs use the shared runtime through the `/lib/drld` linker.
 - Keep POSIX-only work on musl / personality layer; do not blur the two.
 
 ### Native archive library (`libc/LibArchive`)
 
 - Small native userspace archive library built on top of `libc/native`.
-- Currently exports `la_zip_extract()` for ZIP extraction.  Supported ZIP
-  method is stored/no-compression only;
+- Can work with archive formats such as ZIP (for decompression and
+  compression) for now.
+- Own streaming ar, ustar/GNU/PAX tar, gzip and XZ/LZMA2 readers also exist.
+  Tar supports incremental feed/finish and entry BEGIN/DATA/END callbacks.
+  XZ checksum support includes CRC32, CRC64 and SHA256 through LibCrypto.
+  Zstd, bzip2, legacy LZMA, XZ filter chains and concatenated compressed streams
+  are unfinished. Decoder allocations have no artificial memory limits.
+
+### Native package library (`libc/LibPkg`)
+
+- Own Debian version/control/relation parsers, catalogue storage, iterative SAT
+  dependency selection and `.deb` streaming through caller-owned read
+  callbacks. It does not open files or read the registry.
+- Configuration belongs to `progs/packages`, in the userspace `packages`
+  registry hive. Repositories are `packages.repositories`, with policy,
+  trust and paths in their respective keys. Keep resource-limit knobs out of
+  this configuration, as the user requested.
+- `progs/packages` uses the library for signed repository updates, archive
+  verification, staged extraction, in-process filesystem rollback, installed
+  status, per-package file manifests, upgrades and removal. It is not a full
+  apt/dpkg replacement: maintainer scripts, conffile merging and crash recovery
+  remain to be built.
+- Repository-relative paths and installed archive paths have separate
+  validators. Repository paths reject URI delimiters and escapes; archive paths
+  follow filesystem naming rules while still rejecting absolute paths, empty
+  components, `.`/`..` traversal and control characters.
+- `apt` prints download and installed-size deltas before changes, asks for
+  confirmation unless `-y`/`--yes` is supplied, and renders transaction
+  progress from archive download/extraction work through the final commit.
+  `--force-overwrite` allows a change transaction to replace existing files
+  that are not owned by the package database.
+- ChainFS now moves directory entries in rename and reports sync flush failures.
+  Rename is not crash-atomic; proper inodes, filesystem attributes, long paths,
+  hard links and recovery are still needed for Debian installation semantics.
+- `libc/LibPkg/README.md` describes the API, supported formats and host checks.
+
+### Native OpenPGP library (`libc/LibOpenPGP`)
+
+- Parses binary and ASCII-armored OpenPGP packet streams, v4 RSA public keys
+  and subkeys, detached signatures and clear-signed messages.
+- Verifies SHA-1/SHA-256/SHA-384/SHA-512 RSA PKCS#1 signatures using only
+  LibCrypto. Host interoperability checks cover Debian trixie InRelease with
+  RSA-4096, GnuPG output comparison, armor CRC24 and damaged signatures.
+- It has no registry, file, network or trust-policy access. `progs/packages`
+  owns trusted-key selection, repository policy and I/O.
+- The bootpack installs `/bin/dcerts`, not CA roots or Debian OpenPGP keys.
+  `dcerts --tls` installs the pinned TLS root-bundle sample, then
+  `dcerts --dpgp` downloads the trixie archive/security keys over verified TLS
+  and validates their pinned fingerprints. The userspace registry maps the
+  `debian-archive` SignedBy name to the installed keyring path.
+- EdDSA OpenPGP signatures, v5/v6 keys and self-signature/revocation policy are
+  not implemented yet. A Debian InRelease containing multiple signatures is
+  accepted when at least one supported signature matches a trusted RSA key.
 
 ### Native crypto library (`libc/LibCrypto`)
 
@@ -283,6 +443,9 @@ Monolithic kernel with the following rough layers:
   HMAC-SHA256, IETF ChaCha20, original 64-bit nonce/counter ChaCha20 for SSH
   packet ciphers, Poly1305, RFC8439 ChaCha20-Poly1305, Curve25519/X25519, and
   Ed25519 signature verification.
+- Its generic 32-bit-limb big integer reserves one reduction limb and accepts
+  RSA moduli through 4096 bits; changing that capacity changes its native ABI
+  with no legacy compatibility structure.
 - Poly1305 is used by the SSH transport MAC path; keep its final
   reduction/serialization compatible with RFC Poly1305 vectors before
   debugging higher-level SSH packet authentication failures.
@@ -295,13 +458,37 @@ Monolithic kernel with the following rough layers:
   `libc/LibCrypto`; it is intended to support a real native SSH client rather
   than a POSIX port.
 
+### Graphical keyboard layouts (`libc/LibKeyMap`)
+
+SWM manages layouts in userspace, delivers UTF-8 through Sprot, and reads the
+layout order and switch shortcut from the user registry.
+LibKeyMap loads `.kmap` files and translates physical keys and modifiers to
+Unicode.
+
+### Native image library (`libc/LibImage`)
+
+- LibG image helpers support JPEG in addition to PNG; decoding lives in LibImage.
+
 ### Native SVG library (`libc/LibSVG`)
 
 - Parse-only SVG geometry library.
 
 ### Native CSS library (`libc/LibCSS`)
 
-- Generic stylesheet engine.
+- Generic stylesheet parsing, selector matching and cascade through a host
+  node interface. Used by LibHtml layout and browser DOM selector queries.
+
+### Native HTML library (`libc/LibHtml`)
+
+- HTML document tree, parsing, mutation helpers, layout and LibG rendering
+  glue. The embedder supplies text/image callbacks and handles scripts.
+
+### Native JavaScript library (`libc/LibJS`)
+
+- Minimal freestanding JavaScript interpreter, independent of the browser
+  and Web API. Builds `lib/libjs.a`; public embedding API is `include/js.h`.
+- Hosts supply native functions and object property hooks; execution and
+  memory limits are configurable. JavaScript support is partial.
 
 ### Dynamic linking support
 
@@ -411,17 +598,24 @@ The Makefile expects: `clang`, `ld.lld`, `nasm`, `zig`, `xorriso`, `mtools`,
 `python3`, `llvm-size`, `qemu-system-x86_64`, and OVMF at
 `/usr/share/ovmf/OVMF.fd`.
 
-User need to test, dont run test manually, ask user.
+The current GUI/Entity migration permits compilation and static analysis only.
+Do not launch QEMU, guest programs, host runtime tests, or test executables.
+Do not commit, reset, broadly revert files, or bump versions. Preserve unrelated
+changes and dirty Lua/CPython submodules.
 
 ## Conventions
 
 ### Style (DDPS)
 
 - Read `ddps.md` before writing any C code.
-- Every `.c`/`.h` file must start with `/* !DEFINES! ... */` and
-  `/* !SPACE! ... */` manifest blocks describing types/functions and their
-  visibility (`%internal` / `%export`).
-- BSD-2-Clause copyright header is required; use `add_copyright.sh` if missing.
+- Every new source/header requires accurate `!DEFINES!` and `!SPACE!`
+  manifests and the full project BSD-2-Clause license from `LICENSE`.
+  An SPDX identifier or abbreviated copyright notice is insufficient.
+- For existing files, inspect original Git HEAD. If HEAD had no manifests,
+  do not add them. Update existing manifests accurately.
+- Preserve each existing license's original Git HEAD position relative to
+  manifests and other header content, including licenses before manifests.
+  These explicit exceptions override generic header placement in `ddps.md`.
 - Hard tabs for indentation, 80-column limit, K&R braces (`if (...) {`),
   function opening brace on its own line.
 - Function declaration style: return type on its own line, then function name and
@@ -441,8 +635,7 @@ User need to test, dont run test manually, ask user.
 - Kernel modules are usually one `.c` + `.h` pair per logical unit; larger
   subsystems (DRM, POSIX) get subdirectories.
 - Public API is declared in headers; implementation files are named after the
-  subsystem (e.g., `kernel/api/write.c` implements `api_term_write`/`api_data_write`
-  depending on the call).
+  subsystem (e.g., `kernel/api/write.c` implements `api_data_write`).
 
 ### Critical invariants
 
@@ -463,6 +656,10 @@ User need to test, dont run test manually, ask user.
   links or large files. POSIX personality uses the VFS and devfs on top of it.
 - POSIX personality is opt-in per process via `CALL_PERSONALITY` (`0xFFFF`);
   default is native `PERSONALITY_OTSOS`.
+- POSIX `vfork`/`clone3(CLONE_VM | CLONE_VFORK)` is emulated in
+  `api/posix/posix_proc.c`; do not add Unix-specific process state to the core
+  process model.  The temporary child shares the parent's CR3 without owning
+  it, and the POSIX layer releases the parent after child `execve` or exit.
 - **Children are matched by parent entity id, never by ppid.** 
 - **Three notification mechanisms.**  Synchronous
   (`procWait`/`procWaitHandle`), asynchronous (`kernel/apc.c` exit upcall, and `kqueue`.
@@ -488,15 +685,34 @@ User need to test, dont run test manually, ask user.
 - `src/config.toml` is build-time only. Runtime kernel settings must go through
   `kernel/cm/` and the registry hives.
 - Scheduler policy lives under `SYSTEM.Scheduler`
-- Console policy lives under `SYSTEM.Console`: `DefaultTty` and
-  `KernelLogTty` are terminal indices 0-9, `DefaultColor` is a VGA attribute,
-  and `MouseBlinkMs` is validated to 50-5000 milliseconds. The console
-  consumer is applied after CM is mounted and can be refreshed with
-  `API_REG_CONSUMER_CONSOLE`.
+- The system tick is owned, not per-CPU.  Every CPU's local timer accounts
+  its own tick in `pcpu_t.ticks`, but only the CPU whose count raises the
+  shared `timer_ticks` (see `timer_tick()`) runs the system-wide tick duties:
+  timekeeping, kqueue/IPC timers, RNG, and newbus poll. Never let
+  every CPU increment the shared tick, or uptime and every deadline scale
+  with the CPU count.
+- **Display mode policy lives under `SYSTEM.Drm.Screen`:** `AutoResize`
+  (bool) picks the connector's preferred mode -- the monitor's native timing
+  from EDID, or the largest mode inside the system default bound when the
+  display states none.  With `AutoResize` off, `Width`/`Height` (u32) are
+  used, and an unsupported size keeps the current mode.  The consumer
+  (`CM_CONSUMER_DRM`) is refreshed after CM is mounted and on demand.  A
+  mode change bumps the mode generation, wakes `EVFILT_DRM`, and makes RAPI
+  refresh its rendering target and layout. Mode changes must go
+  through `drm_mode_set()`; never write CRTC/plane properties directly to
+  fake a modeset.
+- Kernel logs, kusr password setup, panic, and the optional debug shell use
+  RAPI GUI screens. First-boot setup must succeed before starting init.
+  Do not restore TTY switching, `SYSTEM.Console` terminal policy, or a text
+  console renderer. Con/PTY termios remains stream discipline only.
 - Keyboard policy lives under `SYSTEM.Input.Keyboard.PreferredDriver` and
   accepts `auto`, `ps2`, or `usb`. The input consumer switches only registered
   drivers; hardware sources continue to be drained while inactive without
   publishing their events. Refresh it with `API_REG_CONSUMER_INPUT`.
+- Wheel input uses positive values for up and negative values for down.
+  SWM forwards the wheel delta unchanged as Sprot `pointer_axis.dy`;
+  GUI scroll offsets must decrease for positive wheel deltas and increase
+  for negative ones
 - Relative mouse hardware publishes `dx`/`dy`; display-space pointer position
   belongs to the compositor, which integrates and clamps those deltas to its
   output.  Sprot pointer coordinates are absolute within the target surface
@@ -513,11 +729,15 @@ User need to test, dont run test manually, ask user.
   the same root privilege inside the kernel (`proc_has_privilege()`).  Init and
   kernel processes start as root; children inherit credentials on fork/clone/
   copy/spawn.  Non-root / non-kusr processes are blocked from `/conf` and from
-  dangerous syscalls (kmeminfo, DRM master ops, terminal disable/reset).  POSIX
+  dangerous syscalls (kmeminfo, DRM master ops, privileged input control). POSIX
   programs can drop or swap credentials via `setuid`/`setgid` (syscalls 105/106).
 - `/dev/fb0` follows the same root privilege check in its vnode operations and
   native open path; POSIX mode is `0600`, and POSIX `mmap()` maps the device via
   a device-backed VM object.
+  GEM mappings retain their backing through `vm_object_create_owned()` and
+  pass a physical base to the device pager. Concrete release callbacks stay
+  in the API adapter; VM releases them outside its object locks. GEM Entities
+  retain backing until their final handle or observation pin is released.
 - **DMA goes through `mm/dma` and nowhere else.**
 - Witness lock stacks are maintained even while runtime Witness diagnostics are
   disabled, because `SYSTEM.Sync.Witness` may be enabled after early boot locks
@@ -534,12 +754,13 @@ User need to test, dont run test manually, ask user.
 - `process.c`/`thread.c`/`scheduler.c` → each other, `mm/vm/pmap.h`, `idt.h`.
 - `userspace.c` → `elf.zig`, `pmap`, `vm_page`, `vm_map`, `vm_object`,
   `process`, `thread`, `gdt`.
-- `api` layer → VFS/devfs/ChainFS, terminal/DRM, process/thread, memory, time.
+- `api` layer → Entity I/O, VFS/devfs/ChainFS, Con/PTY, DRM, process/thread,
+  memory, and time.
 - `drivers/fs/vfs` exposes backend registration; concrete filesystem/devfs
   modules register themselves through newbus.
 - `drivers/video/drm` exposes driver registration; display backends register
   themselves through newbus or their parent bus.
-- `kshell` → `console`, `terminal`, `keyboard`, `drm`, `cm`.
+- `kshell` → RAPI, keyboard input, and CM.
 - `crypto` → `drivers/timer` for RNG entropy; `kusr` → `crypto` for
   PBKDF2/HMAC auth.
 
@@ -560,6 +781,11 @@ User need to test, dont run test manually, ask user.
   aliases the identity map on machines with more than 2GB RAM.
 - The entity store uses an AoSoA layout: metadata is SoA columns inside
   blocks of `ENTITY_BLOCK_ENTRIES`
+- `entity_create()` and `entity_attach()` reset every data/i32 column for
+  the selected slot before publishing a new generation. Release hooks need
+  the old payload until teardown completes, but a reused slot must never
+  inherit old backing pointers, offsets or readiness interest lists. Native
+  FILE entities own a path in data[1]; POSIX FILE entities leave it zero.
 - otsos2 is a single-address-space kernel during boot; userspace processes get
   their own page tables via `pmap_create()`.
 - The kernel is loaded at `0xFFFFFFFF80000000` (higher half) after the bootloader
@@ -585,8 +811,9 @@ User need to test, dont run test manually, ask user.
   RDI/RSI/RDX = first three args, syscall/sysret, returns in RAX. POSIX
   personality uses Linux x86-64 calling convention (R10/R8/R9 for args 4–6).
 - ChainFS superblock magic is `0xCAFEBABE`, block size is 512 bytes.
-- There is no CI, no automated test harness, and no package manager. The build
-  is purely Makefile-based.
+- There is no CI. LibPkg has explicit host test targets, but the native package
+  manager is unfinished. The build is Makefile-based.
 
 
 If someone changes in otsos please update this file.
+Follow the existing codebase, do not redesign it. 

@@ -4,8 +4,9 @@ $define %type mtp_writer as bounded TL serialisation cursor
 $define %type mtp_reader as bounded TL deserialisation cursor
 $define %type mtp_object as one parsed TL constructor with field offsets
 $define %type mtp_transport as TCP intermediate framing state
-$define %type mtp_pending as one outstanding RPC
+$define %type mtp_pending as one outstanding RPC with an owned retry body
 $define %type mtp_srp as resumable SRP-6a cloud-password derivation state
+$define %type mtp_upload as owned file handle, part buffer and upload state
 $define %type mtp_client as full connection, session and result state
 
 */
@@ -14,6 +15,7 @@ $define %type mtp_client as full connection, session and result state
 
 $space %export mtp_writer_t, mtp_reader_t, mtp_object_t
 $space %export mtp_transport_t, mtp_pending_t, mtp_srp_t
+$space %internal mtp_upload_t
 $space %internal mtp_client
 
 */
@@ -64,9 +66,10 @@ $space %internal mtp_client
 #define MTP_TRANSPORT_MAGIC	0xEEEEEEEEu
 #define MTP_LEN_PREFIX		4
 #define MTP_MAX_FRAME		(4u * 1024u * 1024u)
-#define MTP_MAX_REQUEST		(64u * 1024u)
+#define MTP_UPLOAD_PART_SIZE	(512u * 1024u)
+#define MTP_MAX_REQUEST		(MTP_UPLOAD_PART_SIZE + 1024u)
 #define MTP_MAX_UNPACK		MTP_MAX_FRAME
-#define MTP_MAX_FIELDS		64
+#define MTP_MAX_FIELDS		128
 #define MTP_MAX_DEPTH		24
 #define MTP_OFF_ABSENT		0xFFFFFFFFu
 #define MTP_OFF_FLAG_TRUE	0xFFFFFFFEu
@@ -101,6 +104,23 @@ $space %internal mtp_client
 #define MTP_REQ_TOPIC_HISTORY	13
 #define MTP_REQ_GET_STATE	14
 #define MTP_REQ_GET_DIFFERENCE	15
+#define MTP_REQ_SEARCH_MESSAGES	16
+#define MTP_REQ_EDIT_MESSAGE	17
+#define MTP_REQ_DELETE_MESSAGE	18
+#define MTP_REQ_PROFILE		19
+#define MTP_REQ_MEMBERS		20
+#define MTP_REQ_CHAT_TITLE	21
+#define MTP_REQ_MUTE		22
+#define MTP_REQ_PIN_CHAT		23
+#define MTP_REQ_PIN_MESSAGE	24
+#define MTP_REQ_JOIN		25
+#define MTP_REQ_LEAVE		26
+#define MTP_REQ_SEARCH_PEERS	27
+#define MTP_REQ_EXPORT_AUTH	28
+#define MTP_REQ_IMPORT_AUTH	29
+#define MTP_REQ_PHOTO_FILE	30
+#define MTP_REQ_UPLOAD_PART	31
+#define MTP_REQ_SEND_MEDIA	32
 #define MTP_SRP_MAX_SALT	128
 #define MTP_MAX_DIFFERENCE_CHAIN	16
 
@@ -143,13 +163,33 @@ typedef struct mtp_object {
 } mtp_object_t;
 
 typedef struct mtp_pending {
+	mtp_peer_t	peer;
+	uint8_t		*body;
+	size_t		body_len;
 	int64_t		msg_id;
 	uint32_t	kind;
 	uint64_t	deadline;
 	int64_t		aux;
+	uint32_t	retries;
+	uint32_t	generation;
+	int32_t		offset, topic_id;
+	int		content;
 	int		in_use;
+	int		resend;
 } mtp_pending_t;
 
+typedef struct mtp_upload {
+	mtp_upload_status_t status;
+	lc_md5_ctx	md5;
+	uint8_t		*part;
+	size_t		part_len;
+	int64_t		file_id, random_id;
+	uint64_t	retry_at;
+	int32_t		part_index, parts;
+	int		handle, big, photo, checksum_done, retries;
+	char		mime[96], checksum[LC_MD5_DIGEST_SIZE * 2 + 1];
+	char		caption[MTP_MAX_TEXT];
+} mtp_upload_t;
 
 typedef struct mtp_srp {
 	int			state;
@@ -186,16 +226,21 @@ typedef struct mtp_peer_rights {
 	int		broadcast;
 	int		forbidden;
 	int		can_post;
+	int		can_pin;
 	int		manage_topics;
+	int		change_info;
 	int		banned;
 	int		restricted;
 } mtp_peer_rights_t;
 
 typedef struct mtp_peer_name {
+	mtp_avatar_t	avatar;
 	int64_t		id;
 	int64_t		access_hash;
 	int32_t		kind;
 	char		title[MTP_MAX_NAME];
+	char		username[MTP_MAX_NAME];
+	char		phone[MTP_MAX_PHONE];
 	mtp_peer_rights_t	rights;
 	int		forum;
 	int32_t	last_seen;
@@ -251,20 +296,14 @@ struct mtp_client {
 	int32_t		time_offset;
 	int64_t		last_msg_id;
 	int		init_done;
+	uint64_t	session_recovery_until;
+	int		session_recover;
 
 	mtp_pending_t	pending[MTP_MAX_PENDING];
 	int64_t		ack[MTP_MAX_ACK];
 	int		ack_count;
 	uint64_t	next_ping;
 	int64_t		ping_id;
-
-	uint8_t		last_req[MTP_MAX_REQUEST];
-	size_t		last_req_len;
-	uint32_t	last_req_kind;
-	int64_t		last_req_aux;
-	int64_t		last_req_msg_id;
-	int		last_req_content;
-	int		last_req_resent;
 
 	int		authorized;
 	int64_t		self_id;
@@ -290,13 +329,35 @@ struct mtp_client {
 	mtp_message_t	history[MTP_MAX_HISTORY];
 	int		history_count;
 	mtp_peer_t	history_peer;
+	uint32_t	history_version, history_generation;
+	int32_t		history_topic;
+	int		history_more;
+	char		history_query[MTP_MAX_NAME];
 	mtp_peer_name_t	names[MTP_MAX_PEER_CACHE];
 	int		name_count;
 
 	mtp_forum_topic_t	forum_topics[MTP_MAX_FORUM_TOPICS];
 	int		forum_topic_count;
 	mtp_peer_t	forum_peer;
-	uint32_t	update_version;
+	uint32_t	update_version, dialog_version, refresh_version;
+	mtp_profile_t	profile;
+	mtp_member_t	members[MTP_MAX_MEMBERS];
+	mtp_peer_t	member_peer;
+	int		member_count;
+	mtp_dialog_t	search_peers[128];
+	int		search_peer_count;
+	char		search_query[MTP_MAX_NAME];
+	uint32_t	operation_version, operation_kind;
+	int		operation_error;
+	mtp_upload_t	upload;
+
+	mtp_client_t	*media, *media_owner;
+	mtp_photo_t	requested_photo;
+	uint8_t		*photo_data;
+	size_t		photo_len, photo_cap;
+	int		photo_phase;
+	uint32_t	photo_version;
+	char		photo_error[MTP_MAX_ERROR];
 
 	int32_t		upd_pts;
 	int32_t		upd_qts;
@@ -362,6 +423,7 @@ int		mtp_dc_index_of(int id);
 uint64_t	mtp_now_ms(void);
 int64_t		mtp_unix_time(const mtp_client_t *c);
 int64_t		mtp_unix_time_ns(const mtp_client_t *c, uint32_t *out_nsec);
+int		mtp_sync_time(mtp_client_t *c, int64_t server_time);
 
 int64_t		mtp_next_msg_id(mtp_client_t *c);
 int32_t		mtp_next_seqno(mtp_client_t *c, int content_related);
@@ -405,6 +467,7 @@ mtp_pending_t	*mtp_pending_find(mtp_client_t *c, int64_t msg_id);
 mtp_pending_t	*mtp_pending_kind(mtp_client_t *c, uint32_t kind);
 int		mtp_pending_active(const mtp_client_t *c, uint32_t kind);
 void		mtp_pending_clear(mtp_client_t *c, int64_t msg_id);
+void		mtp_pending_reset(mtp_client_t *c);
 void		mtp_ack_add(mtp_client_t *c, int64_t msg_id);
 int		mtp_flush_acks(mtp_client_t *c);
 int		mtp_handle_frame(mtp_client_t *c, const uint8_t *frame,
@@ -429,10 +492,38 @@ int		mtp_run_queued(mtp_client_t *c);
 int		mtp_send_ping(mtp_client_t *c);
 
 
-int		mtp_resend_last(mtp_client_t *c, int64_t bad_msg_id);
+int		mtp_resend_request(mtp_client_t *c, int64_t bad_msg_id,
+		    int32_t error_code);
+int		mtp_resend_pending(mtp_client_t *c);
+
+int		mtp_upload_step(mtp_client_t *c);
+int		mtp_upload_result(mtp_client_t *c, mtp_pending_t *p,
+		    const mtp_object_t *o);
+int		mtp_upload_rpc_error(mtp_client_t *c, mtp_pending_t *p,
+		    int32_t code, const char *message, int wait);
+void		mtp_upload_error(mtp_client_t *c, mtp_pending_t *p,
+		    const char *message);
+void		mtp_upload_fail(mtp_client_t *c, int error,
+		    const char *message);
+void		mtp_upload_destroy(mtp_client_t *c);
 
 int		mtp_store_load(mtp_client_t *c);
 int		mtp_store_save(const mtp_client_t *c);
+int		mtp_features_result(mtp_client_t *c, mtp_pending_t *p,
+		    const mtp_object_t *o);
+void		mtp_features_error(mtp_client_t *c, mtp_pending_t *p,
+		    const char *message);
+int		mtp_features_step(mtp_client_t *c);
+void		mtp_features_destroy(mtp_client_t *c);
+int		mtp_load_history(mtp_client_t *c, const mtp_peer_t *peer,
+		    int32_t topic_id, int32_t offset_id, int limit,
+		    const char *query);
+int		mtp_cache_result(mtp_client_t *c, const mtp_object_t *o);
+const mtp_peer_name_t *mtp_cached_peer(const mtp_client_t *c,
+		    const mtp_peer_t *peer);
+void		mtp_decode_photo(const mtp_object_t *o, mtp_photo_t *photo);
+int		mtpReadTopic(mtp_client_t *c, const mtp_peer_t *peer,
+		    int32_t topic_id, int32_t max_id);
 void		mtp_store_forget(mtp_client_t *c);
 
 void		mtp_logf(int level, const char *fmt, ...);

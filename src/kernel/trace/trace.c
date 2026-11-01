@@ -444,24 +444,24 @@ trace_apply_config(void)
 	u32		provider;
 	int		enabled;
 
-	g_trace_enabled = cm_get_bool_default("SYSTEM", "Trace",
+	g_trace_enabled = cm_get_bool_default(0, "SYSTEM", "Trace",
 	    "Enabled", 1);
 	g_trace_ring_records = trace_round_ring_records(
-	    (int)cm_get_u32_default("SYSTEM", "Trace", "RingRecords",
+	    (int)cm_get_u32_default(0, "SYSTEM", "Trace", "RingRecords",
 	    TRACE_DEFAULT_RING_RECORDS));
-	g_trace_sample_period = cm_get_u32_default("SYSTEM", "Trace",
+	g_trace_sample_period = cm_get_u32_default(0, "SYSTEM", "Trace",
 	    "SampleEveryTicks", 10);
 	if (g_trace_sample_period == 0) {
 		g_trace_sample_period = 1;
 	}
-	g_trace_stack_depth = cm_get_u32_default("SYSTEM", "Trace",
+	g_trace_stack_depth = cm_get_u32_default(0, "SYSTEM", "Trace",
 	    "StackDepth", 4);
 	if (g_trace_stack_depth > TRACE_RECORD_STACK) {
 		g_trace_stack_depth = TRACE_RECORD_STACK;
 	}
 	for (provider = 0; provider < TRACE_PROVIDER_COUNT; provider++) {
 		name = g_trace_provider_registry_names[provider];
-		enabled = cm_get_bool_default("SYSTEM", "Trace.Providers",
+		enabled = cm_get_bool_default(0, "SYSTEM", "Trace.Providers",
 		    name, 1);
 		g_trace_provider_enabled[provider] = enabled ? 1 : 0;
 	}

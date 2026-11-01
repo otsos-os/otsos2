@@ -19,6 +19,32 @@ $space %export html_doc_append_css, html_doc_stylesheet_link
 
 */
 
+/*
+ * Copyright (c) 2026, otsos team
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
+
 #include <ctype.h>
 #include <html.h>
 #include <stdio.h>
@@ -168,7 +194,7 @@ html_is_void_tag(html_tag_t tag)
 /*
  * Elements whose content is not markup.  Their bodies are consumed verbatim
  * up to the matching close tag, so a "<" inside them never opens an element.
- * STYLE's text is kept and handed to LibCSS; SCRIPT's is discarded.
+ * STYLE and SCRIPT retain their raw source for the embedder.
  *
  * NOSCRIPT is deliberately absent: this engine never runs scripts, so it is
  * exactly the browser noscript content is written for, and that content is
@@ -570,7 +596,7 @@ html_decode_entities(const char *str, size_t len)
 }
 
 static html_node_t *
-html_node_create(html_tag_t tag, const char *tag_name)
+html_node_alloc(html_tag_t tag, const char *tag_name)
 {
 	html_node_t *node;
 
@@ -601,6 +627,114 @@ html_node_add_child(html_node_t *parent, html_node_t *child)
 		parent->first_child = child;
 	}
 	parent->last_child = child;
+}
+
+html_node_t *
+html_node_create(const char *name)
+{
+	const char *p;
+
+	if (name == NULL || strlen(name) >= HTML_TAG_NAME_MAX)
+		return (NULL);
+	if (strcmp(name, "#text") == 0) {
+		return (html_node_alloc(HTML_TAG_TEXT, name));
+	}
+	if (strcmp(name, "#document-fragment") == 0) {
+		return (html_node_alloc(HTML_TAG_UNKNOWN, name));
+	}
+	if (!isalpha((unsigned char)*name))
+		return (NULL);
+	for (p = name; *p != '\0'; p++) {
+		if (!isalnum((unsigned char)*p) && *p != '-' && *p != '_') {
+			return (NULL);
+		}
+	}
+	return (html_node_alloc(html_tag_lookup(name), name));
+}
+
+void
+html_node_detach(html_node_t *node)
+{
+	html_node_t *parent;
+
+	if (node == NULL || node->parent == NULL)
+		return;
+	parent = node->parent;
+	if (node->prev_sibling != NULL) {
+		node->prev_sibling->next_sibling = node->next_sibling;
+	} else
+		parent->first_child = node->next_sibling;
+	if (node->next_sibling != NULL) {
+		node->next_sibling->prev_sibling = node->prev_sibling;
+	} else
+		parent->last_child = node->prev_sibling;
+	node->parent = NULL;
+	node->prev_sibling = NULL;
+	node->next_sibling = NULL;
+}
+
+int
+html_node_append(html_node_t *parent, html_node_t *child)
+{
+	const html_node_t *scan;
+	int depth, subtree_depth, visited;
+
+	if (parent == NULL || child == NULL || parent->tag == HTML_TAG_TEXT) {
+		return (-1);
+	}
+	depth = 0;
+	for (scan = parent; scan != NULL; scan = scan->parent) {
+		if (scan == child || ++depth >= HTML_MAX_DEPTH)
+			return (-1);
+	}
+	subtree_depth = 1;
+	visited = 0;
+	scan = child;
+	while (scan != NULL && ++visited <= HTML_LINK_SCAN_MAX) {
+		if (depth + subtree_depth >= HTML_MAX_DEPTH)
+			return (-1);
+		if (scan->first_child != NULL) {
+			scan = scan->first_child;
+			subtree_depth++;
+			continue;
+		}
+		while (scan != child && scan->next_sibling == NULL) {
+			scan = scan->parent;
+			subtree_depth--;
+		}
+		if (scan == child)
+			break;
+		scan = scan->next_sibling;
+	}
+	if (visited > HTML_LINK_SCAN_MAX)
+		return (-1);
+	html_node_detach(child);
+	html_node_add_child(parent, child);
+	return (0);
+}
+
+int
+html_node_insert_before(html_node_t *parent, html_node_t *child,
+			html_node_t *reference)
+{
+	if (reference == NULL)
+		return (html_node_append(parent, child));
+	if (reference->parent != parent)
+		return (-1);
+	if (child == reference)
+		return (0);
+	if (html_node_append(parent, child) != 0)
+		return (-1);
+	html_node_detach(child);
+	child->parent = parent;
+	child->prev_sibling = reference->prev_sibling;
+	child->next_sibling = reference;
+	if (reference->prev_sibling != NULL)
+		reference->prev_sibling->next_sibling = child;
+	else
+		parent->first_child = child;
+	reference->prev_sibling = child;
+	return (0);
 }
 
 static void
@@ -776,7 +910,7 @@ html_node_text(const html_node_t *node)
 	return (out);
 }
 
-static void
+void
 html_node_free(html_node_t *node)
 {
 	html_node_t	*child, *next_child;
@@ -1030,7 +1164,7 @@ html_parse(const char *source, size_t len)
 	}
 	memset(doc, 0, sizeof(html_doc_t));
 
-	doc->root = html_node_create(HTML_TAG_HTML, "html");
+	doc->root = html_node_alloc(HTML_TAG_HTML, "html");
 	if (doc->root == NULL) {
 		free(doc);
 		return (NULL);
@@ -1130,7 +1264,7 @@ html_parse(const char *source, size_t len)
 				char *lit = html_decode_entities(lit_start,
 				    (size_t)(p - lit_start));
 				if (lit != NULL) {
-					html_node_t *tn = html_node_create(
+					html_node_t *tn = html_node_alloc(
 					    HTML_TAG_TEXT, "#text");
 					if (tn != NULL) {
 						tn->text = lit;
@@ -1176,7 +1310,7 @@ html_parse(const char *source, size_t len)
 				}
 			}
 
-			html_node_t *elem = html_node_create(tag_type, tag_name);
+			html_node_t *elem = html_node_alloc(tag_type, tag_name);
 			if (elem == NULL) {
 				/* Out of memory: skip the tag, keep going. */
 				while (p < end && *p != '>') {
@@ -1267,6 +1401,23 @@ html_parse(const char *source, size_t len)
 				p++;
 			}
 
+			/* The parser's root is already the HTML document element. */
+			if (tag_type == HTML_TAG_HTML) {
+				html_attr_t *attribute;
+
+				for (attribute = elem->attrs; attribute;
+				     attribute = attribute->next) {
+					if (html_node_get_attr(
+						doc->root, attribute->name) ==
+					    NULL) {
+						html_node_set_attr(
+						    doc->root, attribute->name,
+						    attribute->value);
+					}
+				}
+				html_node_free(elem);
+				continue;
+			}
 			html_node_add_child(current, elem);
 
 			if (tag_type == HTML_TAG_BASE && doc->base_url == NULL) {
@@ -1334,56 +1485,58 @@ html_parse(const char *source, size_t len)
 			 * not markup.
 			 */
 			if (html_is_raw_text(tag_type) && !is_self_closing) {
-				char close_str[HTML_TAG_NAME_MAX + 4];
-				const char *body_start = p;
-				size_t close_len;
+				const char *body_start, *close_end;
+				char *raw;
+				html_node_t *tn;
+				size_t body_len;
 
-				close_str[0] = '<';
-				close_str[1] = '/';
-				memcpy(close_str + 2, tag_name, tag_len);
-				close_str[2 + tag_len] = '>';
-				close_str[3 + tag_len] = '\0';
-				close_len = tag_len + 3;
-
+				body_start = p;
+				close_end = end;
 				while (p < end) {
-					if ((size_t)(end - p) >= close_len &&
-					    strncasecmp(p, close_str,
-					    close_len) == 0) {
+					if ((size_t)(end - p) >= tag_len + 3 &&
+					    p[0] == '<' && p[1] == '/' &&
+					    strncasecmp(p + 2, tag_name,
+							tag_len) == 0 &&
+					    (p[2 + tag_len] == '>' ||
+					     isspace((unsigned char)
+							 p[2 + tag_len]))) {
+						close_end = p + 2 + tag_len;
+						while (close_end < end &&
+						       *close_end != '>') {
+							close_end++;
+						}
+						if (close_end < end)
+							close_end++;
 						break;
 					}
 					p++;
 				}
-				if ((tag_type == HTML_TAG_TEXTAREA ||
-				    tag_type == HTML_TAG_STYLE) &&
-				    p > body_start) {
-					char *raw = html_decode_entities(
-					    body_start,
-					    (size_t)(p - body_start));
+				body_len = (size_t)(p - body_start);
+				if (tag_type == HTML_TAG_STYLE ||
+				    tag_type == HTML_TAG_SCRIPT) {
+					/* RAWTEXT does not decode HTML entities. */
+					raw = malloc(body_len + 1);
 					if (raw != NULL) {
-						if (tag_type ==
-						    HTML_TAG_STYLE) {
-							free(elem->text);
-							elem->text = raw;
-						} else {
-							html_node_t *tn =
-							    html_node_create(
-							    HTML_TAG_TEXT,
-							    "#text");
-							if (tn != NULL) {
-								tn->text =
-								    raw;
-								html_node_add_child(
-								    elem,
-								    tn);
-							} else {
-								free(raw);
-							}
-						}
+						memcpy(raw, body_start,
+						       body_len);
+						raw[body_len] = '\0';
+						free(elem->text);
+						elem->text = raw;
+					}
+				} else if (tag_type == HTML_TAG_TEXTAREA) {
+					raw = html_decode_entities(body_start,
+								   body_len);
+					tn = html_node_alloc(HTML_TAG_TEXT,
+							     "#text");
+					if (raw != NULL && tn != NULL) {
+						tn->text = raw;
+						html_node_add_child(elem, tn);
+					} else {
+						free(raw);
+						html_node_free(tn);
 					}
 				}
-				if (p < end) {
-					p += close_len;
-				}
+				p = close_end;
 				continue;
 			}
 
@@ -1434,7 +1587,9 @@ html_parse(const char *source, size_t len)
 				 */
 				if (!only_spaces ||
 				    html_in_preformatted(current)) {
-					html_node_t *text_node = html_node_create(HTML_TAG_TEXT, "#text");
+					html_node_t *text_node =
+					    html_node_alloc(HTML_TAG_TEXT,
+							    "#text");
 					if (text_node != NULL) {
 						text_node->text = decoded;
 						html_node_add_child(current, text_node);

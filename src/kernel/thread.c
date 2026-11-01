@@ -1,3 +1,140 @@
+/* !DEFINES!
+
+$define %type u64 as 64 bit unsigned
+$define %type u32 as 32 bit unsigned
+$define %type int as 32 bit signed
+$define %type thread_t as struct with per-thread CPU context, stack, state
+$define %type thread_snapshot_t as copied thread identity and placement
+$define %type process_t as struct with process control block
+$define %type registers_t as struct with CPU register snapshot
+$define %type cpu_context_t as struct with saved CPU registers
+$define %type fpu_context_t as aligned 512 byte FXSAVE image
+$define %type u8 as 8 bit unsigned
+$define %const THREAD_JOIN_SPINS as bound on thread_join waits
+
+$define %func thread_rdmsr as function with args u32 msr
+$define %func thread_wrmsr as procedure with args u32 msr, u64 value
+$define %func thread_link as procedure with args process_t *proc, thread_t *td
+$define %func thread_unlink as procedure with args thread_t *td
+$define %func thread_fpu_init_context as procedure with args fpu_context_t *ctx
+$define %func thread_fpu_save as procedure with args thread_t *td
+$define %func thread_release_hook as procedure with args entity_id_t id
+$define %func thread_lock as procedure with args void
+$define %func thread_unlock as procedure with args void
+$define %func thread_lock_held as function with args void
+$define %func thread_state_set as procedure with args thread_t *td,
+	process_state_t state
+$define %func thread_state_get as function with args thread_t *td
+$define %func thread_runq_enqueue as procedure with args thread_t *td
+$define %func thread_runq_remove as procedure with args thread_t *td
+$define %func thread_runq_head as function with args void
+$define %func thread_waitq_hash as function with args void *channel
+$define %func thread_waitq_insert as procedure with args thread_t *td, void
+	*channel
+$define %func thread_waitq_remove as procedure with args thread_t *td
+$define %func thread_sleep_insert as procedure with args thread_t *td, u64
+	deadline
+$define %func thread_sleep_remove as procedure with args thread_t *td
+$define %func thread_sleep_enqueue as procedure with args thread_t *td, void
+	*channel, u64 deadline
+$define %func thread_sleep_dequeue as procedure with args thread_t *td
+$define %func thread_wake_unit as procedure with args thread_t *td
+$define %func thread_wake_channel as function with args void *channel, int one
+$define %func thread_wake_deadlines as function with args u64 now
+$define %func thread_wake_sleeping as procedure with args process_t *proc
+$define %func thread_mark_dead as procedure with args thread_t *td
+$define %func thread_has_dead as function with args void
+$define %func thread_retired_dead as procedure with args void
+$define %func thread_init as procedure with args void
+$define %func thread_is_initialized as function with args void
+$define %func thread_alloc as function with args void
+$define %func thread_create_suspended as function with args process_t *proc, u64
+	rip, u64 rsp, u64 cs, u64 ss
+$define %func thread_publish as function with args thread_t *td
+$define %func thread_create as function with args process_t *proc, u64 rip, u64
+	rsp, u64 cs, u64 ss
+$define %func thread_current as function with args void
+$define %func thread_set_current as procedure with args thread_t *td
+$define %func thread_save_context as procedure with args thread_t *td,
+	registers_t *regs
+$define %func thread_load_context as procedure with args thread_t *td,
+	registers_t *regs
+$define %func thread_load_fpu_context as procedure with args thread_t *td
+$define %func thread_copy_fpu_context as procedure with args thread_t *dst,
+	thread_t *src
+$define %func thread_get_by_proc as function with args process_t *proc
+$define %func thread_get as function with args u32 tid
+$define %func thread_snapshot_get as function with args entity_id_t, u32,
+	entity_id_t, thread_snapshot_t *
+$define %func thread_snapshot_list as function with args entity_id_t, u32,
+	thread_snapshot_t *, u32, u32 *
+$define %func thread_snapshot_copy as procedure with args thread_t *,
+	thread_snapshot_t *
+$define %func thread_destroy as procedure with args thread_t *td
+$define %func thread_clear_tid_address as procedure with args thread_t *td
+$define %func thread_exit as procedure with args int code
+$define %func thread_join as function with args u32 tid, int *status
+$define %func thread_count_alive as function with args process_t *proc
+$define %func thread_kill_all as procedure with args process_t *proc
+
+*/
+
+/* !SPACE!
+
+$space %internal thread_rdmsr
+$space %internal thread_wrmsr
+$space %internal thread_link
+$space %internal thread_unlink
+$space %internal thread_fpu_init_context
+$space %internal thread_fpu_save
+$space %internal thread_release_hook
+$space %export thread_lock
+$space %export thread_unlock
+$space %export thread_lock_held
+$space %export thread_state_set
+$space %export thread_state_get
+$space %export thread_runq_enqueue
+$space %export thread_runq_remove
+$space %export thread_runq_head
+$space %internal thread_waitq_hash
+$space %internal thread_waitq_insert
+$space %internal thread_waitq_remove
+$space %internal thread_sleep_insert
+$space %internal thread_sleep_remove
+$space %export thread_sleep_enqueue
+$space %export thread_sleep_dequeue
+$space %export thread_wake_unit
+$space %export thread_wake_channel
+$space %export thread_wake_deadlines
+$space %export thread_wake_sleeping
+$space %export thread_mark_dead
+$space %export thread_has_dead
+$space %export thread_retired_dead
+$space %export thread_init
+$space %export thread_is_initialized
+$space %export thread_alloc
+$space %export thread_create_suspended
+$space %export thread_publish
+$space %export thread_create
+$space %export thread_current
+$space %export thread_set_current
+$space %export thread_save_context
+$space %export thread_load_context
+$space %export thread_load_fpu_context
+$space %export thread_copy_fpu_context
+$space %export thread_get_by_proc
+$space %export thread_get
+$space %export thread_snapshot_get, thread_snapshot_list
+$space %internal thread_snapshot_copy
+$space %export thread_destroy
+$space %export thread_clear_tid_address
+$space %export thread_exit
+$space %export thread_join
+$space %export thread_count_alive
+$space %export thread_kill_all
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -24,75 +161,13 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* !DEFINES!
-
-$define %type u64 as 64 bit unsigned
-$define %type u32 as 32 bit unsigned
-$define %type int as 32 bit signed
-$define %type thread_t as struct with per-thread CPU context, stack, state
-$define %type process_t as struct with process control block
-$define %type registers_t as struct with CPU register snapshot
-$define %type cpu_context_t as struct with saved CPU registers
-$define %type fpu_context_t as aligned 512 byte FXSAVE image
-$define %type u8 as 8 bit unsigned
-
-$define %func thread_init as procedure with args void
-$define %func thread_alloc as function with args void
-$define %func thread_create as function with args process_t *, u64, u64, u64, u64
-$define %func thread_current as function with args void
-$define %func thread_set_current as procedure with args thread_t *
-$define %func thread_save_context as procedure with args thread_t *, registers_t *
-$define %func thread_load_context as procedure with args thread_t *, registers_t *
-$define %func thread_load_fpu_context as procedure with args thread_t *
-$define %func thread_copy_fpu_context as procedure with args thread_t *, thread_t *
-$define %func thread_get_by_proc as function with args process_t *
-$define %func thread_get as function with args u32
-$define %func thread_destroy as procedure with args thread_t *
-$define %func thread_is_initialized as function with args void
-$define %func thread_exit as procedure with args int
-$define %func thread_join as function with args u32, int *
-$define %func thread_count_alive as function with args process_t *
-$define %func thread_kill_all as procedure with args process_t *
-$define %func thread_fpu_init_context as procedure with args fpu_context_t *
-$define %func thread_fpu_save as procedure with args thread_t *
-$define %func thread_link as procedure with args process_t *, thread_t *
-$define %func thread_unlink as procedure with args thread_t *
-$define %func thread_release_hook as procedure with args entity id
-$define %func thread_mark_dead as procedure with args thread_t *
-$define %func thread_has_dead as function with args void
-$define %func thread_retired_dead as procedure with args void
-$define %func thread_lock as procedure with args void
-$define %func thread_unlock as procedure with args void
-$define %func thread_lock_held as function with args void
-$define %func thread_state_set as procedure with args thread_t *, process_state_t
-$define %func thread_state_get as function with args thread_t *
-$define %const THREAD_JOIN_SPINS as bound on thread_join waits
-
-*/
-
-/* !SPACE!
-
-$space %internal thread_init, thread_alloc
-$space %internal thread_link, thread_unlink
-$space %export thread_create, thread_current, thread_set_current
-$space %export thread_save_context, thread_load_context
-$space %export thread_load_fpu_context, thread_copy_fpu_context
-$space %export thread_get_by_proc, thread_get, thread_destroy
-$space %export thread_is_initialized
-$space %export thread_exit, thread_join
-$space %export thread_count_alive, thread_kill_all
-$space %internal thread_fpu_init_context, thread_fpu_save
-$space %internal thread_release_hook
-$space %export thread_mark_dead, thread_has_dead, thread_retired_dead
-$space %export thread_lock, thread_unlock, thread_lock_held
-$space %export thread_state_set, thread_state_get
-
-*/
-
 #include <kernel/apc.h>
+#include <kernel/futex.h>
 #include <kernel/gdt.h>
 #include <kernel/process.h>
 #include <kernel/thread.h>
+#include <kernel/io/io.h>
+#include <kernel/useraddr.h>
 #include <kernel/event/event.h>
 #include <kernel/entity/entity.h>
 #include <kernel/smp/smp.h>
@@ -100,8 +175,8 @@ $space %export thread_state_set, thread_state_get
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 #include <mm/kmem.h>
+#include <mm/vm/vm_map.h>
 
-extern void	futex_wake_all(u64 uaddr);
 #define	THREAD_JOIN_SPINS	100000
 
 #define	MSR_FS_BASE	0xC0000100
@@ -134,11 +209,21 @@ static int	thread_initialized = 0;
 static volatile int	thread_dead_pending;
 static spin_t	thread_spin = SPIN_INITIALIZER("thread", LO_THREAD);
 
-static void	thread_link(process_t *proc, thread_t *td);
-static void	thread_unlink(thread_t *td);
-static void	thread_fpu_init_context(fpu_context_t *ctx);
-static void	thread_fpu_save(thread_t *td);
-static void	thread_release_hook(entity_id_t id);
+static thread_t	*thread_runq_head_ptr;
+static thread_t	*thread_runq_tail_ptr;
+static thread_t	*thread_waitq[THREAD_WAITQ_BUCKETS];
+static thread_t	*thread_sleep_head;
+
+static void
+thread_link(process_t *proc, thread_t *td);
+static void
+thread_unlink(thread_t *td);
+static void
+thread_fpu_init_context(fpu_context_t *ctx);
+static void
+thread_fpu_save(thread_t *td);
+static void
+thread_release_hook(entity_id_t id);
 
 void
 thread_lock(void)
@@ -177,15 +262,259 @@ thread_state_get(thread_t *td)
 }
 
 void
+thread_runq_enqueue(thread_t *td)
+{
+	if (!td || td->rq_queued) {
+		return;
+	}
+	td->rq_next = NULL;
+	if (thread_runq_tail_ptr != NULL) {
+		thread_runq_tail_ptr->rq_next = td;
+	} else {
+		thread_runq_head_ptr = td;
+	}
+	thread_runq_tail_ptr = td;
+	td->rq_queued = 1;
+}
+
+void
+thread_runq_remove(thread_t *td)
+{
+	thread_t	*cur;
+	thread_t	*prev;
+
+	if (!td || !td->rq_queued) {
+		return;
+	}
+	prev = NULL;
+	cur = thread_runq_head_ptr;
+	while (cur != NULL && cur != td) {
+		prev = cur;
+		cur = cur->rq_next;
+	}
+	if (cur == td) {
+		if (prev != NULL) {
+			prev->rq_next = td->rq_next;
+		} else {
+			thread_runq_head_ptr = td->rq_next;
+		}
+		if (thread_runq_tail_ptr == td) {
+			thread_runq_tail_ptr = prev;
+		}
+	}
+	td->rq_next = NULL;
+	td->rq_queued = 0;
+}
+
+thread_t *
+thread_runq_head(void)
+{
+	return (thread_runq_head_ptr);
+}
+
+static u32
+thread_waitq_hash(void *channel)
+{
+	return ((u32)(((u64)channel >> 4) & (THREAD_WAITQ_BUCKETS - 1)));
+}
+
+static void
+thread_waitq_insert(thread_t *td, void *channel)
+{
+	u32	bucket;
+
+	bucket = thread_waitq_hash(channel);
+	td->wq_bucket = bucket;
+	td->wq_prev = NULL;
+	td->wq_next = thread_waitq[bucket];
+	if (thread_waitq[bucket] != NULL) {
+		thread_waitq[bucket]->wq_prev = td;
+	}
+	thread_waitq[bucket] = td;
+	td->wq_queued = 1;
+}
+
+static void
+thread_waitq_remove(thread_t *td)
+{
+	u32	bucket;
+
+	if (!td->wq_queued) {
+		return;
+	}
+	bucket = td->wq_bucket;
+	if (td->wq_prev != NULL) {
+		td->wq_prev->wq_next = td->wq_next;
+	} else if (thread_waitq[bucket] == td) {
+		thread_waitq[bucket] = td->wq_next;
+	}
+	if (td->wq_next != NULL) {
+		td->wq_next->wq_prev = td->wq_prev;
+	}
+	td->wq_next = NULL;
+	td->wq_prev = NULL;
+	td->wq_queued = 0;
+}
+
+static void
+thread_sleep_insert(thread_t *td, u64 deadline)
+{
+	thread_t	*cur;
+	thread_t	*prev;
+
+	td->sleep_target_ticks = deadline;
+	td->sleep_queued = 1;
+	prev = NULL;
+	cur = thread_sleep_head;
+	while (cur != NULL && cur->sleep_target_ticks <= deadline) {
+		prev = cur;
+		cur = cur->sleep_next;
+	}
+	td->sleep_prev = prev;
+	td->sleep_next = cur;
+	if (prev != NULL) {
+		prev->sleep_next = td;
+	} else {
+		thread_sleep_head = td;
+	}
+	if (cur != NULL) {
+		cur->sleep_prev = td;
+	}
+}
+
+static void
+thread_sleep_remove(thread_t *td)
+{
+	if (!td->sleep_queued) {
+		return;
+	}
+	if (td->sleep_prev != NULL) {
+		td->sleep_prev->sleep_next = td->sleep_next;
+	} else if (thread_sleep_head == td) {
+		thread_sleep_head = td->sleep_next;
+	}
+	if (td->sleep_next != NULL) {
+		td->sleep_next->sleep_prev = td->sleep_prev;
+	}
+	td->sleep_next = NULL;
+	td->sleep_prev = NULL;
+	td->sleep_queued = 0;
+	td->sleep_target_ticks = 0;
+}
+
+void
+thread_sleep_enqueue(thread_t *td, void *channel, u64 deadline)
+{
+	__atomic_store_n(&td->wait_channel, channel, __ATOMIC_RELEASE);
+	thread_waitq_insert(td, channel);
+	if (deadline != 0) {
+		thread_sleep_insert(td, deadline);
+	}
+	thread_state_set(td, PROC_STATE_SLEEPING);
+}
+
+void
+thread_sleep_dequeue(thread_t *td)
+{
+	thread_sleep_remove(td);
+	thread_waitq_remove(td);
+	__atomic_store_n(&td->wait_channel, NULL, __ATOMIC_RELEASE);
+}
+
+void
+thread_wake_unit(thread_t *td)
+{
+	thread_sleep_dequeue(td);
+	thread_state_set(td, PROC_STATE_RUNNABLE);
+	thread_runq_enqueue(td);
+}
+
+int
+thread_wake_channel(void *channel, int one)
+{
+	thread_t	*td;
+	thread_t	*next;
+	u32		bucket;
+	int		woken;
+
+	if (channel == NULL) {
+		return (0);
+	}
+	woken = 0;
+	bucket = thread_waitq_hash(channel);
+	thread_lock();
+	for (td = thread_waitq[bucket]; td != NULL; td = next) {
+		next = td->wq_next;
+		if (__atomic_load_n(&td->wait_channel, __ATOMIC_ACQUIRE) !=
+			channel) {
+			continue;
+		}
+		thread_wake_unit(td);
+		woken++;
+		if (one) {
+			break;
+		}
+	}
+	thread_unlock();
+	return (woken);
+}
+
+int
+thread_wake_deadlines(u64 now)
+{
+	thread_t	*td;
+	int		woken;
+
+	woken = 0;
+	thread_lock();
+	while ((td = thread_sleep_head) != NULL &&
+		td->sleep_target_ticks != 0 && td->sleep_target_ticks <= now) {
+		thread_wake_unit(td);
+		woken++;
+	}
+	thread_unlock();
+	return (woken);
+}
+
+void
+thread_wake_sleeping(process_t *proc)
+{
+	thread_t	*td;
+	thread_t	*next;
+
+	if (!proc) {
+		return;
+	}
+	thread_lock();
+	for (td = proc->thread_list; td != NULL; td = next) {
+		next = td->next;
+		if (td->used && thread_state_get(td) == PROC_STATE_SLEEPING) {
+			thread_wake_unit(td);
+		}
+	}
+	thread_unlock();
+}
+
+void
 thread_mark_dead(thread_t *td)
 {
 	if (!td) {
 		return;
 	}
-	thread_state_set(td, PROC_STATE_TERMINATED);
-	if (__atomic_load_n(&td->running_cpu, __ATOMIC_ACQUIRE) >= 0) {
-		__atomic_fetch_add(&thread_dead_pending, 1, __ATOMIC_RELAXED);
+	thread_lock();
+	if (io_thread_defer_retirement(td, td->exit_code)) {
+		thread_unlock();
+		return;
 	}
+	if (thread_state_get(td) != PROC_STATE_TERMINATED) {
+		if (__atomic_load_n(&td->running_cpu, __ATOMIC_ACQUIRE) >= 0) {
+			__atomic_fetch_add(&thread_dead_pending, 1,
+				__ATOMIC_RELAXED);
+		}
+		thread_state_set(td, PROC_STATE_TERMINATED);
+	}
+	thread_runq_remove(td);
+	thread_unlock();
 }
 
 int
@@ -205,7 +534,7 @@ thread_retired_dead(void)
 			return;
 		}
 		if (__atomic_compare_exchange_n(&thread_dead_pending, &cur,
-		    cur - 1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+			    cur - 1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
 			return;
 		}
 	}
@@ -234,7 +563,7 @@ thread_fpu_init_context(fpu_context_t *ctx)
 static void
 thread_fpu_save(thread_t *td)
 {
-	__asm__ volatile("fxsave64 %0" : "=m"(td->fpu_context) :: "memory");
+	__asm__ volatile("fxsave64 %0" : "=m"(td->fpu_context)::"memory");
 	td->fpu_valid = 1;
 }
 
@@ -259,15 +588,15 @@ thread_init(void)
 {
 	printk("[THREAD] Initializing thread subsystem...\n");
 	memset(thread_table, 0, sizeof(thread_table));
-	entity_meta_register(ENTITY_ARCH_THREAD, &thread_block.meta,
-	    0, MAX_THREADS);
-	entity_arch_release_register(ENTITY_ARCH_THREAD,
-	    thread_release_hook);
+	entity_meta_register(ENTITY_ARCH_THREAD, &thread_block.meta, 0,
+		MAX_THREADS);
+	entity_arch_release_register(ENTITY_ARCH_THREAD, thread_release_hook);
 	next_tid = 1;
 	smp_set_current_thread(NULL);
 	thread_initialized = 1;
 	printk("[THREAD] Thread table initialized "
-	    "(%d slots)\n", MAX_THREADS);
+	       "(%d slots)\n",
+		MAX_THREADS);
 }
 
 int
@@ -279,14 +608,13 @@ thread_is_initialized(void)
 thread_t *
 thread_alloc(void)
 {
-	int		i;
-	int		entity_ready;
 	thread_t	*td;
+	int i, entity_ready;
 
 	entity_ready = entity_is_initialized();
 	for (i = 0; i < MAX_THREADS; i++) {
 		if (entity_ready &&
-		    entity_slot_used(ENTITY_ARCH_THREAD, (u32)i)) {
+			entity_slot_used(ENTITY_ARCH_THREAD, (u32)i)) {
 			continue;
 		}
 		thread_lock();
@@ -307,7 +635,7 @@ thread_alloc(void)
 }
 
 thread_t *
-thread_create(process_t *proc, u64 rip, u64 rsp, u64 cs, u64 ss)
+thread_create_suspended(process_t *proc, u64 rip, u64 rsp, u64 cs, u64 ss)
 {
 	thread_t	*td;
 	u8		*kstack;
@@ -325,24 +653,27 @@ thread_create(process_t *proc, u64 rip, u64 rsp, u64 cs, u64 ss)
 	kstack = (u8 *)kmem_alloc_aligned(KERNEL_STACK_SIZE, 16);
 	if (!kstack) {
 		printk("[THREAD] Error: failed to allocate "
-		    "kernel stack\n");
+		       "kernel stack\n");
+		thread_lock();
 		td->used = 0;
+		thread_unlock();
 		return (NULL);
 	}
 	memset(kstack, 0, KERNEL_STACK_SIZE);
 
 	td->proc = proc;
-	td->state = PROC_STATE_EMBRYO;
+	thread_state_set(td, PROC_STATE_EMBRYO);
 	td->kernel_stack = (u64)(kstack + KERNEL_STACK_SIZE);
 
 	memset(&td->context, 0, sizeof(cpu_context_t));
 	td->context.rip = rip;
 	td->context.cs = cs;
 	td->context.rflags = 0x202;
-	if ((cs & 3) == 3)
+	if ((cs & 3) == 3) {
 		td->context.rsp = rsp - 8;
-	else
+	} else {
 		td->context.rsp = rsp;
+	}
 	td->context.ss = ss;
 
 	td->wait_channel = NULL;
@@ -364,15 +695,16 @@ thread_create(process_t *proc, u64 rip, u64 rsp, u64 cs, u64 ss)
 		char	name[64];
 
 		td->entity = entity_attach(ENTITY_ARCH_THREAD,
-		    (u32)(td - thread_table), 0, proc->pid, proc->uid,
-		    proc->gid, proc->euid, proc->egid,
-		    proc->kusr_auth);
+			(u32)(td - thread_table), 0, proc->pid, proc->uid,
+			proc->gid, proc->euid, proc->egid, proc->kusr_auth);
 		if (td->entity == 0) {
 			printk("[THREAD] Error: entity attach failed "
-			    "for tid=%d (slot %d)\n", td->tid,
-			    (int)(td - thread_table));
+			       "for tid=%d (slot %d)\n",
+				td->tid, (int)(td - thread_table));
 			kmem_free(kstack);
+			thread_lock();
 			td->used = 0;
+			thread_unlock();
 			return (NULL);
 		}
 		snprintf(name, sizeof(name), "/Entity/Thread/%u", td->tid);
@@ -382,11 +714,52 @@ thread_create(process_t *proc, u64 rip, u64 rsp, u64 cs, u64 ss)
 	thread_lock();
 	thread_link(proc, td);
 	thread_unlock();
-	thread_state_set(td, PROC_STATE_RUNNABLE);
 
 	printk("[THREAD] Created thread tid=%d for PID %d "
-	    "rip=%p\n", td->tid, proc->pid, (void *)rip);
+	       "rip=%p\n",
+		td->tid, proc->pid, (void *)rip);
 
+	return (td);
+}
+
+int
+thread_publish(thread_t *td)
+{
+	int error;
+
+	if (td == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	thread_lock();
+	error = 0;
+	if (!td->used || td->proc == NULL ||
+		__atomic_load_n(&td->proc->resources_closing,
+			__ATOMIC_ACQUIRE) != 0) {
+		error = -API_ERR_BAD_HANDLE;
+	} else if (thread_state_get(td) != PROC_STATE_EMBRYO || td->rq_queued ||
+		   td->running_cpu >= 0 || td->retiring) {
+		error = -API_ERR_BUSY;
+	} else {
+		thread_state_set(td, PROC_STATE_RUNNABLE);
+		thread_runq_enqueue(td);
+	}
+	thread_unlock();
+	return (error);
+}
+
+thread_t *
+thread_create(process_t *proc, u64 rip, u64 rsp, u64 cs, u64 ss)
+{
+	thread_t *td;
+
+	td = thread_create_suspended(proc, rip, rsp, cs, ss);
+	if (td == NULL) {
+		return (NULL);
+	}
+	if (thread_publish(td) != 0) {
+		thread_destroy(td);
+		return (NULL);
+	}
 	return (td);
 }
 
@@ -511,6 +884,7 @@ thread_load_context(thread_t *td, registers_t *regs)
 	regs->rflags = td->context.rflags;
 	regs->rsp = td->context.rsp;
 	regs->ss = td->context.ss;
+	regs->err_code = 0;
 	thread_wrmsr(MSR_FS_BASE, td->fs_base);
 	thread_load_fpu_context(td);
 }
@@ -526,7 +900,7 @@ thread_load_fpu_context(thread_t *td)
 		thread_fpu_init_context(&td->fpu_context);
 		td->fpu_valid = 1;
 	}
-	__asm__ volatile("fxrstor64 %0" :: "m"(td->fpu_context) : "memory");
+	__asm__ volatile("fxrstor64 %0" ::"m"(td->fpu_context) : "memory");
 }
 
 void
@@ -566,14 +940,93 @@ thread_get(u32 tid)
 	td = NULL;
 	thread_lock();
 	for (i = 0; i < MAX_THREADS; i++) {
-		if (thread_table[i].used &&
-		    thread_table[i].tid == tid) {
+		if (thread_table[i].used && thread_table[i].tid == tid) {
 			td = &thread_table[i];
 			break;
 		}
 	}
 	thread_unlock();
 	return (td);
+}
+
+static void
+thread_snapshot_copy(thread_t *td, thread_snapshot_t *snapshot)
+{
+	memset(snapshot, 0, sizeof(*snapshot));
+	snapshot->process_entity = td->proc->entity;
+	snapshot->entity = td->entity;
+	snapshot->tid = td->tid;
+	snapshot->state = thread_state_get(td);
+	snapshot->cpu = td->running_cpu;
+}
+
+int
+thread_snapshot_get(entity_id_t process_entity, u32 tid,
+    entity_id_t identity, thread_snapshot_t *snapshot)
+{
+	thread_t	*td;
+	u32		index;
+	int		ret;
+
+	if (snapshot == NULL || process_entity == 0 || tid == 0) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	memset(snapshot, 0, sizeof(*snapshot));
+	ret = -API_ERR_NOT_FOUND;
+	smp_lock();
+	thread_lock();
+	for (index = 0; index < MAX_THREADS; index++) {
+		td = &thread_table[index];
+		if (!td->used || td->proc == NULL || td->tid != tid ||
+		    td->proc->entity != process_entity || td->entity == 0 ||
+		    (identity != 0 && td->entity != identity) ||
+		    td->state == PROC_STATE_UNUSED ||
+		    td->state == PROC_STATE_EMBRYO ||
+		    td->state == PROC_STATE_TERMINATED) {
+			continue;
+		}
+		thread_snapshot_copy(td, snapshot);
+		ret = 0;
+		break;
+	}
+	thread_unlock();
+	smp_unlock();
+	return (ret);
+}
+
+int
+thread_snapshot_list(entity_id_t process_entity, u32 start,
+    thread_snapshot_t *entries, u32 maximum, u32 *count)
+{
+	thread_t	*td;
+	u32		index, seen;
+
+	if (process_entity == 0 || count == NULL ||
+	    (maximum != 0 && entries == NULL)) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	*count = 0;
+	seen = 0;
+	smp_lock();
+	thread_lock();
+	for (index = 0; index < MAX_THREADS && *count < maximum; index++) {
+		td = &thread_table[index];
+		if (!td->used || td->proc == NULL ||
+		    td->proc->entity != process_entity || td->entity == 0 ||
+		    td->state == PROC_STATE_UNUSED ||
+		    td->state == PROC_STATE_EMBRYO ||
+		    td->state == PROC_STATE_TERMINATED) {
+			continue;
+		}
+		if (seen++ < start) {
+			continue;
+		}
+		thread_snapshot_copy(td, &entries[*count]);
+		(*count)++;
+	}
+	thread_unlock();
+	smp_unlock();
+	return (0);
 }
 
 void
@@ -585,23 +1038,35 @@ thread_destroy(thread_t *td)
 	if (!td || !td->used) {
 		return;
 	}
-	if (td == thread_current() || td->running_cpu >= 0) {
+	if (td == thread_current() || td->running_cpu >= 0 ||
+		smp_thread_is_current_anywhere(td)) {
 		printk("[THREAD] Error: refusing to destroy tid=%d "
-		    "still on CPU %d\n", td->tid, td->running_cpu);
+		       "still on CPU %d\n",
+			td->tid, td->running_cpu);
 		return;
 	}
 
-	apc_flush_thread(td);
-
 	thread_lock();
-	if (!td->used || td->running_cpu >= 0) {
+	if (!td->used || td->running_cpu >= 0 || td->retiring) {
 		thread_unlock();
 		return;
 	}
+	if (io_thread_defer_retirement(td, td->exit_code)) {
+		thread_unlock();
+		return;
+	}
+	td->retiring = 1;
+	thread_state_set(td, PROC_STATE_TERMINATED);
+	thread_runq_remove(td);
+	thread_sleep_dequeue(td);
 	thread_unlink(td);
 	entity = td->entity;
-	kstack_base = td->kernel_stack ?
-	    (u8 *)(td->kernel_stack - KERNEL_STACK_SIZE) : NULL;
+	kstack_base = td->kernel_stack
+			      ? (u8 *)(td->kernel_stack - KERNEL_STACK_SIZE)
+			      : NULL;
+	thread_unlock();
+	apc_flush_thread(td);
+	thread_lock();
 	memset(td, 0, sizeof(thread_t));
 	td->apc_head = -1;
 	td->running_cpu = -1;
@@ -613,6 +1078,26 @@ thread_destroy(thread_t *td)
 	if (entity != 0) {
 		entity_destroy(entity);
 	}
+}
+
+void
+thread_clear_tid_address(thread_t *td)
+{
+	u64	address;
+
+	address = td->tid_address;
+	if (address == 0) {
+		return;
+	}
+	td->tid_address = 0;
+	if (is_user_address((void *)address, sizeof(u32)) &&
+		(user_range_fault_in((void *)address, sizeof(u32), 1) ||
+			(vm_cow_fault(address, 0x3) == 0 &&
+				user_range_fault_in((void *)address,
+					sizeof(u32), 1)))) {
+		*(u32 *)address = 0;
+	}
+	futex_wake_all(address);
 }
 
 void
@@ -628,23 +1113,15 @@ thread_exit(int code)
 
 	proc = td->proc;
 
-	printk("[THREAD] tid=%d (PID %d) exiting code=%d\n",
-	    td->tid, proc ? (int)proc->pid : 0, code);
+	printk("[THREAD] tid=%d (PID %d) exiting code=%d\n", td->tid,
+		proc ? (int)proc->pid : 0, code);
 
 	td->exit_code = code;
 	__atomic_store_n(&td->running_cpu, (int)pcpu_current()->cpu_index,
-	    __ATOMIC_RELEASE);
+		__ATOMIC_RELEASE);
 	thread_mark_dead(td);
 
-	/* If set_tid_address was called, clear the TID field
-	 * and do a futex wake so anyone waiting on it wakes up */
-	if (td->tid_address) {
-		u32	*tid_ptr;
-
-		tid_ptr = (u32 *)td->tid_address;
-		*tid_ptr = 0;
-		futex_wake_all(td->tid_address);
-	}
+	thread_clear_tid_address(td);
 
 	/* Wake up anyone joining this thread */
 	proc_wakeup((void *)td);
@@ -652,8 +1129,8 @@ thread_exit(int code)
 	/* If this was the last alive thread, kill the whole process */
 	if (proc && thread_count_alive(proc) == 0) {
 		printk("[THREAD] last thread exited, "
-		    "process PID %d terminating\n",
-		    (int)proc->pid);
+		       "process PID %d terminating\n",
+			(int)proc->pid);
 		process_exit(code);
 	}
 
@@ -678,7 +1155,7 @@ thread_join(u32 tid, int *status)
 
 	for (i = 0; i < THREAD_JOIN_SPINS; i++) {
 		if (thread_state_get(td) == PROC_STATE_TERMINATED ||
-		    thread_state_get(td) == PROC_STATE_UNUSED) {
+			thread_state_get(td) == PROC_STATE_UNUSED) {
 			break;
 		}
 		proc_sleep((void *)td);
@@ -697,7 +1174,9 @@ thread_join(u32 tid, int *status)
 		}
 		process_yield();
 	}
-	if (__atomic_load_n(&td->running_cpu, __ATOMIC_ACQUIRE) >= 0) {
+
+	if (__atomic_load_n(&td->running_cpu, __ATOMIC_ACQUIRE) >= 0 ||
+		smp_thread_is_current_anywhere(td)) {
 		return ((int)tid);
 	}
 
@@ -720,7 +1199,7 @@ thread_count_alive(process_t *proc)
 	thread_lock();
 	for (td = proc->thread_list; td; td = td->next) {
 		if (td->state != PROC_STATE_TERMINATED &&
-		    td->state != PROC_STATE_UNUSED) {
+			td->state != PROC_STATE_UNUSED) {
 			count++;
 		}
 	}
@@ -741,13 +1220,19 @@ thread_kill_all(process_t *proc)
 	td = proc->thread_list;
 	while (td) {
 		next = td->next;
-		if (td != proc->cur_thread) {
+		if (td != proc->cur_thread &&
+			thread_state_get(td) != PROC_STATE_TERMINATED) {
 			td->exit_code = -1;
+			if (io_thread_defer_retirement(td, td->exit_code)) {
+				td = next;
+				continue;
+			}
 			thread_state_set(td, PROC_STATE_TERMINATED);
+			thread_runq_remove(td);
 			if (__atomic_load_n(&td->running_cpu,
-			    __ATOMIC_ACQUIRE) >= 0) {
+				    __ATOMIC_ACQUIRE) >= 0) {
 				__atomic_fetch_add(&thread_dead_pending, 1,
-				    __ATOMIC_RELAXED);
+					__ATOMIC_RELAXED);
 			}
 		}
 		td = next;

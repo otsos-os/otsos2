@@ -26,20 +26,30 @@
 
 /* !DEFINES!
 
+$define %type int as console read status and menu result
 $define %type tui_menu_ctx_t as struct with the items and the label column width
 
-$define %func tui_menu_row as procedure with args int, int, int, void *
-$define %func tui_check_row as procedure with args int, int, int, void *
-$define %func tui_menu_layout as procedure with args tui_win_t *, tui_rect_t *, const char *, const char *, int
-$define %func tui_menu as function with args const char *, const char *, const tui_item_t *, int, int *
-$define %func tui_checklist as function with args const char *, const char *, tui_item_t *, int
+$define %func tui_menu_row as procedure with args int index, int width, int
+	selected, void *ctx
+$define %func tui_check_row as procedure with args int index, int width, int
+	selected, void *ctx
+$define %func tui_menu_layout as procedure with args tui_win_t *win, tui_rect_t
+	*list, const char *title, const char *prompt, int count
+$define %func tui_menu as function with args const char *title, const char
+	*prompt, const tui_item_t *items, int count, int *sel
+$define %func tui_checklist as function with args const char *title, const char
+	*prompt, tui_item_t *items, int count
 
 */
 
 /* !SPACE!
 
-$space %internal tui_menu_ctx_t, tui_menu_row, tui_check_row, tui_menu_layout
-$space %export tui_menu, tui_checklist
+$space %internal tui_menu_row
+$space %internal tui_check_row
+$space %internal tui_menu_layout
+$space %export tui_menu
+$space %export tui_checklist
+$space %internal tui_menu_ctx_t
 
 */
 
@@ -58,7 +68,6 @@ typedef struct tui_menu_ctx {
 	int			label_width;
 } tui_menu_ctx_t;
 
-
 static void
 tui_menu_row(int index, int width, int selected, void *ctx)
 {
@@ -74,7 +83,7 @@ tui_menu_row(int index, int width, int selected, void *ctx)
 	used = 1;
 	if (mc->label_width > 0 && used + mc->label_width <= width) {
 		tui_field(item->label != NULL ? item->label : "",
-		    mc->label_width);
+			mc->label_width);
 		used += mc->label_width;
 	}
 	if (item->detail != NULL && used + 2 < width) {
@@ -101,7 +110,7 @@ tui_check_row(int index, int width, int selected, void *ctx)
 	used = 5;
 	if (mc->label_width > 0 && used + mc->label_width <= width) {
 		tui_field(item->label != NULL ? item->label : "",
-		    mc->label_width);
+			mc->label_width);
 		used += mc->label_width;
 	}
 	if (item->detail != NULL && used + 2 < width) {
@@ -113,10 +122,9 @@ tui_check_row(int index, int width, int selected, void *ctx)
 	tui_pad(' ', width - used);
 }
 
-
 static void
 tui_menu_layout(tui_win_t *win, tui_rect_t *list, const char *title,
-    const char *prompt, int count)
+	const char *prompt, int count)
 {
 	tui_rect_t	text;
 	int		width;
@@ -160,12 +168,11 @@ tui_menu_layout(tui_win_t *win, tui_rect_t *list, const char *title,
 	list->height = rows;
 }
 
-
 int
 tui_menu(const char *title, const char *prompt, const tui_item_t *items,
-    int count, int *sel)
+	int count, int *sel)
 {
-	static const char *const	labels[] = { "Select", "Cancel" };
+	static const char *const	labels[] = {"Select", "Cancel"};
 	tui_menu_ctx_t			mc;
 	tui_buttons_t			row;
 	tui_list_t			list;
@@ -183,7 +190,8 @@ tui_menu(const char *title, const char *prompt, const tui_item_t *items,
 	}
 	widest = 0;
 	for (i = 0; i < count; i++) {
-		len = (items[i].label != NULL) ? (int)strlen(items[i].label) : 0;
+		len = (items[i].label != NULL) ? (int)strlen(items[i].label)
+					       : 0;
 		if (len > widest) {
 			widest = len;
 		}
@@ -213,7 +221,9 @@ tui_menu(const char *title, const char *prompt, const tui_item_t *items,
 		tui_buttons_draw(&row, &win, 1);
 		tui_flush();
 
-		tui_key_read(&key);
+		if (tui_key_read(&key) <= 0) {
+			return (TUI_ESC);
+		}
 		if (tui_list_key(&list, &key)) {
 			continue;
 		}
@@ -238,12 +248,11 @@ tui_menu(const char *title, const char *prompt, const tui_item_t *items,
 	}
 }
 
-
 int
 tui_checklist(const char *title, const char *prompt, tui_item_t *items,
-    int count)
+	int count)
 {
-	static const char *const	labels[] = { "OK", "Cancel" };
+	static const char *const	labels[] = {"OK", "Cancel"};
 	int				state[TUI_TEXT_MAX / 8];
 	tui_menu_ctx_t			mc;
 	tui_buttons_t			row;
@@ -266,7 +275,8 @@ tui_checklist(const char *title, const char *prompt, tui_item_t *items,
 	widest = 0;
 	for (i = 0; i < count; i++) {
 		state[i] = items[i].selected;
-		len = (items[i].label != NULL) ? (int)strlen(items[i].label) : 0;
+		len = (items[i].label != NULL) ? (int)strlen(items[i].label)
+					       : 0;
 		if (len > widest) {
 			widest = len;
 		}
@@ -295,7 +305,12 @@ tui_checklist(const char *title, const char *prompt, tui_item_t *items,
 		tui_buttons_draw(&row, &win, 1);
 		tui_flush();
 
-		tui_key_read(&key);
+		if (tui_key_read(&key) <= 0) {
+			for (i = 0; i < count; i++) {
+				items[i].selected = state[i];
+			}
+			return (TUI_ESC);
+		}
 		if (tui_list_key(&list, &key)) {
 			continue;
 		}

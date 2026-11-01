@@ -14,6 +14,7 @@ $space %internal svg_color_parse, svg_opacity_parse, svg_paint_apply
 $space %internal sb_scratch, sb_add_point, sb_subpath_begin, sb_commit
 $space %internal svg_emit_cubic, svg_flatten_arc
 $space %internal svg_parse_path_d
+$space %internal svg_read_number
 $space %internal svg_matrix_multiply, svg_matrix_map, svg_matrix_scale
 $space %internal svg_parse_transform_attr, svg_length_parse
 $space %internal svg_classify, svg_collect_attrs, svg_attrs_free
@@ -461,6 +462,10 @@ sb_add_point(svg_builder_t *bld, double x, double y)
 	if (bld->truncated != 0) {
 		return (-1);
 	}
+	if (!svg_isfinite(x) || !svg_isfinite(y)) {
+		bld->truncated = 1;
+		return (-1);
+	}
 	if (bld->npts >= SVG_MAX_POINTS) {
 		bld->truncated = 1;
 		return (-1);
@@ -684,6 +689,21 @@ path_line_to(svg_builder_t *bld, const svg_matrix_t *ctm,
 	sb_add_point(bld, tx, ty);
 }
 
+/* A malformed number must never leave a path reader at the same byte. */
+static int
+svg_read_number(const char **cursor, double *value)
+{
+	const char *start;
+	char *end;
+
+	start = svg_skip_ws_commas(*cursor);
+	*value = svg_strtod(start, &end);
+	if (end == start || !svg_isfinite(*value))
+		return (-1);
+	*cursor = end;
+	return (0);
+}
+
 static int
 svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
     const char *d)
@@ -693,7 +713,7 @@ svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
 	double		cx, cy, sx, sy;
 	double		prev_cx, prev_cy;
 	double		v[7];
-	int		rel, i, have_sub, prev_is_c, prev_is_q;
+	int rel, i, nargs, have_sub, prev_is_c, prev_is_q;
 
 	if (d == NULL) {
 		return (-1);
@@ -718,14 +738,44 @@ svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
 		} else if (cmd == 0) {
 			return (-1);
 		}
+		if (bld->truncated || (!have_sub && cmd != 'M' && cmd != 'm'))
+			return (-1);
+		switch (cmd) {
+		case 'M': case 'm': case 'L': case 'l': case 'T': case 't':
+			nargs = 2;
+			break;
+		case 'H': case 'h': case 'V': case 'v':
+			nargs = 1;
+			break;
+		case 'C': case 'c':
+			nargs = 6;
+			break;
+		case 'S': case 's': case 'Q': case 'q':
+			nargs = 4;
+			break;
+		case 'A': case 'a':
+			nargs = 7;
+			break;
+		case 'Z': case 'z':
+			nargs = 0;
+			break;
+		default:
+			return (-1);
+		}
+		for (i = 0; i < nargs; i++) {
+			if ((cmd == 'A' || cmd == 'a') && (i == 3 || i == 4)) {
+				p = svg_skip_ws_commas(p);
+				if (*p != '0' && *p != '1')
+					return (-1);
+				v[i] = *p++ - '0';
+			} else if (svg_read_number(&p, &v[i]) != 0) {
+				return (-1);
+			}
+		}
 
 		switch (cmd) {
 		case 'M': case 'm':
 			rel = (cmd == 'm');
-			p = svg_skip_ws_commas(p);
-			v[0] = svg_strtod(p, (char **)&p);
-			p = svg_skip_ws_commas(p);
-			v[1] = svg_strtod(p, (char **)&p);
 			cx = rel ? cx + v[0] : v[0];
 			cy = rel ? cy + v[1] : v[1];
 			sx = cx;
@@ -745,6 +795,7 @@ svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
 			}
 			prev_is_c = 0;
 			prev_is_q = 0;
+			cmd = 0;
 			continue;
 		default:
 			break;
@@ -753,10 +804,6 @@ svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
 		switch (cmd) {
 		case 'L': case 'l':
 			rel = (cmd == 'l');
-			p = svg_skip_ws_commas(p);
-			v[0] = svg_strtod(p, (char **)&p);
-			p = svg_skip_ws_commas(p);
-			v[1] = svg_strtod(p, (char **)&p);
 			cx = rel ? cx + v[0] : v[0];
 			cy = rel ? cy + v[1] : v[1];
 			path_line_to(bld, ctm, cx, cy);
@@ -765,8 +812,6 @@ svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
 			continue;
 		case 'H': case 'h':
 			rel = (cmd == 'h');
-			p = svg_skip_ws_commas(p);
-			v[0] = svg_strtod(p, (char **)&p);
 			cx = rel ? cx + v[0] : v[0];
 			path_line_to(bld, ctm, cx, cy);
 			prev_is_c = 0;
@@ -774,8 +819,6 @@ svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
 			continue;
 		case 'V': case 'v':
 			rel = (cmd == 'v');
-			p = svg_skip_ws_commas(p);
-			v[0] = svg_strtod(p, (char **)&p);
 			cy = rel ? cy + v[0] : v[0];
 			path_line_to(bld, ctm, cx, cy);
 			prev_is_c = 0;
@@ -787,11 +830,6 @@ svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
 
 			x0 = cx;
 			y0 = cy;
-			for (i = 0; i < 6; i++) {
-				p = svg_skip_ws_commas(p);
-				v[i] = svg_strtod(p, (char **)&p);
-				p = svg_skip_ws_commas(p);
-			}
 			rel = (cmd == 'c');
 			r[0] = rel ? x0 + v[0] : v[0];
 			r[1] = rel ? y0 + v[1] : v[1];
@@ -819,11 +857,6 @@ svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
 
 			x0 = cx;
 			y0 = cy;
-			for (i = 0; i < 4; i++) {
-				p = svg_skip_ws_commas(p);
-				v[i] = svg_strtod(p, (char **)&p);
-				p = svg_skip_ws_commas(p);
-			}
 			rel = (cmd == 's');
 			if (prev_is_c != 0) {
 				c1x = 2.0 * x0 - prev_cx;
@@ -859,11 +892,6 @@ svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
 			x0 = cx;
 			y0 = cy;
 			if (cmd == 'Q' || cmd == 'q') {
-				for (i = 0; i < 4; i++) {
-					p = svg_skip_ws_commas(p);
-					v[i] = svg_strtod(p, (char **)&p);
-					p = svg_skip_ws_commas(p);
-				}
 				rel = (cmd == 'q');
 				qx = rel ? x0 + v[0] : v[0];
 				qy = rel ? y0 + v[1] : v[1];
@@ -877,10 +905,8 @@ svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
 					qx = x0;
 					qy = y0;
 				}
-				p = svg_skip_ws_commas(p);
-				r[0] = svg_strtod(p, (char **)&p);
-				p = svg_skip_ws_commas(p);
-				r[1] = svg_strtod(p, (char **)&p);
+				r[0] = v[0];
+				r[1] = v[1];
 				rel = (cmd == 't');
 				r[0] = rel ? x0 + r[0] : r[0];
 				r[1] = rel ? y0 + r[1] : r[1];
@@ -907,28 +933,13 @@ svg_parse_path_d(svg_builder_t *bld, const svg_matrix_t *ctm,
 			double	rx, ry, rot, x2, y2;
 			int	laf, swp;
 
-			p = svg_skip_ws_commas(p);
-			rx = svg_strtod(p, (char **)&p);
-			p = svg_skip_ws_commas(p);
-			ry = svg_strtod(p, (char **)&p);
-			p = svg_skip_ws_commas(p);
-			rot = svg_strtod(p, (char **)&p);
-			p = svg_skip_ws_commas(p);
-			laf = 0;
-			swp = 0;
-			if (*p == '0' || *p == '1') {
-				laf = *p - '0';
-				p++;
-			}
-			p = svg_skip_ws_commas(p);
-			if (*p == '0' || *p == '1') {
-				swp = *p - '0';
-				p++;
-			}
-			p = svg_skip_ws_commas(p);
-			x2 = svg_strtod(p, (char **)&p);
-			p = svg_skip_ws_commas(p);
-			y2 = svg_strtod(p, (char **)&p);
+			rx = v[0];
+			ry = v[1];
+			rot = v[2];
+			laf = (int)v[3];
+			swp = (int)v[4];
+			x2 = v[5];
+			y2 = v[6];
 			rel = (cmd == 'a');
 			x2 = rel ? cx + x2 : x2;
 			y2 = rel ? cy + y2 : y2;
@@ -1017,7 +1028,9 @@ svg_parse_transform_attr(const char *str, svg_matrix_t *out)
 		}
 		i = 0;
 		while (*p != '\0' && *p != ')' && i < 6) {
-			v[i++] = svg_strtod(p, (char **)&p);
+			if (svg_read_number(&p, &v[i]) != 0)
+				return (-1);
+			i++;
 			p = svg_skip_ws_commas(p);
 			if (*p == ',') {
 				p++;
@@ -1683,11 +1696,9 @@ svg_parse(const char *data, size_t len, svg_doc_t **out)
 						if (*q == '\0') {
 							break;
 						}
-						px = svg_strtod(q,
-						    (char **)&q);
-						q = svg_skip_ws_commas(q);
-						py = svg_strtod(q,
-						    (char **)&q);
+						if (svg_read_number(&q, &px) != 0 ||
+						    svg_read_number(&q, &py) != 0)
+							break;
 						svg_matrix_map(&ctm, px, py,
 						    &px, &py);
 						sb_add_point(&bld, px, py);

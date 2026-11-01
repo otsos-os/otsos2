@@ -47,6 +47,7 @@ $define %func vm_phys_page_to_paddr as function with args vm_page_t *
 $define %func vm_phys_managed as function with args u64
 $define %func vm_phys_exclude as procedure with args u64, u64
 $define %func vm_phys_stats as procedure with args vm_phys_stat_t *
+$define %func vm_phys_segment_get as function with args u32, vm_phys_seg_t *
 $define %func vm_phys_dump as procedure with args void
 
 $const VM_NFREEORDER as number of buddy orders, block sizes 1..2^(N-1) pages
@@ -62,6 +63,7 @@ $space %export vm_phys_free_range, vm_phys_alloc, vm_phys_free
 $space %export vm_phys_alloc_contig, vm_phys_free_contig
 $space %export vm_phys_paddr_to_page, vm_phys_page_to_paddr
 $space %export vm_phys_managed, vm_phys_stats, vm_phys_dump
+$space %export vm_phys_segment_get
 
 */
 
@@ -104,6 +106,7 @@ vm_page_t	*vm_phys_paddr_to_page(u64 pa);
 u64		vm_phys_page_to_paddr(vm_page_t *page);
 int		vm_phys_managed(u64 pa);
 void		vm_phys_stats(vm_phys_stat_t *out);
+int		vm_phys_segment_get(u32 index, vm_phys_seg_t *out);
 void		vm_phys_dump(void);
 
 #endif

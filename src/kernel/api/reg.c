@@ -1,3 +1,73 @@
+/* !DEFINES!
+
+$define %func api_reg_copy_string as function with args const char *, int
+$define %func api_reg_flags_valid as function with args u32
+$define %func api_reg_type_valid as function with args u32
+$define %func api_reg_is_kusr as function with args void
+$define %func api_reg_get_entity as function with args int, entity_id_t *, u32 *
+$define %func api_reg_object_hive as function with args entity_id_t
+$define %func api_reg_object_key as function with args entity_id_t
+$define %func api_reg_object_which as function with args entity_id_t
+$define %func api_reg_join_key as function with args const char *, const char *,
+	char *, u32
+$define %func api_reg_parent_key as function with args const char *, char *, u32
+$define %func api_reg_check_write_open as function with args u32, const char *,
+	const char *, int
+$define %func api_reg_install as function with args const char *, const char *,
+	u32, u32
+$define %func api_reg_open as function with args const char *, const char *,
+	u32, u32
+$define %func api_reg_close as function with args int
+$define %func api_reg_get as function with args int, struct api_reg_value *
+$define %func api_reg_set as function with args int, const struct api_reg_value
+	*
+$define %func api_reg_create_key as function with args int, const char *
+$define %func api_reg_delete_key as function with args int, const char *
+$define %func api_reg_delete_value as function with args int, const char *
+$define %func api_reg_enum as function with args int, struct api_reg_entry *
+$define %func api_reg_enum_hives as function with args struct api_reg_hive *
+$define %func api_reg_upd as function with args u32
+$define %func api_reg_generation as function with args int, u64 *
+$define %func api_reg_write_values as function with args entity_id_t, const char
+	*, const struct api_reg_value *, u32, int
+$define %func api_reg_set_many as function with args int, const struct
+	api_reg_value *, u32
+$define %func api_reg_create_values as function with args int, const char *,
+	const struct api_reg_value *, u32
+
+*/
+
+/* !SPACE!
+
+$space %internal api_reg_copy_string
+$space %internal api_reg_flags_valid
+$space %internal api_reg_type_valid
+$space %internal api_reg_is_kusr
+$space %internal api_reg_get_entity
+$space %internal api_reg_object_hive
+$space %internal api_reg_object_key
+$space %internal api_reg_object_which
+$space %internal api_reg_join_key
+$space %internal api_reg_parent_key
+$space %internal api_reg_check_write_open
+$space %internal api_reg_install
+$space %export api_reg_open
+$space %export api_reg_close
+$space %export api_reg_get
+$space %export api_reg_set
+$space %export api_reg_create_key
+$space %export api_reg_delete_key
+$space %export api_reg_delete_value
+$space %export api_reg_enum
+$space %export api_reg_enum_hives
+$space %export api_reg_upd
+$space %export api_reg_generation
+$space %internal api_reg_write_values
+$space %export api_reg_set_many
+$space %export api_reg_create_values
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -5,7 +75,7 @@
  * modification, are permitted provided that the following conditions are met:
  *
  * 1. Redistributions of source code must retain the above copyright notice,
- * this list of conditions and the following disclaimer.
+ *    this list of conditions and the following disclaimer.
  *
  * 2. Redistributions in binary form must reproduce the above copyright notice,
  *    this list of conditions and the following disclaimer in the documentation
@@ -24,57 +94,6 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* !DEFINES!
-
-$define %type u8 as 8 bit unsigned
-$define %type u16 as 16 bit unsigned
-$define %type u32 as 32 bit unsigned
-$define %type int as 32 bit signed
-$define %type entity_id as 64 bit packed archetype/generation/index
-$define %type api_reg_value as native registry value IO descriptor
-$define %type api_reg_entry as native registry enumeration entry
-$define %type api_reg_hive as native registry hive enumeration entry
-$define %type cm_entry as registry key or value enumeration record
-$define %type cm_hive as registry hive enumeration record with access mask
-
-$define %func api_reg_copy_string as function with args const char *, int
-$define %func api_reg_flags_valid as function with args u32
-$define %func api_reg_type_valid as function with args u32
-$define %func api_reg_is_kusr as function with args void
-$define %func api_reg_get_entity as function with args int, u64 *, u32 *
-$define %func api_reg_object_hive as function with args entity_id
-$define %func api_reg_object_key as function with args entity_id
-$define %func api_reg_join_key as function with args base, child, out, size
-$define %func api_reg_parent_key as function with args key, out, out_size
-$define %func api_reg_check_write_open as function with args hive, key, kusr
-$define %func api_reg_install as function with args hive, key, flags
-$define %func api_reg_open as function with args hive, key, flags
-$define %func api_reg_close as function with args int
-$define %func api_reg_get as function with args int, api_reg_value *
-$define %func api_reg_set as function with args int, api_reg_value *
-$define %func api_reg_create_key as function with args int, const char *
-$define %func api_reg_delete_key as function with args int, const char *
-$define %func api_reg_delete_value as function with args int, const char *
-$define %func api_reg_enum as function with args int, api_reg_entry *
-$define %func api_reg_enum_hives as function with args api_reg_hive *
-$define %func api_reg_upd as function with args u32
-
-*/
-
-/* !SPACE!
-
-$space %internal api_reg_copy_string, api_reg_flags_valid
-$space %internal api_reg_type_valid, api_reg_is_kusr
-$space %internal api_reg_get_entity, api_reg_object_hive
-$space %internal api_reg_object_key, api_reg_join_key, api_reg_install
-$space %internal api_reg_parent_key, api_reg_check_write_open
-$space %export api_reg_open, api_reg_close, api_reg_get, api_reg_set
-$space %export api_reg_create_key, api_reg_delete_key
-$space %export api_reg_delete_value, api_reg_enum, api_reg_enum_hives
-$space %export api_reg_upd
-
-*/
-
 #include <kernel/api/api.h>
 #include <kernel/api/errno.h>
 #include <kernel/cm/cm.h>
@@ -84,14 +103,14 @@ $space %export api_reg_upd
 #include <mlibc/mlibc.h>
 #include <mm/kmem.h>
 
-#define	API_REG_MAX_STRING	256
-#define	API_REG_MAX_VALUE_SIZE	(64 * 1024)
+#define API_REG_MAX_STRING 256
+#define API_REG_MAX_VALUE_SIZE (64 * 1024)
 
 static char *
 api_reg_copy_string(const char *src, int allow_null)
 {
-	char	*buf;
-	u32	len;
+	char *buf;
+	u32 len;
 
 	if (!src) {
 		if (!allow_null) {
@@ -125,10 +144,9 @@ api_reg_copy_string(const char *src, int allow_null)
 static int
 api_reg_flags_valid(u32 flags)
 {
-	u32	known;
+	u32 known;
 
-	known = API_REG_OPEN_READ | API_REG_OPEN_WRITE |
-	    API_REG_OPEN_CREATE;
+	known = API_REG_OPEN_READ | API_REG_OPEN_WRITE | API_REG_OPEN_CREATE;
 	if ((flags & ~known) != 0) {
 		return (0);
 	}
@@ -146,13 +164,13 @@ static int
 api_reg_type_valid(u32 type)
 {
 	return (type >= API_REG_TYPE_STRING &&
-	    type <= API_REG_TYPE_MULTI_STRING);
+		type <= API_REG_TYPE_MULTI_STRING);
 }
 
 static int
 api_reg_is_kusr(void)
 {
-	process_t	*proc;
+	process_t *proc;
 
 	proc = process_current();
 	return (proc != NULL && proc->kusr_auth ? 1 : 0);
@@ -161,9 +179,9 @@ api_reg_is_kusr(void)
 static int
 api_reg_get_entity(int handle, entity_id_t *id, u32 *flags)
 {
-	process_t	*proc;
-	u32		access;
-	int		ret;
+	process_t *proc;
+	u32 access;
+	int ret;
 
 	if (!id) {
 		return (-API_ERR_BAD_VALUE);
@@ -189,7 +207,7 @@ api_reg_get_entity(int handle, entity_id_t *id, u32 *flags)
 static const char *
 api_reg_object_hive(entity_id_t id)
 {
-	char	*buf;
+	char *buf;
 
 	buf = (char *)entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
 	if (!buf) {
@@ -201,7 +219,7 @@ api_reg_object_hive(entity_id_t id)
 static const char *
 api_reg_object_key(entity_id_t id)
 {
-	char	*buf;
+	char *buf;
 
 	buf = (char *)entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
 	if (!buf) {
@@ -210,10 +228,21 @@ api_reg_object_key(entity_id_t id)
 	return (buf + strlen(buf) + 1);
 }
 
+static u32
+api_reg_object_which(entity_id_t id)
+{
+	s32 val;
+
+	if (entity_io_i32(id, ENTITY_IO_I32_FLAGS, &val) != 0) {
+		return (0);
+	}
+	return ((u32)val);
+}
+
 static int
 api_reg_join_key(const char *base, const char *child, char *out, u32 out_size)
 {
-	u32	base_len, child_len, need;
+	u32 base_len, child_len, need;
 
 	if (!base || !child || child[0] == '\0' || !out || out_size == 0) {
 		return (-API_ERR_BAD_VALUE);
@@ -239,7 +268,7 @@ api_reg_join_key(const char *base, const char *child, char *out, u32 out_size)
 static int
 api_reg_parent_key(const char *key, char *out, u32 out_size)
 {
-	u32	i, len, parent_len;
+	u32 i, len, parent_len;
 
 	if (!out || out_size == 0) {
 		return (-API_ERR_BAD_VALUE);
@@ -269,17 +298,18 @@ api_reg_parent_key(const char *key, char *out, u32 out_size)
 }
 
 static int
-api_reg_check_write_open(const char *hive, const char *key, int is_kusr)
+api_reg_check_write_open(u32 which, const char *hive, const char *key,
+			 int is_kusr)
 {
-	int	add_ret, edit_ret;
+	int add_ret, edit_ret;
 
-	add_ret = cm_check_access(hive, key, NULL, CM_ACCESS_ADD,
-	    is_kusr);
+	add_ret =
+	    cm_check_access(which, hive, key, NULL, CM_ACCESS_ADD, is_kusr);
 	if (add_ret == 0) {
 		return (0);
 	}
-	edit_ret = cm_check_access(hive, key, NULL, CM_ACCESS_EDIT,
-	    is_kusr);
+	edit_ret =
+	    cm_check_access(which, hive, key, NULL, CM_ACCESS_EDIT, is_kusr);
 	if (edit_ret == 0) {
 		return (0);
 	}
@@ -290,12 +320,12 @@ api_reg_check_write_open(const char *hive, const char *key, int is_kusr)
 }
 
 static int
-api_reg_install(const char *hive, const char *key, u32 flags)
+api_reg_install(const char *hive, const char *key, u32 flags, u32 which)
 {
-	entity_id_t	id;
-	char		*buf;
-	u32		hive_len, key_len, access;
-	int		handle;
+	entity_id_t id;
+	char *buf;
+	u32 hive_len, key_len, access;
+	int handle;
 
 	hive_len = (u32)strlen(hive);
 	key_len = (u32)strlen(key);
@@ -317,6 +347,7 @@ api_reg_install(const char *hive, const char *key, u32 flags)
 	memcpy(buf, hive, hive_len);
 	memcpy(buf + hive_len + 1, key, key_len);
 	entity_io_set_ptr(id, ENTITY_IO_PTR_BACKING, buf);
+	entity_io_set_i32(id, ENTITY_IO_I32_FLAGS, (s32)which);
 	access = 0;
 	if (flags & API_REG_OPEN_READ) {
 		access |= ENTITY_ACCESS_READ;
@@ -333,15 +364,23 @@ api_reg_install(const char *hive, const char *key, u32 flags)
 }
 
 int
-api_reg_open(const char *uhive, const char *ukey, u32 flags)
+api_reg_open(const char *uhive, const char *ukey, u32 flags, u32 which)
 {
-	char	*hive;
-	char	*key;
-	char	parent[256];
-	int	is_kusr, ret;
+	char parent[256];
+	char *hive, *key;
+	int is_kusr, ret;
 
 	if (!api_reg_flags_valid(flags)) {
 		return (-API_ERR_BAD_VALUE);
+	}
+	if (which > 1) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	if (which == 1) {
+		ret = cm_load_user_store();
+		if (ret != 0) {
+			return (ret);
+		}
 	}
 	hive = api_reg_copy_string(uhive, 0);
 	key = api_reg_copy_string(ukey, 1);
@@ -355,16 +394,15 @@ api_reg_open(const char *uhive, const char *ukey, u32 flags)
 		return (-API_ERR_BAD_ADDR);
 	}
 	is_kusr = api_reg_is_kusr();
-	ret = cm_key_exists(hive, key);
-	if (ret != 0 && (flags & API_REG_OPEN_CREATE) &&
-	    key[0] != '\0') {
+	ret = cm_key_exists(which, hive, key);
+	if (ret != 0 && (flags & API_REG_OPEN_CREATE) && key[0] != '\0') {
 		ret = api_reg_parent_key(key, parent, sizeof(parent));
 		if (ret == 0) {
-			ret = cm_check_access(hive, parent, NULL,
-			    CM_ACCESS_ADD, is_kusr);
+			ret = cm_check_access(which, hive, parent, NULL,
+					      CM_ACCESS_ADD, is_kusr);
 		}
 		if (ret == 0) {
-			ret = cm_create_key(hive, key);
+			ret = cm_create_key(which, hive, key);
 		}
 	}
 	if (ret != 0) {
@@ -373,8 +411,8 @@ api_reg_open(const char *uhive, const char *ukey, u32 flags)
 		return (ret);
 	}
 	if (flags & API_REG_OPEN_READ) {
-		ret = cm_check_access(hive, key, NULL, CM_ACCESS_READ,
-		    is_kusr);
+		ret = cm_check_access(which, hive, key, NULL, CM_ACCESS_READ,
+				      is_kusr);
 		if (ret != 0) {
 			kmem_free(hive);
 			kmem_free(key);
@@ -382,14 +420,14 @@ api_reg_open(const char *uhive, const char *ukey, u32 flags)
 		}
 	}
 	if (flags & API_REG_OPEN_WRITE) {
-		ret = api_reg_check_write_open(hive, key, is_kusr);
+		ret = api_reg_check_write_open(which, hive, key, is_kusr);
 		if (ret != 0) {
 			kmem_free(hive);
 			kmem_free(key);
 			return (ret);
 		}
 	}
-	ret = api_reg_install(hive, key, flags);
+	ret = api_reg_install(hive, key, flags, which);
 	kmem_free(hive);
 	kmem_free(key);
 	return (ret);
@@ -398,8 +436,8 @@ api_reg_open(const char *uhive, const char *ukey, u32 flags)
 int
 api_reg_close(int handle)
 {
-	entity_id_t	id;
-	int		ret;
+	entity_id_t id;
+	int ret;
 
 	ret = api_reg_get_entity(handle, &id, NULL);
 	if (ret != 0) {
@@ -411,12 +449,11 @@ api_reg_close(int handle)
 int
 api_reg_get(int handle, struct api_reg_value *uvalue)
 {
-	struct api_reg_value	value;
-	entity_id_t		id;
-	char			*name;
-	u32			type, need, got;
-	u32			flags;
-	int			is_kusr, ret;
+	struct api_reg_value value;
+	entity_id_t id;
+	char *name;
+	u32 type, need, got, flags, which;
+	int is_kusr, ret;
 
 	ret = api_reg_get_entity(handle, &id, &flags);
 	if (ret != 0) {
@@ -435,16 +472,18 @@ api_reg_get(int handle, struct api_reg_value *uvalue)
 		return (-API_ERR_BAD_ADDR);
 	}
 	is_kusr = api_reg_is_kusr();
-	ret = cm_check_access(api_reg_object_hive(id),
-	    api_reg_object_key(id), name, CM_ACCESS_READ, is_kusr);
+	which = api_reg_object_which(id);
+	ret = cm_check_access(which, api_reg_object_hive(id),
+			      api_reg_object_key(id), name, CM_ACCESS_READ,
+			      is_kusr);
 	if (ret != 0) {
 		kmem_free(name);
 		return (ret);
 	}
 	type = 0;
 	need = 0;
-	ret = cm_value_info(api_reg_object_hive(id),
-	    api_reg_object_key(id), name, &type, &need);
+	ret = cm_value_info(which, api_reg_object_hive(id),
+			    api_reg_object_key(id), name, &type, &need);
 	if (ret != 0) {
 		kmem_free(name);
 		return (ret);
@@ -466,13 +505,14 @@ api_reg_get(int handle, struct api_reg_value *uvalue)
 		return (-API_ERR_TOO_BIG);
 	}
 	if (need != 0 && (!is_user_address(value.data, need) ||
-	    !user_range_fault_in(value.data, need, 1))) {
+			  !user_range_fault_in(value.data, need, 1))) {
 		kmem_free(name);
 		return (-API_ERR_BAD_ADDR);
 	}
 	got = 0;
-	ret = cm_read_value(api_reg_object_hive(id),
-	    api_reg_object_key(id), name, value.data, value.size, &got);
+	ret = cm_read_value(which, api_reg_object_hive(id),
+			    api_reg_object_key(id), name, value.data,
+			    value.size, &got);
 	if (ret == 0) {
 		value.bytes = got;
 		memcpy(uvalue, &value, sizeof(value));
@@ -485,12 +525,11 @@ api_reg_get(int handle, struct api_reg_value *uvalue)
 int
 api_reg_set(int handle, const struct api_reg_value *uvalue)
 {
-	struct api_reg_value	value;
-	entity_id_t		id;
-	char			*name;
-	u32			old_type, old_size;
-	u32			flags;
-	int			is_kusr, ret;
+	struct api_reg_value value;
+	entity_id_t id;
+	char *name;
+	u32 old_type, old_size, flags, which;
+	int is_kusr, ret;
 
 	ret = api_reg_get_entity(handle, &id, &flags);
 	if (ret != 0) {
@@ -508,9 +547,9 @@ api_reg_set(int handle, const struct api_reg_value *uvalue)
 	    value.size > API_REG_MAX_VALUE_SIZE) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	if (value.size != 0 && (!value.data ||
-	    !is_user_address(value.data, value.size) ||
-	    !user_range_fault_in(value.data, value.size, 0))) {
+	if (value.size != 0 &&
+	    (!value.data || !is_user_address(value.data, value.size) ||
+	     !user_range_fault_in(value.data, value.size, 0))) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	name = api_reg_copy_string(value.name, 0);
@@ -518,26 +557,27 @@ api_reg_set(int handle, const struct api_reg_value *uvalue)
 		return (-API_ERR_BAD_ADDR);
 	}
 	is_kusr = api_reg_is_kusr();
+	which = api_reg_object_which(id);
 	old_type = 0;
 	old_size = 0;
-	ret = cm_value_info(api_reg_object_hive(id),
-	    api_reg_object_key(id), name, &old_type, &old_size);
+	ret = cm_value_info(which, api_reg_object_hive(id),
+			    api_reg_object_key(id), name, &old_type, &old_size);
 	if (ret == 0) {
-		ret = cm_check_access(api_reg_object_hive(id),
-		    api_reg_object_key(id), name, CM_ACCESS_EDIT,
-		    is_kusr);
+		ret = cm_check_access(which, api_reg_object_hive(id),
+				      api_reg_object_key(id), name,
+				      CM_ACCESS_EDIT, is_kusr);
 	} else if (ret == -API_ERR_NOT_FOUND) {
-		ret = cm_check_access(api_reg_object_hive(id),
-		    api_reg_object_key(id), NULL, CM_ACCESS_ADD,
-		    is_kusr);
+		ret = cm_check_access(which, api_reg_object_hive(id),
+				      api_reg_object_key(id), NULL,
+				      CM_ACCESS_ADD, is_kusr);
 	}
 	if (ret != 0) {
 		kmem_free(name);
 		return (ret);
 	}
-	ret = cm_set_value(api_reg_object_hive(id),
-	    api_reg_object_key(id), name, value.type, value.data,
-	    value.size);
+	ret =
+	    cm_set_value(which, api_reg_object_hive(id), api_reg_object_key(id),
+			 name, value.type, value.data, value.size);
 	kmem_free(name);
 	return (ret);
 }
@@ -545,11 +585,11 @@ api_reg_set(int handle, const struct api_reg_value *uvalue)
 int
 api_reg_create_key(int handle, const char *uname)
 {
-	entity_id_t	id;
-	char		*name;
-	char		key[256];
-	u32		flags;
-	int		is_kusr, ret;
+	char key[256];
+	entity_id_t id;
+	char *name;
+	u32 flags, which;
+	int is_kusr, ret;
 
 	ret = api_reg_get_entity(handle, &id, &flags);
 	if (ret != 0) {
@@ -563,16 +603,17 @@ api_reg_create_key(int handle, const char *uname)
 		return (-API_ERR_BAD_ADDR);
 	}
 	is_kusr = api_reg_is_kusr();
-	ret = cm_check_access(api_reg_object_hive(id),
-	    api_reg_object_key(id), NULL, CM_ACCESS_ADD, is_kusr);
+	which = api_reg_object_which(id);
+	ret = cm_check_access(which, api_reg_object_hive(id),
+			      api_reg_object_key(id), NULL, CM_ACCESS_ADD,
+			      is_kusr);
 	if (ret != 0) {
 		kmem_free(name);
 		return (ret);
 	}
-	ret = api_reg_join_key(api_reg_object_key(id), name, key,
-	    sizeof(key));
+	ret = api_reg_join_key(api_reg_object_key(id), name, key, sizeof(key));
 	if (ret == 0) {
-		ret = cm_create_key(api_reg_object_hive(id), key);
+		ret = cm_create_key(which, api_reg_object_hive(id), key);
 	}
 	kmem_free(name);
 	return (ret);
@@ -581,11 +622,12 @@ api_reg_create_key(int handle, const char *uname)
 int
 api_reg_delete_key(int handle, const char *uname)
 {
-	entity_id_t	id;
-	char		*name;
-	char		key[256];
-	u32		flags;
-	int		is_kusr, ret;
+	char key[256];
+	cm_entry_t entry;
+	entity_id_t id;
+	char *name;
+	u32 flags, which, index;
+	int is_kusr, ret;
 
 	ret = api_reg_get_entity(handle, &id, &flags);
 	if (ret != 0) {
@@ -598,14 +640,29 @@ api_reg_delete_key(int handle, const char *uname)
 	if (!name) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	ret = api_reg_join_key(api_reg_object_key(id), name, key,
-	    sizeof(key));
+	ret = api_reg_join_key(api_reg_object_key(id), name, key, sizeof(key));
 	if (ret == 0) {
 		is_kusr = api_reg_is_kusr();
-		ret = cm_check_access(api_reg_object_hive(id), key,
-		    NULL, CM_ACCESS_EDIT, is_kusr);
+		which = api_reg_object_which(id);
+		ret = cm_check_access(which, api_reg_object_hive(id), key, NULL,
+				      CM_ACCESS_EDIT, is_kusr);
+		for (index = 0; ret == 0; index++) {
+			ret = cm_enum_entry(which, api_reg_object_hive(id), key,
+					    index, &entry);
+			if (ret <= 0) {
+				break;
+			}
+			if (entry.kind == CM_ENTRY_KEY) {
+				ret = -API_ERR_NOT_EMPTY;
+				break;
+			}
+			ret = cm_check_access(which, api_reg_object_hive(id),
+					      key, entry.name, CM_ACCESS_EDIT,
+					      is_kusr);
+		}
 		if (ret == 0) {
-			ret = cm_delete_key(api_reg_object_hive(id), key);
+			ret =
+			    cm_delete_key(which, api_reg_object_hive(id), key);
 		}
 	}
 	kmem_free(name);
@@ -615,10 +672,10 @@ api_reg_delete_key(int handle, const char *uname)
 int
 api_reg_delete_value(int handle, const char *uname)
 {
-	entity_id_t	id;
-	char		*name;
-	u32		flags;
-	int		is_kusr, ret;
+	entity_id_t id;
+	char *name;
+	u32 flags, which;
+	int is_kusr, ret;
 
 	ret = api_reg_get_entity(handle, &id, &flags);
 	if (ret != 0) {
@@ -632,11 +689,13 @@ api_reg_delete_value(int handle, const char *uname)
 		return (-API_ERR_BAD_ADDR);
 	}
 	is_kusr = api_reg_is_kusr();
-	ret = cm_check_access(api_reg_object_hive(id),
-	    api_reg_object_key(id), name, CM_ACCESS_EDIT, is_kusr);
+	which = api_reg_object_which(id);
+	ret = cm_check_access(which, api_reg_object_hive(id),
+			      api_reg_object_key(id), name, CM_ACCESS_EDIT,
+			      is_kusr);
 	if (ret == 0) {
-		ret = cm_delete_value(api_reg_object_hive(id),
-		    api_reg_object_key(id), name);
+		ret = cm_delete_value(which, api_reg_object_hive(id),
+				      api_reg_object_key(id), name);
 	}
 	kmem_free(name);
 	return (ret);
@@ -645,12 +704,11 @@ api_reg_delete_value(int handle, const char *uname)
 int
 api_reg_enum(int handle, struct api_reg_entry *uentry)
 {
-	struct api_reg_entry	entry;
-	entity_id_t		id;
-	cm_entry_t		cm_entry;
-	u32			index;
-	u32			flags;
-	int			is_kusr, ret;
+	struct api_reg_entry entry;
+	cm_entry_t cm_entry;
+	entity_id_t id;
+	u32 index, flags, which;
+	int is_kusr, ret;
 
 	ret = api_reg_get_entity(handle, &id, &flags);
 	if (ret != 0) {
@@ -666,14 +724,16 @@ api_reg_enum(int handle, struct api_reg_entry *uentry)
 	memcpy(&entry, uentry, sizeof(entry));
 	index = entry.index;
 	is_kusr = api_reg_is_kusr();
-	ret = cm_check_access(api_reg_object_hive(id),
-	    api_reg_object_key(id), NULL, CM_ACCESS_READ, is_kusr);
+	which = api_reg_object_which(id);
+	ret = cm_check_access(which, api_reg_object_hive(id),
+			      api_reg_object_key(id), NULL, CM_ACCESS_READ,
+			      is_kusr);
 	if (ret != 0) {
 		return (ret);
 	}
 	memset(&cm_entry, 0, sizeof(cm_entry));
-	ret = cm_enum_entry(api_reg_object_hive(id),
-	    api_reg_object_key(id), index, &cm_entry);
+	ret = cm_enum_entry(which, api_reg_object_hive(id),
+			    api_reg_object_key(id), index, &cm_entry);
 	if (ret <= 0) {
 		return (ret);
 	}
@@ -690,10 +750,10 @@ api_reg_enum(int handle, struct api_reg_entry *uentry)
 int
 api_reg_enum_hives(struct api_reg_hive *uhive)
 {
-	struct api_reg_hive	hive;
-	cm_hive_t		cm_hive;
-	u32			index;
-	int			ret;
+	struct api_reg_hive hive;
+	cm_hive_t cm_hive;
+	u32 index, which;
+	int ret;
 
 	if (!uhive || !is_user_address(uhive, sizeof(*uhive)) ||
 	    !user_range_fault_in(uhive, sizeof(*uhive), 1)) {
@@ -701,14 +761,25 @@ api_reg_enum_hives(struct api_reg_hive *uhive)
 	}
 	memcpy(&hive, uhive, sizeof(hive));
 	index = hive.index;
+	which = hive.which;
+	if (which > 1) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	if (which == 1) {
+		ret = cm_load_user_store();
+		if (ret != 0) {
+			return (ret);
+		}
+	}
 	memset(&cm_hive, 0, sizeof(cm_hive));
-	ret = cm_enum_hive(index, &cm_hive, api_reg_is_kusr());
+	ret = cm_enum_hive(which, index, &cm_hive, api_reg_is_kusr());
 	if (ret <= 0) {
 		return (ret);
 	}
 	memset(&hive, 0, sizeof(hive));
 	hive.index = index;
 	hive.access = cm_hive.access;
+	hive.which = which;
 	memcpy(hive.name, cm_hive.name, sizeof(hive.name));
 	memcpy(uhive, &hive, sizeof(hive));
 	return (1);
@@ -718,4 +789,184 @@ int
 api_reg_upd(u32 consumer)
 {
 	return (cm_update_consumer_user(consumer, 0, api_reg_is_kusr()));
+}
+
+int
+api_reg_generation(int handle, u64 *generation)
+{
+	entity_id_t id;
+	u64 value;
+	u32 flags, which;
+	int result;
+
+	result = api_reg_get_entity(handle, &id, &flags);
+	if (result != 0) {
+		return (result);
+	}
+	if ((flags & ENTITY_ACCESS_READ) == 0) {
+		return (-API_ERR_ACCESS);
+	}
+	if (generation == NULL ||
+	    !is_user_address(generation, sizeof(*generation)) ||
+	    !user_range_fault_in(generation, sizeof(*generation), 1)) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	which = api_reg_object_which(id);
+	result = cm_check_access(which, api_reg_object_hive(id),
+				 api_reg_object_key(id), NULL, CM_ACCESS_READ,
+				 api_reg_is_kusr());
+	if (result != 0) {
+		return (result);
+	}
+	result = cm_generation(which, api_reg_object_hive(id), &value);
+	if (result == 0) {
+		memcpy(generation, &value, sizeof(value));
+	}
+	return (result);
+}
+
+static int
+api_reg_write_values(entity_id_t id, const char *key,
+		     const struct api_reg_value *uvalues, u32 count,
+		     int exclusive)
+{
+	struct api_reg_value value;
+	cm_update_t *updates;
+	u32 which, old_type, old_size, i, bytes;
+	int is_kusr, ret;
+
+	if (count == 0 || count > 32 || uvalues == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	bytes = count * sizeof(*uvalues);
+	if (!is_user_address(uvalues, bytes) ||
+	    !user_range_fault_in(uvalues, bytes, 0)) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	updates = kmem_calloc(count, sizeof(*updates));
+	if (updates == NULL) {
+		return (-API_ERR_NO_MEMORY);
+	}
+	which = api_reg_object_which(id);
+	is_kusr = api_reg_is_kusr();
+	bytes = 0;
+	ret = 0;
+	for (i = 0; i < count; i++) {
+		memcpy(&value, &uvalues[i], sizeof(value));
+		if (value.flags != 0 || !api_reg_type_valid(value.type) ||
+		    value.size > API_REG_MAX_VALUE_SIZE - bytes) {
+			ret = -API_ERR_BAD_VALUE;
+			break;
+		}
+		bytes += value.size;
+		updates[i].name = api_reg_copy_string(value.name, 0);
+		if (updates[i].name == NULL) {
+			ret = -API_ERR_BAD_ADDR;
+			break;
+		}
+		updates[i].type = value.type;
+		updates[i].size = value.size;
+		if (value.size != 0) {
+			if (value.data == NULL ||
+			    !is_user_address(value.data, value.size) ||
+			    !user_range_fault_in(value.data, value.size, 0)) {
+				ret = -API_ERR_BAD_ADDR;
+				break;
+			}
+			updates[i].data = kmem_alloc(value.size);
+			if (updates[i].data == NULL) {
+				ret = -API_ERR_NO_MEMORY;
+				break;
+			}
+			memcpy((void *)updates[i].data, value.data, value.size);
+		}
+		if (exclusive) {
+			continue;
+		}
+		ret = cm_value_info(which, api_reg_object_hive(id), key,
+				    updates[i].name, &old_type, &old_size);
+		if (ret == 0) {
+			ret = cm_check_access(which, api_reg_object_hive(id),
+					      key, updates[i].name,
+					      CM_ACCESS_EDIT, is_kusr);
+		} else if (ret == -API_ERR_NOT_FOUND) {
+			ret =
+			    cm_check_access(which, api_reg_object_hive(id), key,
+					    NULL, CM_ACCESS_ADD, is_kusr);
+		}
+		if (ret != 0) {
+			break;
+		}
+	}
+	if (ret == 0) {
+		ret = exclusive
+			  ? cm_create_values(which, api_reg_object_hive(id),
+					     key, updates, count)
+			  : cm_set_values(which, api_reg_object_hive(id), key,
+					  updates, count);
+	}
+	for (i = 0; i < count; i++) {
+		kmem_free((void *)updates[i].name);
+		kmem_free((void *)updates[i].data);
+	}
+	kmem_free(updates);
+	return (ret);
+}
+
+int
+api_reg_set_many(int handle, const struct api_reg_value *uvalues, u32 count)
+{
+	entity_id_t id;
+	u32 access;
+	int result;
+
+	result = api_reg_get_entity(handle, &id, &access);
+	if (result != 0) {
+		return (result);
+	}
+	if ((access & ENTITY_ACCESS_WRITE) == 0) {
+		return (-API_ERR_ACCESS);
+	}
+	return (api_reg_write_values(id, api_reg_object_key(id), uvalues, count,
+				     0));
+}
+
+int
+api_reg_create_values(int handle, const char *uname,
+		      const struct api_reg_value *uvalues, u32 count)
+{
+	char key[256];
+	entity_id_t id;
+	char *name;
+	u32 access;
+	int result;
+
+	result = api_reg_get_entity(handle, &id, &access);
+	if (result != 0) {
+		return (result);
+	}
+	if ((access & ENTITY_ACCESS_WRITE) == 0) {
+		return (-API_ERR_ACCESS);
+	}
+	name = api_reg_copy_string(uname, 0);
+	if (name == NULL) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	if (strchr(name, '.') != NULL || strchr(name, '/') != NULL ||
+	    strchr(name, '\\') != NULL) {
+		kmem_free(name);
+		return (-API_ERR_BAD_VALUE);
+	}
+	result = cm_check_access(
+	    api_reg_object_which(id), api_reg_object_hive(id),
+	    api_reg_object_key(id), NULL, CM_ACCESS_ADD, api_reg_is_kusr());
+	if (result == 0) {
+		result = api_reg_join_key(api_reg_object_key(id), name, key,
+					  sizeof(key));
+	}
+	if (result == 0) {
+		result = api_reg_write_values(id, key, uvalues, count, 1);
+	}
+	kmem_free(name);
+	return (result);
 }

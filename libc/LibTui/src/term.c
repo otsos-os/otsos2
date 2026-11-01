@@ -26,42 +26,62 @@
 
 /* !DEFINES!
 
-$define %type api_term_info as native terminal geometry
+$define %type api_con_size as console geometry independent of rendering
+$define %type api_con_mode as saved console byte processing settings
 
-$define %func tui_out as procedure with args const char *, int
-$define %func tui_out_str as procedure with args const char *
-$define %func tui_out_int as procedure with args int
-$define %func tui_clip_row as function with args int
-$define %func tui_clip_col as function with args int
+$define %func tui_raw_write as procedure with args const char *text, int len
+$define %func tui_out as procedure with args const char *text, int len
+$define %func tui_out_str as procedure with args const char *text
+$define %func tui_out_int as procedure with args int value
+$define %func tui_flush as procedure with args void
+$define %func tui_resize as function with args void
 $define %func tui_init as function with args void
 $define %func tui_fini as procedure with args void
 $define %func tui_rows as function with args void
 $define %func tui_cols as function with args void
-$define %func tui_resize as function with args void
-$define %func tui_flush as procedure with args void
-$define %func tui_move as procedure with args int, int
-$define %func tui_attr as procedure with args int, int
-$define %func tui_attr_bold as procedure with args int, int
+$define %func tui_clip_row as function with args int row
+$define %func tui_clip_col as function with args int col
+$define %func tui_move as procedure with args int row, int col
+$define %func tui_sgr as procedure with args int bold, int fg, int bg
+$define %func tui_attr as procedure with args int fg, int bg
+$define %func tui_attr_bold as procedure with args int fg, int bg
 $define %func tui_attr_reset as procedure with args void
-$define %func tui_put as procedure with args const char *
-$define %func tui_put_n as procedure with args const char *, int
-$define %func tui_putf as procedure with args const char *, args
-$define %func tui_pad as procedure with args char, int
-$define %func tui_field as procedure with args const char *, int
-$define %func tui_field_right as procedure with args const char *, int
-$define %func tui_cursor as procedure with args int
+$define %func tui_put as procedure with args const char *text
+$define %func tui_put_n as procedure with args const char *text, int len
+$define %func tui_putf as procedure with args const char *fmt, ...
+$define %func tui_pad as procedure with args char fill, int count
+$define %func tui_field as procedure with args const char *text, int width
+$define %func tui_field_right as procedure with args const char *text, int width
+$define %func tui_cursor as procedure with args int visible
 
 */
 
 /* !SPACE!
 
-$space %internal tui_raw_write, tui_sgr
-$space %export tui_out, tui_out_str, tui_out_int
-$space %export tui_clip_row, tui_clip_col
-$space %export tui_init, tui_fini, tui_rows, tui_cols, tui_resize
-$space %export tui_flush, tui_move, tui_attr, tui_attr_bold, tui_attr_reset
-$space %export tui_put, tui_put_n, tui_putf, tui_pad
-$space %export tui_field, tui_field_right, tui_cursor
+$space %internal tui_raw_write
+$space %export tui_out
+$space %export tui_out_str
+$space %export tui_out_int
+$space %export tui_flush
+$space %export tui_resize
+$space %export tui_init
+$space %export tui_fini
+$space %export tui_rows
+$space %export tui_cols
+$space %export tui_clip_row
+$space %export tui_clip_col
+$space %export tui_move
+$space %internal tui_sgr
+$space %export tui_attr
+$space %export tui_attr_bold
+$space %export tui_attr_reset
+$space %export tui_put
+$space %export tui_put_n
+$space %export tui_putf
+$space %export tui_pad
+$space %export tui_field
+$space %export tui_field_right
+$space %export tui_cursor
 
 */
 
@@ -72,12 +92,13 @@ $space %export tui_field, tui_field_right, tui_cursor
 #include <string.h>
 #include "tui_int.h"
 
+static struct api_con_mode tui_saved_mode;
+static int tui_mode_handle;
 static char	tui_buf[TUI_BUF_MAX];
 static int	tui_buf_len;
 static int	tui_screen_rows;
 static int	tui_screen_cols;
 static int	tui_ready;
-
 
 static void
 tui_raw_write(const char *text, int len)
@@ -90,7 +111,8 @@ tui_raw_write(const char *text, int len)
 	}
 	done = 0;
 	while (done < (ssize_t)len) {
-		n = termWrite(text + done, (size_t)((ssize_t)len - done));
+		n = entityWrite(ioGetStandard(IO_STANDARD_OUTPUT), text + done,
+			(size_t)((ssize_t)len - done));
 		if (n <= 0) {
 			return;
 		}
@@ -151,12 +173,13 @@ tui_flush(void)
 int
 tui_resize(void)
 {
-	struct api_term_info	info;
+	struct api_con_size info;
 	int			rows;
 	int			cols;
 
 	memset(&info, 0, sizeof(info));
-	if (termInfo(&info) != 0 || info.rows == 0 || info.cols == 0) {
+	if (conGetSize(ioGetStandard(IO_STANDARD_INPUT), &info) != 0 ||
+		info.rows == 0 || info.cols == 0) {
 
 		return (tui_ready ? 0 : -1);
 	}
@@ -185,14 +208,17 @@ tui_init(void)
 
 		return (-1);
 	}
+	tui_mode_handle = ioGetStandard(IO_STANDARD_INPUT);
+	if (conEnterRaw(tui_mode_handle, &tui_saved_mode) < 0) {
+		return (-1);
+	}
 	tui_ready = 1;
-
-	
 
 	tui_cursor(0);
 	tui_attr_reset();
 	tui_flush();
-	(void)inputFlush();
+	(void)conFlush(tui_mode_handle, CON_FLUSH_INPUT);
+	tui_key_reset();
 	return (0);
 }
 
@@ -205,6 +231,8 @@ tui_fini(void)
 	tui_attr_reset();
 	tui_cursor(1);
 	tui_flush();
+	(void)conRestoreMode(tui_mode_handle, &tui_saved_mode);
+	tui_key_reset();
 	tui_ready = 0;
 }
 
@@ -253,7 +281,6 @@ tui_move(int row, int col)
 	tui_out_int(tui_clip_col(col));
 	tui_out("H", 1);
 }
-
 
 static void
 tui_sgr(int bold, int fg, int bg)

@@ -32,44 +32,67 @@ $define %type api_key_event as native keyboard event
 $define %type rt_focus as which pane owns the selection
 $define %type rt_state as regedit tui global state
 
-$define %func rt_screen_size as procedure with args rt_state *
+$define %func rt_screen_size as procedure with args rt_state_t *st
 $define %func rt_screen_home as procedure with args void
 $define %func rt_screen_clear as procedure with args void
-$define %func rt_screen_move as procedure with args int, int
-$define %func rt_screen_color as procedure with args int
+$define %func rt_screen_move as procedure with args int row, int col
+$define %func rt_screen_color as procedure with args int code
 $define %func rt_screen_reset as procedure with args void
 $define %func rt_screen_erase_line as procedure with args void
-$define %func rt_screen_put as procedure with args const char *
-$define %func rt_screen_put_n as procedure with args const char *, int
-$define %func rt_screen_pad as procedure with args char, int
-$define %func rt_screen_field as procedure with args const char *, int
-$define %func rt_screen_field_tail as procedure with args const char *, int
-$define %func rt_key_read as procedure with args api_key_event *
-$define %func rt_reload as procedure with args rt_state *
-$define %func rt_status as procedure with args rt_state *, const char *
-$define %func rt_status_fmt as procedure with args rt_state *, fmt, args
-$define %func rt_status_error as procedure with args rt_state *, what, code
-$define %func rt_rows_visible as function with args rt_state *
-$define %func rt_key_count as function with args rt_state *
-$define %func rt_draw as procedure with args rt_state *
-$define %func rt_help as procedure with args rt_state *
-$define %func rt_prompt as function with args rt_state *, label, char *, size_t
-$define %func rt_confirm as function with args rt_state *, const char *
-$define %func rt_dispatch as function with args rt_state *, api_key_event *
+$define %func rt_screen_put as procedure with args const char *text
+$define %func rt_screen_put_n as procedure with args const char *text, int len
+$define %func rt_screen_pad as procedure with args char fill, int count
+$define %func rt_screen_field as procedure with args const char *text, int width
+$define %func rt_screen_field_tail as procedure with args const char *text, int
+	width
+$define %func rt_key_read as function with args struct api_key_event *ev
+$define %func rt_reload as procedure with args rt_state_t *st
+$define %func rt_status as procedure with args rt_state_t *st, const char *text
+$define %func rt_status_fmt as procedure with args rt_state_t *st, const char
+	*fmt, ...
+$define %func rt_status_error as procedure with args rt_state_t *st, const char
+	*what, int code
+$define %func rt_rows_visible as function with args const rt_state_t *st
+$define %func rt_key_count as function with args const rt_state_t *st
+$define %func rt_draw as procedure with args rt_state_t *st
+$define %func rt_help as procedure with args rt_state_t *st
+$define %func rt_prompt as function with args rt_state_t *st, const char *label,
+	char *out, size_t size
+$define %func rt_confirm as function with args rt_state_t *st, const char
+	*question
+$define %func rt_dispatch as function with args rt_state_t *st, const struct
+	api_key_event *ev
 
 */
 
 /* !SPACE!
 
-$space %export rt_focus_t, rt_state_t
-$space %export rt_screen_size, rt_screen_home, rt_screen_clear
-$space %export rt_screen_move, rt_screen_color, rt_screen_reset
-$space %export rt_screen_erase_line, rt_screen_put, rt_screen_put_n
-$space %export rt_screen_pad, rt_screen_field, rt_screen_field_tail
+$space %export rt_screen_size
+$space %export rt_screen_home
+$space %export rt_screen_clear
+$space %export rt_screen_move
+$space %export rt_screen_color
+$space %export rt_screen_reset
+$space %export rt_screen_erase_line
+$space %export rt_screen_put
+$space %export rt_screen_put_n
+$space %export rt_screen_pad
+$space %export rt_screen_field
+$space %export rt_screen_field_tail
 $space %export rt_key_read
-$space %export rt_reload, rt_status, rt_status_fmt, rt_status_error
-$space %export rt_rows_visible, rt_key_count, rt_draw, rt_help
-$space %export rt_prompt, rt_confirm, rt_dispatch
+$space %export rt_reload
+$space %export rt_status
+$space %export rt_status_fmt
+$space %export rt_status_error
+$space %export rt_rows_visible
+$space %export rt_key_count
+$space %export rt_draw
+$space %export rt_help
+$space %export rt_prompt
+$space %export rt_confirm
+$space %export rt_dispatch
+$space %export rt_focus_t
+$space %export rt_state_t
 
 */
 
@@ -117,10 +140,7 @@ $space %export rt_prompt, rt_confirm, rt_dispatch
 #define RT_PANE_MIN		20
 #define RT_PANE_SHARE		38
 
-typedef enum rt_focus {
-	RT_FOCUS_KEYS = 0,
-	RT_FOCUS_VALUES = 1
-} rt_focus_t;
+typedef enum rt_focus { RT_FOCUS_KEYS = 0, RT_FOCUS_VALUES = 1 } rt_focus_t;
 
 typedef struct rt_state {
 	re_path_t	path;
@@ -139,31 +159,55 @@ typedef struct rt_state {
 	char		status[RT_STATUS_MAX];
 } rt_state_t;
 
-void	rt_screen_size(rt_state_t *st);
-void	rt_screen_home(void);
-void	rt_screen_clear(void);
-void	rt_screen_move(int row, int col);
-void	rt_screen_color(int code);
-void	rt_screen_reset(void);
-void	rt_screen_erase_line(void);
-void	rt_screen_put(const char *text);
-void	rt_screen_put_n(const char *text, int len);
-void	rt_screen_pad(char fill, int count);
-void	rt_screen_field(const char *text, int width);
-void	rt_screen_field_tail(const char *text, int width);
-void	rt_key_read(struct api_key_event *ev);
+void
+rt_screen_size(rt_state_t *st);
+void
+rt_screen_home(void);
+void
+rt_screen_clear(void);
+void
+rt_screen_move(int row, int col);
+void
+rt_screen_color(int code);
+void
+rt_screen_reset(void);
+void
+rt_screen_erase_line(void);
+void
+rt_screen_put(const char *text);
+void
+rt_screen_put_n(const char *text, int len);
+void
+rt_screen_pad(char fill, int count);
+void
+rt_screen_field(const char *text, int width);
+void
+rt_screen_field_tail(const char *text, int width);
+int
+rt_key_read(struct api_key_event *ev);
 
-void	rt_reload(rt_state_t *st);
-void	rt_status(rt_state_t *st, const char *text);
-void	rt_status_fmt(rt_state_t *st, const char *fmt, ...);
-void	rt_status_error(rt_state_t *st, const char *what, int code);
-int	rt_rows_visible(const rt_state_t *st);
-int	rt_key_count(const rt_state_t *st);
+void
+rt_reload(rt_state_t *st);
+void
+rt_status(rt_state_t *st, const char *text);
+void
+rt_status_fmt(rt_state_t *st, const char *fmt, ...);
+void
+rt_status_error(rt_state_t *st, const char *what, int code);
+int
+rt_rows_visible(const rt_state_t *st);
+int
+rt_key_count(const rt_state_t *st);
 
-void	rt_draw(rt_state_t *st);
-void	rt_help(rt_state_t *st);
-int	rt_prompt(rt_state_t *st, const char *label, char *out, size_t size);
-int	rt_confirm(rt_state_t *st, const char *question);
-int	rt_dispatch(rt_state_t *st, const struct api_key_event *ev);
+void
+rt_draw(rt_state_t *st);
+void
+rt_help(rt_state_t *st);
+int
+rt_prompt(rt_state_t *st, const char *label, char *out, size_t size);
+int
+rt_confirm(rt_state_t *st, const char *question);
+int
+rt_dispatch(rt_state_t *st, const struct api_key_event *ev);
 
 #endif

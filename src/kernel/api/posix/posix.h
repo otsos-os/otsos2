@@ -1,3 +1,181 @@
+/* !DEFINES!
+
+$define %type u8 as 8 bit unsigned
+$define %type u16 as 16 bit unsigned
+$define %type u32 as 32 bit unsigned
+$define %type u64 as 64 bit unsigned
+$define %type s16 as 16 bit signed
+$define %type s32 as 32 bit signed
+$define %type s64 as 64 bit signed
+$define %type int as 32 bit signed
+$define %type char as 8 bit signed
+$define %type posix_fd_t as struct with used, cloexec, flags, offset, vnode
+$define %type posix_fd_info_t as copied descriptor identity and metadata
+$define %type posix_session_t as POSIX session, group and controlling capability
+$define %type posix_pollfd_t as struct with fd, events, revents
+$define %type posix_fdset_t as bitset for select file descriptors
+$define %type posix_sigaction_t as struct with handler, mask, flags, restorer
+$define %type posix_siginfo_t as struct with Linux siginfo header
+$define %type posix_stack_t as struct with signal stack metadata
+$define %type posix_mcontext_t as struct with x86_64 signal registers
+$define %type posix_ucontext_t as struct with Linux ucontext payload
+$define %type posix_rt_sigframe_t as struct with siginfo and ucontext
+$define %type posix_clone_args_t as Linux clone3 argument block
+$define %type posix_stat_t as packed struct with POSIX stat fields
+$define %type posix_statfs_t as Linux x86-64 filesystem statistics
+$define %type posix_utsname_t as struct with uname fields
+$define %type posix_termios_t as 36 byte Linux TCGETS and TCSETS payload
+$define %type registers_t as struct with CPU register snapshot
+$define %type vnode_t as struct with VFS vnode
+
+$define %func posix_syscall_handler as procedure with args registers_t *regs
+$define %func posix_init_process as procedure with args struct process *proc
+$define %func posix_copy_fds as function with args struct process *dst, const
+	struct process *src
+$define %func posix_inherit_fds as function with args struct process *dst, const
+	struct process *src
+$define %func posix_cleanup_process as procedure with args struct process *proc
+$define %func posix_fd_release as procedure with args struct process *proc,
+	posix_fd_t *pfd
+$define %func posix_setup_stdio as function with args struct process *proc
+$define %func posix_setup_stdio_replace as function with args struct process
+	*proc, int replace
+$define %func posix_alloc_fd as function with args struct process *proc
+$define %func posix_get_fd as function with args struct process *proc, int fd
+$define %func posix_signal_pending as function with args struct process *proc
+$define %func posix_signal_deliver as procedure with args struct process *proc,
+	registers_t *regs
+$define %func posix_signal_default as function with args int sig
+$define %func posix_time as function with args u64 a1, u64 a2, u64 a3, u64 a4,
+	u64 a5, u64 a6, registers_t *regs
+$define %func posix_gettimeofday as function with args u64 tv, u64 tz, u64 a3,
+	u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_clock_gettime as function with args u64 clock_id, u64 tp,
+	u64 a3, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_clock_nanosleep as function with args u64 clock_id, u64
+	flags, u64 req, u64 rem, u64 a5, u64 a6, registers_t *regs
+$define %func posix_times as function with args u64 buf, u64 a2, u64 a3, u64 a4,
+	u64 a5, u64 a6, registers_t *regs
+$define %func posix_getrandom as function with args u64 buf, u64 buflen, u64
+	flags, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_setpgid as function with args u64 pid_u, u64 pgid_u, u64 a3,
+	u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_getpgrp as function with args u64 a1, u64 a2, u64 a3, u64
+	a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_getsid as function with args u64 pid_u, u64 a2, u64 a3, u64
+	a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_setsid as function with args u64 a1, u64 a2, u64 a3, u64 a4,
+	u64 a5, u64 a6, registers_t *regs
+$define %func posix_getpgid as function with args u64 pid_u, u64 a2, u64 a3, u64
+	a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_socket as function with args u64 domain, u64 type, u64
+	protocol, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_connect as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_accept as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_accept4 as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 flags, u64 a5, u64 a6, registers_t *regs
+$define %func posix_sendto as function with args u64 sockfd, u64 buf, u64 len,
+	u64 flags, u64 dest_addr, u64 addrlen, registers_t *regs
+$define %func posix_recvfrom as function with args u64 sockfd, u64 buf, u64 len,
+	u64 flags, u64 src_addr, u64 addrlen, registers_t *regs
+$define %func posix_sendmsg as function with args u64 sockfd, u64 msg, u64
+	flags, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_recvmsg as function with args u64 sockfd, u64 msg, u64
+	flags, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_shutdown as function with args u64 sockfd, u64 how, u64 a3,
+	u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_bind as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_listen as function with args u64 sockfd, u64 backlog, u64
+	a3, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_getsockname as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_getpeername as function with args u64 sockfd, u64 addr, u64
+	addrlen, u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_socketpair as function with args u64 domain, u64 type, u64
+	protocol, u64 sv, u64 a5, u64 a6, registers_t *regs
+$define %func posix_setsockopt as function with args u64 sockfd, u64 level, u64
+	optname, u64 optval, u64 optlen, u64 a6, registers_t *regs
+$define %func posix_getsockopt as function with args u64 sockfd, u64 level, u64
+	optname, u64 optval, u64 optlen, u64 a6, registers_t *regs
+$define %func posix_file_install as function with args vnode_t *vn, int flags
+$define %func posix_fd_retain as function with args posix_fd_t *fd
+$define %func posix_fd_pin as function with args struct process *proc, int fd,
+	posix_fd_t *snapshot
+$define %func posix_fd_unpin as procedure with args posix_fd_t *snapshot
+$define %func posix_fd_list as function with args struct process *, u32,
+	posix_fd_info_t *, u32, u32 *
+$define %func posix_fd_snapshot as function with args struct process *, int,
+	u64, posix_fd_info_t *, char *, size_t
+$define %func posix_fd_publish as function with args struct process *proc,
+	posix_fd_t *prepared, int count, int *indices
+$define %func posix_fd_replace as function with args struct process *proc, int
+	first, posix_fd_t *prepared, int count
+$define %func posix_fd_duplicate as function with args struct process *proc, int
+	source, int minimum, int target, int cloexec
+$define %func posix_fd_close as function with args struct process *proc, int fd
+$define %func posix_waitset as function with args posix_pollfd_t *fds, int nfds,
+	s64 timeout_ms, u32 implicit_events
+
+*/
+
+/* !SPACE!
+
+$space %export posix_syscall_handler
+$space %export posix_init_process
+$space %export posix_copy_fds
+$space %export posix_inherit_fds
+$space %export posix_cleanup_process
+$space %export posix_fd_release
+$space %export posix_setup_stdio
+$space %export posix_setup_stdio_replace
+$space %export posix_alloc_fd
+$space %export posix_get_fd
+$space %export posix_signal_pending
+$space %export posix_signal_deliver
+$space %export posix_signal_default
+$space %export posix_time
+$space %export posix_gettimeofday
+$space %export posix_clock_gettime
+$space %export posix_clock_nanosleep
+$space %export posix_times
+$space %export posix_getrandom
+$space %export posix_setpgid
+$space %export posix_getpgrp
+$space %export posix_getsid
+$space %export posix_setsid
+$space %export posix_getpgid
+$space %export posix_socket
+$space %export posix_connect
+$space %export posix_accept
+$space %export posix_accept4
+$space %export posix_sendto
+$space %export posix_recvfrom
+$space %export posix_sendmsg
+$space %export posix_recvmsg
+$space %export posix_shutdown
+$space %export posix_bind
+$space %export posix_listen
+$space %export posix_getsockname
+$space %export posix_getpeername
+$space %export posix_socketpair
+$space %export posix_setsockopt
+$space %export posix_getsockopt
+$space %export posix_file_install
+$space %export posix_fd_retain
+$space %export posix_fd_pin
+$space %export posix_fd_unpin
+$space %export posix_fd_list, posix_fd_snapshot
+$space %export posix_fd_publish
+$space %export posix_fd_replace
+$space %export posix_fd_duplicate
+$space %export posix_fd_close
+$space %export posix_waitset
+
+*/
+
 /*
  * Copyright (c) 2026, otsos team
  *
@@ -24,55 +202,6 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* !DEFINES!
-
-$define %type u8 as 8 bit unsigned
-$define %type u16 as 16 bit unsigned
-$define %type u32 as 32 bit unsigned
-$define %type u64 as 64 bit unsigned
-$define %type s16 as 16 bit signed
-$define %type s32 as 32 bit signed
-$define %type s64 as 64 bit signed
-$define %type int as 32 bit signed
-$define %type char as 8 bit signed
-$define %type posix_fd_t as struct with used, cloexec, flags, offset, vnode
-$define %type posix_pollfd_t as struct with fd, events, revents
-$define %type posix_fdset_t as bitset for select file descriptors
-$define %type posix_sigaction_t as struct with handler, mask, flags, restorer
-$define %type posix_siginfo_t as struct with Linux siginfo header
-$define %type posix_stack_t as struct with signal stack metadata
-$define %type posix_mcontext_t as struct with x86_64 signal registers
-$define %type posix_ucontext_t as struct with Linux ucontext payload
-$define %type posix_rt_sigframe_t as struct with siginfo and ucontext
-$define %type posix_stat_t as packed struct with POSIX stat fields
-$define %type posix_utsname_t as struct with uname fields
-$define %type registers_t as struct with CPU register snapshot
-$define %type vnode_t as struct with VFS vnode
-
-$define %func posix_syscall_handler as procedure with args registers_t *
-$define %func posix_init_process as procedure with args struct process *
-$define %func posix_copy_fds as procedure with args struct process *, struct process *
-$define %func posix_cleanup_process as procedure with args struct process *
-$define %func posix_alloc_fd as function with args struct process *
-$define %func posix_get_fd as function with args struct process *, int
-$define %func posix_signal_pending as function with args struct process *
-$define %func posix_signal_deliver as procedure with args struct process *, registers_t *
-$define %func posix_getrandom as function with args u64, u64, u64, u64, u64, u64, registers_t *
-$define %func posix_poll_notify as procedure with args void
-
-*/
-
-/* !SPACE!
-
-$space %export posix_syscall_handler
-$space %export posix_init_process, posix_copy_fds, posix_cleanup_process
-$space %export posix_alloc_fd, posix_get_fd
-$space %export posix_signal_pending, posix_signal_deliver
-$space %export posix_getrandom
-$space %export posix_poll_notify
-
-*/
-
 #ifndef POSIX_H
 #define POSIX_H
 
@@ -82,7 +211,9 @@ $space %export posix_poll_notify
 #include <kernel/time.h>
 #include <mlibc/mlibc.h>
 
+#define POSIX_ENXIO		6
 #define POSIX_ENOEXEC		8
+#define POSIX_E2BIG		7
 #define POSIX_EBADF		9
 #define POSIX_ECHILD		10
 #define POSIX_EAGAIN		11
@@ -164,6 +295,9 @@ $space %export posix_poll_notify
 #define POSIX_IPC_EXCL		02000
 
 #define MAX_POSIX_FDS		256
+/* Personality metadata in the existing open-file entity data columns. */
+#define POSIX_FILE_FDS		3
+#define POSIX_FILE_INTERESTS	4
 #define POSIX_FDSET_WORDS	(MAX_POSIX_FDS / 64)
 #define MAX_POSIX_SIGS		64
 #define POSIX_SIG_BLOCK		0
@@ -184,12 +318,16 @@ $space %export posix_poll_notify
 #define POSIX_O_LARGEFILE	0100000
 
 #define POSIX_AT_FDCWD		(-100)
+#define POSIX_AT_SYMLINK_NOFOLLOW	0x100
+#define POSIX_AT_NO_AUTOMOUNT	0x800
+#define POSIX_AT_EMPTY_PATH	0x1000
 
 #define POSIX_SEEK_SET		0
 #define POSIX_SEEK_CUR		1
 #define POSIX_SEEK_END		2
 
 #define POSIX_F_DUPFD		0
+#define POSIX_F_DUPFD_CLOEXEC	1030
 #define POSIX_F_GETFD		1
 #define POSIX_F_SETFD		2
 #define POSIX_F_GETFL		3
@@ -216,6 +354,7 @@ $space %export posix_poll_notify
 #define POSIX_POLLRDBAND	0x0080
 #define POSIX_POLLWRNORM	0x0100
 #define POSIX_POLLWRBAND	0x0200
+#define POSIX_POLLRDHUP		0x2000
 
 #define POSIX_DT_UNKNOWN	0
 #define POSIX_DT_FIFO		1
@@ -231,6 +370,21 @@ $space %export posix_poll_notify
 #define POSIX_TIOCGWINSZ	0x5413
 #define POSIX_TIOCSWINSZ	0x5414
 #define POSIX_TCGETS		0x5401
+
+/* The Linux ioctl payload differs from libc's 60-byte struct termios. */
+#define POSIX_TERMIOS_NCCS	19
+typedef struct {
+	u32	c_iflag;
+	u32	c_oflag;
+	u32	c_cflag;
+	u32	c_lflag;
+	u8	c_line;
+	u8	c_cc[POSIX_TERMIOS_NCCS];
+} posix_termios_t;
+
+_Static_assert(sizeof(posix_termios_t) == 36,
+	"Linux TCGETS/TCSETS payload must be 36 bytes");
+
 #define POSIX_TCSETS		0x5402
 #define POSIX_TCSETSW		0x5403
 #define POSIX_TCSETSF		0x5404
@@ -240,12 +394,14 @@ $space %export posix_poll_notify
 #define POSIX_TIOCGSID		0x5429
 #define	POSIX_TIOCSCTTY		0x540E
 #define	POSIX_TIOCGPTN		0x80045430
+#define POSIX_TIOCSPTLCK 0x40045431U
+#define POSIX_TIOCGPTLCK 0x80045439U
+#define POSIX_TIOCNOTTY 0x5422U
 #define	POSIX_FIONREAD		0x541B
 
 #define POSIX_TCIFLUSH		0
 #define POSIX_TCOFLUSH		1
 #define POSIX_TCIOFLUSH		2
-
 
 #define POSIX_MAP_READ		0x1
 #define POSIX_MAP_WRITE		0x2
@@ -268,6 +424,8 @@ $space %export posix_poll_notify
 #define SYS_write		1
 #define SYS_open		2
 #define SYS_openat		257
+#define SYS_newfstatat		262
+#define SYS_readlinkat		267
 #define SYS_close		3
 #define SYS_stat		4
 #define SYS_fstat		5
@@ -338,6 +496,8 @@ $space %export posix_poll_notify
 #define SYS_symlink		88
 #define SYS_unlink		87
 #define SYS_readlink		89
+#define SYS_statfs		137
+#define SYS_fstatfs		138
 #define SYS_chmod		90
 #define SYS_fchmod		91
 #define SYS_chown		92
@@ -359,8 +519,15 @@ $space %export posix_poll_notify
 #define SYS_dup3		292
 #define SYS_pipe2		293
 #define SYS_pselect6		270
+#define SYS_epoll_create	213
+#define SYS_epoll_wait		232
+#define SYS_epoll_ctl		233
+#define SYS_epoll_pwait		281
+#define SYS_epoll_create1	291
+#define SYS_epoll_pwait2	441
 
 #define SYS_clone		56
+#define SYS_clone3		435
 #define SYS_gettid		186
 #define SYS_futex		202
 #define SYS_arch_prctl		158
@@ -400,6 +567,7 @@ $space %export posix_poll_notify
 #define POSIX_MS_KUSR_ONLY	0x100000000ULL
 
 /* futex operations */
+#define FUTEX_PRIVATE_FLAG	128
 #define FUTEX_WAIT		0
 #define FUTEX_WAKE		1
 #define FUTEX_FD		2
@@ -417,12 +585,35 @@ $space %export posix_poll_notify
 #define POSIX_CLONE_FS		0x00000200
 #define POSIX_CLONE_FILES	0x00000400
 #define POSIX_CLONE_SIGHAND	0x00000800
+#define POSIX_CLONE_VFORK	0x00004000
 #define POSIX_CLONE_THREAD	0x00010000
+#define POSIX_CLONE_SYSVSEM	0x00040000
+#define POSIX_CLONE_SETTLS	0x00080000
 #define POSIX_CLONE_PARENT_SETTID	0x00100000
 #define POSIX_CLONE_CHILD_CLEARTID	0x00200000
+#define POSIX_CLONE_DETACHED		0x00400000
 #define POSIX_CLONE_CHILD_SETTID	0x01000000
-#define POSIX_CLONE_SETTLS		0x08000000
-#define POSIX_CLONE_PARENT_SETTID2	0x10000000
+#define POSIX_CLONE_CLEAR_SIGHAND	0x100000000ULL
+
+#define POSIX_CLONE_ARGS_MIN_SIZE	64
+#define POSIX_CLONE_ARGS_SIZE		88
+
+typedef struct {
+	u64	flags;
+	u64	pidfd;
+	u64	child_tid;
+	u64	parent_tid;
+	u64	exit_signal;
+	u64	stack;
+	u64	stack_size;
+	u64	tls;
+	u64	set_tid;
+	u64	set_tid_size;
+	u64	cgroup;
+} posix_clone_args_t;
+
+_Static_assert(sizeof(posix_clone_args_t) == POSIX_CLONE_ARGS_SIZE,
+	"Linux clone_args payload must be 88 bytes");
 
 #define POSIX_AF_UNIX		1
 #define POSIX_AF_INET		2
@@ -467,6 +658,12 @@ struct posix_iovec {
 
 struct process;
 
+typedef struct posix_session {
+	u64 controlling_con;
+	u32 sid, pgid;
+	int is_leader;
+} posix_session_t;
+
 typedef struct posix_fd {
 	int		used;
 	int		cloexec;
@@ -475,6 +672,12 @@ typedef struct posix_fd {
 	vnode_t		*vnode;
 	u64		entity;
 } posix_fd_t;
+
+typedef struct posix_fd_info {
+	u64	entity, position, inode;
+	u32	mount_id;
+	int	fd, flags, cloexec;
+} posix_fd_info_t;
 
 typedef struct posix_pollfd {
 	int		fd;
@@ -554,79 +757,156 @@ typedef struct {
 	u64		offset;
 } posix_mmap_args_t;
 
-void		posix_syscall_handler(registers_t *regs);
-void		posix_init_process(struct process *proc);
-void		posix_copy_fds(struct process *dst, const struct process *src);
-void		posix_cleanup_process(struct process *proc);
-void		posix_setup_stdio(struct process *proc);
-int		posix_alloc_fd(struct process *proc);
-posix_fd_t	*posix_get_fd(struct process *proc, int fd);
+void
+posix_syscall_handler(registers_t *regs);
+void
+posix_init_process(struct process *proc);
+int
+posix_copy_fds(struct process *dst, const struct process *src);
+int
+posix_inherit_fds(struct process *dst, const struct process *src);
+void
+posix_cleanup_process(struct process *proc);
+void
+posix_fd_release(struct process *proc, posix_fd_t *pfd);
+int
+posix_setup_stdio(struct process *proc);
+int
+posix_setup_stdio_replace(struct process *proc, int replace);
+int
+posix_alloc_fd(struct process *proc);
+posix_fd_t *
+posix_get_fd(struct process *proc, int fd);
+
+typedef struct posix_statfs {
+	u64 type, bsize, blocks, bfree, bavail, files, ffree;
+	s32 fsid[2];
+	u64 namelen, frsize, flags, spare[4];
+} posix_statfs_t;
+
+_Static_assert(sizeof(posix_statfs_t) == 120, "Linux x86-64 statfs ABI size");
 #define SIG_DFL_IGNORE		0
 #define SIG_DFL_TERMINATE	1
 #define SIG_DFL_STOP		2
 
-int		posix_signal_pending(struct process *proc);
-void		posix_signal_deliver(struct process *proc,
-		    registers_t *regs);
-int		posix_signal_default(int sig);
+int
+posix_signal_pending(struct process *proc);
+void
+posix_signal_deliver(struct process *proc, registers_t *regs);
+int
+posix_signal_default(int sig);
 
-s64	posix_time(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
-	    u64 a6, registers_t *regs);
-s64	posix_gettimeofday(u64 tv, u64 tz, u64 a3, u64 a4, u64 a5,
-	    u64 a6, registers_t *regs);
-s64	posix_clock_gettime(u64 clock_id, u64 tp, u64 a3, u64 a4,
-	    u64 a5, u64 a6, registers_t *regs);
-s64	posix_clock_nanosleep(u64 clock_id, u64 flags, u64 req,
-	    u64 rem, u64 a5, u64 a6, registers_t *regs);
-s64	posix_times(u64 buf, u64 a2, u64 a3, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
+s64
+posix_time(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, registers_t *regs);
+s64
+posix_gettimeofday(u64 tv, u64 tz, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_clock_gettime(u64 clock_id, u64 tp, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_clock_nanosleep(u64 clock_id, u64 flags, u64 req, u64 rem, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_times(u64 buf, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, registers_t *regs);
 
-s64	posix_getrandom(u64 buf, u64 buflen, u64 flags, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_setpgid(u64 pid_u, u64 pgid_u, u64 a3, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_getpgrp(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_getsid(u64 pid_u, u64 a2, u64 a3, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_setsid(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_getpgid(u64 pid_u, u64 a2, u64 a3, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
+s64
+posix_getrandom(u64 buf, u64 buflen, u64 flags, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_setpgid(u64 pid_u, u64 pgid_u, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_getpgrp(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_getsid(u64 pid_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_setsid(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, registers_t *regs);
+s64
+posix_getpgid(u64 pid_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
 
 /* Socket syscall declarations */
-s64	posix_socket(u64 domain, u64 type, u64 protocol, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_connect(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_accept(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_accept4(u64 sockfd, u64 addr, u64 addrlen, u64 flags, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_sendto(u64 sockfd, u64 buf, u64 len, u64 flags, u64 dest_addr,
-    u64 addrlen, registers_t *regs);
-s64	posix_recvfrom(u64 sockfd, u64 buf, u64 len, u64 flags, u64 src_addr,
-    u64 addrlen, registers_t *regs);
-s64	posix_sendmsg(u64 sockfd, u64 msg, u64 flags, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_recvmsg(u64 sockfd, u64 msg, u64 flags, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_shutdown(u64 sockfd, u64 how, u64 a3, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_bind(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_listen(u64 sockfd, u64 backlog, u64 a3, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_getsockname(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_getpeername(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_socketpair(u64 domain, u64 type, u64 protocol, u64 sv, u64 a5,
-    u64 a6, registers_t *regs);
-s64	posix_setsockopt(u64 sockfd, u64 level, u64 optname, u64 optval,
-    u64 optlen, u64 a6, registers_t *regs);
-s64	posix_getsockopt(u64 sockfd, u64 level, u64 optname, u64 optval,
-    u64 optlen, u64 a6, registers_t *regs);
-void	posix_poll_notify(void);
+s64
+posix_socket(u64 domain, u64 type, u64 protocol, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_connect(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_accept(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_accept4(u64 sockfd, u64 addr, u64 addrlen, u64 flags, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_sendto(u64 sockfd, u64 buf, u64 len, u64 flags, u64 dest_addr,
+	u64 addrlen, registers_t *regs);
+s64
+posix_recvfrom(u64 sockfd, u64 buf, u64 len, u64 flags, u64 src_addr,
+	u64 addrlen, registers_t *regs);
+s64
+posix_sendmsg(u64 sockfd, u64 msg, u64 flags, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_recvmsg(u64 sockfd, u64 msg, u64 flags, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_shutdown(u64 sockfd, u64 how, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_bind(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_listen(u64 sockfd, u64 backlog, u64 a3, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_getsockname(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_getpeername(u64 sockfd, u64 addr, u64 addrlen, u64 a4, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_socketpair(u64 domain, u64 type, u64 protocol, u64 sv, u64 a5, u64 a6,
+	registers_t *regs);
+s64
+posix_setsockopt(u64 sockfd, u64 level, u64 optname, u64 optval, u64 optlen,
+	u64 a6, registers_t *regs);
+s64
+posix_getsockopt(u64 sockfd, u64 level, u64 optname, u64 optval, u64 optlen,
+	u64 a6, registers_t *regs);
+
+u64
+posix_file_install(vnode_t *vn, int flags);
+int
+posix_fd_retain(posix_fd_t *fd);
+int
+posix_fd_pin(struct process *proc, int fd, posix_fd_t *snapshot);
+void
+posix_fd_unpin(posix_fd_t *snapshot);
+/* Metadata APIs return API_ERR_*; NULL outputs permit identity validation. */
+int
+posix_fd_list(struct process *proc, u32 start, posix_fd_info_t *entries,
+    u32 maximum, u32 *count);
+int
+posix_fd_snapshot(struct process *proc, int fd, u64 identity,
+    posix_fd_info_t *info, char *target, size_t target_size);
+/* Publication consumes prepared ownership only on success. */
+int
+posix_fd_publish(struct process *proc, posix_fd_t *prepared, int count,
+	int *indices);
+int
+posix_fd_replace(struct process *proc, int first, posix_fd_t *prepared,
+	int count);
+int
+posix_fd_duplicate(struct process *proc, int source, int minimum, int target,
+	int cloexec);
+int
+posix_fd_close(struct process *proc, int fd);
+s64
+posix_waitset(posix_pollfd_t *fds, int nfds, s64 timeout_ms,
+	u32 implicit_events);
 
 #endif

@@ -33,6 +33,8 @@ $define %type struct eventtimer as event timer descriptor
 
 $define %func timer_init as procedure with args u32
 $define %func timer_get_ticks as function with args void
+$define %func timer_tick as function with args void
+$define %func timer_cpu_sync as procedure with args void
 $define %func timer_is_initialized as function with args void
 $define %func timer_get_frequency as function with args void
 
@@ -42,18 +44,20 @@ $define %func timer_get_frequency as function with args void
 
 $space %internal timer_event_cb
 $space %export timer_init, timer_get_ticks
+$space %export timer_tick, timer_cpu_sync
 $space %export timer_is_initialized, timer_get_frequency
 
 */
 
 #include <kernel/drivers/eventtimer.h>
 #include <kernel/drivers/timer.h>
+#include <kernel/smp/pcpu.h>
 #include <kernel/time.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
 static struct eventtimer	*timer_et;
-static volatile u64		timer_ticks;
+static u64			timer_ticks;
 static u32			timer_frequency;
 static int			timer_initialized;
 
@@ -63,8 +67,48 @@ timer_event_cb(struct eventtimer *et, void *arg)
 
 	(void)et;
 	(void)arg;
-	timer_ticks++;
 	time_tick();
+}
+
+u64
+timer_tick(void)
+{
+	pcpu_t	*pc;
+	u64	global;
+	s64	newticks;
+
+	pc = pcpu_current();
+	pc->ticks++;
+
+	global = __atomic_load_n(&timer_ticks, __ATOMIC_RELAXED);
+	for (;;) {
+		newticks = (s64)(pc->ticks - global);
+		if (newticks == 0) {
+			break;
+		}
+		if (newticks < 0) {
+			if (newticks < -1) {
+				pc->ticks = global - 1;
+			}
+			newticks = 0;
+			break;
+		}
+		if (__atomic_compare_exchange_n(&timer_ticks, &global,
+		    pc->ticks, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+			break;
+		}
+	}
+	return (newticks > 0 ? (u64)newticks : 0);
+}
+
+
+void
+timer_cpu_sync(void)
+{
+	pcpu_t	*pc;
+
+	pc = pcpu_current();
+	pc->ticks = __atomic_load_n(&timer_ticks, __ATOMIC_RELAXED);
 }
 
 void
@@ -101,7 +145,7 @@ timer_init(u32 frequency)
 u64
 timer_get_ticks(void)
 {
-	return (timer_ticks);
+	return (__atomic_load_n(&timer_ticks, __ATOMIC_RELAXED));
 }
 u64
 timer_calibrate(struct timer_calibrate *calib, u32 ticks,
