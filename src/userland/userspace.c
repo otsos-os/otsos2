@@ -225,7 +225,7 @@ userspace_load_elf(const char *name, void *elf_data, u64 elf_size)
 	new_proc->brk = new_proc->brk_min;
 	api_init_process(new_proc);
 	posix_init_process(new_proc);
-	new_proc->personality = PERSONALITY_OTSOS;
+	new_proc->personality = PERSONALITY_POSIX;
 	if (process_entity_attach(new_proc) != 0) {
 		printk("[USERSPACE] error: entity attach failed\n");
 		process_creation_abort(new_proc);

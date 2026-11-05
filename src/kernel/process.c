@@ -297,7 +297,7 @@ process_create_kernel(const char *name, void (*entry)(void))
 	vm_map_hint_set(&proc->vm_map, MMAP_BASE);
 	proc->preferred_cpu = -1;
 	proc->last_cpu = -1;
-	proc->personality = PERSONALITY_OTSOS;
+	proc->personality = PERSONALITY_POSIX;
 	proc->kusr_auth = 1;
 	proc->uid = 0;
 	proc->gid = 0;

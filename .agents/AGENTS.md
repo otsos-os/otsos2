@@ -655,7 +655,7 @@ changes and dirty Lua/CPython submodules.
 - ChainFS is a flat, single-chain filesystem; it is not POSIX-safe for hard
   links or large files. POSIX personality uses the VFS and devfs on top of it.
 - POSIX personality is opt-in per process via `CALL_PERSONALITY` (`0xFFFF`);
-  default is native `PERSONALITY_OTSOS`.
+  default is `PERSONALITY_POSIX`.
 - POSIX `vfork`/`clone3(CLONE_VM | CLONE_VFORK)` is emulated in
   `api/posix/posix_proc.c`; do not add Unix-specific process state to the core
   process model.  The temporary child shares the parent's CR3 without owning

@@ -152,6 +152,8 @@ reap_children(void)
 int
 main(int argc, char **argv, char **envp)
 {
+	// switch personality
+	personality(API_PERSONALITY_NATIVE);
 	struct kevent	events[8];
 	int		standard_io[IO_STANDARD_COUNT];
 	int		i, count, log_handle;

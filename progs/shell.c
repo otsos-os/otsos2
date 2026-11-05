@@ -1345,7 +1345,7 @@ exec_line(int argc, char **argv)
 		return (0);
 	}
 
-	abi = API_PROC_SPAWN_ABI_NATIVE;
+	abi = API_PROC_SPAWN_ABI_POSIX;
 	if (strcmp(argv[0], "posix") == 0) {
 		if (argc < 2) {
 			println("usage: posix <program> [args...]");
