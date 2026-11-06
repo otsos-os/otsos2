@@ -3,6 +3,7 @@
 $define %type struct libg_text_metrics as fields px, ascent, descent,
 	line_height, cap_height, cell_w, row_height
 $define %type libg_text_metrics_t as struct libg_text_metrics
+$const LIBG_DEFAULT_MONOSPACE_FONT as installed static monospace fallback
 $define %type struct libg_context as opaque record
 $define %type libg_context_t as renderer, input and retained UI state
 $define %type struct libg_image as opaque record
@@ -118,6 +119,18 @@ $define %func libgFontDefault as procedure with args const libg_context_t *,
 	char *, size_t
 $define %func libgFontSize as function with args const libg_context_t *
 $define %func libgSetFontSize as procedure with args libg_context_t *, int32_t
+$define %func libgSetMonospaceFont as function with args context, path, size
+$define %func libgMonospaceFontSize as function with args context
+$define %func libgSetMonospaceFontSize as procedure with args context, size
+$define %func libgMonospaceFontRevision as function with args context
+$define %func libgMonospaceText as procedure with args context, x, y, text,
+	color
+$define %func libgMonospaceTextPx as procedure with args context, x, y, text,
+	color, size
+$define %func libgMeasureMonospaceText as procedure with args context, text,
+	size, width, height
+$define %func libgMonospaceTextMetrics as procedure with args context, size,
+	metrics
 $define %func libgUtf8Decode as function with args const char *, uint32_t *
 $define %func libgUtf8Encode as function with args uint32_t, char *
 $define %func libgUtf8Prev as function with args const char *, size_t
@@ -322,6 +335,10 @@ $space %export libgSetFont
 $space %export libgFontDefault
 $space %export libgFontSize
 $space %export libgSetFontSize
+$space %export libgSetMonospaceFont, libgMonospaceFontSize
+$space %export libgSetMonospaceFontSize, libgMonospaceFontRevision
+$space %export libgMonospaceText, libgMonospaceTextPx
+$space %export libgMeasureMonospaceText, libgMonospaceTextMetrics
 $space %export libgUtf8Decode
 $space %export libgUtf8Encode
 $space %export libgUtf8Prev
@@ -467,6 +484,8 @@ $space %export libgSetWindowState
 #define LIBG_DEFAULT_FONT \
 	"/usr/fonts/Google_Sans/Google_Sans/static/GoogleSans-Regular.ttf"
 #define LIBG_DEFAULT_FONT_SIZE_EM 16
+#define LIBG_DEFAULT_MONOSPACE_FONT \
+	"/usr/fonts/Noto_Sans_Mono/static/NotoSansMono-Regular.ttf"
 
 typedef struct libg_text_metrics {
 	float px;
@@ -849,6 +868,27 @@ int32_t
 libgFontSize(const libg_context_t *ctx);
 void
 libgSetFontSize(libg_context_t *ctx, int32_t size_px);
+
+int
+libgSetMonospaceFont(libg_context_t *ctx, const char *path, int32_t size_px);
+int32_t
+libgMonospaceFontSize(const libg_context_t *ctx);
+void
+libgSetMonospaceFontSize(libg_context_t *ctx, int32_t size_px);
+uint64_t
+libgMonospaceFontRevision(const libg_context_t *ctx);
+void
+libgMonospaceText(libg_context_t *ctx, int32_t x, int32_t y,
+	const char *text, uint32_t color);
+void
+libgMonospaceTextPx(libg_context_t *ctx, int32_t x, int32_t y,
+	const char *text, uint32_t color, int32_t size_px);
+void
+libgMeasureMonospaceText(libg_context_t *ctx, const char *text,
+	int32_t size_px, int32_t *out_w, int32_t *out_h);
+void
+libgMonospaceTextMetrics(libg_context_t *ctx, int32_t size_px,
+	libg_text_metrics_t *out);
 
 #define LIBG_UTF8_MAX 4
 #define LIBG_UTF8_INVALID 0xFFFDU

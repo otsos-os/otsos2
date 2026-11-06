@@ -1,13 +1,19 @@
 /* !DEFINES!
 
 $define %type term_cell as terminal cell structure
-$define %type terminal_app as GUI terminal state and Con endpoint handles
+$define %type terminal_app as font metrics, terminal grid and Con handles
+$const TERM_INITIAL_WIDTH as the initial content width in pixels
+$const TERM_INITIAL_HEIGHT as the initial content height in pixels
 
 $define %func term_present as function with args void *userdata, const struct
 	srapi_region *region
 $define %func term_wait_surface as function with args sprot_connection_t
 	*connection, sprot_surface_t *surface
 $define %func term_init_colors as procedure with args struct terminal_app *app
+$define %func term_dimensions as procedure with args width, height, metrics,
+	cols, rows
+$define %func term_font_sync as function with args struct terminal_app *app
+$define %func term_open_window as function with args struct terminal_app *app
 $define %func term_grid_create as function with args uint32_t cols, uint32_t
 	rows, size_t *mapped_size
 $define %func term_row as function with args struct terminal_app *app, uint32_t
@@ -32,8 +38,8 @@ $define %func term_draw_cell as procedure with args struct terminal_app *app,
 	uint32_t r, uint32_t c
 $define %func term_draw_cursor as procedure with args struct terminal_app *app
 $define %func term_render as procedure with args struct terminal_app *app
-$define %func term_resize as procedure with args struct terminal_app *app,
-	uint32_t width, uint32_t height
+$define %func term_resize as function with args struct terminal_app *app,
+	uint32_t width, uint32_t height, const libg_text_metrics_t *metrics
 $define %func term_io_interest as function with args struct terminal_app *app,
 	int16_t filter, uint16_t flags
 $define %func term_write_arm as function with args struct terminal_app *app
@@ -55,6 +61,7 @@ $define %func main as start with args int argc, char **arguments, char
 $space %internal term_present
 $space %internal term_wait_surface
 $space %internal term_init_colors
+$space %internal term_dimensions, term_font_sync, term_open_window
 $space %internal term_grid_create
 $space %internal term_row
 $space %internal term_clear_line
@@ -120,12 +127,10 @@ $space %export main
 #include <stdlib.h>
 #include <string.h>
 
-#define TERM_COLS		80
-#define TERM_ROWS		24
+#define TERM_INITIAL_WIDTH	640
+#define TERM_INITIAL_HEIGHT	384
 #define TERM_MAX_COLS		320
 #define TERM_MAX_ROWS		160
-#define TERM_CELL_W		8
-#define TERM_CELL_H		16
 #define TERM_PAD_X		4
 #define TERM_PAD_Y		4
 #define TERM_MAX_PARAMS		16
@@ -229,6 +234,8 @@ struct term_cell {
 };
 
 struct terminal_app {
+	libg_text_metrics_t font_metrics;
+	uint64_t font_revision;
 	struct api_con_create console;
 	uint8_t *pending_input;
 	size_t input_head, input_length, input_capacity;
@@ -351,6 +358,26 @@ term_init_colors(struct terminal_app *app)
 	app->cur_fg = app->default_fg;
 	app->cur_bg = app->default_bg;
 	app->cur_flags = 0;
+}
+
+static void
+term_dimensions(uint32_t width, uint32_t height,
+    const libg_text_metrics_t *metrics, uint32_t *cols, uint32_t *rows)
+{
+	*cols = width > 2 * TERM_PAD_X ?
+	    (width - 2 * TERM_PAD_X) / (uint32_t)metrics->cell_w : 1;
+	*rows = height > 2 * TERM_PAD_Y ?
+	    (height - 2 * TERM_PAD_Y) / (uint32_t)metrics->line_height : 1;
+	if (*cols == 0) {
+		*cols = 1;
+	} else if (*cols > TERM_MAX_COLS) {
+		*cols = TERM_MAX_COLS;
+	}
+	if (*rows == 0) {
+		*rows = 1;
+	} else if (*rows > TERM_MAX_ROWS) {
+		*rows = TERM_MAX_ROWS;
+	}
 }
 
 static struct term_cell *
@@ -904,14 +931,14 @@ term_draw_cell(struct terminal_app *app, uint32_t r, uint32_t c)
 	libg_rect_t		rect;
 	char			str[LIBG_UTF8_MAX + 1];
 	uint32_t		fg, bg;
-	int32_t			px, py;
+	int32_t			px, py, underline_y;
 
 	if (r >= app->rows || c >= app->cols) {
 		return;
 	}
 	cell = &term_row(app, r)[c];
-	px = (int32_t)(TERM_PAD_X + c * TERM_CELL_W);
-	py = (int32_t)(TERM_PAD_Y + r * TERM_CELL_H);
+	px = (int32_t)(TERM_PAD_X + c * app->font_metrics.cell_w);
+	py = (int32_t)(TERM_PAD_Y + r * app->font_metrics.line_height);
 
 	fg = cell->fg;
 	bg = cell->bg;
@@ -922,17 +949,22 @@ term_draw_cell(struct terminal_app *app, uint32_t r, uint32_t c)
 
 	rect.x = px;
 	rect.y = py;
-	rect.width = TERM_CELL_W;
-	rect.height = TERM_CELL_H;
+	rect.width = app->font_metrics.cell_w;
+	rect.height = app->font_metrics.line_height;
 	libgFillRect(app->ui, rect, bg);
 
 	if (cell->ch > ' ') {
 		str[libgUtf8Encode(cell->ch, str)] = '\0';
-		libgText(app->ui, px + 1, py + 4, str, fg);
+		libgMonospaceText(app->ui, px, py, str, fg);
 	}
 	if ((cell->flags & TERM_FLAG_UNDERLINE) != 0) {
-		libgLine(app->ui, px, py + TERM_CELL_H - 2,
-			px + TERM_CELL_W - 1, py + TERM_CELL_H - 2, fg);
+		underline_y = py + app->font_metrics.ascent +
+		    app->font_metrics.descent / 2;
+		if (underline_y >= py + app->font_metrics.line_height) {
+			underline_y = py + app->font_metrics.line_height - 1;
+		}
+		libgLine(app->ui, px, underline_y,
+		    px + app->font_metrics.cell_w - 1, underline_y, fg);
 	}
 }
 
@@ -947,16 +979,19 @@ term_draw_cursor(struct terminal_app *app)
 		app->cursor_x < 0 || app->cursor_x >= (int)app->cols) {
 		return;
 	}
-	cursor_rect.x = (int32_t)(TERM_PAD_X + app->cursor_x * TERM_CELL_W);
-	cursor_rect.y = (int32_t)(TERM_PAD_Y + app->cursor_y * TERM_CELL_H);
-	cursor_rect.width = TERM_CELL_W;
-	cursor_rect.height = TERM_CELL_H;
+	cursor_rect.x = TERM_PAD_X + app->cursor_x * app->font_metrics.cell_w;
+	cursor_rect.y = TERM_PAD_Y +
+	    app->cursor_y * app->font_metrics.line_height;
+	cursor_rect.width = app->font_metrics.cell_w;
+	cursor_rect.height = app->font_metrics.line_height;
 
 	if (app->focused) {
 		bar.x = cursor_rect.x;
-		bar.y = cursor_rect.y + TERM_CELL_H - 3;
-		bar.width = TERM_CELL_W;
-		bar.height = 2;
+		bar.height = app->font_metrics.line_height < 2 ?
+		    app->font_metrics.line_height : 2;
+		bar.y = cursor_rect.y + app->font_metrics.line_height -
+		    bar.height;
+		bar.width = app->font_metrics.cell_w;
 		libgFillRect(app->ui, bar, app->default_fg);
 	} else {
 		libgStrokeRect(app->ui, cursor_rect, app->palette[8]);
@@ -966,79 +1001,39 @@ term_draw_cursor(struct terminal_app *app)
 static void
 term_render(struct terminal_app *app)
 {
-	char			str[LIBG_UTF8_MAX + 1];
-	libg_rect_t		rect;
-	struct term_cell	*cell;
-	uint32_t		fg, bg;
-	int32_t			px, py;
-	uint32_t		r, c;
+	libg_rect_t rect;
+	uint32_t r, c;
 
 	if (app->cursor_only) {
 		app->cursor_only = 0;
 		if (app->prev_cursor_drawn) {
 			term_draw_cell(app, (uint32_t)app->prev_cursor_y,
-				(uint32_t)app->prev_cursor_x);
+			    (uint32_t)app->prev_cursor_x);
 		}
 		term_draw_cell(app, (uint32_t)app->cursor_y,
-			(uint32_t)app->cursor_x);
-		term_draw_cursor(app);
-		app->prev_cursor_x = app->cursor_x;
-		app->prev_cursor_y = app->cursor_y;
-		app->prev_cursor_drawn = 1;
-		(void)libgPresent(app->ui);
-		return;
-	}
-
-	rect.x = 0;
-	rect.y = 0;
-	rect.width = (int32_t)app->width;
-	rect.height = (int32_t)app->height;
-	libgFillRect(app->ui, rect, app->default_bg);
-
-	for (r = 0; r < app->rows; r++) {
-		py = (int32_t)(TERM_PAD_Y + r * TERM_CELL_H);
-		for (c = 0; c < app->cols; c++) {
-			cell = &term_row(app, r)[c];
-			px = (int32_t)(TERM_PAD_X + c * TERM_CELL_W);
-
-			fg = cell->fg;
-			bg = cell->bg;
-			if ((cell->flags & TERM_FLAG_INVERSE) != 0) {
-				fg = cell->bg;
-				bg = cell->fg;
-			}
-
-			if (bg != app->default_bg) {
-				rect.x = px;
-				rect.y = py;
-				rect.width = TERM_CELL_W;
-				rect.height = TERM_CELL_H;
-				libgFillRect(app->ui, rect, bg);
-			}
-
-			if (cell->ch > ' ') {
-				str[libgUtf8Encode(cell->ch, str)] = '\0';
-				libgText(app->ui, px + 1, py + 4, str, fg);
-			}
-
-			if ((cell->flags & TERM_FLAG_UNDERLINE) != 0) {
-				libgLine(app->ui, px, py + TERM_CELL_H - 2,
-					px + TERM_CELL_W - 1,
-					py + TERM_CELL_H - 2, fg);
+		    (uint32_t)app->cursor_x);
+	} else {
+		rect.x = 0;
+		rect.y = 0;
+		rect.width = (int32_t)app->width;
+		rect.height = (int32_t)app->height;
+		libgFillRect(app->ui, rect, app->default_bg);
+		for (r = 0; r < app->rows; r++) {
+			for (c = 0; c < app->cols; c++) {
+				term_draw_cell(app, r, c);
 			}
 		}
 	}
-
 	term_draw_cursor(app);
 	app->prev_cursor_x = app->cursor_x;
 	app->prev_cursor_y = app->cursor_y;
 	app->prev_cursor_drawn = 1;
-
 	(void)libgPresent(app->ui);
 }
 
-static void
-term_resize(struct terminal_app *app, uint32_t width, uint32_t height)
+static int
+term_resize(struct terminal_app *app, uint32_t width, uint32_t height,
+    const libg_text_metrics_t *metrics)
 {
 	struct term_cell blank;
 	struct api_con_size ws;
@@ -1049,30 +1044,19 @@ term_resize(struct terminal_app *app, uint32_t width, uint32_t height)
 	uint32_t copy_cols, copy_rows;
 	int changed;
 
-	if (width == 0 || height == 0) {
-		return;
+	if (width == 0 || height == 0 || metrics->cell_w <= 0 ||
+	    metrics->line_height <= 0) {
+		return (-1);
 	}
-	new_cols = width > 2 * TERM_PAD_X
-			   ? (width - 2 * TERM_PAD_X) / TERM_CELL_W
-			   : 1;
-	new_rows = height > 2 * TERM_PAD_Y
-			   ? (height - 2 * TERM_PAD_Y) / TERM_CELL_H
-			   : 1;
-	if (new_cols > TERM_MAX_COLS) {
-		new_cols = TERM_MAX_COLS;
-	}
-	if (new_rows > TERM_MAX_ROWS) {
-		new_rows = TERM_MAX_ROWS;
-	}
-	if (new_cols == 0) {
-		new_cols = 1;
-	}
-	if (new_rows == 0) {
-		new_rows = 1;
-	}
+	term_dimensions(width, height, metrics, &new_cols, &new_rows);
 	old_cols = app->cols;
 	old_rows = app->rows;
-	changed = width != app->width || height != app->height;
+	changed = width != app->width || height != app->height ||
+	    new_cols != old_cols || new_rows != old_rows ||
+	    metrics->cell_w != app->font_metrics.cell_w ||
+	    metrics->line_height != app->font_metrics.line_height ||
+	    metrics->ascent != app->font_metrics.ascent ||
+	    metrics->descent != app->font_metrics.descent;
 	/* Keep the current prompt visible when the bottom rows disappear. */
 	shift = app->cursor_y >= (int)new_rows
 			? (uint32_t)app->cursor_y - new_rows + 1
@@ -1085,7 +1069,7 @@ term_resize(struct terminal_app *app, uint32_t width, uint32_t height)
 	if (new_cols != old_cols || new_rows != old_rows) {
 		cells = term_grid_create(new_cols, new_rows, &mapped_size);
 		if (cells == NULL) {
-			return;
+			return (-1);
 		}
 		memset(&blank, 0, sizeof(blank));
 		blank.ch = ' ';
@@ -1111,11 +1095,11 @@ term_resize(struct terminal_app *app, uint32_t width, uint32_t height)
 		if (cells != app->cells) {
 			(void)memUnmap(cells, mapped_size);
 		}
-		return;
+		return (-1);
 	}
 	if (!changed && pixels == sprot_surface_pixels(app->surface) &&
 		cells == app->cells) {
-		return;
+		return (0);
 	}
 	if (libgResizeTarget(app->ui, sprot_surface_pixels(app->surface), width,
 		    height, sprot_surface_stride(app->surface)) != LIBG_OK) {
@@ -1123,7 +1107,7 @@ term_resize(struct terminal_app *app, uint32_t width, uint32_t height)
 			(void)memUnmap(cells, mapped_size);
 		}
 		app->running = 0;
-		return;
+		return (-1);
 	}
 	if (cells != app->cells) {
 		(void)memUnmap(app->cells, app->cells_size);
@@ -1136,6 +1120,7 @@ term_resize(struct terminal_app *app, uint32_t width, uint32_t height)
 				       ? app->saved_y - (int)shift
 				       : 0;
 	}
+	app->font_metrics = *metrics;
 	app->width = width;
 	app->height = height;
 	app->cols = new_cols;
@@ -1157,11 +1142,36 @@ term_resize(struct terminal_app *app, uint32_t width, uint32_t height)
 		ws.rows = (uint16_t)app->rows;
 		ws.xpixel = (uint16_t)app->width;
 		ws.ypixel = (uint16_t)app->height;
-		(void)conSetSize(app->console.control, &ws);
+		if (conSetSize(app->console.control, &ws) != 0) {
+			return (-1);
+		}
 	}
 	app->cursor_only = 0;
 	app->prev_cursor_drawn = 0;
 	app->dirty = 1;
+	return (0);
+}
+
+static int
+term_font_sync(struct terminal_app *app)
+{
+	libg_text_metrics_t metrics;
+	uint64_t revision;
+
+	libgMonospaceTextMetrics(app->ui, 0, &metrics);
+	revision = libgMonospaceFontRevision(app->ui);
+	if (revision == app->font_revision) {
+		return (0);
+	}
+	if (term_resize(app, app->width, app->height, &metrics) != 0) {
+		return (-1);
+	}
+	app->font_revision = revision;
+	app->cursor_only = 0;
+	app->prev_cursor_drawn = 0;
+	app->dirty = 1;
+	libgInvalidateAll(app->ui);
+	return (0);
 }
 
 static int
@@ -1337,8 +1347,12 @@ term_handle_event(struct terminal_app *app, const sprot_event_t *event)
 					  SPROT_SURFACE_STATE_FULLSCREEN) != 0;
 		if (event->u.configure.width != 0 &&
 			event->u.configure.height != 0) {
-			term_resize(app, event->u.configure.width,
-				event->u.configure.height);
+			if (term_resize(app, event->u.configure.width,
+			    event->u.configure.height,
+			    &app->font_metrics) != 0) {
+				app->running = 0;
+				return (-1);
+			}
 		}
 		app->cursor_only = 0;
 		app->dirty = 1;
@@ -1425,6 +1439,50 @@ term_cleanup(struct terminal_app *app)
 	}
 }
 
+static int
+term_open_window(struct terminal_app *app)
+{
+	libg_style_t style;
+	int ret;
+
+	app->conn = sprot_connect(SPROT_DEFAULT_SERVICE);
+	if (app->conn == NULL) {
+		fputs("term: cannot connect to Sprot\n", stderr);
+		return (-1);
+	}
+
+	app->surface = sprot_create_surface(app->conn, app->width, app->height);
+	if (app->surface == NULL ||
+		term_wait_surface(app->conn, app->surface) != 0) {
+		fputs("term: cannot create surface\n", stderr);
+		return (-1);
+	}
+
+	if (sprot_set_role(app->surface, SPROT_SURFACE_ROLE_TOPLEVEL, 0, 60,
+		    60) != 0 ||
+		sprot_set_title(app->surface, "Terminal") != 0 ||
+		sprot_set_visible(app->surface, 1) != 0) {
+		fputs("term: failed to configure window surface\n", stderr);
+		return (-1);
+	}
+
+	libgDefaultStyle(&style);
+	style.background = app->default_bg;
+	ret = libgCreateForTarget(sprot_surface_pixels(app->surface),
+	    app->width, app->height, sprot_surface_stride(app->surface),
+	    term_present, app->surface, &style, &app->ui);
+	if (ret != LIBG_OK || app->ui == NULL) {
+		fputs("term: LibG initialization failed\n", stderr);
+		return (-1);
+	}
+
+	libgMonospaceTextMetrics(app->ui, 0, &app->font_metrics);
+	app->font_revision = libgMonospaceFontRevision(app->ui);
+	term_dimensions(app->width, app->height, &app->font_metrics,
+	    &app->cols, &app->rows);
+	return (0);
+}
+
 int
 main(int argc, char **arguments, char **environment)
 {
@@ -1432,7 +1490,6 @@ main(int argc, char **arguments, char **environment)
 	struct api_timeinfo	ti;
 	struct api_con_size ws;
 	sprot_event_t		event;
-	libg_style_t		style;
 	char *default_arguments[2];
 	char **child_arguments, **child_environment;
 	const char *program;
@@ -1444,10 +1501,8 @@ main(int argc, char **arguments, char **environment)
 	int ret, argument_index, output_batch, child_code;
 
 	memset(&app, 0, sizeof(app));
-	app.cols = TERM_COLS;
-	app.rows = TERM_ROWS;
-	app.width = TERM_COLS * TERM_CELL_W + 2 * TERM_PAD_X;
-	app.height = TERM_ROWS * TERM_CELL_H + 2 * TERM_PAD_Y;
+	app.width = TERM_INITIAL_WIDTH + 2 * TERM_PAD_X;
+	app.height = TERM_INITIAL_HEIGHT + 2 * TERM_PAD_Y;
 	app.host_handle = -1;
 	app.io_queue = -1;
 	app.child_handle = -1;
@@ -1460,9 +1515,14 @@ main(int argc, char **arguments, char **environment)
 	app.running = 1;
 
 	term_init_colors(&app);
+	if (term_open_window(&app) != 0) {
+		term_cleanup(&app);
+		return (1);
+	}
 	app.cells = term_grid_create(app.cols, app.rows, &app.cells_size);
 	if (app.cells == NULL) {
 		fputs("term: failed to allocate cell grid\n", stderr);
+		term_cleanup(&app);
 		return (1);
 	}
 	term_clear_screen(&app, 2);
@@ -1548,44 +1608,15 @@ main(int argc, char **arguments, char **environment)
 	(void)entityClose(app.console.output);
 	app.console.input = app.console.output = -1;
 
-	app.conn = sprot_connect(SPROT_DEFAULT_SERVICE);
-	if (app.conn == NULL) {
-		fputs("term: cannot connect to Sprot\n", stderr);
-		term_cleanup(&app);
-		return (1);
-	}
-
-	app.surface = sprot_create_surface(app.conn, app.width, app.height);
-	if (app.surface == NULL ||
-		term_wait_surface(app.conn, app.surface) != 0) {
-		fputs("term: cannot create surface\n", stderr);
-		term_cleanup(&app);
-		return (1);
-	}
-
-	if (sprot_set_role(app.surface, SPROT_SURFACE_ROLE_TOPLEVEL, 0, 60,
-		    60) != 0 ||
-		sprot_set_title(app.surface, "Terminal") != 0 ||
-		sprot_set_visible(app.surface, 1) != 0) {
-		fputs("term: failed to configure window surface\n", stderr);
-		term_cleanup(&app);
-		return (1);
-	}
-
-	libgDefaultStyle(&style);
-	style.background = app.default_bg;
-	ret = libgCreateForTarget(sprot_surface_pixels(app.surface), app.width,
-		app.height, sprot_surface_stride(app.surface), term_present,
-		app.surface, &style, &app.ui);
-	if (ret != LIBG_OK || app.ui == NULL) {
-		fputs("term: LibG initialization failed\n", stderr);
-		term_cleanup(&app);
-		return (1);
-	}
-
 	app.dirty = 1;
 
 	while (app.running) {
+		if (libgBeginOverlay(app.ui) != LIBG_OK ||
+		    term_font_sync(&app) != 0) {
+			fputs("term: failed to update font geometry\n", stderr);
+			app.running = 0;
+			break;
+		}
 		while (app.running &&
 			sprot_poll_event(app.conn, &event, 0) > 0) {
 			(void)term_handle_event(&app, &event);

@@ -5,11 +5,26 @@ $define %type libg_svg_point_t as struct libg_svg_point
 $define %type struct libg_svg_cross as fields x, dir
 $define %type libg_svg_cross_t as struct libg_svg_cross
 $define %type struct libg_font_resource as font, path, revision and references
+$define %type libg_font_state_t as independently watched font and glyph cache
 $define %func libg_font_lock as procedure with args void
 $define %func libg_font_unlock as procedure with args void
 $define %func libg_font_revision_equal as function with args metadata, metadata
-$define %func libg_font_acquire as function with args path, previous, out
+$define %func libg_font_acquire as function with args path, previous, out,
+	monospace
 $define %func libg_font_release as procedure with args resource
+$define %func libg_font_is_monospace as function with args font
+$define %func libg_font_set as function with args context, state, path, size,
+	monospace
+$define %func libg_font_size_set as procedure with args context, state, size
+$define %func libg_font_state_watch as procedure with args context, state, key,
+	fallback, now, monospace
+$define %func libg_monospace_ready as procedure with args context
+$define %func libg_font_glyph as function with args cache, codepoint, size
+$define %func libg_font_metrics as procedure with args state, size, metrics
+$define %func libg_monospace_cell as procedure with args context, codepoint,
+	size, metrics, x, y, color
+$define %func libg_monospace_run as procedure with args context, text, size,
+	x, y, color, draw, width, height
 $define %func libg_cache_clear as procedure with args cache
 $define %func libg_cache_destroy as procedure with args cache
 $define %func libg_measure as procedure with args libg_context_t *, const char
@@ -63,6 +78,18 @@ $define %func libgFontDefault as procedure with args const libg_context_t *,
 	char *, size_t
 $define %func libgFontSize as function with args const libg_context_t *
 $define %func libgSetFontSize as procedure with args libg_context_t *, int32_t
+$define %func libgSetMonospaceFont as function with args context, path, size
+$define %func libgMonospaceFontSize as function with args context
+$define %func libgSetMonospaceFontSize as procedure with args context, size
+$define %func libgMonospaceFontRevision as function with args context
+$define %func libgMonospaceText as procedure with args context, x, y, text,
+	color
+$define %func libgMonospaceTextPx as procedure with args context, x, y, text,
+	color, size
+$define %func libgMeasureMonospaceText as procedure with args context, text,
+	size, width, height
+$define %func libgMonospaceTextMetrics as procedure with args context, size,
+	metrics
 $define %func libg_text_px as function with args const libg_context_t *, int32_t
 $define %func libg_bitmap_cells as function with args int32_t
 $define %func libg_cache_glyph as function with args libg_context_t *, uint32_t,
@@ -202,12 +229,19 @@ $space %export libgHandleText
 $space %internal libg_poll_input
 $space %internal libg_font_lock, libg_font_unlock, libg_font_revision_equal
 $space %internal libg_font_acquire, libg_font_release
+$space %internal libg_font_is_monospace, libg_font_set, libg_font_size_set
+$space %internal libg_font_state_watch, libg_monospace_ready, libg_font_glyph
+$space %internal libg_font_metrics, libg_monospace_cell, libg_monospace_run
 $space %internal libg_cache_clear, libg_cache_destroy
 $space %internal libg_font_watch
 $space %export libgSetFont
 $space %export libgFontDefault
 $space %export libgFontSize
 $space %export libgSetFontSize
+$space %export libgSetMonospaceFont, libgMonospaceFontSize
+$space %export libgSetMonospaceFontSize, libgMonospaceFontRevision
+$space %export libgMonospaceText, libgMonospaceTextPx
+$space %export libgMeasureMonospaceText, libgMonospaceTextMetrics
 $space %internal libg_text_px
 $space %internal libg_bitmap_cells
 $space %export libg_cache_glyph
@@ -329,6 +363,8 @@ struct libg_font_resource {
 
 static struct libg_font_resource *libg_fonts;
 static uint32_t libg_font_mutex;
+static int
+libg_font_is_monospace(ttf_font_t *font);
 
 void
 libg_mark_dirty(libg_context_t *ctx, int32_t x, int32_t y, int32_t w, int32_t h)
@@ -974,7 +1010,7 @@ libg_font_revision_equal(const struct api_fs_stat *a,
 
 static int
 libg_font_acquire(const char *path, struct libg_font_resource *previous,
-    struct libg_font_resource **out)
+    struct libg_font_resource **out, int monospace)
 {
 	struct api_fs_stat before, after;
 	struct libg_font_resource *resource, *other;
@@ -991,6 +1027,11 @@ libg_font_acquire(const char *path, struct libg_font_resource *previous,
 		    resource->revision_valid &&
 		    strcmp(resource->path, path) == 0 &&
 		    libg_font_revision_equal(&resource->revision, &before)) {
+			if (monospace &&
+			    !libg_font_is_monospace(resource->font)) {
+				libg_font_unlock();
+				return (LIBG_ERR_INVAL);
+			}
 			if (resource->references == SIZE_MAX) {
 				libg_font_unlock();
 				return (LIBG_ERR_NOMEM);
@@ -1021,6 +1062,13 @@ libg_font_acquire(const char *path, struct libg_font_resource *previous,
 		libg_font_unlock();
 		return (result == TTF_ERR_NOMEM ? LIBG_ERR_NOMEM
 		    : result == TTF_ERR_IO ? LIBG_ERR_DRIVER : LIBG_ERR_PARSE);
+	}
+	if (monospace && !libg_font_is_monospace(resource->font)) {
+		ttfFree(resource->font);
+		free(resource->path);
+		free(resource);
+		libg_font_unlock();
+		return (LIBG_ERR_INVAL);
 	}
 	if (valid && fsStat(path, &after, 0) == 0 &&
 	    libg_font_revision_equal(&before, &after)) {
@@ -1086,113 +1134,183 @@ libg_cache_destroy(libg_glyph_cache_t *cache)
 	}
 }
 
+static int
+libg_font_is_monospace(ttf_font_t *font)
+{
+	ttf_metrics_h_t metrics;
+	ttf_glyph_id glyph;
+	uint32_t cp, advance;
+
+	advance = 0;
+	for (cp = ' '; cp <= '~'; cp++) {
+		glyph = ttfGlyphIndex(font, cp);
+		if (glyph == TTF_GLYPH_MISSING ||
+		    ttfGlyphMetrics(font, glyph, &metrics) != TTF_OK ||
+		    metrics.advance_width == 0) {
+			return (0);
+		}
+		if (cp == ' ') {
+			advance = metrics.advance_width;
+		} else if (metrics.advance_width != advance) {
+			return (0);
+		}
+	}
+	return (1);
+}
+
+static int
+libg_font_set(libg_context_t *ctx, libg_font_state_t *state,
+    const char *path, int32_t size_px, int monospace)
+{
+	struct libg_font_resource *resource, *previous;
+	libg_glyph_cache_t *cache;
+	int ret;
+
+	if (path == NULL || path[0] == '\0') {
+		libg_cache_destroy(state->cache);
+		state->cache = NULL;
+		state->path[0] = '\0';
+	} else {
+		if (strlen(path) >= sizeof(state->path)) {
+			return (LIBG_ERR_INVAL);
+		}
+		cache = state->cache;
+		previous = cache != NULL ? cache->resource : NULL;
+		if (cache == NULL) {
+			cache = calloc(1, sizeof(*cache));
+			if (cache == NULL) {
+				return (LIBG_ERR_NOMEM);
+			}
+		}
+		ret = libg_font_acquire(path, previous, &resource, monospace);
+		if (ret != LIBG_OK) {
+			if (cache != state->cache) {
+				free(cache);
+			}
+			return (ret);
+		}
+		libg_cache_clear(cache);
+		cache->resource = resource;
+		cache->font = resource->font;
+		state->cache = cache;
+		snprintf(state->path, sizeof(state->path), "%s",
+		    resource->path);
+		libg_font_release(previous);
+	}
+	state->size = size_px > 0 ? size_px : LIBG_DEFAULT_FONT_SIZE_EM;
+	state->revision++;
+	ctx->theme_generation++;
+	ctx->host_layout_dirty = 1;
+	libgInvalidateAll(ctx);
+	return (LIBG_OK);
+}
+
 static void
-libg_font_watch(libg_context_t *ctx)
+libg_font_state_watch(libg_context_t *ctx, libg_font_state_t *state,
+    const char *key, const char *fallback, uint64_t now, int monospace)
 {
 	char path[512];
-	struct api_timeinfo time;
-	uint64_t now, generation, after;
+	struct api_fs_stat metadata;
+	struct libg_font_resource *resource;
+	uint64_t generation, after;
 	uint32_t size;
 	int attempt, result;
 
-	if (sysTimeInfo(&time) != 0) {
+	if (now < state->poll_ms) {
 		return;
 	}
-	now = time.uptime_sec * 1000 + time.uptime_nsec / 1000000;
-	if (now < ctx->font_poll_ms) {
-		return;
+	state->poll_ms = now + 500;
+	if (state->reg < 0) {
+		state->reg = regOpen("libg", key, API_REG_OPEN_READ, 1);
 	}
-	ctx->font_poll_ms = now + 500;
-	if (ctx->font_reg < 0) {
-		ctx->font_reg = regOpen("libg", "Font", API_REG_OPEN_READ, 1);
-	}
-	if (ctx->font_reg < 0) {
-		if (ctx->cache == NULL) {
-			(void)libgSetFont(ctx, LIBG_DEFAULT_FONT,
-					  LIBG_DEFAULT_FONT_SIZE_EM);
+	if (state->reg < 0) {
+		if (state->cache == NULL) {
+			(void)libg_font_set(ctx, state, fallback,
+			    LIBG_DEFAULT_FONT_SIZE_EM, monospace);
 		}
 		return;
 	}
 	for (attempt = 0; attempt < 3; attempt++) {
-		if (regGeneration(ctx->font_reg, &generation) != 0 ||
-		    generation == ctx->font_generation) {
+		if (regGeneration(state->reg, &generation) != 0 ||
+		    generation == state->generation) {
 			return;
 		}
-		if (regGetString(ctx->font_reg, "Path", path, sizeof(path)) !=
-			0 ||
+		if (regGetString(state->reg, "Path", path, sizeof(path)) != 0 ||
 		    path[0] == '\0' ||
-		    regGetU32(ctx->font_reg, "Size", &size) != 0 || size == 0 ||
-		    size > 512) {
+		    regGetU32(state->reg, "Size", &size) != 0 ||
+		    size == 0 || size > 512) {
 			return;
 		}
-		if (regGeneration(ctx->font_reg, &after) != 0) {
+		if (regGeneration(state->reg, &after) != 0) {
 			return;
 		}
 		if (generation != after) {
 			continue;
 		}
-		result = libgSetFont(ctx, path, (int32_t)size);
+		/* Ignore unrelated hive edits when this face is unchanged. */
+		resource = state->cache != NULL ? state->cache->resource : NULL;
+		if (resource != NULL && state->size == (int32_t)size &&
+		    strcmp(state->path, path) == 0 &&
+		    resource->revision_valid &&
+		    fsStat(path, &metadata, 0) == 0 &&
+		    libg_font_revision_equal(&resource->revision, &metadata)) {
+			state->generation = after;
+			return;
+		}
+		result = libg_font_set(ctx, state, path, (int32_t)size,
+		    monospace);
 		if (result != LIBG_OK) {
 			return;
 		}
-		ctx->font_generation = after;
+		state->generation = after;
 		return;
+	}
+}
+
+static void
+libg_font_watch(libg_context_t *ctx)
+{
+	struct api_timeinfo time;
+	uint64_t now;
+
+	if (sysTimeInfo(&time) != 0) {
+		return;
+	}
+	now = time.uptime_sec * 1000 + time.uptime_nsec / 1000000;
+	libg_font_state_watch(ctx, &ctx->font, "Font", LIBG_DEFAULT_FONT,
+	    now, 0);
+	if (ctx->monospace_active) {
+		libg_font_state_watch(ctx, &ctx->monospace_font,
+		    "MonospaceFont", LIBG_DEFAULT_MONOSPACE_FONT, now, 1);
+	}
+}
+
+static void
+libg_monospace_ready(libg_context_t *ctx)
+{
+	if (ctx != NULL && !ctx->monospace_active) {
+		ctx->monospace_active = 1;
+		libg_font_watch(ctx);
 	}
 }
 
 int
 libgSetFont(libg_context_t *ctx, const char *path, int32_t size_px)
 {
-	struct libg_font_resource *resource, *previous;
-	libg_glyph_cache_t *cache;
-	int ret;
+	if (ctx == NULL) {
+		return (LIBG_ERR_INVAL);
+	}
+	return (libg_font_set(ctx, &ctx->font, path, size_px, 0));
+}
 
-	if (!ctx) {
+int
+libgSetMonospaceFont(libg_context_t *ctx, const char *path, int32_t size_px)
+{
+	if (ctx == NULL) {
 		return (LIBG_ERR_INVAL);
 	}
-	if (!path || path[0] == '\0') {
-		if (ctx->cache == NULL) {
-			return (LIBG_OK);
-		}
-		libg_cache_destroy(ctx->cache);
-		ctx->cache = NULL;
-		ctx->font_path[0] = '\0';
-		ctx->theme_generation++;
-		ctx->host_layout_dirty = 1;
-		libgInvalidateAll(ctx);
-		return (LIBG_OK);
-	}
-	if (strlen(path) >= sizeof(ctx->font_path)) {
-		return (LIBG_ERR_INVAL);
-	}
-	cache = ctx->cache;
-	previous = cache != NULL ? cache->resource : NULL;
-	if (cache == NULL) {
-		cache = calloc(1, sizeof(*cache));
-		if (cache == NULL) {
-			return (LIBG_ERR_NOMEM);
-		}
-	}
-	ret = libg_font_acquire(path, previous, &resource);
-	if (ret != LIBG_OK) {
-		if (cache != ctx->cache) {
-			free(cache);
-		}
-		return (ret);
-	}
-	libg_cache_clear(cache);
-	cache->resource = resource;
-	cache->font = resource->font;
-	cache->default_size =
-	    size_px > 0 ? size_px : LIBG_DEFAULT_FONT_SIZE_EM;
-	ctx->cache = cache;
-	snprintf(ctx->font_path, sizeof(ctx->font_path), "%s", resource->path);
-	libg_font_release(previous);
-	/* A different font measures and draws differently everywhere. */
-	ctx->theme_generation++;
-	ctx->host_layout_dirty = 1;
-	libgInvalidateAll(ctx);
-	return (LIBG_OK);
+	libg_monospace_ready(ctx);
+	return (libg_font_set(ctx, &ctx->monospace_font, path, size_px, 1));
 }
 
 void
@@ -1200,35 +1318,60 @@ libgFontDefault(const libg_context_t *ctx, char *path, size_t cap)
 {
 	if (path != NULL && cap != 0) {
 		snprintf(path, cap, "%s",
-			 ctx != NULL && ctx->font_path[0] != '\0'
-			     ? ctx->font_path
-			     : LIBG_DEFAULT_FONT);
+		    ctx != NULL && ctx->font.path[0] != '\0' ? ctx->font.path :
+		    LIBG_DEFAULT_FONT);
 	}
 }
 
 int32_t
 libgFontSize(const libg_context_t *ctx)
 {
-	if (ctx && ctx->cache) {
-		return (ctx->cache->default_size);
+	return (ctx != NULL && ctx->font.size > 0 ? ctx->font.size :
+	    LIBG_DEFAULT_FONT_SIZE_EM);
+}
+
+int32_t
+libgMonospaceFontSize(const libg_context_t *ctx)
+{
+	return (ctx != NULL && ctx->monospace_font.size > 0 ?
+	    ctx->monospace_font.size : LIBG_DEFAULT_FONT_SIZE_EM);
+}
+
+uint64_t
+libgMonospaceFontRevision(const libg_context_t *ctx)
+{
+	return (ctx != NULL ? ctx->monospace_font.revision : 0);
+}
+
+static void
+libg_font_size_set(libg_context_t *ctx, libg_font_state_t *state,
+    int32_t size_px)
+{
+	if (size_px <= 0 || state->size == size_px) {
+		return;
 	}
-	return (LIBG_DEFAULT_FONT_SIZE_EM);
+	state->size = size_px;
+	state->revision++;
+	ctx->theme_generation++;
+	ctx->host_layout_dirty = 1;
+	libgInvalidateAll(ctx);
 }
 
 void
 libgSetFontSize(libg_context_t *ctx, int32_t size_px)
 {
-	if (ctx == NULL || ctx->cache == NULL || size_px <= 0) {
-		return;
+	if (ctx != NULL) {
+		libg_font_size_set(ctx, &ctx->font, size_px);
 	}
-	if (ctx->cache->default_size == size_px) {
-		return;
+}
+
+void
+libgSetMonospaceFontSize(libg_context_t *ctx, int32_t size_px)
+{
+	if (ctx != NULL) {
+		libg_monospace_ready(ctx);
+		libg_font_size_set(ctx, &ctx->monospace_font, size_px);
 	}
-	ctx->cache->default_size = size_px;
-	/* Text is measured with this size, so the layout and every glyph move. */
-	ctx->theme_generation++;
-	ctx->host_layout_dirty = 1;
-	libgInvalidateAll(ctx);
 }
 
 /*
@@ -1263,20 +1406,18 @@ libg_bitmap_cells(int32_t size_px)
 	return (cells);
 }
 
-libg_cache_entry_t *
-libg_cache_glyph(libg_context_t *ctx, uint32_t cp, uint32_t size_ff)
+static libg_cache_entry_t *
+libg_font_glyph(libg_glyph_cache_t *cache, uint32_t cp, uint32_t size_ff)
 {
-	libg_glyph_cache_t *cache;
 	libg_cache_entry_t *entry;
 	uint32_t i, lru;
 	int found;
 	float px;
 	ttf_glyph_id gid;
 
-	if (!ctx || !ctx->cache || !ctx->cache->font) {
+	if (cache == NULL || cache->font == NULL) {
 		return (NULL);
 	}
-	cache = ctx->cache;
 
 	found = -1;
 	lru = 0;
@@ -1340,6 +1481,13 @@ libg_cache_glyph(libg_context_t *ctx, uint32_t cp, uint32_t size_ff)
 	entry->used = 1;
 	entry->gen = ++cache->generation;
 	return (entry);
+}
+
+libg_cache_entry_t *
+libg_cache_glyph(libg_context_t *ctx, uint32_t cp, uint32_t size_ff)
+{
+	return (ctx != NULL ? libg_font_glyph(ctx->font.cache, cp, size_ff) :
+	    NULL);
 }
 
 static void
@@ -1474,9 +1622,10 @@ libgCreate(srapi_device_t *device, const libg_style_t *style,
 	if (!ctx) {
 		return (LIBG_ERR_NOMEM);
 	}
-	ctx->font_reg = -1;
+	ctx->font.reg = ctx->monospace_font.reg = -1;
 	ctx->window_active = ctx->input_enabled = 1;
-	ctx->font_generation = UINT64_MAX;
+	ctx->font.generation = ctx->monospace_font.generation = UINT64_MAX;
+	ctx->font.size = ctx->monospace_font.size = LIBG_DEFAULT_FONT_SIZE_EM;
 	ctx->device = device;
 	ctx->width = info.width;
 	ctx->height = info.height;
@@ -1557,9 +1706,10 @@ libgCreateForTarget(void *pixels, uint32_t width, uint32_t height,
 	if (ctx == NULL) {
 		return (LIBG_ERR_NOMEM);
 	}
-	ctx->font_reg = -1;
+	ctx->font.reg = ctx->monospace_font.reg = -1;
 	ctx->window_active = ctx->input_enabled = 1;
-	ctx->font_generation = UINT64_MAX;
+	ctx->font.generation = ctx->monospace_font.generation = UINT64_MAX;
+	ctx->font.size = ctx->monospace_font.size = LIBG_DEFAULT_FONT_SIZE_EM;
 	ctx->pixels = pixels;
 	ctx->width = width;
 	ctx->height = height;
@@ -1625,14 +1775,18 @@ libgDestroy(libg_context_t *ctx)
 	if (!ctx) {
 		return;
 	}
-	if (ctx->font_reg >= 0) {
-		(void)regClose(ctx->font_reg);
+	if (ctx->font.reg >= 0) {
+		(void)regClose(ctx->font.reg);
+	}
+	if (ctx->monospace_font.reg >= 0) {
+		(void)regClose(ctx->monospace_font.reg);
 	}
 	if (ctx->host_root != NULL) {
 		libgElemDestroy(ctx->host_root);
 		ctx->host_root = NULL;
 	}
-	libg_cache_destroy(ctx->cache);
+	libg_cache_destroy(ctx->font.cache);
+	libg_cache_destroy(ctx->monospace_font.cache);
 	if (ctx->surface) {
 		srapiUnmapSurface(ctx->surface);
 	}
@@ -2386,61 +2540,75 @@ libg_blit_glyph(libg_context_t *ctx, libg_cache_entry_t *entry, int32_t x,
 	return (advance);
 }
 
-void
-libgTextMetrics(libg_context_t *ctx, int32_t size_px, libg_text_metrics_t *out)
+static void
+libg_font_metrics(const libg_font_state_t *state, int32_t size_px,
+    libg_text_metrics_t *out)
 {
+	ttf_metrics_h_t hm;
+	ttf_font_metrics_t fm;
+	libg_glyph_cache_t *cache;
+	ttf_glyph_id gid;
+	uint32_t upem;
+	int32_t cells;
 	float px;
 
-	if (!out) {
+	if (out == NULL) {
 		return;
 	}
 	memset(out, 0, sizeof(*out));
-	size_px = libg_text_px(ctx, size_px);
-
+	if (size_px <= 0) {
+		size_px = state != NULL && state->size > 0 ? state->size :
+		    LIBG_DEFAULT_FONT_SIZE_EM;
+	}
 	px = (float)size_px;
 	out->px = px;
-
-	if (ctx && ctx->cache && ctx->cache->font) {
-		ttf_font_metrics_t fm;
-
-		ttfFontMetrics(ctx->cache->font, px, &fm);
+	cache = state != NULL ? state->cache : NULL;
+	if (cache != NULL && cache->font != NULL) {
+		(void)ttfFontMetrics(cache->font, px, &fm);
 		out->ascent = fm.ascent;
 		out->descent = fm.descent;
 		out->line_height = fm.line_height;
-
-		out->cap_height = fm.ascent + fm.descent;
-		if (out->line_height <= 0) {
-			out->line_height = 1;
-		}
-	} else {
-		int32_t cells;
-
-		cells = libg_bitmap_cells(size_px);
-		out->ascent = LIBG_FONT_HEIGHT * cells;
-		out->descent = 0;
-		out->line_height = (LIBG_FONT_HEIGHT + 2) * cells;
-		out->cap_height = out->ascent;
-	}
-
-	out->cell_w = (int32_t)(px * 0.6f);
-	if (ctx && ctx->cache && ctx->cache->font) {
-		ttf_metrics_h_t hm;
-		ttf_font_t *font;
-		ttf_glyph_id gid;
-		uint32_t upem;
-
-		font = ctx->cache->font;
-		upem = ttfUnitsPerEm(font);
-		gid = ttfGlyphIndex(font, 'M');
+		out->cell_w = (int32_t)(px * 0.6f);
+		upem = ttfUnitsPerEm(cache->font);
+		gid = ttfGlyphIndex(cache->font, 'M');
 		if (upem > 0 && gid != TTF_GLYPH_MISSING &&
-		    ttfGlyphMetrics(font, gid, &hm) == TTF_OK &&
+		    ttfGlyphMetrics(cache->font, gid, &hm) == TTF_OK &&
 		    hm.advance_width > 0) {
 			out->cell_w = (int32_t)((float)hm.advance_width /
-						    (float)upem * px +
-						0.5f);
+			    (float)upem * px + 0.5f);
 		}
+	} else {
+		cells = libg_bitmap_cells(size_px);
+		out->ascent = LIBG_FONT_HEIGHT * cells;
+		out->line_height = (LIBG_FONT_HEIGHT + 2) * cells;
+		out->cell_w = LIBG_FONT_ADVANCE * cells;
 	}
+	if (out->cell_w < 1) {
+		out->cell_w = 1;
+	}
+	if (out->line_height < 1) {
+		out->line_height = 1;
+	}
+	out->cap_height = out->ascent + out->descent;
 	out->row_height = out->cap_height + 8;
+}
+
+void
+libgTextMetrics(libg_context_t *ctx, int32_t size_px, libg_text_metrics_t *out)
+{
+	libg_font_metrics(ctx != NULL ? &ctx->font : NULL, size_px, out);
+}
+
+void
+libgMonospaceTextMetrics(libg_context_t *ctx, int32_t size_px,
+    libg_text_metrics_t *out)
+{
+	libg_monospace_ready(ctx);
+	libg_font_metrics(ctx != NULL ? &ctx->monospace_font : NULL,
+	    size_px, out);
+	if (out != NULL) {
+		out->row_height = out->line_height;
+	}
 }
 
 int32_t
@@ -2520,7 +2688,7 @@ libg_measure(libg_context_t *ctx, const char *text, int32_t size_px,
 	max_w = 0;
 	line_w = 0;
 	h = 0;
-	has_font = ctx && ctx->cache && ctx->cache->font;
+	has_font = ctx && ctx->font.cache && ctx->font.cache->font;
 	size_px = libg_text_px(ctx, size_px);
 
 	if (has_font) {
@@ -2531,7 +2699,7 @@ libg_measure(libg_context_t *ctx, const char *text, int32_t size_px,
 		int first;
 
 		libgTextMetrics(ctx, size_px, &tm);
-		font = ctx->cache->font;
+		font = ctx->font.cache->font;
 		size = tm.px;
 		h = tm.line_height;
 		prev_gid = TTF_GLYPH_MISSING;
@@ -2757,7 +2925,7 @@ libgTextPx(libg_context_t *ctx, int32_t x, int32_t y, const char *text,
 
 	libgTextMetrics(ctx, size_px, &tm);
 
-	has_font = ctx->cache && ctx->cache->font;
+	has_font = ctx->font.cache && ctx->font.cache->font;
 	if (!has_font) {
 		int32_t cells, row, col;
 		uint32_t bits;
@@ -2833,16 +3001,17 @@ libgTextPx(libg_context_t *ctx, int32_t x, int32_t y, const char *text,
 			continue;
 		}
 
-		gid = ttfGlyphIndex(ctx->cache->font, cp);
+		gid = ttfGlyphIndex(ctx->font.cache->font, cp);
 		if (gid == TTF_GLYPH_MISSING) {
 			gid = 0;
 		}
 
 		kern = 0;
 		if (!first && prev_gid != TTF_GLYPH_MISSING) {
-			kern = ttfGlyphKerning(ctx->cache->font, prev_gid, gid);
+			kern = ttfGlyphKerning(ctx->font.cache->font,
+			    prev_gid, gid);
 			kern = (int32_t)((float)kern /
-					 ttfUnitsPerEm(ctx->cache->font) * px);
+			    ttfUnitsPerEm(ctx->font.cache->font) * px);
 		}
 		pen_x += kern;
 
@@ -2856,6 +3025,140 @@ libgTextPx(libg_context_t *ctx, int32_t x, int32_t y, const char *text,
 		prev_gid = gid;
 		first = 0;
 	}
+}
+
+static void
+libg_monospace_cell(libg_context_t *ctx, uint32_t cp, int32_t size_px,
+    const libg_text_metrics_t *metrics, int32_t x, int32_t y, uint32_t color)
+{
+	libg_rect_t saved, clip;
+	libg_cache_entry_t *entry;
+	int64_t right, bottom;
+	uint32_t bits, size_ff;
+	int32_t row, col, cells;
+	int clipped;
+
+	if (ctx == NULL) {
+		return;
+	}
+	clipped = libgGetClip(ctx, &saved);
+	right = (int64_t)x + metrics->cell_w;
+	bottom = (int64_t)y + metrics->line_height;
+	clip.x = x > saved.x ? x : saved.x;
+	clip.y = y > saved.y ? y : saved.y;
+	if (right > (int64_t)saved.x + saved.width) {
+		right = (int64_t)saved.x + saved.width;
+	}
+	if (bottom > (int64_t)saved.y + saved.height) {
+		bottom = (int64_t)saved.y + saved.height;
+	}
+	if (right <= clip.x || bottom <= clip.y) {
+		return;
+	}
+	clip.width = (int32_t)(right - clip.x);
+	clip.height = (int32_t)(bottom - clip.y);
+	libgSetClip(ctx, clip);
+	if (ctx->monospace_font.cache != NULL) {
+		size_ff = (uint32_t)((float)size_px * 65536.0f);
+		entry = libg_font_glyph(ctx->monospace_font.cache, cp, size_ff);
+		(void)libg_blit_glyph(ctx, entry, x, y + metrics->ascent,
+		    color);
+	} else {
+		cells = libg_bitmap_cells(size_px);
+		for (row = 0; row < LIBG_FONT_HEIGHT; row++) {
+			bits = libg_font_row(cp, row);
+			for (col = 0; col < LIBG_FONT_WIDTH; col++) {
+				if ((bits & (1U <<
+				    (LIBG_FONT_WIDTH - col - 1))) != 0) {
+					libg_draw_text_cell(ctx,
+					    x + col * cells, y + row * cells,
+					    cells, color);
+				}
+			}
+		}
+	}
+	if (clipped) {
+		libgSetClip(ctx, saved);
+	} else {
+		libgClearClip(ctx);
+	}
+}
+
+static void
+libg_monospace_run(libg_context_t *ctx, const char *text, int32_t size_px,
+    int32_t x, int32_t y, uint32_t color, int draw,
+    int32_t *out_w, int32_t *out_h)
+{
+	libg_text_metrics_t metrics;
+	const char *p;
+	size_t step;
+	int64_t columns, maximum, rows, px, py, width, height;
+	uint32_t cp;
+
+	libgMonospaceTextMetrics(ctx, size_px, &metrics);
+	size_px = (int32_t)metrics.px;
+	columns = maximum = 0;
+	rows = 1;
+	p = text != NULL ? text : "";
+	while (*p != '\0') {
+		step = libgUtf8Decode(p, &cp);
+		if (step == 0) {
+			cp = LIBG_UTF8_INVALID;
+			step = 1;
+		}
+		p += step;
+		if (cp == '\n') {
+			columns = 0;
+			rows++;
+		} else if (cp == '\t') {
+			columns = (columns + 8) & ~7LL;
+		} else {
+			px = (int64_t)x + columns * metrics.cell_w;
+			py = (int64_t)y + (rows - 1) * metrics.line_height;
+			if (draw && ctx != NULL && px >= INT32_MIN &&
+			    px <= INT32_MAX && py >= INT32_MIN &&
+			    py <= INT32_MAX) {
+				libg_monospace_cell(ctx, cp, size_px, &metrics,
+				    (int32_t)px, (int32_t)py, color);
+			}
+			columns++;
+		}
+		if (columns > maximum) {
+			maximum = columns;
+		}
+	}
+	width = maximum * metrics.cell_w;
+	height = rows * metrics.line_height;
+	if (out_w != NULL) {
+		*out_w = width > INT32_MAX ? INT32_MAX : (int32_t)width;
+	}
+	if (out_h != NULL) {
+		*out_h = height > INT32_MAX ? INT32_MAX : (int32_t)height;
+	}
+}
+
+void
+libgMonospaceText(libg_context_t *ctx, int32_t x, int32_t y,
+    const char *text, uint32_t color)
+{
+	libgMonospaceTextPx(ctx, x, y, text, color, 0);
+}
+
+void
+libgMonospaceTextPx(libg_context_t *ctx, int32_t x, int32_t y,
+    const char *text, uint32_t color, int32_t size_px)
+{
+	if (ctx != NULL && text != NULL) {
+		libg_monospace_run(ctx, text, size_px, x, y, color, 1,
+		    NULL, NULL);
+	}
+}
+
+void
+libgMeasureMonospaceText(libg_context_t *ctx, const char *text,
+    int32_t size_px, int32_t *out_w, int32_t *out_h)
+{
+	libg_monospace_run(ctx, text, size_px, 0, 0, 0, 0, out_w, out_h);
 }
 
 void

@@ -88,6 +88,7 @@ DOOM_BIN = $(PORTS_DIR)/doom/doom
 DOOM_WAD = $(PORTS_DIR)/doom/doom1.wad
 TEST_WAV = /home/booga/Загрузки/ssstik.io_1788107978308.wav
 GOOGLE_SANS_TTF = ../user/fonts/Google_Sans/Google_Sans/static/GoogleSans-Regular.ttf
+NOTO_SANS_MONO_TTF = ../user/fonts/Noto_Sans_Mono/static/NotoSansMono-Regular.ttf
 PROGRAM_ICONS = $(wildcard ../user/icons/programs/*)
 KEYMAP_FILES = $(wildcard ../user/keymaps/*.kmap)
 MUSL_LDSO = $(MUSL_DIR)/lib/libc.so
@@ -1017,6 +1018,7 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 			doom-wad) src=$(DOOM_WAD);; \
 			test-wav) src=$(TEST_WAV);; \
 			google-sans) src=$(GOOGLE_SANS_TTF);; \
+			noto-sans-mono) src=$(NOTO_SANS_MONO_TTF);; \
 			icon-term-svg) src=../user/icons/programs/term.svg;; \
 			icon-term-png) src=../user/icons/programs/term.png;; \
 			icon-regedit-svg) src=../user/icons/programs/regedit.svg;; \
@@ -1043,6 +1045,7 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 	@tar -cf $(BIOS_BOOTPACK) -C $(BIOS_PAYLOAD_DIR) .
 
 $(BIOS_BOOTPACK): $(TERM_BIN)
+$(BIOS_BOOTPACK): $(NOTO_SANS_MONO_TTF)
 $(BIOS_BOOTPACK): $(DPKG_DEB_BIN)
 $(BIOS_BOOTPACK): $(APT_CACHE_BIN)
 $(BIOS_BOOTPACK): $(APT_BIN)

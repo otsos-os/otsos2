@@ -7,11 +7,12 @@ $define %type libg_control_memo_t as struct libg_control_memo
 $define %type libg_list_drag_t as optional list capture, drop and callback data
 $define %type struct libg_font_resource as shared immutable font ownership
 $define %type struct libg_glyph_cache as fields resource, font, entries,
-	generation, default_size
+	generation
 $define %type libg_glyph_cache_t as struct libg_glyph_cache
+$define %type libg_font_state_t as cache, path, registry and size for one face
 $define %type struct libg_context as fields device, present, present_userdata,
-	surface, cmd, style, cache, font_path, font_generation, font_poll_ms,
-	font_reg, pixels, width, height, pitch, mouse_x, mouse_y, raw_mouse_x,
+	surface, cmd, style, font, monospace_font, monospace_active,
+	pixels, width, height, pitch, mouse_x, mouse_y, raw_mouse_x,
 	raw_mouse_y, mouse_press_x, mouse_press_y, mouse_buttons,
 	mouse_pressed, mouse_released,
 	have_raw_mouse, hot_id, active_id, focus_id, text_input, text_count,
@@ -192,8 +193,15 @@ typedef struct libg_glyph_cache {
 	ttf_font_t *font;
 	libg_cache_entry_t entries[LIBG_GLYPH_CACHE_SIZE];
 	uint32_t generation;
-	int32_t default_size;
 } libg_glyph_cache_t;
+
+typedef struct libg_font_state {
+	libg_glyph_cache_t *cache;
+	char path[512];
+	uint64_t generation, poll_ms, revision;
+	int reg;
+	int32_t size;
+} libg_font_state_t;
 
 struct libg_context {
 	int window_active, input_enabled, animation_pending;
@@ -203,10 +211,8 @@ struct libg_context {
 	srapi_surface_t *surface;
 	srapi_cmd_buffer_t *cmd;
 	libg_style_t style;
-	libg_glyph_cache_t *cache;
-	char font_path[512];
-	uint64_t font_generation, font_poll_ms;
-	int font_reg;
+	libg_font_state_t font, monospace_font;
+	int monospace_active;
 	uint8_t *pixels;
 	uint32_t width;
 	uint32_t height;

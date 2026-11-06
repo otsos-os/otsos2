@@ -307,6 +307,9 @@ hive BOOT @access(read=user, add=kusr, edit=kusr) {
 	key Modules.google-sans {
 		string Dest = "/usr/fonts/Google_Sans/Google_Sans/static/GoogleSans-Regular.ttf"
 	}
+	key Modules.noto-sans-mono {
+		string Dest = "/usr/fonts/Noto_Sans_Mono/static/NotoSansMono-Regular.ttf"
+	}
 
 	key Modules.ucmseed {
 		string Dest = "/usr/conf/registry.hpk"
