@@ -201,6 +201,8 @@ static void
 ipc_message_release_handles(ipc_message_t *message);
 static int
 ipc_endpoint_pin(ipc_endpoint_t *endpoint);
+static int
+ipc_cancel_take(ipc_endpoint_t *endpoint, u64 id);
 
 static int
 ipc_name_valid(const char *name)
@@ -368,7 +370,7 @@ ipc_queue_pop(ipc_endpoint_t *endpoint, ipc_message_t *message, u64 reply_to,
 	u32 flags, io_request_t *request)
 {
 	u32	count, i, slot, next;
-	int found, nonblock, error;
+	int canceled, found, nonblock, error;
 
 	nonblock = (flags & IPC_MSG_NONBLOCK) != 0 ||
 		   (endpoint->flags & IPC_OPEN_NONBLOCK) != 0;
@@ -392,6 +394,8 @@ ipc_queue_pop(ipc_endpoint_t *endpoint, ipc_message_t *message, u64 reply_to,
 			break;
 		}
 		if (found) {
+			canceled = message->reply_to != 0 &&
+				ipc_cancel_take(endpoint, message->reply_to);
 			if (i == 0) {
 				endpoint->queue_head =
 					(endpoint->queue_head + 1) %
@@ -410,7 +414,7 @@ ipc_queue_pop(ipc_endpoint_t *endpoint, ipc_message_t *message, u64 reply_to,
 					IPC_QUEUE_MESSAGES;
 			}
 			endpoint->queue_count--;
-			endpoint->queue_reserved++;
+			endpoint->queue_reserved += !canceled;
 			if (endpoint->queue_bytes >= message->length) {
 				endpoint->queue_bytes -= message->length;
 			} else {
@@ -419,6 +423,10 @@ ipc_queue_pop(ipc_endpoint_t *endpoint, ipc_message_t *message, u64 reply_to,
 			event_unlock();
 			proc_wakeup(endpoint);
 			event_notify_ipc_change(endpoint);
+			if (canceled) {
+				ipc_message_release_handles(message);
+				continue;
+			}
 			return (0);
 		}
 		if (endpoint->closed) {
@@ -711,20 +719,27 @@ ipc_cancel_add(ipc_endpoint_t *endpoint, u64 id)
 static int
 ipc_cancel_take(ipc_endpoint_t *endpoint, u64 id)
 {
-	int	i;
+	int	i, owned;
 
 	if (!endpoint || id == 0) {
 		return (0);
 	}
-	event_lock();
+	owned = event_lock_owned();
+	if (!owned) {
+		event_lock();
+	}
 	for (i = 0; i < IPC_CANCEL_SLOTS; i++) {
 		if (endpoint->canceled[i] == id) {
 			endpoint->canceled[i] = 0;
-			event_unlock();
+			if (!owned) {
+				event_unlock();
+			}
 			return (1);
 		}
 	}
-	event_unlock();
+	if (!owned) {
+		event_unlock();
+	}
 	return (0);
 }
 
@@ -1151,6 +1166,7 @@ ipc_endpoint_call_body(ipc_endpoint_t *endpoint,
 		ret = ipc_queue_pop(endpoint, &queued, request_id,
 			reply->flags & ~IPC_MSG_NONBLOCK, frame);
 		if (ret != 0) {
+			ipc_cancel_add(endpoint, request_id);
 			return (ret);
 		}
 		return (ipc_message_deliver(endpoint, &queued, reply,
@@ -1160,9 +1176,7 @@ ipc_endpoint_call_body(ipc_endpoint_t *endpoint,
 		ret = ipc_queue_pop(endpoint, &queued, request_id,
 			reply->flags | IPC_MSG_NONBLOCK, frame);
 		if (ret != 0) {
-			if (ret == -API_ERR_RETRY) {
-				ipc_cancel_add(endpoint, request_id);
-			}
+			ipc_cancel_add(endpoint, request_id);
 			return (ret);
 		}
 		return (ipc_message_deliver(endpoint, &queued, reply,
@@ -1189,9 +1203,7 @@ ipc_endpoint_call_body(ipc_endpoint_t *endpoint,
 				reply_payload));
 		}
 		if (ret != -API_ERR_RETRY) {
-			if (ret == -API_ERR_TIMED_OUT) {
-				ipc_cancel_add(endpoint, request_id);
-			}
+			ipc_cancel_add(endpoint, request_id);
 			ipc_waiter_release(waiter);
 			return (ret);
 		}
@@ -1203,9 +1215,7 @@ ipc_endpoint_call_body(ipc_endpoint_t *endpoint,
 		}
 		ret = ipc_queue_wait(endpoint, request_id, frame);
 		if (ret != 0) {
-			if (ret == -API_ERR_TIMED_OUT) {
-				ipc_cancel_add(endpoint, request_id);
-			}
+			ipc_cancel_add(endpoint, request_id);
 			ipc_waiter_release(waiter);
 			return (ret);
 		}

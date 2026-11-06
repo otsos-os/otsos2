@@ -91,7 +91,6 @@ static int
 start_dhcpd(void)
 {
 	char	*argv[2];
-	int	status;
 	int	pid;
 
 	argv[0] = "dhcpd";
@@ -101,7 +100,6 @@ start_dhcpd(void)
 		printf("dhcpc: spawn %s failed: %d\n", DHCPD_PATH, errno);
 		return (-1);
 	}
-	(void)procWait(&status);
 	return (0);
 }
 
@@ -189,13 +187,13 @@ main(int argc, char **argv, char **envp)
 	memset(&status, 0, sizeof(status));
 	memset(&call, 0, sizeof(call));
 	call.request.opcode = (uint32_t)command;
-	call.request.flags = IPC_MSG_REQUEST;
+	call.request.flags = IPC_MSG_REQUEST | IPC_MSG_NONBLOCK;
 	call.request.length = sizeof(request);
 	call.request.data = &request;
 	call.reply.flags = IPC_MSG_REPLY;
 	call.reply.capacity = sizeof(status);
 	call.reply.data = &status;
-	call.timeout_ms = -1;
+	call.timeout_ms = 30000;
 	ret = ipcCall(handle, &call);
 	dataClose(handle);
 	if (ret < 0) {

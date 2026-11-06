@@ -146,6 +146,9 @@ posix_fd_retain(posix_fd_t *fd)
 {
 	int error;
 
+	if (event_lock_owned()) {
+		return (posix_fd_retain_locked(fd));
+	}
 	event_lock();
 	error = posix_fd_retain_locked(fd);
 	event_unlock();
