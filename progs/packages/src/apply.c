@@ -23,6 +23,9 @@ $define %func apply_manifest_build as function with args package, buffer
 $define %func apply_memory_read as function with args context, offset,
 	buffer, size
 $define %func apply_progress_work as function with args package, work
+$define %func apply_progress_columns as function with args void
+$define %func apply_progress_write as procedure with args text, length,
+	columns, column, rows
 $define %func apply_progress_render as procedure with args context, phase, name,
 	complete, force
 $define %func apply_progress_begin as function with args context, package
@@ -65,6 +68,7 @@ $space %internal apply_info_path, apply_normalize, apply_mkdir
 $space %internal apply_write_file, apply_stage_path, apply_path_add
 $space %internal apply_manifest_load, apply_manifest_build
 $space %internal apply_memory_read, apply_progress_work
+$space %internal apply_progress_columns, apply_progress_write
 $space %internal apply_progress_render, apply_progress_begin
 $space %internal apply_progress_advance, apply_progress_finish_package
 $space %internal apply_progress_end, apply_package_add, apply_entry_add
@@ -170,7 +174,7 @@ struct apply_context {
 	size_t sequence;
 	uint64_t progress_total, progress_done;
 	uint64_t progress_package_total, progress_package_done;
-	unsigned int progress_percent;
+	unsigned int progress_percent, progress_rows;
 	int progress_started;
 };
 
@@ -559,12 +563,57 @@ apply_progress_work(const struct apply_package *package, uint64_t *work)
 	return (PKG_OK);
 }
 
+static unsigned int
+apply_progress_columns(void)
+{
+	struct api_con_size size;
+	int handle, status, saved_errno;
+
+	saved_errno = errno;
+	handle = ioGetStandard(IO_STANDARD_OUTPUT);
+	status = handle < 0 ? -1 : conGetSize(handle, &size);
+	errno = saved_errno;
+	if (status != 0 || size.cols == 0) {
+		return (0);
+	}
+	return (size.cols > 1 ? size.cols - 1 : 1);
+}
+
+static void
+apply_progress_write(const char *text, size_t length, unsigned int columns,
+    unsigned int *column, unsigned int *rows)
+{
+	size_t chunk;
+
+	if (columns == 0) {
+		(void)fwrite(text, 1, length, stdout);
+		return;
+	}
+	while (length != 0) {
+		if (*column == columns) {
+			(void)fputc('\n', stdout);
+			*column = 0;
+			(*rows)++;
+		}
+		chunk = columns - *column;
+		if (chunk > length) {
+			chunk = length;
+		}
+		(void)fwrite(text, 1, chunk, stdout);
+		*column += (unsigned int)chunk;
+		text += chunk;
+		length -= chunk;
+	}
+}
+
 static void
 apply_progress_render(struct apply_context *context, const char *phase,
     const char *name, int complete, int force)
 {
+	char bar[30], suffix[16];
 	uint64_t done, total;
-	unsigned int filled, i, percent;
+	size_t length;
+	unsigned int filled, i, percent, columns, column, rows;
 
 	if (context->progress_total == 0) {
 		return;
@@ -587,16 +636,38 @@ apply_progress_render(struct apply_context *context, const char *phase,
 	    context->progress_percent == percent) {
 		return;
 	}
-	filled = percent * 30 / 100;
-	(void)printf("\rProgress: [");
-	for (i = 0; i < 30; i++) {
-		(void)fputc(i < filled ? '#' : '-', stdout);
+	columns = apply_progress_columns();
+	if (columns != 0) {
+		(void)fputc('\r', stdout);
+		if (context->progress_rows > 1) {
+			(void)printf("\033[%uA", context->progress_rows - 1);
+		}
+		(void)fputs("\033[J", stdout);
 	}
-	(void)printf("] %3u%% %-10s %.24s   ", percent,
-	    phase != NULL ? phase : "", name != NULL ? name : "");
+	column = 0;
+	rows = 1;
+	filled = percent * 30 / 100;
+	for (i = 0; i < 30; i++) {
+		bar[i] = i < filled ? '#' : '-';
+	}
+	apply_progress_write("Progress: [", 11, columns, &column, &rows);
+	apply_progress_write(bar, sizeof(bar), columns, &column, &rows);
+	length = (size_t)snprintf(suffix, sizeof(suffix), "] %3u%% ", percent);
+	apply_progress_write(suffix, length, columns, &column, &rows);
+	if (phase != NULL) {
+		apply_progress_write(phase, strlen(phase), columns, &column, &rows);
+	}
+	if (name != NULL && name[0] != 0) {
+		apply_progress_write(" ", 1, columns, &column, &rows);
+		apply_progress_write(name, strlen(name), columns, &column, &rows);
+	}
+	if (columns == 0) {
+		(void)fputc('\n', stdout);
+	}
 	(void)fflush(stdout);
 	context->progress_percent = percent;
 	context->progress_started = 1;
+	context->progress_rows = columns != 0 ? rows : 0;
 }
 
 static int
@@ -644,9 +715,10 @@ apply_progress_end(struct apply_context *context, int success)
 		context->progress_done = context->progress_total;
 		apply_progress_render(context, "Done", NULL, 1, 1);
 	}
-	if (context->progress_started) {
+	if (context->progress_rows != 0) {
 		(void)fputc('\n', stdout);
 		(void)fflush(stdout);
+		context->progress_rows = 0;
 	}
 }
 

@@ -8,6 +8,8 @@ $define %func pm_archive_fetch as function with args config, package,
 	transport, data, size
 $define %func pm_transport_init as function with args transport, timeout, CA
 $define %func pm_transport_free as procedure with args transport
+$define %func ioGetStandard as function with args index
+$define %func conGetSize as function with args handle, size
 $define %func dataOpen as function with args path, flags
 $define %func dataClose as function with args handle
 $define %func dataWriteFull as function with args handle, data, size
@@ -25,6 +27,7 @@ $define %func main as start with args argc, argv
 
 $space %internal test_fail, test_check, test_read, test_import
 $space %export pm_archive_fetch, pm_transport_init, pm_transport_free
+$space %export ioGetStandard, conGetSize
 $space %export dataOpen, dataClose, dataWriteFull, dataDir
 $space %export fsStat, fsSetAttr, fsRename, fsUnlink, fsLinkNew, main
 
@@ -57,6 +60,7 @@ $space %export fsStat, fsSetAttr, fsRename, fsUnlink, fsLinkNew, main
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -143,6 +147,31 @@ void
 pm_transport_free(struct pm_transport *transport)
 {
 	(void)transport;
+}
+
+int
+ioGetStandard(uint32_t index)
+{
+	if (index >= IO_STANDARD_COUNT) {
+		errno = EBADF;
+		return (-1);
+	}
+	return ((int)index);
+}
+
+int
+conGetSize(int handle, struct api_con_size *size)
+{
+	struct winsize window;
+
+	if (ioctl(handle, TIOCGWINSZ, &window) != 0) {
+		return (-1);
+	}
+	size->cols = window.ws_col;
+	size->rows = window.ws_row;
+	size->xpixel = window.ws_xpixel;
+	size->ypixel = window.ws_ypixel;
+	return (0);
 }
 
 int
