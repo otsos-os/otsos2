@@ -1,7 +1,7 @@
 /* !DEFINES!
 
 $define %type FILE as buffered C stream over an entity I/O handle
-$define %type fmt_out as formatted output sink
+$define %type fmt_out as formatted output sink with write error tracking
 
 $define %func stream_init as procedure with args FILE *stream, int fd, int
 	flags, unsigned char *buf, size_t cap
@@ -142,6 +142,7 @@ struct fmt_out {
 	size_t	pos;
 	size_t	total;
 	int	string;
+	int	error;
 };
 
 static unsigned char	stdin_buf[BUFSIZ];
@@ -287,13 +288,17 @@ put_byte(FILE *stream, unsigned char c)
 static void
 out_char(struct fmt_out *out, char c)
 {
+	if (out->error) {
+		return;
+	}
 	if (out->string) {
 		if (out->buf && out->pos + 1 < out->size) {
 			out->buf[out->pos] = c;
 		}
 		out->pos++;
-	} else {
-		fputc((unsigned char)c, out->stream);
+	} else if (fputc((unsigned char)c, out->stream) == EOF) {
+		out->error = 1;
+		return;
 	}
 	out->total++;
 }
@@ -516,7 +521,7 @@ format_core(struct fmt_out *out, const char *fmt, va_list ap)
 {
 	const char	*p = fmt;
 
-	while (*p) {
+	while (*p && !out->error) {
 		int	left, plus, space, zero, alt;
 		int	width, prec, len_mod, spec;
 
@@ -712,21 +717,47 @@ format_core(struct fmt_out *out, const char *fmt, va_list ap)
 			break;
 		}
 	}
-	return ((int)out->total);
+	return (out->error ? -1 : (int)out->total);
 }
 
 int
 vfprintf(FILE *stream, const char *fmt, va_list ap)
 {
+	unsigned char	buffer[BUFSIZ];
+	FILE		buffered;
 	struct fmt_out	out;
+	int		ret;
 
 	if (!stream || !fmt) {
 		errno = EINVAL;
 		return (-1);
 	}
+	if (!(stream->flags & FILE_WRITE)) {
+		stream->err = 1;
+		errno = EBADF;
+		return (-1);
+	}
 	memset(&out, 0, sizeof(out));
 	out.stream = stream;
-	return (format_core(&out, fmt, ap));
+	if (!(stream->flags & FILE_UNBUF) && stream->buf &&
+	    stream->cap != 0) {
+		return (format_core(&out, fmt, ap));
+	}
+	buffered = *stream;
+	buffered.flags &= ~(FILE_UNBUF | FILE_LINEBUF | FILE_OWNBUF);
+	buffered.err = 0;
+	buffered.buf = buffer;
+	buffered.cap = sizeof(buffer);
+	buffered.wpos = 0;
+	out.stream = &buffered;
+	ret = format_core(&out, fmt, ap);
+	if (ret >= 0 && flush_write(&buffered) != 0) {
+		ret = -1;
+	}
+	if (buffered.err) {
+		stream->err = 1;
+	}
+	return (ret);
 }
 
 int
