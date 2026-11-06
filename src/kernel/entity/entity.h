@@ -34,6 +34,7 @@ $define %type s32 as 32 bit signed
 $define %type entity_id as 64 bit packed archetype/generation/index
 $define %type process as struct with process control block
 $define %type entity_io_ops as table of entity I/O callbacks
+$define %type entity_snapshot_t as copied entity metadata and namespace name
 
 $define %func entity_id_archetype as function with args entity_id_t id
 $define %func entity_id_generation as function with args entity_id_t id
@@ -58,6 +59,8 @@ $define %func entity_destroy as function with args entity_id_t id
 $define %func entity_retain as procedure with args entity_id_t id
 $define %func entity_release as procedure with args entity_id_t id
 $define %func entity_valid as function with args entity_id_t id
+$define %func entity_snapshot as function with args entity_id_t id,
+	entity_snapshot_t *snapshot
 $define %func entity_arch as function with args entity_id_t id
 $define %func entity_state as function with args entity_id_t id
 $define %func entity_refs as function with args entity_id_t id
@@ -161,6 +164,7 @@ $space %export entity_destroy
 $space %export entity_retain
 $space %export entity_release
 $space %export entity_valid
+$space %export entity_snapshot
 $space %export entity_arch
 $space %export entity_state
 $space %export entity_refs
@@ -321,6 +325,15 @@ struct api_entity_entry;
 typedef u64 entity_id_t;
 typedef void (*entity_release_fn)(entity_id_t id);
 
+typedef struct entity_snapshot {
+	u64	id, size, created;
+	u32	state, flags, owner_pid;
+	u32	uid, gid, euid, egid;
+	s32	refs;
+	u16	archetype;
+	char	name[ENTITY_NAME_MAX];
+} entity_snapshot_t;
+
 typedef struct entity_io_ops {
 	int	(*read)(entity_id_t id, void *buf, u64 count, u64 offset);
 	int (*write)(entity_id_t id, const void *buf, u64 count, u64 offset);
@@ -390,6 +403,9 @@ void
 entity_release(entity_id_t id);
 int
 entity_valid(entity_id_t id);
+/* The caller supplies kernel memory; the snapshot acquires no reference. */
+int
+entity_snapshot(entity_id_t id, entity_snapshot_t *snapshot);
 u16
 entity_arch(entity_id_t id);
 u32

@@ -35,6 +35,7 @@ $define %type int as 32 bit signed
 $define %type entity_id as 64 bit packed archetype/generation/index
 $define %type process as struct with process control block
 $define %type entity_meta_block as block of entity metadata SoA columns
+$define %type entity_snapshot_t as copied entity metadata and namespace name
 
 $define %func entity_trace_notify as procedure with args entity_id_t id, u32
 	fflags
@@ -72,6 +73,8 @@ $define %func entity_retain as procedure with args entity_id_t id
 $define %func entity_pin as function with args entity_id_t id
 $define %func entity_release as procedure with args entity_id_t id
 $define %func entity_valid as function with args entity_id_t id
+$define %func entity_snapshot as function with args entity_id_t id,
+	entity_snapshot_t *snapshot
 $define %func entity_arch as function with args entity_id_t id
 $define %func entity_state as function with args entity_id_t id
 $define %func entity_refs as function with args entity_id_t id
@@ -134,6 +137,7 @@ $space %export entity_retain
 $space %export entity_pin
 $space %export entity_release
 $space %export entity_valid
+$space %export entity_snapshot
 $space %export entity_arch
 $space %export entity_state
 $space %export entity_refs
@@ -787,6 +791,39 @@ entity_valid(entity_id_t id)
 	valid = entity_slot(id, &block, &slot) == 0 ? 1 : 0;
 	spin_unlock(&entity_spin);
 	return (valid);
+}
+
+int
+entity_snapshot(entity_id_t id, entity_snapshot_t *snapshot)
+{
+	entity_meta_block_t *block;
+	u32 slot;
+	int error;
+
+	if (snapshot == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	memset(snapshot, 0, sizeof(*snapshot));
+	spin_lock(&entity_spin);
+	if (entity_slot(id, &block, &slot) != 0) {
+		spin_unlock(&entity_spin);
+		return (-API_ERR_BAD_HANDLE);
+	}
+	snapshot->id = id;
+	snapshot->size = block->size[slot];
+	snapshot->created = block->born[slot];
+	snapshot->state = block->state[slot];
+	snapshot->flags = block->flags[slot];
+	snapshot->owner_pid = block->owner[slot];
+	snapshot->uid = block->uid[slot];
+	snapshot->gid = block->gid[slot];
+	snapshot->euid = block->euid[slot];
+	snapshot->egid = block->egid[slot];
+	snapshot->refs = block->refs[slot];
+	snapshot->archetype = block->arch[slot];
+	error = entity_fill_name(id, snapshot->name, sizeof(snapshot->name));
+	spin_unlock(&entity_spin);
+	return (error);
 }
 
 u16

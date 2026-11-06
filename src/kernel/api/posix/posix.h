@@ -37,9 +37,7 @@ $define %func posix_inherit_fds as function with args struct process *dst, const
 $define %func posix_cleanup_process as procedure with args struct process *proc
 $define %func posix_fd_release as procedure with args struct process *proc,
 	posix_fd_t *pfd
-$define %func posix_setup_stdio as function with args struct process *proc
-$define %func posix_setup_stdio_replace as function with args struct process
-	*proc, int replace
+$define %func posix_stdio_assign as function with args struct process *proc
 $define %func posix_alloc_fd as function with args struct process *proc
 $define %func posix_get_fd as function with args struct process *proc, int fd
 $define %func posix_signal_pending as function with args struct process *proc
@@ -129,8 +127,7 @@ $space %export posix_copy_fds
 $space %export posix_inherit_fds
 $space %export posix_cleanup_process
 $space %export posix_fd_release
-$space %export posix_setup_stdio
-$space %export posix_setup_stdio_replace
+$space %export posix_stdio_assign
 $space %export posix_alloc_fd
 $space %export posix_get_fd
 $space %export posix_signal_pending
@@ -770,9 +767,7 @@ posix_cleanup_process(struct process *proc);
 void
 posix_fd_release(struct process *proc, posix_fd_t *pfd);
 int
-posix_setup_stdio(struct process *proc);
-int
-posix_setup_stdio_replace(struct process *proc, int replace);
+posix_stdio_assign(struct process *proc);
 int
 posix_alloc_fd(struct process *proc);
 posix_fd_t *

@@ -10,6 +10,10 @@ $define %func ioReadFlags as function with args int handle, void *buffer, size_t
 	length, uint32_t flags
 $define %func ioWriteFlags as function with args int handle, const void *buffer,
 	size_t length, uint32_t flags
+$define %func ioReadStandardFlags as function with args uint32_t index,
+	void *buffer, size_t length, uint32_t flags
+$define %func ioWriteStandardFlags as function with args uint32_t index,
+	const void *buffer, size_t length, uint32_t flags
 $define %func ioReadv as function with args int handle, const struct
 	api_io_vector *vectors, uint32_t count, uint32_t flags
 $define %func ioWritev as function with args int handle, const struct
@@ -28,6 +32,8 @@ $define %func ioGetStandard as function with args uint32_t index
 $space %export ioRequest
 $space %export ioReadFlags
 $space %export ioWriteFlags
+$space %export ioReadStandardFlags
+$space %export ioWriteStandardFlags
 $space %export ioReadv
 $space %export ioWritev
 $space %export ioQuery
@@ -79,6 +85,12 @@ ssize_t
 ioReadFlags(int handle, void *buffer, size_t length, uint32_t flags);
 ssize_t
 ioWriteFlags(int handle, const void *buffer, size_t length, uint32_t flags);
+ssize_t
+ioReadStandardFlags(uint32_t index, void *buffer, size_t length,
+	uint32_t flags);
+ssize_t
+ioWriteStandardFlags(uint32_t index, const void *buffer, size_t length,
+	uint32_t flags);
 ssize_t
 ioReadv(int handle, const struct api_io_vector *vectors, uint32_t count,
 	uint32_t flags);

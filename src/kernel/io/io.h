@@ -34,6 +34,8 @@ $define %func io_standard_fork as function with args struct process *dst, const
 	struct process *src
 $define %func io_standard_get as function with args const struct process *proc,
 	int handles[IO_STANDARD_COUNT]
+$define %func io_standard_pin as function with args const struct process *proc,
+	u32 index, entity_id_t *id, u32 *access
 $define %func io_standard_set as function with args struct process *proc, const
 	int handles[IO_STANDARD_COUNT]
 $define %func io_standard_adopt as function with args struct process *proc,
@@ -85,6 +87,7 @@ $space %export io_standard_assign
 $space %export io_standard_inherit
 $space %export io_standard_fork
 $space %export io_standard_get
+$space %export io_standard_pin
 $space %export io_standard_set
 $space %export io_standard_adopt
 $space %export api_io_request
@@ -225,6 +228,12 @@ int
 io_standard_fork(struct process *dst, const struct process *src);
 int
 io_standard_get(const struct process *proc, int handles[IO_STANDARD_COUNT]);
+/* Resolve under the standard lock and return a memory pin, not an open.
+ * Success owns one entity reference, released with entity_release().
+ */
+int
+io_standard_pin(const struct process *proc, u32 index, entity_id_t *id,
+	u32 *access);
 int
 io_standard_set(struct process *proc, const int handles[IO_STANDARD_COUNT]);
 /* Consume owned mapped handles, also on error. Reject closing owners unless

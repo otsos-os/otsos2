@@ -3,14 +3,16 @@
 $define %func np_view_draw as procedure with args np_app *
 $define %func np_view_clamp as procedure with args np_app *
 $define %func np_view_caret_visible as procedure with args np_app *
-$define %func np_view_scrollbar_rect as procedure with args const np_app *, libg_rect_t *
-$define %func np_view_thumb_rect as procedure with args const np_app *, libg_rect_t *
+$define %func np_view_scrollbar_rect as procedure with args const np_app *,
+	libg_rect_t *
+$define %func np_view_thumb_rect as procedure with args const np_app *,
+	libg_rect_t *
 
 */
 
 /* !SPACE!
 
-$space %internal np_text_x, np_text_y, np_line_number
+$space %internal np_text_x, np_text_y
 $space %internal np_draw_piece, np_draw_run, np_draw_gutter
 $space %internal np_draw_selection, np_draw_caret, np_draw_scrollbar
 $space %export np_view_draw, np_view_clamp, np_view_caret_visible
@@ -80,25 +82,6 @@ np_text_y(const np_app_t *app, const libg_rect_t *box, int32_t row)
 	    row * app->lay.line_h);
 }
 
-/* 1-based number of the line a byte offset sits on. */
-static int32_t
-np_line_number(const np_doc_t *doc, size_t off)
-{
-	size_t	i;
-	int32_t	n;
-
-	if (off > doc->len) {
-		off = doc->len;
-	}
-	n = 1;
-	for (i = 0; i < off; i++) {
-		if (doc->text[i] == '\n') {
-			n++;
-		}
-	}
-	return (n);
-}
-
 /*
  * Draws len bytes in scratch-sized pieces, advancing by what each piece
  * measured.  A piece never ends inside a character: the renderer would draw a
@@ -124,11 +107,13 @@ np_draw_piece(libg_context_t *ctx, int32_t x, int32_t y, const char *text,
 		memcpy(scratch, text + i, take);
 		scratch[take] = '\0';
 		libgTextPx(ctx, x, y, scratch, color, font_px);
-		w = 0;
-		h = 0;
-		libgMeasureText(ctx, scratch, font_px, &w, &h);
-		x += w;
 		i += take;
+		if (i < len) {
+			w = 0;
+			h = 0;
+			libgMeasureText(ctx, scratch, font_px, &w, &h);
+			x += w;
+		}
 	}
 }
 
@@ -147,9 +132,7 @@ np_draw_run(np_app_t *app, const libg_rect_t *box, int32_t row, int32_t y)
 }
 
 /*
- * One line number, right-aligned in the gutter.  The caller owns the counter:
- * counting newlines from the document start for every visible row would make
- * painting quadratic in the file size.
+ * One line number, right-aligned in the gutter, from the layout's row index.
  */
 static void
 np_draw_gutter(np_app_t *app, const libg_rect_t *box, int32_t number,
@@ -337,7 +320,8 @@ void
 np_view_draw(np_app_t *app)
 {
 	libg_rect_t	box, gutter;
-	int32_t		first, last, row, y, number;
+	const np_row_t	*rt;
+	int32_t		first, last, row, y;
 
 	if (app->ui == NULL || app->canvas == NULL || app->lay.nrows <= 0) {
 		return;
@@ -359,18 +343,18 @@ np_view_draw(np_app_t *app)
 	if (first < 0) {
 		first = 0;
 	}
+	if (first >= app->lay.nrows) {
+		first = app->lay.nrows - 1;
+	}
 	last = first + box.height / app->lay.line_h + 2;
 	if (last > app->lay.nrows) {
 		last = app->lay.nrows;
 	}
-	number = np_line_number(&app->doc, app->lay.rows[first].off);
 	y = np_text_y(app, &box, first);
 	for (row = first; row < last; row++) {
-		const np_row_t	*rt = &app->lay.rows[row];
-
+		rt = &app->lay.rows[row];
 		if (rt->off == 0 || app->doc.text[rt->off - 1] == '\n') {
-			np_draw_gutter(app, &box, number, y);
-			number++;
+			np_draw_gutter(app, &box, rt->line, y);
 		}
 		np_draw_selection(app, &box, row, y);
 		np_draw_run(app, &box, row, y);

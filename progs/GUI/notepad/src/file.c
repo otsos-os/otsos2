@@ -4,6 +4,7 @@ $define %func np_file_new as procedure with args np_app *
 $define %func np_file_open as procedure with args np_app *, const char *
 $define %func np_file_save as function with args np_app *, const char *
 $define %func np_file_refresh as procedure with args np_app *
+$define %func np_file_sync as procedure with args np_app *
 
 */
 
@@ -12,6 +13,7 @@ $define %func np_file_refresh as procedure with args np_app *
 $space %internal np_file_load_bytes, np_file_crlf, np_file_has_nul
 $space %internal np_file_note, np_file_compose
 $space %export np_file_new, np_file_open, np_file_save, np_file_refresh
+$space %export np_file_sync
 
 */
 
@@ -217,16 +219,16 @@ static void
 np_file_compose(const np_app_t *app, char *out, size_t cap)
 {
 	const char	*name;
-	int32_t		line, col;
 	uint64_t	now;
 	size_t		used;
+	int32_t		line, col;
 
 	name = app->path[0] != '\0' ? app->path : "untitled";
-	np_doc_line_col(&app->doc, app->doc.caret, &line, &col);
+	np_layout_line_col(app, app->doc.caret, &line, &col);
 	snprintf(out, cap, "%s%s  |  line %d, col %d  |  %d lines, %lu bytes"
 	    "  |  %d px%s",
 	    name, app->doc.modified ? " *" : "", (int)line + 1, (int)col + 1,
-	    (int)np_doc_lines(&app->doc), (unsigned long)app->doc.len,
+	    (int)app->lay.nlines, (unsigned long)app->doc.len,
 	    (int)app->font_px, app->wrap_on ? ", wrap" : "");
 	now = np_now_ms();
 	if (app->msg[0] == '\0' || now >= app->note_until_ms) {
@@ -241,15 +243,32 @@ np_file_compose(const np_app_t *app, char *out, size_t cap)
 void
 np_file_refresh(np_app_t *app)
 {
+	app->status_dirty = 1;
+}
+
+/* Publish the final state of an input burst, only changing the title once. */
+void
+np_file_sync(np_app_t *app)
+{
 	char	title[NP_PATH_MAX + 32];
 	char	status[NP_MSG_MAX + NP_PATH_MAX + 64];
 	const char	*name;
 
+	if (!app->status_dirty) {
+		return;
+	}
+	app->status_dirty = 0;
 	if (app->surface != NULL) {
 		name = app->path[0] != '\0' ? app->path : "untitled";
 		snprintf(title, sizeof(title), "%s - %s%s", NP_TITLE, name,
 		    app->doc.modified ? " *" : "");
-		(void)sprot_set_title(app->surface, title);
+		if (strcmp(app->title, title) != 0) {
+			if (sprot_set_title(app->surface, title) == 0) {
+				memcpy(app->title, title, strlen(title) + 1);
+			} else {
+				app->status_dirty = 1;
+			}
+		}
 	}
 	if (app->status == NULL) {
 		return;

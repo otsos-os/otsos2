@@ -188,7 +188,11 @@ stream_handle(FILE *stream)
 static ssize_t
 raw_read(FILE *stream, void *buf, size_t len)
 {
-	return (entityRead(stream_handle(stream), buf, len));
+	if (stream->flags & FILE_STANDARD) {
+		return (ioReadStandardFlags((uint32_t)stream->fd, buf, len,
+		    0));
+	}
+	return (entityRead(stream->fd, buf, len));
 }
 
 static int
@@ -201,7 +205,12 @@ raw_write(FILE *stream, const void *buf, size_t len)
 	p = (const char *)buf;
 	done = 0;
 	while (done < len) {
-		n = entityWrite(stream_handle(stream), p + done, len - done);
+		if (stream->flags & FILE_STANDARD) {
+			n = ioWriteStandardFlags((uint32_t)stream->fd, p + done,
+			    len - done, 0);
+		} else {
+			n = entityWrite(stream->fd, p + done, len - done);
+		}
 		if (n <= 0) {
 			stream->err = 1;
 			return (EOF);

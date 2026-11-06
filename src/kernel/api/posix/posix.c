@@ -206,9 +206,7 @@ $define %func posix_copy_fds as function with args struct process *dst, const
 $define %func posix_inherit_fds as function with args struct process *dst, const
 	struct process *src
 $define %func posix_cleanup_process as procedure with args struct process *proc
-$define %func posix_setup_stdio_replace as function with args struct process
-	*process, int replace
-$define %func posix_setup_stdio as function with args struct process *process
+$define %func posix_stdio_assign as function with args struct process *process
 $define %func posix_alloc_fd as function with args struct process *proc
 $define %func posix_get_fd as function with args struct process *proc, int fd
 $define %func posix_signal_pending as function with args struct process *proc
@@ -328,8 +326,7 @@ $space %internal posix_copy_fds_filtered
 $space %export posix_copy_fds
 $space %export posix_inherit_fds
 $space %export posix_cleanup_process
-$space %export posix_setup_stdio_replace
-$space %export posix_setup_stdio
+$space %export posix_stdio_assign
 $space %export posix_alloc_fd
 $space %export posix_get_fd
 $space %export posix_signal_pending
@@ -1076,7 +1073,7 @@ posix_init_process(struct process *proc)
 	proc->posix_restore_sigmask = 0;
 	proc->brk = proc->brk_min;
 	api_session_init(proc);
-	proc->personality = 0;
+	proc->personality = PERSONALITY_POSIX;
 }
 
 static int
@@ -1206,31 +1203,21 @@ posix_cleanup_process(struct process *proc)
 }
 
 int
-posix_setup_stdio_replace(struct process *process, int replace)
+posix_stdio_assign(struct process *process)
 {
 	posix_fd_t temporary[IO_STANDARD_COUNT];
+	int standard[IO_STANDARD_COUNT];
 	entity_id_t id, input;
 	u32 access;
-	int standard[IO_STANDARD_COUNT], closed[IO_STANDARD_COUNT];
-	int index, error, any;
+	int index, error;
 
-	if (process == NULL || process->personality != PERSONALITY_POSIX) {
-		return (0);
+	if (process == NULL) {
+		return (-POSIX_ESRCH);
 	}
 	memset(temporary, 0, sizeof(temporary));
 	error = io_standard_get(process, standard);
 	if (error != 0) {
 		return (error);
-	}
-	any = 0;
-	for (index = 0; index < IO_STANDARD_COUNT; index++) {
-		closed[index] = IO_HANDLE_CLOSED;
-		if (standard[index] >= 0) {
-			any = 1;
-		}
-	}
-	if (!replace && !any) {
-		return (0);
 	}
 	input = 0;
 	error = 0;
@@ -1287,17 +1274,7 @@ posix_setup_stdio_replace(struct process *process, int replace)
 		}
 		return (error);
 	}
-	/* Descriptor opens now own the streams;
-	 * bootstrap handles are consumed.
-	 */
-	(void)io_standard_adopt(process, closed);
 	return (0);
-}
-
-int
-posix_setup_stdio(struct process *process)
-{
-	return (posix_setup_stdio_replace(process, 0));
 }
 
 int

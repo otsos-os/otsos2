@@ -1,10 +1,15 @@
 /* !DEFINES!
 
+$define %type api_io_request as typed handle or standard-slot I/O request
+$define %type api_io_vector as userspace address and length
+$define %type api_io_info as generic I/O capabilities and readiness
+$define %type api_io_standard as process-local standard handle assignment
 
 */
 
 /* !SPACE!
 
+$space %export api_io_request, api_io_vector, api_io_info, api_io_standard
 
 */
 
@@ -53,6 +58,9 @@
 #define IO_OP_QUERY 0x06U
 #define IO_OP_SEEK 0x07U
 
+#define IO_TARGET_HANDLE 0x00U
+#define IO_TARGET_STANDARD 0x01U
+
 #define IO_F_NONBLOCK 0x00000001U
 #define IO_F_OFFSET 0x00000002U
 #define IO_F_ATOMIC 0x00000004U
@@ -80,6 +88,10 @@
  * 0 for an immediate operation, or a positive relative timeout.
  * SEEK uses command = SEEK_SET/CUR/END and returns the resulting offset.
  * The syscall returns status 0 and stores the operation result in result.
+ * target_kind selects an actual process-local handle or a standard-slot
+ * index. Standard targets are resolved and pinned once per request. The
+ * former reserved word was zero, so existing handle requests retain their
+ * meaning and layout. A standard target does not allocate an open handle.
  */
 struct api_io_vector {
 	uint64_t buffer;
@@ -91,8 +103,11 @@ struct api_io_request {
 	uint32_t operation;
 	uint32_t flags;
 	uint32_t vector_count;
-	int32_t handle;
-	uint32_t reserved;
+	union {
+		int32_t handle;
+		uint32_t standard;
+	};
+	uint32_t target_kind;
 	uint64_t buffer;
 	uint64_t length;
 	int64_t offset;
@@ -121,6 +136,8 @@ struct api_io_standard {
 
 _Static_assert(sizeof(struct api_io_vector) == 16, "I/O vector ABI");
 _Static_assert(sizeof(struct api_io_request) == 72, "I/O request ABI");
+_Static_assert(offsetof(struct api_io_request, target_kind) == 20,
+	"I/O target ABI offset");
 _Static_assert(offsetof(struct api_io_request, buffer) == 24,
 	"I/O buffer ABI offset");
 _Static_assert(offsetof(struct api_io_request, result) == 64,

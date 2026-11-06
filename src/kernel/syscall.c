@@ -165,7 +165,6 @@ syscall_handler(registers_t *regs)
 	if (syscall_number == CALL_PERSONALITY) {
 		process_t *proc;
 		u64 old_personality, new_personality;
-		int error;
 
 		proc = process_current();
 		if (!proc) {
@@ -174,28 +173,16 @@ syscall_handler(registers_t *regs)
 				trace_start);
 			return;
 		}
-		old_personality = (u64)proc->personality;
 		new_personality = arg1;
-		if (new_personality <= 1) {
-			proc->personality = (int)new_personality;
-			if (new_personality == PERSONALITY_POSIX &&
-				old_personality != PERSONALITY_POSIX) {
-				error = posix_setup_stdio(proc);
-				if (error != 0) {
-					proc->personality =
-						(int)old_personality;
-					regs->rax = (u64)error;
-					io_thread_finish_retirement();
-					trace_syscall_exit(regs, syscall_number,
-						regs->rax, trace_start);
-					return;
-				}
-			}
-			printk("[SYSCALL] PID %d personality: %d -> %d\n",
-				proc->pid, (int)old_personality,
-				(int)new_personality);
+		if (new_personality != PERSONALITY_OTSOS &&
+		    new_personality != PERSONALITY_POSIX) {
+			regs->rax = (u64)(-API_ERR_BAD_VALUE);
+		} else {
+			old_personality = (u64)__atomic_exchange_n(
+			    &proc->personality, (int)new_personality,
+			    __ATOMIC_ACQ_REL);
+			regs->rax = old_personality;
 		}
-		regs->rax = old_personality;
 		io_thread_finish_retirement();
 		trace_syscall_exit(regs, syscall_number, regs->rax,
 			trace_start);
@@ -204,7 +191,8 @@ syscall_handler(registers_t *regs)
 
 	cur_proc = process_current();
 	if (cur_proc) {
-		if (cur_proc->personality == PERSONALITY_POSIX) {
+		if (__atomic_load_n(&cur_proc->personality, __ATOMIC_ACQUIRE) ==
+		    PERSONALITY_POSIX) {
 			posix_syscall_handler(regs);
 			io_thread_finish_retirement();
 			posix_signal_deliver(cur_proc, regs);

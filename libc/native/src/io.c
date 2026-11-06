@@ -4,12 +4,16 @@ $define %type api_io_request as synchronous handle I/O parameters and result
 $define %type api_io_standard as three process-local standard handles
 
 $define %func ioRequest as function with args struct api_io_request *request
-$define %func io_transfer as function with args int handle, void *buffer, size_t
-	length, uint32_t flags, uint32_t operation
+$define %func io_transfer as function with args uint32_t target_kind,
+	int target, void *buffer, size_t length, uint32_t flags, uint32_t operation
 $define %func ioReadFlags as function with args int handle, void *buffer, size_t
 	length, uint32_t flags
 $define %func ioWriteFlags as function with args int handle, const void *buffer,
 	size_t length, uint32_t flags
+$define %func ioReadStandardFlags as function with args uint32_t index,
+	void *buffer, size_t length, uint32_t flags
+$define %func ioWriteStandardFlags as function with args uint32_t index,
+	const void *buffer, size_t length, uint32_t flags
 $define %func io_vectors as function with args int handle, const struct
 	api_io_vector *vectors, uint32_t count, uint32_t flags, uint32_t
 	operation
@@ -32,6 +36,8 @@ $space %export ioRequest
 $space %internal io_transfer
 $space %export ioReadFlags
 $space %export ioWriteFlags
+$space %export ioReadStandardFlags
+$space %export ioWriteStandardFlags
 $space %internal io_vectors
 $space %export ioReadv
 $space %export ioWritev
@@ -92,15 +98,20 @@ ioRequest(struct api_io_request *request)
 }
 
 static ssize_t
-io_transfer(int handle, void *buffer, size_t length, uint32_t flags,
-	uint32_t operation)
+io_transfer(uint32_t target_kind, int target, void *buffer, size_t length,
+	uint32_t flags, uint32_t operation)
 {
 	struct api_io_request request;
 
 	memset(&request, 0, sizeof(request));
 	request.size = sizeof(request);
 	request.operation = operation;
-	request.handle = handle;
+	request.target_kind = target_kind;
+	if (target_kind == IO_TARGET_STANDARD) {
+		request.standard = (uint32_t)target;
+	} else {
+		request.handle = target;
+	}
 	request.flags = flags;
 	request.buffer = (uint64_t)(uintptr_t)buffer;
 	request.length = length;
@@ -111,14 +122,39 @@ io_transfer(int handle, void *buffer, size_t length, uint32_t flags,
 ssize_t
 ioReadFlags(int handle, void *buffer, size_t length, uint32_t flags)
 {
-	return (io_transfer(handle, buffer, length, flags, IO_OP_READ));
+	return (io_transfer(IO_TARGET_HANDLE, handle, buffer, length, flags,
+	    IO_OP_READ));
 }
 
 ssize_t
 ioWriteFlags(int handle, const void *buffer, size_t length, uint32_t flags)
 {
-	return (io_transfer(handle, (void *)buffer, length, flags,
-		IO_OP_WRITE));
+	return (io_transfer(IO_TARGET_HANDLE, handle, (void *)buffer, length,
+	    flags, IO_OP_WRITE));
+}
+
+ssize_t
+ioReadStandardFlags(uint32_t index, void *buffer, size_t length,
+	uint32_t flags)
+{
+	if (index >= IO_STANDARD_COUNT) {
+		errno = EINVAL;
+		return (-1);
+	}
+	return (io_transfer(IO_TARGET_STANDARD, (int)index, buffer, length,
+	    flags, IO_OP_READ));
+}
+
+ssize_t
+ioWriteStandardFlags(uint32_t index, const void *buffer, size_t length,
+	uint32_t flags)
+{
+	if (index >= IO_STANDARD_COUNT) {
+		errno = EINVAL;
+		return (-1);
+	}
+	return (io_transfer(IO_TARGET_STANDARD, (int)index, (void *)buffer,
+	    length, flags, IO_OP_WRITE));
 }
 
 static ssize_t

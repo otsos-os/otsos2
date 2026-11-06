@@ -86,6 +86,7 @@ api_proc_copy(registers_t *regs)
 	child->owns_address_space = 1;
 	child->preferred_cpu = -1;
 	child->last_cpu = -1;
+	child->brk_min = parent->brk_min;
 	child->kusr_auth = parent->kusr_auth;
 	child->uid = parent->uid;
 	child->gid = parent->gid;
@@ -98,8 +99,12 @@ api_proc_copy(registers_t *regs)
 		process_creation_abort(child);
 		return (-API_ERR_NO_MEMORY);
 	}
-	api_copy_handles(child, parent);
-	api_session_fork(parent, child);
+	if (api_copy_handles(child, parent) != 0 ||
+	    posix_copy_fds(child, parent) != 0 ||
+	    api_session_fork(parent, child) != 0) {
+		process_creation_abort(child);
+		return (-API_ERR_NO_MEMORY);
+	}
 	if (process_image_inherit(child, parent) != 0 ||
 	    process_entity_attach(child) != 0) {
 		process_creation_abort(child);

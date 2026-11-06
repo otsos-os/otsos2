@@ -12,17 +12,17 @@ $define %type np_edit_t as struct np_edit
 $define %type struct np_doc as fields text, len, cap, caret, anchor, selected,
 	modified, undo, undo_top, redo, redo_top, typing
 $define %type np_doc_t as struct np_doc
-$define %type struct np_row as fields off, len, width
+$define %type struct np_row as fields off, len, width, line
 $define %type np_row_t as struct np_row
-$define %type struct np_layout as fields rows, nrows, cap, line_h, line_top,
-	font_px, cell_w, gutter, content_w, width, canvas_w, wrap
+$define %type struct np_layout as fields rows, nrows, nlines, cap, line_h,
+	line_top, font_px, cell_w, gutter, content_w, width, canvas_w, wrap
 $define %type np_layout_t as struct np_layout
 $define %type struct np_app as fields conn, surface, ui, root, canvas, status,
 	find_box, find_row, wrap, file_dialog, confirm,
 	confirm_text, doc, lay, focus, ask_focus, pending, ask_kind, font_px, wrap_on,
 	caret_on, drag_sel, drag_scroll, goal_active, drag_grab_y, scroll_x,
 	scroll_y, goal_x, cap_h, width, height, mouse_x, mouse_y, mouse_buttons,
-	caret_next_ms, note_until_ms, running, dirty, path, msg
+	caret_next_ms, note_until_ms, running, dirty, status_dirty, path, title, msg
 $define %type np_app_t as struct np_app
 $define %func np_window_open as function with args np_app_t *
 $define %func np_window_close as procedure with args np_app_t *
@@ -54,6 +54,8 @@ $define %func np_doc_lines as function with args const np_doc_t *
 $define %func np_layout_build as procedure with args np_app_t *
 $define %func np_layout_free as procedure with args np_layout_t *
 $define %func np_layout_row_of as function with args const np_layout_t *, size_t
+$define %func np_layout_line_col as procedure with args const np_app_t *,
+	size_t, int32_t *, int32_t *
 $define %func np_layout_row_x as function with args const np_app_t *, int32_t,
 	size_t
 $define %func np_layout_x_of as function with args const np_app_t *, size_t
@@ -75,6 +77,7 @@ $define %func np_file_new as procedure with args np_app_t *
 $define %func np_file_open as procedure with args np_app_t *, const char *
 $define %func np_file_save as function with args np_app_t *, const char *
 $define %func np_file_refresh as procedure with args np_app_t *
+$define %func np_file_sync as procedure with args np_app_t *
 $define %func np_ui_create as function with args np_app_t *
 $define %func np_ui_init as function with args np_app_t *
 $define %func np_ui_free as procedure with args np_app_t *
@@ -123,6 +126,7 @@ $space %export np_doc_lines
 $space %export np_layout_build
 $space %export np_layout_free
 $space %export np_layout_row_of
+$space %export np_layout_line_col
 $space %export np_layout_row_x
 $space %export np_layout_x_of
 $space %export np_layout_offset_at
@@ -138,6 +142,7 @@ $space %export np_file_new
 $space %export np_file_open
 $space %export np_file_save
 $space %export np_file_refresh
+$space %export np_file_sync
 $space %export np_ui_create
 $space %export np_ui_init
 $space %export np_ui_free
@@ -205,6 +210,8 @@ $space %export np_now_ms
 #define NP_SURFACE_TRIES 100
 #define NP_SURFACE_WAIT_MS 20
 #define NP_POLL_MS 20
+/* Bound queued input work so drawing and timers cannot be starved. */
+#define NP_EVENT_BURST 32
 #define NP_CARET_MS 500
 
 /*
@@ -218,11 +225,11 @@ $space %export np_now_ms
 #define NP_MSG_MAX 160
 #define NP_UNDO_MAX 128
 /*
- * One row per four bytes is the worst case a wrapping index can reach, which
- * is NP_TEXT_MAX / 4.  It is written out as a plain number because the row
- * counters are signed and the cap above is not.
+ * Every byte can occupy its own row; a final newline adds an empty row.
+ * The limit covers the entire document even at the narrowest wrap width.
+ * It is written out as a plain number because the row counters are signed.
  */
-#define NP_ROW_MAX 65536
+#define NP_ROW_MAX 262145
 
 /*
  * Editor font sizes.  Nine is the smallest that still reads, thirty two the
@@ -307,11 +314,13 @@ typedef struct np_row {
 	size_t off;
 	int32_t len;
 	int32_t width;
+	int32_t line;	/* 1-based logical line, shared by wrapped rows */
 } np_row_t;
 
 typedef struct np_layout {
 	np_row_t *rows;
 	int32_t nrows;
+	int32_t nlines;
 	int32_t cap;
 	int32_t line_h;	  /* row advance, from the font's metrics */
 	int32_t line_top; /* ascent used to place a row's glyphs */
@@ -362,7 +371,9 @@ typedef struct np_app {
 	uint64_t note_until_ms;
 	int running;
 	int dirty;
+	int status_dirty;
 	char path[NP_PATH_MAX];
+	char title[NP_PATH_MAX + 32];
 	char msg[NP_MSG_MAX];
 } np_app_t;
 
@@ -418,6 +429,9 @@ void
 np_layout_free(np_layout_t *lay);
 int32_t
 np_layout_row_of(const np_layout_t *lay, size_t off);
+void
+np_layout_line_col(const np_app_t *app, size_t off, int32_t *line,
+    int32_t *col);
 int32_t
 np_layout_row_x(const np_app_t *app, int32_t row, size_t off);
 int32_t
@@ -451,6 +465,8 @@ int
 np_file_save(np_app_t *app, const char *path);
 void
 np_file_refresh(np_app_t *app);
+void
+np_file_sync(np_app_t *app);
 
 int
 np_ui_create(np_app_t *app);

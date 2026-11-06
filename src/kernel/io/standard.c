@@ -3,6 +3,8 @@
 $define %func io_standard_init as procedure with args struct process *proc
 $define %func io_standard_get as function with args const struct process *proc,
 	int handles[IO_STANDARD_COUNT]
+$define %func io_standard_pin as function with args const struct process *proc,
+	u32 index, entity_id_t *id, u32 *access
 $define %func io_standard_adopt as function with args struct process *proc,
 	const int handles[IO_STANDARD_COUNT]
 $define %func io_standard_assign as function with args struct process *dst,
@@ -22,6 +24,7 @@ $define %func io_standard_set as function with args struct process *proc, const
 
 $space %export io_standard_init
 $space %export io_standard_get
+$space %export io_standard_pin
 $space %export io_standard_adopt
 $space %export io_standard_assign
 $space %internal io_standard_map
@@ -97,6 +100,27 @@ io_standard_get(const struct process *proc, int handles[IO_STANDARD_COUNT])
 	}
 	spin_unlock(&io_standard_lock);
 	return (0);
+}
+
+int
+io_standard_pin(const struct process *proc, u32 index, entity_id_t *id,
+	u32 *access)
+{
+	int error;
+
+	if (proc == NULL || id == NULL || index >= IO_STANDARD_COUNT) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	*id = 0;
+	spin_lock(&io_standard_lock);
+	if (__atomic_load_n(&proc->resources_closing, __ATOMIC_ACQUIRE)) {
+		error = -API_ERR_BAD_HANDLE;
+	} else {
+		error = entity_handle_pin(proc, proc->io_standard[index], id,
+		    access);
+	}
+	spin_unlock(&io_standard_lock);
+	return (error);
 }
 
 int

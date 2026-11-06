@@ -52,10 +52,10 @@ $space %export main
 /*
  * The window and the loop.
  *
- * One pass: take whatever the window system sent, let the editor and the
- * widgets act on it, let the caret blink, and repaint if anything changed.
- * A frame is only drawn when something asked for one, so a window sitting
- * still costs nothing but the caret timer.
+ * Consume queued input before painting, letting the editor and widgets act
+ * on each event in order.  A bounded burst leaves time for drawing and the
+ * caret timer even while more input is arriving.
+ * A frame is only drawn when something asked for one.
  */
 
 #include "notepad.h"
@@ -205,7 +205,7 @@ main(int argc, char **argv, char **envp)
 {
 	np_app_t *app;
 	sprot_event_t event;
-	int ret;
+	int ret, burst;
 
 	(void)envp;
 	personality(0);
@@ -235,26 +235,29 @@ main(int argc, char **argv, char **envp)
 	} else {
 		np_ui_note(app, "New file - Ctrl+S saves, Ctrl+O opens");
 	}
-	/*
-	 * One frame first: arranging the tree is what gives the editor its
-	 * bounds, and the layout cannot wrap text for a width nobody knows yet.
-	 */
-	np_ui_draw(app);
-	np_layout_build(app);
+	/* Opening a file builds its rows; a new or failed open still needs them. */
+	if (app->lay.nrows == 0) {
+		np_layout_build(app);
+	}
 	np_file_refresh(app);
 	app->dirty = 1;
 
 	while (app->running) {
-		ret = sprot_poll_event(app->conn, &event,
-			app->dirty || desktopFileDialogNeedsPaint(
-					      app->file_dialog)
-				? 0
-				: NP_POLL_MS);
-		if (ret < 0) {
-			break;
-		}
-		if (ret > 0) {
+		for (burst = 0; burst < NP_EVENT_BURST && app->running;
+		    burst++) {
+			ret = sprot_poll_event(app->conn, &event,
+			    burst != 0 || app->dirty ||
+			    desktopFileDialogNeedsPaint(app->file_dialog) ?
+			    0 : NP_POLL_MS);
+			if (ret <= 0) {
+				break;
+			}
 			np_input_event(app, &event);
+			/* Consume each impulse before another press or release. */
+			libgHostProcessInput(app->ui);
+		}
+		if (ret < 0 || !app->running) {
+			break;
 		}
 		np_ui_tick(app);
 		if (app->dirty) {

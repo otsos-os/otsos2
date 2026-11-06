@@ -233,6 +233,8 @@ np_ui_draw(np_app_t *app)
 	if (app->ui == NULL) {
 		return;
 	}
+	np_file_sync(app);
+	libgHostLayout(app->ui);
 	(void)libgBegin(app->ui, NP_COLOR_BG);
 	if (app->pending == NP_PENDING_NONE) {
 		np_view_draw(app);
@@ -269,9 +271,8 @@ np_ui_tick(np_app_t *app)
 		app->dirty = 1;
 	}
 	/*
-	 * The canvas is arranged inside libgPresent(), so its bounds are only
-	 * known one frame after the tree is loaded or the window resized.  The
-	 * layout is rebuilt here, where the width it must wrap for exists.
+	 * Widget input can change the arranged canvas width.  Rebuild its rows
+	 * before drawing so hit testing and painting use the same geometry.
 	 */
 	if (app->canvas != NULL) {
 		box = libgElemBounds(app->canvas);

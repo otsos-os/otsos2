@@ -817,12 +817,13 @@ api_proc_spawn(const struct api_proc_spawn_args *uargs)
 		return (-API_ERR_NO_MEMORY);
 	}
 	scheduler_assign_process(child);
-	err = posix_setup_stdio_replace(child,
-	    (args.flags & API_PROC_SPAWN_SET_STDIO) != 0);
-	if (err != 0) {
-		process_creation_abort(child);
-		kmem_free(kpath);
-		return (err);
+	if ((args.flags & API_PROC_SPAWN_SET_STDIO) != 0) {
+		err = posix_stdio_assign(child);
+		if (err != 0) {
+			process_creation_abort(child);
+			kmem_free(kpath);
+			return (err);
+		}
 	}
 
 	/* Create the main thread for the child process */

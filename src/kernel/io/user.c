@@ -4,9 +4,9 @@ $define %type io_control_reply_t as typed-control transport completion
 
 $define %func io_user_buffer as function with args void *buffer, u64 count, int
 	write
-$define %func io_user_control as function with args struct process *proc, int
-	handle, u64 command, void *argument, u64 supplied, u32 flags, s64
-	timeout_ms, io_control_reply_t *reply
+$define %func io_user_control as function with args struct process *proc,
+	entity_id_t id, u32 access, u64 command, void *argument, u64 supplied,
+	u32 flags, s64 timeout_ms, io_control_reply_t *reply
 $define %func io_handle_control_body as function with args struct process *proc,
 	int handle, u64 command, void *user_argument
 $define %func io_user_transfer_body as function with args io_request_t *request,
@@ -110,44 +110,37 @@ io_user_buffer(void *buffer, u64 count, int write)
 	return (0);
 }
 
+/* The caller pins id for the entire control, including commit callbacks. */
 static s64
-io_user_control(struct process *proc, int handle, u64 command, void *argument,
-	u64 supplied, u32 flags, s64 timeout_ms, io_control_reply_t *reply)
+io_user_control(struct process *proc, entity_id_t id, u32 access, u64 command,
+	void *argument, u64 supplied, u32 flags, s64 timeout_ms,
+	io_control_reply_t *reply)
 {
 	io_request_t request;
 	const io_provider_t *provider;
-	entity_id_t id;
 	void *buffer;
 	s64 result;
-	u32 access, bytes, direction;
+	u32 bytes, direction;
 	int error, active, committed;
 
-	error = entity_handle_pin(proc, handle, &id, &access);
-	if (error != 0) {
-		return (error);
-	}
 	provider = io_provider_get(entity_arch(id));
 	if (provider == NULL || provider->control_size == NULL) {
-		entity_release(id);
 		return (-API_ERR_NOT_SUPPORTED);
 	}
 	direction = 0;
 	bytes = provider->control_size(id, command, &direction);
 	if (bytes == IO_CONTROL_UNSUPPORTED || supplied != bytes ||
 		(direction & ~(IO_CONTROL_IN | IO_CONTROL_OUT)) != 0) {
-		entity_release(id);
 		return (bytes == IO_CONTROL_UNSUPPORTED ? -API_ERR_NOT_SUPPORTED
 							: -API_ERR_BAD_VALUE);
 	}
 	error = io_user_buffer(argument, bytes,
 		(direction & IO_CONTROL_OUT) != 0);
 	if (error != 0) {
-		entity_release(id);
 		return (error);
 	}
 	buffer = bytes != 0 ? kmem_alloc(bytes) : NULL;
 	if (bytes != 0 && buffer == NULL) {
-		entity_release(id);
 		return (-API_ERR_NO_MEMORY);
 	}
 	if (bytes != 0) {
@@ -209,7 +202,6 @@ io_user_control(struct process *proc, int handle, u64 command, void *argument,
 		result = error;
 	}
 	kmem_free(buffer);
-	entity_release(id);
 	if (active) {
 		request.buffer = NULL;
 		io_request_end(&request);
@@ -235,12 +227,14 @@ io_handle_control_body(struct process *proc, int handle, u64 command,
 	if (provider != NULL && provider->control_size != NULL) {
 		direction = 0;
 		bytes = provider->control_size(id, command, &direction);
-		entity_release(id);
 		if (bytes == IO_CONTROL_UNSUPPORTED) {
+			entity_release(id);
 			return (-API_ERR_NOT_SUPPORTED);
 		}
-		return ((int)io_user_control(proc, handle, command,
-			user_argument, bytes, 0, -1, NULL));
+		error = (int)io_user_control(proc, id, access, command,
+		    user_argument, bytes, 0, -1, NULL);
+		entity_release(id);
+		return (error);
 	}
 	/* Legacy ioctl adapters retain their existing user-pointer ABI. */
 	legacy = entity_arch_io_get(entity_arch(id));
@@ -387,7 +381,10 @@ io_user_vector(io_request_t *request, int handle,
 	} else if (transfer != NULL) {
 		result = transfer(context, request);
 	} else {
-		result = io_handle_request(process_current(), handle, request);
+		result = request->entity != 0
+				 ? io_entity_request(request->entity, request)
+				 : io_handle_request(request->owner, handle,
+					   request);
 	}
 	if (result > 0 && (u64)result > total) {
 		result = -API_ERR_IO;
@@ -423,9 +420,12 @@ api_io_request_body(struct api_io_request *user_request)
 	io_request_t request;
 	struct api_io_request args;
 	io_control_reply_t reply;
+	struct process *proc;
 	void *buffer, *user;
+	entity_id_t id;
 	u64 bytes;
 	s64 result;
+	u32 access, required;
 	int error, reading;
 
 	error = io_user_buffer(user_request, sizeof(args), 1);
@@ -433,11 +433,27 @@ api_io_request_body(struct api_io_request *user_request)
 		return (error);
 	}
 	memcpy(&args, user_request, sizeof(args));
-	if (args.size != sizeof(args) || args.reserved != 0 ||
+	if (args.size != sizeof(args) ||
+		(args.target_kind != IO_TARGET_HANDLE &&
+		    args.target_kind != IO_TARGET_STANDARD) ||
+		(args.target_kind == IO_TARGET_STANDARD &&
+		    args.standard >= IO_STANDARD_COUNT) ||
 		args.operation < IO_OP_READ || args.operation > IO_OP_SEEK ||
 		(args.flags & ~IO_F_ALL) != 0 ||
 		((args.flags & IO_F_OFFSET) != 0 && args.offset < 0)) {
 		return (-API_ERR_BAD_VALUE);
+	}
+	if (args.operation == IO_OP_READV || args.operation == IO_OP_WRITEV) {
+		if (args.vector_count == 0) {
+			return (-API_ERR_BAD_VALUE);
+		}
+	} else if (args.operation != IO_OP_CONTROL &&
+	    args.operation != IO_OP_SEEK) {
+		if (args.vector_count != 0 || args.length > 0x7FFFFFFFU ||
+		    (args.operation == IO_OP_QUERY &&
+			args.length < sizeof(struct api_io_info))) {
+			return (-API_ERR_BAD_VALUE);
+		}
 	}
 	error = io_request_init(&request, args.operation, NULL, args.length,
 		args.flags, args.timeout_ms);
@@ -446,54 +462,69 @@ api_io_request_body(struct api_io_request *user_request)
 	}
 	request.offset = (u64)args.offset;
 	request.command = args.command;
+	proc = process_current();
+	request.owner = proc;
 	user = (void *)args.buffer;
+	id = 0;
+	if (args.target_kind == IO_TARGET_STANDARD) {
+		error = io_standard_pin(proc, args.standard, &id, &access);
+	} else {
+		error = entity_handle_pin(proc, args.handle, &id, &access);
+	}
+	if (error != 0) {
+		result = error;
+		goto finish;
+	}
+	required = 0;
+	if (args.operation == IO_OP_READ || args.operation == IO_OP_READV) {
+		required = ENTITY_ACCESS_READ;
+	} else if (args.operation == IO_OP_WRITE ||
+	    args.operation == IO_OP_WRITEV) {
+		required = ENTITY_ACCESS_WRITE;
+	}
+	if ((required & ~access) != 0) {
+		result = -API_ERR_ACCESS;
+		goto finish;
+	}
+	request.entity = id;
+	request.access = access;
 	if (args.operation == IO_OP_CONTROL) {
 		reply.user = user_request;
 		reply.args = &args;
 		reply.status = reply.done = 0;
-		result = io_user_control(process_current(), args.handle,
-			args.command, user, args.length, args.flags,
-			args.timeout_ms, &reply);
+		result = io_user_control(proc, id, access, args.command, user,
+		    args.length, args.flags, args.timeout_ms, &reply);
 		if (reply.done) {
+			entity_release(id);
 			return (reply.status);
 		}
 	} else if (args.operation == IO_OP_READV ||
 		   args.operation == IO_OP_WRITEV) {
-		if (args.vector_count == 0) {
-			return (-API_ERR_BAD_VALUE);
-		}
 		result = io_user_vector(&request, args.handle,
 			(const struct api_io_vector *)args.buffer,
 			args.vector_count, NULL, NULL);
 	} else if (args.operation == IO_OP_SEEK) {
-		result = io_handle_request(process_current(), args.handle,
-			&request);
+		result = io_entity_request(id, &request);
 	} else {
-		if (args.vector_count != 0 || args.length > 0x7FFFFFFFU) {
-			return (-API_ERR_BAD_VALUE);
-		}
 		bytes = args.operation == IO_OP_QUERY
 				? sizeof(struct api_io_info)
 				: args.length;
-		if (args.length < bytes) {
-			return (-API_ERR_BAD_VALUE);
-		}
 		reading = args.operation != IO_OP_WRITE;
 		error = io_user_buffer(user, bytes, reading);
 		if (error != 0) {
-			return (error);
+			goto out;
 		}
 		buffer = bytes != 0 ? kmem_alloc(bytes) : NULL;
 		if (bytes != 0 && buffer == NULL) {
-			return (-API_ERR_NO_MEMORY);
+			error = -API_ERR_NO_MEMORY;
+			goto out;
 		}
 		if (bytes != 0 && !reading) {
 			memcpy(buffer, user, bytes);
 		}
 		request.buffer = buffer;
 		request.count = bytes;
-		result = io_handle_request(process_current(), args.handle,
-			&request);
+		result = io_entity_request(id, &request);
 		if ((args.operation == IO_OP_READ ||
 			    args.operation == IO_OP_WRITE) &&
 			result > 0 && (u64)result > bytes) {
@@ -513,6 +544,10 @@ api_io_request_body(struct api_io_request *user_request)
 		}
 		kmem_free(buffer);
 	}
+finish:
+	if (id != 0) {
+		entity_release(id);
+	}
 	args.result = result;
 	error = io_user_buffer(user_request, sizeof(args), 1);
 	if (error != 0) {
@@ -520,6 +555,9 @@ api_io_request_body(struct api_io_request *user_request)
 	}
 	memcpy(user_request, &args, sizeof(args));
 	return (0);
+out:
+	entity_release(id);
+	return (error);
 }
 
 static int

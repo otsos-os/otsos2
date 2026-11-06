@@ -40,12 +40,13 @@ $define %type api_entity_entry as native entity list entry
 $define %type api_entity_data as native entity data access descriptor
 $define %type api_entity_list as native entity namespace list descriptor
 $define %type api_entity_query as native entity query descriptor
+$define %type entity_snapshot_t as copied entity metadata and namespace name
 
 $define %func entity_ns_kernel_reserved as function with args const char *name
 $define %func entity_copy_user_string as function with args const char *user,
 	char *buf, u32 bufsize
 $define %func entity_access_valid as function with args u32 access
-$define %func entity_fill_stat as procedure with args entity_id_t id, struct
+$define %func entity_fill_stat as function with args entity_id_t id, struct
 	api_entity_stat *st
 $define %func entity_fill_entry as procedure with args entity_id_t id, struct
 	api_entity_entry *entry
@@ -162,23 +163,34 @@ entity_access_valid(u32 access)
 	return ((access & ~ENTITY_ACCESS_ALL) == 0);
 }
 
-static void
+static int
 entity_fill_stat(entity_id_t id, struct api_entity_stat *st)
 {
+	entity_snapshot_t snapshot;
+	int error;
+
+	_Static_assert(sizeof(st->name) <= sizeof(snapshot.name),
+	    "native entity name exceeds snapshot storage");
+	error = entity_snapshot(id, &snapshot);
+	if (error != 0) {
+		return (error);
+	}
 	memset(st, 0, sizeof(*st));
-	st->id = id;
-	st->archetype = entity_arch(id);
-	st->state = entity_state(id);
-	st->flags = entity_flags(id);
-	st->refs = entity_refs(id);
-	st->owner_pid = entity_owner(id);
-	st->uid = entity_uid(id);
-	st->gid = entity_gid(id);
-	st->euid = entity_euid(id);
-	st->egid = entity_egid(id);
-	st->size = entity_size(id);
-	st->created = entity_created(id);
-	entity_name(id, st->name, sizeof(st->name));
+	st->id = snapshot.id;
+	st->archetype = snapshot.archetype;
+	st->state = snapshot.state;
+	st->flags = snapshot.flags;
+	st->refs = snapshot.refs;
+	st->owner_pid = snapshot.owner_pid;
+	st->uid = snapshot.uid;
+	st->gid = snapshot.gid;
+	st->euid = snapshot.euid;
+	st->egid = snapshot.egid;
+	st->size = snapshot.size;
+	st->created = snapshot.created;
+	memcpy(st->name, snapshot.name, sizeof(st->name));
+	st->name[sizeof(st->name) - 1] = '\0';
+	return (0);
 }
 
 static void
@@ -341,7 +353,10 @@ api_entity_stat(int handle, struct api_entity_stat *ustat)
 	if (ret != 0) {
 		return (ret);
 	}
-	entity_fill_stat(id, &out);
+	ret = entity_fill_stat(id, &out);
+	if (ret != 0) {
+		return (ret);
+	}
 	memcpy(ustat, &out, sizeof(out));
 	return (0);
 }

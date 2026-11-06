@@ -11,6 +11,7 @@ $define %func np_input_focus_at as procedure with args np_app_t *, int32_t,
 	int32_t
 $define %func np_input_place_caret as procedure with args np_app_t *, int
 $define %func np_input_after_edit as procedure with args np_app_t *
+$define %func np_input_after_move as procedure with args np_app_t *
 $define %func np_input_edit_char as procedure with args np_app_t *, const char
 	*, size_t
 $define %func np_input_vertical as procedure with args np_app_t *, int32_t, int
@@ -41,6 +42,7 @@ $space %internal np_input_forward_key
 $space %internal np_input_focus_at
 $space %internal np_input_place_caret
 $space %internal np_input_after_edit
+$space %internal np_input_after_move
 $space %internal np_input_edit_char
 $space %internal np_input_vertical
 $space %internal np_input_page_rows
@@ -216,14 +218,20 @@ np_input_place_caret(np_app_t *app, int extend)
 }
 
 static void
-np_input_after_edit(np_app_t *app)
+np_input_after_move(np_app_t *app)
 {
-	np_layout_build(app);
 	np_view_caret_visible(app);
 	app->caret_on = 1;
 	app->caret_next_ms = np_now_ms() + NP_CARET_MS;
 	np_file_refresh(app);
 	app->dirty = 1;
+}
+
+static void
+np_input_after_edit(np_app_t *app)
+{
+	np_layout_build(app);
+	np_input_after_move(app);
 }
 
 static void
@@ -491,8 +499,13 @@ np_input_textbox_key(np_app_t *app, const sprot_event_t *event)
 static void
 np_input_scroll(np_app_t *app, int32_t dx, int32_t dy)
 {
-	app->scroll_y += dy * app->lay.line_h * 3;
-	app->scroll_x += dx * app->lay.cell_w * 4;
+	int64_t y, x;
+
+	/* Sprot preserves wheel deltas: positive dy means wheel up. */
+	y = (int64_t)app->scroll_y - (int64_t)dy * app->lay.line_h * 3;
+	x = (int64_t)app->scroll_x + (int64_t)dx * app->lay.cell_w * 4;
+	app->scroll_y = y < 0 ? 0 : y > INT32_MAX ? INT32_MAX : (int32_t)y;
+	app->scroll_x = x < 0 ? 0 : x > INT32_MAX ? INT32_MAX : (int32_t)x;
 	app->goal_active = 0;
 	np_view_clamp(app);
 	app->dirty = 1;
@@ -511,9 +524,7 @@ np_input_pointer(np_app_t *app, const sprot_event_t *event)
 				       app->mouse_y);
 		if (app->drag_sel) {
 			np_input_place_caret(app, 1);
-			np_view_caret_visible(app);
-			np_file_refresh(app);
-			app->dirty = 1;
+			np_input_after_move(app);
 		} else if (app->drag_scroll) {
 			libg_rect_t bar, thumb;
 			int32_t content_h, travel, span;
@@ -574,7 +585,7 @@ np_input_pointer(np_app_t *app, const sprot_event_t *event)
 					app->focus = NP_FOCUS_EDITOR;
 					np_input_place_caret(app, 0);
 					app->drag_sel = 1;
-					np_input_after_edit(app);
+					np_input_after_move(app);
 				}
 			} else {
 				np_input_focus_at(app, app->mouse_x,

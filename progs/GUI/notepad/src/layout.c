@@ -3,10 +3,19 @@
 $define %func np_layout_build as procedure with args np_app *
 $define %func np_layout_free as procedure with args np_layout *
 $define %func np_layout_row_of as function with args const np_layout *, size_t
-$define %func np_layout_row_x as function with args const np_app *, int32_t, size_t
+$define %func np_layout_line_col as procedure with args const np_app *,
+	size_t, int32_t *, int32_t *
+$define %func np_layout_row_x as function with args const np_app *, int32_t,
+	size_t
 $define %func np_layout_x_of as function with args const np_app *, size_t
-$define %func np_layout_offset_at as function with args const np_app *, int32_t, int32_t
-$define %func np_layout_goal_x as function with args const np_app *, int32_t, size_t
+$define %func np_layout_offset_at as function with args const np_app *,
+	int32_t, int32_t
+$define %func np_layout_goal_x as function with args const np_app *, int32_t,
+	size_t
+$define %func np_row_push as procedure with args np_layout *, size_t, int32_t,
+	int32_t, int32_t
+$define %func np_layout_line as procedure with args np_app *, size_t, size_t,
+	int32_t
 
 */
 
@@ -15,6 +24,7 @@ $define %func np_layout_goal_x as function with args const np_app *, int32_t, si
 $space %internal np_measure, np_fit, np_last_space, np_char_at
 $space %internal np_layout_line, np_gutter_width, np_row_push
 $space %export np_layout_build, np_layout_free, np_layout_row_of
+$space %export np_layout_line_col
 $space %export np_layout_row_x, np_layout_x_of, np_layout_offset_at
 $space %export np_layout_goal_x
 
@@ -56,14 +66,12 @@ $space %export np_layout_goal_x
  * The renderer measures text, so the layout has to measure it too: a row that
  * wrapped at a guessed column would be cut off mid-word the moment the font
  * disagreed.  Every width here comes from libgMeasureText() at the same size
- * the painter uses, which is why the fit search is a binary search over byte
- * boundaries rather than arithmetic on a character count.
+ * the painter uses.  Fit searches first bound the prefix they need, then
+ * search character boundaries inside it rather than the whole remaining line.
  *
  * The row index is rebuilt whenever the text, the size, the wrap mode or the
- * window width changes.  That is O(rows) measurements per edit; with the
- * document capped at NP_TEXT_MAX it stays in the low milliseconds, and the
- * alternative - an incremental index - is the kind of second source of truth
- * that drifts from the text it describes.
+ * window width changes.  Caret movement and selection reuse this index; they
+ * do not change the text or the wrap geometry.
  */
 
 #include "notepad.h"
@@ -122,10 +130,9 @@ np_char_at(const char *text, size_t len, size_t off)
 }
 
 /*
- * Longest prefix, in bytes, that fits in max_w.  Binary search, not a walk:
- * a wrapped row of a long line would otherwise measure every character
- * boundary of that line, which is quadratic on the kind of file a notepad is
- * opened on most often - one long line somebody pasted.
+ * Longest prefix, in bytes, that fits in max_w.  Exponential bounds keep the
+ * measurements near the row width.  Searching the entire remaining line for
+ * every wrapped row repeatedly measures its tail and becomes quadratic.
  */
 static size_t
 np_fit(libg_context_t *ctx, const char *text, size_t len, int32_t max_w,
@@ -134,14 +141,30 @@ np_fit(libg_context_t *ctx, const char *text, size_t len, int32_t max_w,
 	size_t	lo, hi, mid;
 
 	lo = 0;
-	hi = len;
+	hi = len < 64 ? len : 64;
+	while (hi != 0) {
+		while (hi < len && (text[hi] & 0xC0u) == 0x80u) {
+			hi++;
+		}
+		if (np_measure(ctx, text, hi, font_px) > max_w) {
+			break;
+		}
+		lo = hi;
+		if (hi == len) {
+			return (lo);
+		}
+		hi = hi > len / 2 ? len : hi * 2;
+	}
 	while (lo < hi) {
 		mid = lo + (hi - lo + 1) / 2;
 		while (mid > lo && (text[mid] & 0xC0u) == 0x80u) {
 			mid--;
 		}
 		if (mid <= lo) {
-			break;
+			mid = lo + np_char_at(text, len, lo);
+			if (mid > hi) {
+				break;
+			}
 		}
 		if (np_measure(ctx, text, mid, font_px) <= max_w) {
 			lo = mid;
@@ -173,7 +196,7 @@ np_gutter_width(const np_app_t *app, int32_t cell_w)
 {
 	int32_t	lines, digits, w;
 
-	lines = np_doc_lines(&app->doc);
+	lines = app->lay.nlines;
 	digits = 1;
 	while (lines >= 10) {
 		lines /= 10;
@@ -184,7 +207,8 @@ np_gutter_width(const np_app_t *app, int32_t cell_w)
 }
 
 static void
-np_row_push(np_layout_t *lay, size_t off, int32_t len, int32_t width)
+np_row_push(np_layout_t *lay, size_t off, int32_t len, int32_t width,
+    int32_t line)
 {
 	np_row_t	*rows;
 	int32_t		cap;
@@ -207,6 +231,7 @@ np_row_push(np_layout_t *lay, size_t off, int32_t len, int32_t width)
 	lay->rows[lay->nrows].off = off;
 	lay->rows[lay->nrows].len = len;
 	lay->rows[lay->nrows].width = width;
+	lay->rows[lay->nrows].line = line;
 	lay->nrows++;
 }
 
@@ -226,7 +251,7 @@ np_layout_free(np_layout_t *lay)
  * caret be mapped back to a byte offset without special cases for the break.
  */
 static void
-np_layout_line(np_app_t *app, size_t off, size_t len)
+np_layout_line(np_app_t *app, size_t off, size_t len, int32_t line)
 {
 	libg_context_t	*ctx;
 	const char	*text;
@@ -242,7 +267,7 @@ np_layout_line(np_app_t *app, size_t off, size_t len)
 	}
 	if (!app->lay.wrap) {
 		width = np_measure(ctx, text + off, len, app->lay.font_px);
-		np_row_push(&app->lay, off, (int32_t)len, width);
+		np_row_push(&app->lay, off, (int32_t)len, width, line);
 		return;
 	}
 	pos = 0;
@@ -279,11 +304,11 @@ np_layout_line(np_app_t *app, size_t off, size_t len)
 			row = 1;
 		}
 		width = np_measure(ctx, text + off + pos, row, app->lay.font_px);
-		np_row_push(&app->lay, off + pos, (int32_t)row, width);
+		np_row_push(&app->lay, off + pos, (int32_t)row, width, line);
 		pos += row;
 	}
 	if (len == 0) {
-		np_row_push(&app->lay, off, 0, 0);
+		np_row_push(&app->lay, off, 0, 0, line);
 	}
 }
 
@@ -293,18 +318,22 @@ np_layout_build(np_app_t *app)
 	libg_text_metrics_t	tm;
 	libg_rect_t		box;
 	size_t			off, nl;
+	int32_t			line;
 
 	if (app->ui == NULL) {
 		return;
 	}
+	libgHostLayout(app->ui);
 	box = libgElemBounds(app->canvas);
 	memset(&tm, 0, sizeof(tm));
 	libgTextMetrics(app->ui, app->font_px, &tm);
 	app->lay.font_px = app->font_px;
+	app->lay.wrap = app->wrap_on;
 	app->lay.line_h = tm.line_height > 0 ? tm.line_height : 16;
 	app->lay.line_top = tm.ascent;
 	app->lay.cell_w = tm.cell_w > 0 ? tm.cell_w : 6;
 	app->lay.canvas_w = box.width;
+	app->lay.nlines = np_doc_lines(&app->doc);
 	app->lay.gutter = np_gutter_width(app, app->lay.cell_w);
 	app->lay.width = 0;
 	app->lay.nrows = 0;
@@ -317,18 +346,20 @@ np_layout_build(np_app_t *app)
 	}
 
 	off = 0;
+	line = 1;
 	while (off <= app->doc.len) {
 		nl = off;
 		while (nl < app->doc.len && app->doc.text[nl] != '\n') {
 			nl++;
 		}
-		np_layout_line(app, off, nl - off);
+		np_layout_line(app, off, nl - off, line);
 		if (nl >= app->doc.len) {
 			break;
 		}
 		off = nl + 1;
+		line++;
 		if (off == app->doc.len) {
-			np_layout_line(app, off, 0);
+			np_layout_line(app, off, 0, line);
 			break;
 		}
 	}
@@ -363,6 +394,50 @@ np_layout_row_of(const np_layout_t *lay, size_t off)
 		}
 	}
 	return (lo);
+}
+
+/* Locate the logical line in the row index, then count its UTF-8 columns. */
+void
+np_layout_line_col(const np_app_t *app, size_t off, int32_t *line,
+    int32_t *col)
+{
+	const np_row_t *rt;
+	size_t pos, step;
+	int32_t row, lo, hi, mid, count;
+
+	if (off > app->doc.len) {
+		off = app->doc.len;
+	}
+	row = np_layout_row_of(&app->lay, off);
+	if (app->lay.nrows <= 0 ||
+	    off > app->lay.rows[row].off + (size_t)app->lay.rows[row].len) {
+		np_doc_line_col(&app->doc, off, line, col);
+		return;
+	}
+	rt = &app->lay.rows[row];
+	lo = 0;
+	hi = row;
+	while (lo < hi) {
+		mid = lo + (hi - lo) / 2;
+		if (app->lay.rows[mid].line < rt->line) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	pos = app->lay.rows[lo].off;
+	count = 0;
+	while (pos < off) {
+		step = np_char_at(app->doc.text, app->doc.len, pos);
+		pos += step;
+		count++;
+	}
+	if (line != NULL) {
+		*line = rt->line - 1;
+	}
+	if (col != NULL) {
+		*col = count;
+	}
 }
 
 int32_t
