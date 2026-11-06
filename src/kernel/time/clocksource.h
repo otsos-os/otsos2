@@ -27,8 +27,10 @@
 /* !DEFINES!
 
 $define %type u64 as 64 bit unsigned
+$define %type u32 as 32 bit unsigned
 $define %type int as 32 bit signed
 $define %type struct timecounter as FreeBSD-style hardware time source
+$const TC_FLAGS_TICK as a counter advanced by software timer IRQ handling
 
 $define %func tc_register as function with args struct timecounter *
 $define %func tc_deregister as function with args struct timecounter *
@@ -47,12 +49,14 @@ $space %export tc_register, tc_deregister, tc_get_current, tc_best
 #define KERNEL_TIME_CLOCKSOURCE_H
 
 #include <mlibc/mlibc.h>
+#define TC_FLAGS_TICK	1U
 struct timecounter {
 	struct timecounter	*tc_next;
 	u64			tc_counter_mask;
 	u64			tc_frequency;
 	u64			(*tc_get_timecount)(struct timecounter *tc);
 	int			tc_quality;
+	u32			tc_flags;
 	const char		*tc_name;
 	void			*tc_priv;
 };

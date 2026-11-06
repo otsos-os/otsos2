@@ -49,6 +49,7 @@ irq_stub_spurious:
 extern smp_lock
 extern smp_unlock
 extern scheduler_return_frame
+extern scheduler_interrupt_enter
 
 ; registers_t follows the 15 saved registers below (8 bytes each).
 %define SAVED_INT_NO 120
@@ -163,6 +164,7 @@ irq_common:
     push r13
     push r14
     push r15
+    call scheduler_interrupt_enter
     call smp_lock
 
     mov rdi, rsp

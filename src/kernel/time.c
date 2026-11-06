@@ -30,6 +30,7 @@
 #include <kernel/drivers/rtc/rtc.h>
 #include <kernel/event/event.h>
 #include <kernel/cm/cm.h>
+#include <kernel/sync/sync.h>
 #include <kernel/thread.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
@@ -45,9 +46,20 @@ volatile u64		time_uptime;
 static int		time_initialized;
 static s64		time_zone_offset;
 
+static spin_t		time_spin = SPIN_INITIALIZER("time", LO_INTERLOCK);
+static u32		time_generation;
 
 #define	BINTIME_NS_SCALE	((~0ULL / NSEC_PER_SEC) + 1)
 #define	BINTIME_US_SCALE	((~0ULL / USEC_PER_SEC) + 1)
+
+int
+time_uptime_is_tick(void)
+{
+	struct timecounter	*tc;
+
+	tc = __atomic_load_n(&timehands->th_counter, __ATOMIC_ACQUIRE);
+	return (tc != NULL && (tc->tc_flags & TC_FLAGS_TICK) != 0);
+}
 
 static void
 bintime_add_delta(struct bintime *bt, u64 delta, u64 scale)
@@ -68,14 +80,12 @@ bintime_add_delta(struct bintime *bt, u64 delta, u64 scale)
 }
 
 static void
-bintime_from_counter(struct bintime *bt)
+bintime_from_state(struct bintime *bt, const struct timehands *th)
 {
-	struct timehands	*th;
 	struct timecounter	*tc;
 	u64			now;
 	u64			delta;
 
-	th = timehands;
 	tc = th->th_counter;
 	if (tc == NULL) {
 		bt->sec = 0;
@@ -88,6 +98,58 @@ bintime_from_counter(struct bintime *bt)
 
 	*bt = th->th_offset;
 	bintime_add_delta(bt, delta, th->th_scale);
+}
+
+static void
+bintime_from_counter(struct bintime *bt)
+{
+	struct timehands	state;
+	struct timehands	*th;
+	u32		generation;
+
+	th = timehands;
+	for (;;) {
+		generation = __atomic_load_n(&time_generation,
+		    __ATOMIC_ACQUIRE);
+		if ((generation & 1U) != 0) {
+			__asm__ volatile("pause" ::: "memory");
+			continue;
+		}
+		state.th_offset.sec = __atomic_load_n(&th->th_offset.sec,
+		    __ATOMIC_RELAXED);
+		state.th_offset.frac = __atomic_load_n(&th->th_offset.frac,
+		    __ATOMIC_RELAXED);
+		state.th_offset_count = __atomic_load_n(&th->th_offset_count,
+		    __ATOMIC_RELAXED);
+		state.th_scale = __atomic_load_n(&th->th_scale,
+		    __ATOMIC_RELAXED);
+		state.th_counter_mask = __atomic_load_n(&th->th_counter_mask,
+		    __ATOMIC_RELAXED);
+		state.th_counter = __atomic_load_n(&th->th_counter,
+		    __ATOMIC_RELAXED);
+		bintime_from_state(bt, &state);
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if (generation == __atomic_load_n(&time_generation,
+		    __ATOMIC_RELAXED)) {
+			return;
+		}
+	}
+}
+
+static void
+timehands_publish(struct timehands *th, const struct timehands *state)
+{
+	__atomic_store_n(&th->th_offset.sec, state->th_offset.sec,
+	    __ATOMIC_RELAXED);
+	__atomic_store_n(&th->th_offset.frac, state->th_offset.frac,
+	    __ATOMIC_RELAXED);
+	__atomic_store_n(&th->th_offset_count, state->th_offset_count,
+	    __ATOMIC_RELAXED);
+	__atomic_store_n(&th->th_scale, state->th_scale, __ATOMIC_RELAXED);
+	__atomic_store_n(&th->th_counter_mask, state->th_counter_mask,
+	    __ATOMIC_RELAXED);
+	__atomic_store_n(&th->th_counter, state->th_counter, __ATOMIC_RELAXED);
+	(void)__atomic_fetch_add(&time_generation, 1, __ATOMIC_RELEASE);
 }
 
 void
@@ -264,29 +326,36 @@ time_check_sleepers(void)
 void
 time_tick(void)
 {
+	struct timehands	state;
 	struct timehands	*th;
 	struct timecounter	*tc;
 	u64			now;
 	u64			delta;
 
-	if (!time_initialized) {
+	if (__atomic_load_n(&time_initialized, __ATOMIC_ACQUIRE) == 0) {
 		return;
 	}
 
+	spin_lock(&time_spin);
 	th = timehands;
 	tc = th->th_counter;
 	if (tc == NULL) {
+		spin_unlock(&time_spin);
 		return;
 	}
 
+	(void)__atomic_fetch_add(&time_generation, 1, __ATOMIC_ACQ_REL);
+	state = *th;
 	now = tc->tc_get_timecount(tc);
-	delta = (now - th->th_offset_count) & th->th_counter_mask;
+	delta = (now - state.th_offset_count) & state.th_counter_mask;
 
-	bintime_add_delta(&th->th_offset, delta, th->th_scale);
-	th->th_offset_count = now;
+	bintime_add_delta(&state.th_offset, delta, state.th_scale);
+	state.th_offset_count = now;
 
-	time_uptime = th->th_offset.sec;
+	time_uptime = state.th_offset.sec;
 	time_second = boottime.sec + time_uptime;
+	timehands_publish(th, &state);
+	spin_unlock(&time_spin);
 
 	time_check_sleepers();
 }
@@ -294,27 +363,40 @@ time_tick(void)
 static void
 time_windup(void)
 {
+	struct timehands		state;
 	struct timecounter	*tc;
 	struct timehands	*th;
-	struct bintime		bt;
+	u64			scale;
+	int			changed;
 
-	th = timehands;
 	tc = tc_get_current();
 	if (tc == NULL) {
 		return;
 	}
 
+	changed = 0;
+	scale = 0;
+	spin_lock(&time_spin);
+	th = timehands;
 	if (th->th_counter != tc) {
-		if (th->th_counter != NULL) {
-			bintime_from_counter(&bt);
-			th->th_offset = bt;
+		(void)__atomic_fetch_add(&time_generation, 1,
+		    __ATOMIC_ACQ_REL);
+		state = *th;
+		if (state.th_counter != NULL) {
+			bintime_from_state(&state.th_offset, th);
 		}
-		th->th_counter = tc;
-		th->th_offset_count = tc->tc_get_timecount(tc);
-		th->th_counter_mask = tc->tc_counter_mask;
-		th->th_scale = (~0ULL / tc->tc_frequency) + 1;
+		state.th_counter = tc;
+		state.th_offset_count = tc->tc_get_timecount(tc);
+		state.th_counter_mask = tc->tc_counter_mask;
+		state.th_scale = (~0ULL / tc->tc_frequency) + 1;
+		scale = state.th_scale;
+		timehands_publish(th, &state);
+		changed = 1;
+	}
+	spin_unlock(&time_spin);
+	if (changed) {
 		printk("[TIME] windup with %s: scale=0x%lx\n",
-		    tc->tc_name, th->th_scale);
+		    tc->tc_name, scale);
 	}
 }
 
@@ -441,7 +523,7 @@ time_init(void)
 	timehands = &th0;
 	time_second = 0;
 	time_uptime = 0;
-	time_initialized = 1;
+	__atomic_store_n(&time_initialized, 1, __ATOMIC_RELEASE);
 
 	tc = tc_get_current();
 	if (tc != NULL) {
@@ -459,7 +541,7 @@ void	time_windup_current(void);
 void
 time_windup_current(void)
 {
-	if (time_initialized) {
+	if (__atomic_load_n(&time_initialized, __ATOMIC_ACQUIRE) != 0) {
 		time_windup();
 	}
 }

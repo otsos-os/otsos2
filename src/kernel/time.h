@@ -40,6 +40,7 @@ $define %func time_tick as procedure with args void
 $define %func time_windup_current as procedure with args void
 $define %func et_clocksource_init as procedure with args void
 $define %func time_get_offset as function with args void
+$define %func time_uptime_is_tick as function with args void
 $define %func time_set_offset as procedure with args s64
 $define %func binuptime as procedure with args struct bintime *
 $define %func nanouptime as procedure with args struct timespec *
@@ -65,6 +66,7 @@ $define %func bintime_sub_ns as procedure with args struct bintime *, u64
 $space %export time_init, time_tick, time_windup_current
 $space %export et_clocksource_init
 $space %export time_get_offset, time_set_offset
+$space %export time_uptime_is_tick
 $space %export binuptime, nanouptime, microuptime
 $space %export bintime, nanotime, microtime
 $space %export getbinuptime, getnanouptime, getmicrouptime
@@ -132,6 +134,7 @@ void	time_tick(void);
 void	time_windup_current(void);
 void	et_clocksource_init(void);
 s64	time_get_offset(void);
+int	time_uptime_is_tick(void);
 void	time_set_offset(s64 offset);
 void	binuptime(struct bintime *bt);
 void	nanouptime(struct timespec *ts);

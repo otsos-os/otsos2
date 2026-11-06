@@ -43,6 +43,7 @@ static struct timecounter	et_timecounter = {
 	.tc_frequency		= 0,
 	.tc_get_timecount	= et_tc_get_timecount,
 	.tc_quality		= 100,
+	.tc_flags		= TC_FLAGS_TICK,
 	.tc_name		= "et_timer_ticks",
 	.tc_priv		= NULL,
 };

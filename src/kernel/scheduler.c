@@ -32,6 +32,10 @@ $define %type int as 32 bit signed
 $define %type thread_t as struct with per-thread CPU context and state
 $define %type process_t as struct with process control block
 $define %type registers_t as struct with CPU register snapshot
+$define %type scheduler_idle_sample_t as one generation of a CPU idle interval
+$define %type scheduler_time_snapshot_t as uptime and summed CPU idle time
+$const SCHED_IDLE_ACTIVE as a CPU with a currently open idle interval
+$const SCHED_IDLE_SAMPLED as idle time measured by local timer tick sampling
 
 $define %func scheduler_load_config as procedure with args void
 $define %func scheduler_load_snapshot as procedure with args int *
@@ -49,6 +53,13 @@ $define %func scheduler_switch as procedure with args registers_t *, int
 $define %func scheduler_tick as procedure with args registers_t *
 $define %func scheduler_yield as procedure with args registers_t *
 $define %func scheduler_return_frame as function with args registers_t *
+$define %func scheduler_idle_enter as procedure with args void
+$define %func scheduler_cpu_idle as procedure with args void
+$define %func scheduler_idle_wakeup as procedure with args void
+$define %func scheduler_interrupt_enter as procedure with args void
+$define %func scheduler_account_tick as procedure with args u32
+$define %func scheduler_time_snapshot as procedure with args
+	scheduler_time_snapshot_t *
 
 */
 
@@ -61,8 +72,12 @@ $space %internal pick_next_thread, pick_any_runnable_thread
 $space %internal scheduler_reap_apc, scheduler_retire_dead
 $space %internal scheduler_redirect_to_death, scheduler_user_return_work
 $space %internal scheduler_switch
+$space %internal scheduler_idle_enter, scheduler_idle_wakeup
 $space %export scheduler_cm_update, scheduler_tick, scheduler_yield
 $space %export scheduler_return_frame
+$space %export scheduler_cpu_idle
+$space %export scheduler_interrupt_enter, scheduler_account_tick
+$space %export scheduler_time_snapshot
 
 */
 
@@ -90,6 +105,181 @@ static spin_t	sched_spin = SPIN_INITIALIZER("sched", LO_SCHED);
 static u8	sched_return_stack[PCPU_MAX_CPUS][KERNEL_STACK_SIZE]
 		    __attribute__((aligned(16)));
 static registers_t *sched_return_pending[PCPU_MAX_CPUS];
+
+typedef struct scheduler_idle_sample {
+	struct bintime	total, started;
+	u32		generation, active;
+} scheduler_idle_sample_t;
+
+#define SCHED_IDLE_ACTIVE	1U
+#define SCHED_IDLE_SAMPLED	2U
+
+static void
+scheduler_idle_enter(void)
+{
+	struct bintime	now;
+	pcpu_t		*pc;
+	u32		active;
+
+	if (!pcpu_is_ready()) {
+		return;
+	}
+	pc = pcpu_current();
+	(void)__atomic_fetch_add(&pc->idle_generation, 1, __ATOMIC_ACQ_REL);
+	active = SCHED_IDLE_ACTIVE;
+	if (time_uptime_is_tick()) {
+		active |= SCHED_IDLE_SAMPLED;
+	}
+	binuptime(&now);
+	__atomic_store_n(&pc->idle_started_sec, now.sec, __ATOMIC_RELAXED);
+	__atomic_store_n(&pc->idle_started_frac, now.frac, __ATOMIC_RELAXED);
+	__atomic_store_n(&pc->idle_active, active, __ATOMIC_RELAXED);
+	(void)__atomic_fetch_add(&pc->idle_generation, 1, __ATOMIC_RELEASE);
+}
+
+static void
+scheduler_idle_wakeup(void)
+{
+	struct bintime	now, started, total;
+	pcpu_t		*pc;
+	u32		active;
+
+	if (!pcpu_is_ready()) {
+		return;
+	}
+	pc = pcpu_current();
+	active = __atomic_load_n(&pc->idle_active, __ATOMIC_RELAXED);
+	if (active == 0) {
+		return;
+	}
+	(void)__atomic_fetch_add(&pc->idle_generation, 1, __ATOMIC_ACQ_REL);
+	if ((active & SCHED_IDLE_SAMPLED) == 0) {
+		binuptime(&now);
+		started.sec = __atomic_load_n(&pc->idle_started_sec,
+		    __ATOMIC_RELAXED);
+		started.frac = __atomic_load_n(&pc->idle_started_frac,
+		    __ATOMIC_RELAXED);
+		total.sec = __atomic_load_n(&pc->idle_sec, __ATOMIC_RELAXED);
+		total.frac = __atomic_load_n(&pc->idle_frac, __ATOMIC_RELAXED);
+		bintime_sub(&now, &started);
+		bintime_add(&total, &now);
+		__atomic_store_n(&pc->idle_sec, total.sec, __ATOMIC_RELAXED);
+		__atomic_store_n(&pc->idle_frac, total.frac, __ATOMIC_RELAXED);
+	}
+	__atomic_store_n(&pc->idle_active, 0, __ATOMIC_RELAXED);
+	(void)__atomic_fetch_add(&pc->idle_generation, 1, __ATOMIC_RELEASE);
+}
+
+void
+scheduler_interrupt_enter(void)
+{
+	pcpu_t	*pc;
+
+	if (!pcpu_is_ready()) {
+		return;
+	}
+	pc = pcpu_current();
+	pc->idle_interrupted = __atomic_load_n(&pc->idle_active,
+	    __ATOMIC_RELAXED);
+	scheduler_idle_wakeup();
+}
+
+void
+scheduler_account_tick(u32 frequency)
+{
+	struct bintime	total, period;
+	pcpu_t		*pc;
+	u32		interrupted;
+
+	pc = pcpu_current();
+	interrupted = pc->idle_interrupted;
+	pc->idle_interrupted = 0;
+	if ((interrupted & SCHED_IDLE_SAMPLED) == 0 ||
+	    frequency == 0) {
+		return;
+	}
+	period.sec = frequency == 1 ? 1 : 0;
+	period.frac = frequency == 1 ? 0 : (~0ULL / frequency) + 1;
+	(void)__atomic_fetch_add(&pc->idle_generation, 1, __ATOMIC_ACQ_REL);
+	total.sec = __atomic_load_n(&pc->idle_sec, __ATOMIC_RELAXED);
+	total.frac = __atomic_load_n(&pc->idle_frac, __ATOMIC_RELAXED);
+	bintime_add(&total, &period);
+	__atomic_store_n(&pc->idle_sec, total.sec, __ATOMIC_RELAXED);
+	__atomic_store_n(&pc->idle_frac, total.frac, __ATOMIC_RELAXED);
+	(void)__atomic_fetch_add(&pc->idle_generation, 1, __ATOMIC_RELEASE);
+}
+
+void
+scheduler_cpu_idle(void)
+{
+	u64	flags;
+
+	__asm__ volatile("pushfq; pop %0; cli" : "=r"(flags) :: "memory");
+	witness_check_sleep("scheduler_cpu_idle");
+	scheduler_idle_enter();
+	__asm__ volatile("sti; hlt; cli" ::: "memory");
+	scheduler_idle_wakeup();
+	spin_flags_restore(flags);
+}
+
+void
+scheduler_time_snapshot(scheduler_time_snapshot_t *snapshot)
+{
+	scheduler_idle_sample_t	samples[PCPU_MAX_CPUS];
+	struct bintime		elapsed;
+	pcpu_t			*pc;
+	u32			cpu;
+
+	if (snapshot == NULL) {
+		return;
+	}
+	for (;;) {
+		for (cpu = 0; cpu < PCPU_MAX_CPUS; cpu++) {
+			pc = &pcpu_data[cpu];
+			samples[cpu].generation = __atomic_load_n(
+			    &pc->idle_generation, __ATOMIC_ACQUIRE);
+			if ((samples[cpu].generation & 1U) != 0) {
+				break;
+			}
+			samples[cpu].total.sec = __atomic_load_n(&pc->idle_sec,
+			    __ATOMIC_RELAXED);
+			samples[cpu].total.frac = __atomic_load_n(
+			    &pc->idle_frac, __ATOMIC_RELAXED);
+			samples[cpu].started.sec = __atomic_load_n(
+			    &pc->idle_started_sec, __ATOMIC_RELAXED);
+			samples[cpu].started.frac = __atomic_load_n(
+			    &pc->idle_started_frac, __ATOMIC_RELAXED);
+			samples[cpu].active = __atomic_load_n(&pc->idle_active,
+			    __ATOMIC_RELAXED);
+		}
+		if (cpu != PCPU_MAX_CPUS) {
+			__asm__ volatile("pause" ::: "memory");
+			continue;
+		}
+		binuptime(&snapshot->uptime);
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		for (cpu = 0; cpu < PCPU_MAX_CPUS; cpu++) {
+			pc = &pcpu_data[cpu];
+			if (samples[cpu].generation != __atomic_load_n(
+			    &pc->idle_generation, __ATOMIC_RELAXED)) {
+				break;
+			}
+		}
+		if (cpu == PCPU_MAX_CPUS) {
+			break;
+		}
+	}
+	snapshot->idle.sec = 0;
+	snapshot->idle.frac = 0;
+	for (cpu = 0; cpu < PCPU_MAX_CPUS; cpu++) {
+		bintime_add(&snapshot->idle, &samples[cpu].total);
+		if (samples[cpu].active == SCHED_IDLE_ACTIVE) {
+			elapsed = snapshot->uptime;
+			bintime_sub(&elapsed, &samples[cpu].started);
+			bintime_add(&snapshot->idle, &elapsed);
+		}
+	}
+}
 
 registers_t *
 scheduler_return_frame(registers_t *regs)

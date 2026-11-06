@@ -101,6 +101,7 @@ $space %export kmain
 #include <kernel/drivers/timer.h>
 #include <drm/rapi/kernel_ui.h>
 #include <kernel/time.h>
+#include <kernel/scheduler.h>
 #include <kernel/drivers/video/drm/drm.h>
 #include <kernel/drivers/watchdog/watchdog.h>
 #include <kernel/net/net.h>
@@ -269,7 +270,7 @@ kernel_diagnostic_loop(const char *title, const char *message, int shell)
 			(void)kernel_gui_status(title, message);
 		}
 		(void)kernel_gui_poll();
-		__asm__ volatile("hlt");
+		scheduler_cpu_idle();
 	}
 }
 

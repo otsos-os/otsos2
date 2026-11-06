@@ -32,6 +32,7 @@ $define %func procfs_show_meminfo as function with args key, process, buffer
 $define %func procfs_show_cpuinfo as function with args key, process, buffer
 $define %func procfs_show_mounts as function with args key, process, buffer
 $define %func procfs_show_filesystems as function with args key, process, buffer
+$define %func procfs_show_uptime as function with args key, process, buffer
 $define %func procfs_link_self as function with args key, buffer
 $define %func procfs_link_thread_self as function with args key, buffer
 $define %func procfs_link_exe as function with args key, buffer
@@ -70,7 +71,7 @@ $space %internal procfs_validate, procfs_cached_access
 $space %internal procfs_show_status, procfs_show_comm, procfs_show_cmdline
 $space %internal procfs_show_fdinfo, procfs_show_version, procfs_show_meminfo
 $space %internal procfs_show_cpuinfo, procfs_show_mounts
-$space %internal procfs_show_filesystems
+$space %internal procfs_show_filesystems, procfs_show_uptime
 $space %internal procfs_link_self, procfs_link_thread_self, procfs_link_exe
 $space %internal procfs_link_cwd, procfs_link_root, procfs_link_fd
 $space %internal procfs_parent_key, procfs_parent_inode
@@ -117,6 +118,7 @@ $space %internal procfs_identify, procfs_attach
 #include <kernel/drivers/fs/vfs/back/vfs_back.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/process.h>
+#include <kernel/scheduler.h>
 #include <kernel/smp/pcpu.h>
 #include <kernel/smp/smp.h>
 #include <kernel/thread.h>
@@ -153,7 +155,8 @@ enum procfs_kind {
 	PROCFS_MEMINFO,
 	PROCFS_CPUINFO,
 	PROCFS_MOUNTS,
-	PROCFS_FILESYSTEMS
+	PROCFS_FILESYSTEMS,
+	PROCFS_UPTIME
 };
 
 typedef struct procfs_key {
@@ -231,6 +234,9 @@ static int
 procfs_show_filesystems(const procfs_key_t *,
 	const process_snapshot_t *, procfs_buffer_t *);
 static int
+procfs_show_uptime(const procfs_key_t *,
+	const process_snapshot_t *, procfs_buffer_t *);
+static int
 procfs_link_self(const procfs_key_t *, procfs_buffer_t *);
 static int
 procfs_link_thread_self(const procfs_key_t *, procfs_buffer_t *);
@@ -281,6 +287,8 @@ static const procfs_definition_t procfs_definitions[] = {
 	    0444, 0, procfs_show_mounts, NULL),
 	NODE("filesystems", PROCFS_PARENT(PROCFS_ROOT), PROCFS_FILESYSTEMS,
 	    VREG, 0444, 0, procfs_show_filesystems, NULL),
+	NODE("uptime", PROCFS_PARENT(PROCFS_ROOT), PROCFS_UPTIME, VREG,
+	    0444, 0, procfs_show_uptime, NULL),
 	NODE("status", PROCFS_PROCESS_FILES, PROCFS_STATUS, VREG,
 	    0444, 0, procfs_show_status, NULL),
 	NODE("comm", PROCFS_PROCESS_FILES, PROCFS_COMM, VREG,
@@ -304,7 +312,7 @@ static const procfs_definition_t procfs_definitions[] = {
 
 _Static_assert(MAX_PROCESSES <= 256 && MAX_THREADS <= 256 &&
 	MAX_POSIX_FDS <= 256, "procfs inode identity fields need wider slots");
-_Static_assert(PROCFS_FILESYSTEMS < 32, "procfs parent masks need widening");
+_Static_assert(PROCFS_UPTIME < 32, "procfs parent masks need widening");
 
 static const char procfs_hex_digits[] = "0123456789abcdef";
 
@@ -711,6 +719,24 @@ procfs_show_version(const procfs_key_t *key,
 	api_info_fill(&info);
 	return (procfs_format(buffer, "%s version %s (%s)\n", info.sysname,
 	    info.release, info.version));
+}
+
+static int
+procfs_show_uptime(const procfs_key_t *key,
+	const process_snapshot_t *process, procfs_buffer_t *buffer)
+{
+	scheduler_time_snapshot_t	info;
+	u32				uptime_fraction, idle_fraction;
+
+	(void)key;
+	(void)process;
+	scheduler_time_snapshot(&info);
+	uptime_fraction = (u32)(bintime_frac_to_nsec(info.uptime.frac) /
+	    10000000ULL);
+	idle_fraction = (u32)(bintime_frac_to_nsec(info.idle.frac) /
+	    10000000ULL);
+	return (procfs_format(buffer, "%llu.%02u %llu.%02u\n",
+	    info.uptime.sec, uptime_fraction, info.idle.sec, idle_fraction));
 }
 
 static int

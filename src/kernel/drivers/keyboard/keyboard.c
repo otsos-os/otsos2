@@ -130,6 +130,7 @@ $space %internal keyboard_core_attach
 #include <kernel/drivers/keyboard/keyboard.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/drivers/timer.h>
+#include <kernel/scheduler.h>
 #include <kernel/event/event.h>
 #include <kernel/process.h>
 #include <mlibc/stdio.h>
@@ -544,7 +545,7 @@ keyboard_char_wait(void)
 	int error, ready;
 
 	if (process_current() == NULL) {
-		__asm__ volatile("hlt");
+		scheduler_cpu_idle();
 		return (0);
 	}
 	for (;;) {
@@ -651,7 +652,7 @@ kbd_event_wait(void)
 	int error;
 
 	if (process_current() == NULL) {
-		__asm__ volatile("hlt");
+		scheduler_cpu_idle();
 		return (0);
 	}
 	for (;;) {

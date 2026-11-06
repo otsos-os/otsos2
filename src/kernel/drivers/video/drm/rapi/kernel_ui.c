@@ -135,6 +135,7 @@ $space %export kernel_gui_runtime_start
 #include <kernel/io/io.h>
 #include <kernel/kshell/kshell.h>
 #include <kernel/process.h>
+#include <kernel/scheduler.h>
 #include <drm/rapi/rapi.h>
 #include <kernel/sync/sync.h>
 #include <mlibc/mlibc.h>
@@ -281,7 +282,7 @@ gui_wait(void)
 
 	request = __atomic_load_n(&gui.request, __ATOMIC_ACQUIRE);
 	if (request == NULL || request->thread == NULL) {
-		__asm__ volatile("hlt");
+		scheduler_cpu_idle();
 		return (0);
 	}
 	if (!timer_is_initialized() || timer_get_frequency() == 0) {

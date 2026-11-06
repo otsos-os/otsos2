@@ -500,6 +500,7 @@ USB_RNDIS_O = ../bin/usb_rndis.o
 TIME_O = ../bin/time.o
 CLOCKSOURCE_O = ../bin/clocksource.o
 ET_CLOCKSOURCE_O = ../bin/et_clocksource.o
+ACPI_PM_O = ../bin/acpi_pm.o
 CMOS_RTC_O = ../bin/cmos_rtc.o
 
 OBJ_NO_KSYMTAB = $(BOOT_O) $(KERNEL_O) $(STRING_O) $(ITOA_O) $(HARDWARE_O) $(UART_O) $(STDIO_O) $(BOOTMEM_O) $(IDT_ASM_O) $(IDT_C_O) $(PIC_O) $(IRQ_O) \
@@ -540,7 +541,7 @@ OBJ_NO_KSYMTAB = $(BOOT_O) $(KERNEL_O) $(STRING_O) $(ITOA_O) $(HARDWARE_O) $(UAR
       $(API_TIME_O) $(POWER_STATE_O)   \
       $(INPUT_O) \
        $(USB_CORE_O) $(XHCI_O) $(EHCI_O) $(OHCI_O) $(HID_CORE_O) $(USB_MOUSE_O) $(USB_KEYBOARD_O) $(USB_RNDIS_O) \
-      $(TIME_O) $(CLOCKSOURCE_O) $(ET_CLOCKSOURCE_O) $(CMOS_RTC_O)
+      $(TIME_O) $(CLOCKSOURCE_O) $(ET_CLOCKSOURCE_O) $(ACPI_PM_O) $(CMOS_RTC_O)
 
 OBJ = $(OBJ_NO_KSYMTAB) $(KOFO_KSYMTAB_O)
 
@@ -1563,6 +1564,11 @@ $(SCHEDULER_O): kernel/scheduler.c kernel/scheduler.h kernel/process.h kernel/mm
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
+$(SCHEDULER_O): kernel/time.h kernel/sync/sync.h
+$(SCHEDULER_O) $(TIME_O): kernel/time/clocksource.h
+$(SMP_O) $(EVENT_O) $(BIO_O) $(KEYBOARD_O) $(KERNEL_GUI_O) \
+    $(KERNEL_O) $(PROCFS_O) $(HANDLERS_O): kernel/scheduler.h kernel/time.h
+
 $(TRACE_O): kernel/trace/trace.c kernel/trace/trace.h kernel/cm/cm.h kernel/process.h kernel/thread.h kernel/smp/smp.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
@@ -2180,7 +2186,13 @@ $(KLOG_O): kernel/drivers/log/klog.c kernel/drivers/newbus/newbus.h \
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(TIME_O): kernel/time.c kernel/time.h kernel/cm/cm.h
+$(TIME_O): kernel/time.c kernel/time.h kernel/cm/cm.h kernel/sync/sync.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(ACPI_PM_O): kernel/drivers/timers/acpi_pm.c kernel/drivers/acpi/acpi.h \
+    kernel/drivers/newbus/newbus.h kernel/time.h kernel/time/clocksource.h \
+    kernel/mm/vm/pmap.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 

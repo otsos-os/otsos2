@@ -43,6 +43,15 @@ Monolithic kernel with the following rough layers:
    Runnable threads sit on a single run queue (`thread_runq_*`), sleepers on
    hashed wait channels, and timed sleepers on a sorted deadline list
    (`thread.c`).
+   Scheduler-owned CPU idle accounting stores binary time intervals in `pcpu_t`.
+   `scheduler_cpu_idle()` is the common interruptible CPU wait and preserves
+   caller IRQ flags. IRQ assembly calls `scheduler_interrupt_enter()` before
+   taking the BKL, closing intervals before IRQ work or another thread runs.
+   `scheduler_time_snapshot()` supplies uptime and summed CPU idle time at one
+   validated observation, including open intervals and retained per-CPU totals.
+   Software tick clocks use per-CPU `scheduler_account_tick()` sampling instead
+   of interval interpolation; this approximation runs on every local timer IRQ
+   independently of the single owned system tick.
 5. Drivers (`src/kernel/drivers/*`) — newbus-managed storage, filesystems,
    devfs nodes, input, UART, timers, RTC, watchdog, PMU, ACPI, PCI,
    network, DRM/KMS, and display backends.

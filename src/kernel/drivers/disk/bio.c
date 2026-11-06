@@ -71,6 +71,7 @@ $space %export bio_status_name, bio_stats, bio_dump
 #include <kernel/drivers/timer.h>
 #include <kernel/event/event.h>
 #include <kernel/sync/sync.h>
+#include <kernel/scheduler.h>
 #include <kernel/thread.h>
 #include <kernel/time.h>
 #include <mlibc/mlibc.h>
@@ -395,7 +396,7 @@ bio_wait(bio_t *bio, u64 timeout_ns)
 		td = thread_current();
 		if (td == NULL) {
 			spin_unlock(&bio_wait_lock);
-			__asm__ volatile("sti; hlt" ::: "memory");
+			scheduler_cpu_idle();
 			spin_lock(&bio_wait_lock);
 			continue;
 		}

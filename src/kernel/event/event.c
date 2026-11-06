@@ -191,6 +191,7 @@ $space %export event_spin
 #include <kernel/api/signal.h>
 #include <kernel/smp/smp.h>
 #include <kernel/sync/sync.h>
+#include <kernel/scheduler.h>
 #include <kernel/panic.h>
 #include <kernel/trace/trace.h>
 #include <mm/kmem.h>
@@ -346,7 +347,7 @@ proc_sleep_wait(thread_t *td)
 	__asm__ volatile("int %0" ::"i"(IRQ_VECTOR_YIELD) : "memory");
 	__asm__ volatile("cli");
 	while (__atomic_load_n(&td->wait_channel, __ATOMIC_ACQUIRE) != NULL) {
-		__asm__ volatile("sti; hlt; cli");
+		scheduler_cpu_idle();
 	}
 }
 

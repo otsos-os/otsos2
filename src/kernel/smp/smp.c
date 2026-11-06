@@ -132,6 +132,7 @@ $space %export ap_main
 #include <kernel/cm/cm.h>
 #include <kernel/drivers/acpi/acpi.h>
 #include <kernel/drivers/timer.h>
+#include <kernel/scheduler.h>
 #include <kernel/gdt.h>
 #include <kernel/interrupts/apic/lapic.h>
 #include <kernel/interrupts/idt.h>
@@ -936,8 +937,7 @@ ap_main(u8 cpu_index)
 	    (u32)cpu_index, (u32)lapic_id, (void *)tss);
 
 	smp_panic_ap_checkpoint(cpu_index);
-	__asm__ volatile("sti");
 	while (1) {
-		__asm__ volatile("hlt");
+		scheduler_cpu_idle();
 	}
 }

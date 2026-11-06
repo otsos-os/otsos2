@@ -122,6 +122,7 @@ irq_system_tick(registers_t *regs, void *arg)
 	}
 
 	ticks = timer_tick();
+	scheduler_account_tick(timer_get_frequency());
 	if (ticks > 0 && spin_trylock(&tick_spin)) {
 		eventtimer_dispatch();
 		event_timer_tick();
