@@ -53,6 +53,8 @@ $define %func event_sleep_locked as procedure with args void *channel
 $define %func event_unlock as procedure with args void
 $define %func event_knote_retire as procedure with args knote_t *kn
 $define %func event_knote_release as procedure with args knote_t *kn, u64 entity
+$define %func event_knote_release_object as procedure with args knote_t *,
+	struct vm_object *
 $define %func proc_sleep_wait as procedure with args thread_t *td
 $define %func proc_sleep_common as function with args void *channel, spin_t
 	*interlock, const volatile u32 *cancelled, int interruptible
@@ -133,6 +135,7 @@ $space %export event_sleep_locked
 $space %export event_unlock
 $space %internal event_knote_retire
 $space %export event_knote_release
+$space %export event_knote_release_object
 $space %internal proc_sleep_wait
 $space %internal proc_sleep_common
 $space %export proc_sleep_interlock
@@ -195,6 +198,7 @@ $space %export event_spin
 #include <kernel/panic.h>
 #include <kernel/trace/trace.h>
 #include <mm/kmem.h>
+#include <mm/vm/vm_object.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
@@ -297,9 +301,11 @@ event_unlock(void)
 		if (id != 0) {
 			entity_release(id);
 		}
+		vm_object_unref(retired->retired_object);
 		spin_lock(&event_spin);
 		dispose = retired->dispose;
 		retired->retired_entity = 0;
+		retired->retired_object = NULL;
 		retired->retired_next = NULL;
 		retired->retired = 0;
 		spin_unlock(&event_spin);
@@ -330,6 +336,19 @@ event_knote_release(knote_t *kn, u64 entity)
 			panic("[EVENT] multiple retired pins on one note\n");
 		}
 		kn->retired_entity = entity;
+		event_knote_retire(kn);
+	}
+}
+
+void
+event_knote_release_object(knote_t *kn, struct vm_object *object)
+{
+	spin_assert_owned(&event_spin, "event_knote_release_object");
+	if (object != NULL) {
+		if (kn->retired_object != NULL) {
+			panic("[EVENT] multiple retired objects on one note\n");
+		}
+		kn->retired_object = object;
 		event_knote_retire(kn);
 	}
 }
@@ -491,6 +510,7 @@ event_init(void)
 		extern const filter_ops_t filter_power_ops;
 		extern const filter_ops_t filter_drm_ops;
 		extern const filter_ops_t filter_poll_ops;
+		extern const filter_ops_t filter_futex_ops;
 
 		filter_register(&filter_read_ops);
 		filter_register(&filter_write_ops);
@@ -505,6 +525,7 @@ event_init(void)
 		filter_register(&filter_power_ops);
 		filter_register(&filter_drm_ops);
 		filter_register(&filter_poll_ops);
+		filter_register(&filter_futex_ops);
 	}
 
 	entity_event_set_notify(event_notify_entity);

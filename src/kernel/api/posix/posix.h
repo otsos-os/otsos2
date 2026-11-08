@@ -116,6 +116,7 @@ $define %func posix_fd_duplicate as function with args struct process *proc, int
 $define %func posix_fd_close as function with args struct process *proc, int fd
 $define %func posix_waitset as function with args posix_pollfd_t *fds, int nfds,
 	s64 timeout_ms, u32 implicit_events
+$define %func posix_errno_from_api as function with args int error
 
 */
 
@@ -170,6 +171,7 @@ $space %export posix_fd_replace
 $space %export posix_fd_duplicate
 $space %export posix_fd_close
 $space %export posix_waitset
+$space %export posix_errno_from_api
 
 */
 
@@ -903,5 +905,8 @@ posix_fd_close(struct process *proc, int fd);
 s64
 posix_waitset(posix_pollfd_t *fds, int nfds, s64 timeout_ms,
 	u32 implicit_events);
+
+s64
+posix_errno_from_api(int error);
 
 #endif

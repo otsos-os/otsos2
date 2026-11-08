@@ -473,10 +473,18 @@ SWM manages layouts in userspace, delivers UTF-8 through Sprot, and reads the
 layout order and switch shortcut from the user registry.
 LibKeyMap loads `.kmap` files and translates physical keys and modifiers to
 Unicode.
+Sprot exposes a generation-checked snapshot of SWM's selected keymap.
+
+### X11 compatibility
+
+LibX4Sprot connects POSIX X11 clients to native x4sprotd through SHM.
+Xlib and XCB share the connection, request sequences and resource allocator.
+Rendering uses Sprot, LibG and LibTTF; SWM starts the daemon through autostart.
 
 ### Native image library (`libc/LibImage`)
 
 - LibG image helpers support JPEG in addition to PNG; decoding lives in LibImage.
+- LibG supports memory targets and rectangular frames of arbitrary thickness.
 
 ### Native SVG library (`libc/LibSVG`)
 

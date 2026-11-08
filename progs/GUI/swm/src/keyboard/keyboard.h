@@ -1,6 +1,8 @@
 /* !DEFINES!
 $define %func swm_keyboard_init as function with args swm_state_t *
 $define %func swm_keyboard_close as procedure with args swm_state_t *
+$define %func swm_keyboard_snapshot as procedure with args swm_state_t *,
+	const sprot_keymap_query_t *, sprot_keymap_reply_t *
 $define %func swm_keyboard_refresh as procedure with args swm_state_t *
 $define %func swm_keyboard_event as function with args swm_state_t *, const
 	struct srapi_input_event *
@@ -9,6 +11,7 @@ $define %func swm_keyboard_text as procedure with args swm_state_t *,
 */
 /* !SPACE!
 $space %export swm_keyboard_init, swm_keyboard_close, swm_keyboard_refresh
+$space %export swm_keyboard_snapshot
 $space %export swm_keyboard_event, swm_keyboard_text
 */
 
@@ -45,6 +48,9 @@ int
 swm_keyboard_init(swm_state_t *swm);
 void
 swm_keyboard_close(swm_state_t *swm);
+void
+swm_keyboard_snapshot(swm_state_t *swm, const sprot_keymap_query_t *query,
+    sprot_keymap_reply_t *reply);
 void
 swm_keyboard_refresh(swm_state_t *swm);
 /* Returns nonzero for a consumed shortcut, including its release/repeats. */

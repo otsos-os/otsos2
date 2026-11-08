@@ -230,6 +230,8 @@ typedef struct thread {
 	const char		*lock_name[THREAD_WITNESS_DEPTH];
 	struct thread		*next;
 	struct thread		*prev;
+	/* One backing reference owned by the active futex wait. */
+	void *futex_waiter;
 } thread_t;
 
 void

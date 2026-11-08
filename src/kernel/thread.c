@@ -1066,6 +1066,7 @@ thread_destroy(thread_t *td)
 			      : NULL;
 	thread_unlock();
 	apc_flush_thread(td);
+	futex_thread_cleanup(td);
 	thread_lock();
 	memset(td, 0, sizeof(thread_t));
 	td->apc_head = -1;

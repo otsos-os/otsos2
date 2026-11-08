@@ -27,6 +27,8 @@ $define %func decode_event as function with args sprot_connection_t *, const
 $define %func coalesce_configures as function with args sprot_connection_t *,
 	sprot_event_t *
 $define %func sprot_last_error as function with args void
+$define %func sprot_keymap_snapshot as function with args sprot_connection_t *,
+	sprot_keymap_t *
 $define %func sprot_connect as function with args const char *
 $define %func sprot_disconnect as procedure with args sprot_connection_t *
 $define %func sprot_connection_endpoint as function with args const
@@ -100,6 +102,7 @@ $space %internal text_valid
 $space %internal decode_event
 $space %internal coalesce_configures
 $space %export sprot_last_error
+$space %export sprot_keymap_snapshot
 $space %export sprot_connect
 $space %export sprot_disconnect
 $space %export sprot_connection_endpoint
@@ -1268,6 +1271,48 @@ sprot_ping(sprot_connection_t *conn, uint32_t serial)
 	hdr.type = SPROT_REQ_PING;
 	hdr.serial = serial;
 	return (sprot_send_message(conn->endpoint, &hdr, NULL, 0, -1));
+}
+
+int
+sprot_keymap_snapshot(sprot_connection_t *connection, sprot_keymap_t *map)
+{
+	sprot_keymap_t snapshot;
+	sprot_keymap_reply_t reply;
+	sprot_keymap_query_t query;
+	sprot_header_t header;
+	uint32_t first;
+
+	if (connection == NULL || map == NULL || connection->dead) {
+		errno = EINVAL;
+		return (-1);
+	}
+	memset(&snapshot, 0, sizeof(snapshot));
+	memset(&query, 0, sizeof(query));
+	memset(&header, 0, sizeof(header));
+	header.type = SPROT_REQ_KEYMAP_QUERY;
+	for (first = 0; first < SPROT_KEYMAP_KEYS; first += query.count) {
+		query.first = first;
+		query.count = SPROT_KEYMAP_KEYS - first;
+		if (query.count > SPROT_KEYMAP_CHUNK) {
+			query.count = SPROT_KEYMAP_CHUNK;
+		}
+		header.serial = connection->serial++;
+		if (sprot_call_keymap(connection->endpoint, &header, &query,
+		    &reply) != 0) {
+			return (-1);
+		}
+		query.generation = reply.generation;
+		memcpy(&snapshot.symbols[first], reply.symbols,
+		    (size_t)query.count * sizeof(snapshot.symbols[0]));
+		memcpy(&snapshot.flags[first], reply.flags, query.count);
+		if (first == 0) {
+			snapshot.generation = reply.generation;
+			memcpy(snapshot.id, reply.id, sizeof(snapshot.id));
+			memcpy(snapshot.name, reply.name, sizeof(snapshot.name));
+		}
+	}
+	*map = snapshot;
+	return (0);
 }
 
 static int

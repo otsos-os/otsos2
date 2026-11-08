@@ -88,6 +88,7 @@ $define %func api_session_fork as function with args struct process *parent,
 	struct process *child
 $define %func api_futex_wait as function with args u64 uaddr, u32 expected_val
 $define %func api_futex_wake as function with args u64 uaddr, u32 max_waiters
+$define %func api_futex_observe as function with args u64 uaddr
 $define %func api_sys_random as function with args u8 *buf, u32 len
 $define %func api_kofo_load as function with args const char *path, u32 flags
 $define %func api_kofo_info as function with args u32 id, struct api_kofo_info
@@ -260,6 +261,7 @@ $space %export api_session_init
 $space %export api_session_fork
 $space %export api_futex_wait
 $space %export api_futex_wake
+$space %export api_futex_observe
 $space %export api_sys_random
 $space %export api_kofo_load
 $space %export api_kofo_info
@@ -1330,6 +1332,8 @@ int
 api_futex_wait(u64 uaddr, u32 expected_val);
 int
 api_futex_wake(u64 uaddr, u32 max_waiters);
+int
+api_futex_observe(u64 uaddr);
 int
 api_sys_random(u8 *buf, u32 len);
 int

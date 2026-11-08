@@ -53,6 +53,8 @@ $define %func sprot_set_role as function with args sprot_surface_t *, uint32_t,
 $define %func sprot_set_visible as function with args sprot_surface_t *, int
 $define %func sprot_set_fullscreen as function with args sprot_surface_t *, int
 $define %func sprot_set_cursor as function with args sprot_surface_t *, uint32_t
+$define %func sprot_keymap_snapshot as function with args sprot_connection_t *,
+	sprot_keymap_t *
 $define %func sprot_set_cursor_image as function with args sprot_surface_t *,
 	int, uint32_t, uint32_t, uint32_t, uint32_t, int32_t, int32_t, uint32_t
 $define %func sprot_shell_subscribe as function with args sprot_connection_t *
@@ -96,6 +98,7 @@ $space %export sprot_set_role
 $space %export sprot_set_visible
 $space %export sprot_set_fullscreen
 $space %export sprot_set_cursor
+$space %export sprot_keymap_snapshot
 $space %export sprot_set_cursor_image
 $space %export sprot_shell_subscribe
 $space %export sprot_shell_action
@@ -264,6 +267,9 @@ int
 sprot_set_fullscreen(sprot_surface_t *surface, int fullscreen);
 int
 sprot_set_cursor(sprot_surface_t *surface, uint32_t cursor_type);
+/* Destination is unchanged if the selected keymap changes during the read. */
+int
+sprot_keymap_snapshot(sprot_connection_t *connection, sprot_keymap_t *map);
 int
 sprot_set_cursor_image(sprot_surface_t *surface, int handle, uint32_t width,
     uint32_t height, uint32_t stride, uint32_t buffer_size, int32_t hotspot_x,

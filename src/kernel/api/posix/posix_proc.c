@@ -96,6 +96,7 @@ $define %func posix_gettid as function with args u64 a1, u64 a2, u64 a3, u64 a4,
 	u64 a5, u64 a6, registers_t *regs
 $define %func posix_futex as function with args u64 uaddr_u, u64 op_u, u64
 	val_u, u64 timeout, u64 uaddr2, u64 val3, registers_t *regs
+$define %func posix_futex_descriptor as function with args u64 address
 $define %func posix_set_tid_address as function with args u64 tidptr_u, u64 a2,
 	u64 a3, u64 a4, u64 a5, u64 a6, registers_t *regs
 $define %func posix_rdmsr as function with args u32 msr
@@ -161,6 +162,7 @@ $space %export posix_clone
 $space %export posix_clone3
 $space %export posix_gettid
 $space %export posix_futex
+$space %internal posix_futex_descriptor
 $space %export posix_set_tid_address
 $space %internal posix_rdmsr
 $space %internal posix_wrmsr
@@ -211,6 +213,9 @@ $space %export posix_times
 #include <kernel/drivers/timer.h>
 #include <kernel/event/event.h>
 #include <kernel/futex.h>
+#include <kernel/futex_io.h>
+#include <kernel/api/posix/io_entity.h>
+#include <kernel/api/errno.h>
 #include <kernel/gdt.h>
 #include <kernel/cm/cm.h>
 #include <kernel/process.h>
@@ -2039,15 +2044,55 @@ posix_gettid(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, registers_t *regs)
 	return ((s64)td->tid);
 }
 
+static int
+posix_futex_descriptor(u64 address)
+{
+	posix_fd_t prepared;
+	process_t *process;
+	vnode_t *vnode;
+	u64 entity;
+	int error, fd;
+
+	process = process_current();
+	entity = futex_observer_create(address, &error);
+	if (entity == 0) {
+		return (posix_errno_from_api(error));
+	}
+	vnode = posix_io_vnode_create(entity,
+	    ENTITY_ACCESS_READ | ENTITY_ACCESS_WRITE);
+	entity_release(entity);
+	if (vnode == NULL) {
+		return (-POSIX_ENOMEM);
+	}
+	memset(&prepared, 0, sizeof(prepared));
+	prepared.vnode = vnode;
+	prepared.flags = POSIX_O_RDWR;
+	prepared.used = 1;
+	prepared.entity = posix_file_install(vnode, prepared.flags);
+	if (prepared.entity == 0) {
+		vnode_release(vnode);
+		return (-POSIX_ENOMEM);
+	}
+	error = posix_fd_publish(process, &prepared, 1, &fd);
+	if (error != 0) {
+		posix_fd_release(process, &prepared);
+		return (error);
+	}
+	return (fd);
+}
+
 s64
 posix_futex(u64 uaddr_u, u64 op_u, u64 val_u, u64 timeout, u64 uaddr2, u64 val3,
 	registers_t *regs)
 {
+	struct {
+		s64 seconds, nanoseconds;
+	} interval;
 	u64		uaddr;
+	s64 milliseconds;
 	u32		val;
 	int		op, private;
 
-	(void)timeout;
 	(void)uaddr2;
 	(void)val3;
 	(void)regs;
@@ -2065,11 +2110,31 @@ posix_futex(u64 uaddr_u, u64 op_u, u64 val_u, u64 timeout, u64 uaddr2, u64 val3,
 	}
 
 	switch (op) {
-	case FUTEX_WAIT:
-		if (private) {
-			return ((s64)futex_wait_private(uaddr, val));
+	case FUTEX_FD:
+		if (private || val != 0) {
+			return (-POSIX_ENOSYS);
 		}
-		return ((s64)futex_wait(uaddr, val));
+		return (posix_futex_descriptor(uaddr));
+	case FUTEX_WAIT:
+		milliseconds = -1;
+		if (timeout != 0) {
+			if (!is_user_address((void *)timeout, sizeof(interval)) ||
+			    !user_range_fault_in((void *)timeout,
+			    sizeof(interval), 0)) {
+				return (-POSIX_EFAULT);
+			}
+			memcpy(&interval, (void *)timeout, sizeof(interval));
+			if (interval.seconds < 0 || interval.nanoseconds < 0 ||
+			    interval.nanoseconds >= 1000000000) {
+				return (-POSIX_EINVAL);
+			}
+			milliseconds = interval.seconds >
+			    (0x7fffffffffffffffLL - 1000) / 1000 ?
+			    0x7fffffffffffffffLL : interval.seconds * 1000 +
+			    (interval.nanoseconds + 999999) / 1000000;
+		}
+		return ((s64)futex_wait_timeout(uaddr, val, private,
+		    milliseconds));
 
 	case FUTEX_WAKE:
 		if ((s32)val < 0) {

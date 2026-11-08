@@ -5,15 +5,24 @@ $define %type u32 as 32 bit unsigned futex word
 $define %func futex_wait as function with args u64, u32
 $define %func futex_wake as function with args u64, u32
 $define %func futex_wait_private as function with args u64, u32
+$define %func futex_wait_timeout as function with args u64, u32, int, s64
 $define %func futex_wake_private as function with args u64, u32
 $define %func futex_wake_all as procedure with args u64
+$define %func futex_thread_cleanup as procedure with args struct thread *
+$define %func futex_watch_shared as function with args u64, event_watch_t *,
+	void **
+$define %func futex_unwatch_shared as procedure with args void *,
+	event_watch_t *
 
 */
 
 /* !SPACE!
 
 $space %export futex_wait, futex_wake, futex_wake_all
+$space %export futex_thread_cleanup
+$space %export futex_watch_shared, futex_unwatch_shared
 $space %export futex_wait_private, futex_wake_private
+$space %export futex_wait_timeout
 
 */
 
@@ -47,11 +56,19 @@ $space %export futex_wait_private, futex_wake_private
 #define KERNEL_FUTEX_H
 
 #include <mlibc/mlibc.h>
+#include <kernel/event/poll.h>
+
+struct thread;
 
 int	futex_wait(u64 uaddr, u32 expected_val);
 int	futex_wake(u64 uaddr, u32 max_waiters);
 int	futex_wait_private(u64 uaddr, u32 expected_val);
+int	futex_wait_timeout(u64 uaddr, u32 expected_val, int private,
+	    s64 timeout_ms);
 int	futex_wake_private(u64 uaddr, u32 max_waiters);
 void	futex_wake_all(u64 uaddr);
+void	futex_thread_cleanup(struct thread *thread);
+int	futex_watch_shared(u64 address, event_watch_t *watch, void **binding);
+void	futex_unwatch_shared(void *binding, event_watch_t *watch);
 
 #endif

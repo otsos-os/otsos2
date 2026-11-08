@@ -1,6 +1,8 @@
 /* !DEFINES!
 $define %type swm_keyboard as loaded maps, registry generation and key chord
 $define %func keyboard_cycle as procedure with args swm_keyboard_t *
+$define %func swm_keyboard_snapshot as procedure with args swm_state_t *,
+	const sprot_keymap_query_t *, sprot_keymap_reply_t *
 $define %func swm_keyboard_init as function with args swm_state_t *
 $define %func swm_keyboard_close as procedure with args swm_state_t *
 $define %func swm_keyboard_refresh as procedure with args swm_state_t *
@@ -11,6 +13,7 @@ $define %func swm_keyboard_text as procedure with args swm_state_t *,
 */
 /* !SPACE!
 $space %internal keyboard_cycle
+$space %export swm_keyboard_snapshot
 $space %export swm_keyboard_init, swm_keyboard_close, swm_keyboard_refresh
 $space %export swm_keyboard_event, swm_keyboard_text
 */
@@ -53,6 +56,7 @@ $space %export swm_keyboard_event, swm_keyboard_text
 struct swm_keyboard {
 	swm_keyboard_config_t config;
 	uint64_t generation;
+	uint64_t revision;
 	size_t current;
 	int reg, have_generation, configured, pending, blocked;
 	uint8_t down[SWM_KEYMAP_CHORD_BYTES];
@@ -85,6 +89,7 @@ swm_keyboard_init(swm_state_t *swm)
 	strcpy(keyboard->config.entries[0].id, keyboard->config.maps[0].id);
 	keyboard->config.count = 1;
 	keyboard->reg = -1;
+	keyboard->revision = 1;
 	swm->keyboard = keyboard;
 	swm_keyboard_refresh(swm);
 	return (0);
@@ -160,6 +165,10 @@ swm_keyboard_refresh(swm_state_t *swm)
 	keyboard->config = config;
 	keyboard->configured = 1;
 	keyboard->current = current;
+	keyboard->revision++;
+	if (keyboard->revision == 0) {
+		keyboard->revision = 1;
+	}
 	keyboard->generation = generation;
 	keyboard->have_generation = 1;
 	keyboard->pending = 0;
@@ -174,6 +183,46 @@ static void
 keyboard_cycle(swm_keyboard_t *keyboard)
 {
 	keyboard->current = (keyboard->current + 1) % keyboard->config.count;
+	keyboard->revision++;
+	if (keyboard->revision == 0) {
+		keyboard->revision = 1;
+	}
+}
+
+void
+swm_keyboard_snapshot(swm_state_t *swm, const sprot_keymap_query_t *query,
+    sprot_keymap_reply_t *reply)
+{
+	swm_keyboard_t *keyboard;
+	const keymap_t *map;
+
+	_Static_assert(KEYMAP_KEY_COUNT == SPROT_KEYMAP_KEYS, "key range");
+	_Static_assert(KEYMAP_LEVEL_COUNT == SPROT_KEYMAP_LEVELS, "key levels");
+	memset(reply, 0, sizeof(*reply));
+	keyboard = swm->keyboard;
+	if (keyboard == NULL) {
+		reply->status = ENODEV;
+		return;
+	}
+	if (query->count == 0 || query->count > SPROT_KEYMAP_CHUNK ||
+	    query->first > SPROT_KEYMAP_KEYS ||
+	    query->count > SPROT_KEYMAP_KEYS - query->first) {
+		reply->status = EINVAL;
+		return;
+	}
+	if (query->generation != 0 && query->generation != keyboard->revision) {
+		reply->status = EAGAIN;
+		return;
+	}
+	map = &keyboard->config.maps[keyboard->current];
+	reply->generation = keyboard->revision;
+	reply->first = query->first;
+	reply->count = query->count;
+	memcpy(reply->symbols, &map->symbols[query->first],
+	    (size_t)query->count * sizeof(map->symbols[0]));
+	memcpy(reply->flags, &map->flags[query->first], query->count);
+	memcpy(reply->id, map->id, sizeof(reply->id));
+	memcpy(reply->name, map->name, sizeof(reply->name));
 }
 
 int

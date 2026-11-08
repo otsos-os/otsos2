@@ -66,6 +66,7 @@ $space %export io_builtin_init
 #include <kernel/api/errno.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <kernel/event/event.h>
+#include <kernel/futex_io.h>
 #include <kernel/io/io.h>
 #include <kernel/io/pipe.h>
 #include <kernel/ipc/ipc.h>
@@ -387,6 +388,7 @@ static const io_provider_t io_ipc_provider = {
 void
 io_builtin_init(void)
 {
+	futex_io_init();
 	(void)io_provider_register(ENTITY_ARCH_FILE, &io_file_provider);
 	(void)io_provider_register(ENTITY_ARCH_VNODE, &io_vnode_provider);
 	(void)io_provider_register(ENTITY_ARCH_NB_INTERFACE,

@@ -97,6 +97,10 @@ NATIVE_LIBC = $(NATIVE_DIR)/lib/libc.a
 NATIVE_CRT0 = $(NATIVE_DIR)/lib/crt0.o
 NATIVE_SO = $(NATIVE_DIR)/lib/native.so
 DLD_BIN = ../libc/LibExec/dld/drld
+X4SPROT_DIR = ../libc/LibX4Sprot
+X4SPROTD_BIN = $(PROGS_DIR)/demons/x4sprotd/x4sprotd
+X4SPROT_POSIX_SO = $(X4SPROT_DIR)/lib/libx4sprotposix.so
+X4SPROT_TRANSPORT = $(X4SPROT_DIR)/lib/libx4sprottransport.a
 YABOX_DIR = $(PROGS_DIR)/yabox
 YABOX_TOOLS = ls cat touch pwd whoami rm mkdir rmdir cp mv mmod unzip profile lse ecat wavplay
 CMSEED_BIN = ../bin/cmseed
@@ -485,6 +489,7 @@ PROC_PID_O = ../bin/proc_pid.o
 PROC_PERM_O = ../bin/proc_perm.o
 THREAD_API_O = ../bin/thread_api.o
 FUTEX_O = ../bin/futex.o
+FUTEX_IO_O = ../bin/futex_io.o
 SYS_O = ../bin/sys.o
 API_TIME_O = ../bin/api_time.o
 POWER_STATE_O = ../bin/power_state.o
@@ -538,7 +543,7 @@ OBJ_NO_KSYMTAB = $(BOOT_O) $(KERNEL_O) $(STRING_O) $(ITOA_O) $(HARDWARE_O) $(UAR
       $(HIVEFS_O) $(LINK_O) \
       $(POSIX_O) $(POSIX_IO_O) $(POSIX_PROC_O) $(POSIX_FS_O) \
       $(POSIX_MEM_O) $(POSIX_SOCKET_O) $(POSIX_SIGNAL_O) $(SIGNAL_O) \
-      $(PROC_PID_O) $(PROC_PERM_O) $(THREAD_API_O) $(FUTEX_O) $(SYS_O) \
+      $(PROC_PID_O) $(PROC_PERM_O) $(THREAD_API_O) $(FUTEX_O) $(FUTEX_IO_O) $(SYS_O) \
       $(API_TIME_O) $(POWER_STATE_O)   \
       $(INPUT_O) \
        $(USB_CORE_O) $(XHCI_O) $(EHCI_O) $(OHCI_O) $(HID_CORE_O) $(USB_MOUSE_O) $(USB_KEYBOARD_O) $(USB_RNDIS_O) \
@@ -984,6 +989,8 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 			cursord) src=$(CURSORD_BIN);; \
 			srapi_demo) src=$(SRAPI_DEMO_BIN);; \
 			swm) src=$(SWM_BIN);; \
+			x4sprotd) src=$(X4SPROTD_BIN);; \
+			x4sprot-posix) src=$(X4SPROT_POSIX_SO);; \
 			de) src=$(DE_BIN);; \
 			term) src=$(TERM_BIN);; \
 			browser) src=$(BROWSER_BIN);; \
@@ -1045,6 +1052,22 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 	@tar -cf $(BIOS_BOOTPACK) -C $(BIOS_PAYLOAD_DIR) .
 
 $(BIOS_BOOTPACK): $(TERM_BIN)
+$(BIOS_BOOTPACK): $(X4SPROTD_BIN) $(X4SPROT_POSIX_SO)
+
+.PHONY: $(X4SPROT_TRANSPORT)
+$(X4SPROT_TRANSPORT):
+	@$(MAKE) -C $(X4SPROT_DIR) lib/libx4sprottransport.a
+
+.PHONY: $(X4SPROTD_BIN)
+$(X4SPROTD_BIN): $(X4SPROT_TRANSPORT) $(NATIVE_CRT0) $(NATIVE_SO)
+	@echo "  MAKE    progs/demons/x4sprotd"
+	@$(MAKE) -C $(PROGS_DIR) demons/x4sprotd/x4sprotd \
+	    LIBC_ENABLED=$(LIBC_ENABLED)
+
+.PHONY: $(X4SPROT_POSIX_SO)
+$(X4SPROT_POSIX_SO): $(X4SPROT_TRANSPORT)
+	@echo "  MAKE    libc/LibX4Sprot"
+	@$(MAKE) -C $(X4SPROT_DIR) lib/libx4sprotposix.so
 $(BIOS_BOOTPACK): $(NOTO_SANS_MONO_TTF)
 $(BIOS_BOOTPACK): $(DPKG_DEB_BIN)
 $(BIOS_BOOTPACK): $(APT_CACHE_BIN)
@@ -2117,7 +2140,13 @@ $(THREAD_API_O): kernel/api/thread_api.c kernel/api/api.h kernel/process.h \
 	@$(CC) $(CFLAGS) -c $< -o $@
 
 $(FUTEX_O): kernel/futex.c kernel/futex.h kernel/thread.h kernel/process.h \
-    kernel/useraddr.h kernel/mm/vm/pmap.h
+    kernel/useraddr.h kernel/mm/vm/pmap.h kernel/mm/vm/vm_map.h \
+    kernel/mm/vm/vm_object.h kernel/event/event.h kernel/drivers/timer.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(FUTEX_IO_O): kernel/futex_io.c kernel/futex_io.h kernel/futex.h \
+    kernel/event/event.h kernel/io/io.h kernel/entity/entity.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -2347,7 +2376,8 @@ $(IO_PIPE_O): kernel/io/pipe.c kernel/io/pipe.h kernel/io/stream.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(IO_PROVIDERS_O): kernel/io/providers.c kernel/io/io.h kernel/io/pipe.h
+$(IO_PROVIDERS_O): kernel/io/providers.c kernel/io/io.h kernel/io/pipe.h \
+    kernel/futex_io.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 

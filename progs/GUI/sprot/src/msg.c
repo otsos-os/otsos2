@@ -8,6 +8,8 @@ $define %func sprot_call_message as function with args int, const sprot_header_t
 	*, const void *, size_t, int
 $define %func sprot_call_surface_create as function with args int, const
 	sprot_header_t *, const sprot_body_surface_create_t *, uint32_t *
+$define %func sprot_call_keymap as function with args int,
+	const sprot_header_t *, const sprot_keymap_query_t *, sprot_keymap_reply_t *
 $define %func sprot_recv_request as function with args int, uint64_t *, uint64_t
 	*, struct api_ipc_cred *, sprot_header_t *, void *, size_t, int *, uint32_t
 $define %func sprot_recv_message_from_cred as function with args int, uint64_t
@@ -24,6 +26,7 @@ $space %export sprot_send_message_to
 $space %export sprot_send_message
 $space %export sprot_call_message
 $space %export sprot_call_surface_create
+$space %export sprot_call_keymap
 $space %export sprot_recv_request
 $space %export sprot_recv_message_from_cred
 $space %export sprot_recv_message_from
@@ -167,6 +170,50 @@ sprot_call_message(int endpoint, const sprot_header_t *header, const void *body,
 	}
 	if (ret != sizeof(status) || status != 0) {
 		errno = ret == sizeof(status) && status > 0 ? status : EPROTO;
+		return (-1);
+	}
+	return (0);
+}
+
+int
+sprot_call_keymap(int endpoint, const sprot_header_t *header,
+    const sprot_keymap_query_t *query, sprot_keymap_reply_t *reply)
+{
+	struct api_ipc_call call;
+	struct {
+		sprot_header_t header;
+		sprot_keymap_query_t query;
+	} request;
+	ssize_t count;
+
+	if (endpoint < 0 || header == NULL || query == NULL || reply == NULL) {
+		errno = EINVAL;
+		return (-1);
+	}
+	memset(&request, 0, sizeof(request));
+	request.header = *header;
+	request.header.length = sizeof(request);
+	request.header.flags = 0;
+	request.query = *query;
+	memset(&call, 0, sizeof(call));
+	memset(reply, 0, sizeof(*reply));
+	call.request.opcode = request.header.type;
+	call.request.flags = IPC_MSG_REQUEST;
+	call.request.data = &request;
+	call.request.length = sizeof(request);
+	call.reply.data = reply;
+	call.reply.capacity = sizeof(*reply);
+	call.timeout_ms = 5000;
+	count = ipcCall(endpoint, &call);
+	if (count < 0) {
+		return (-1);
+	}
+	if (count != sizeof(*reply) || reply->status != 0 ||
+	    reply->first != query->first || reply->count != query->count ||
+	    reply->generation == 0 || (query->generation != 0 &&
+	    reply->generation != query->generation)) {
+		errno = count == sizeof(*reply) && reply->status > 0 ?
+		    reply->status : EPROTO;
 		return (-1);
 	}
 	return (0);

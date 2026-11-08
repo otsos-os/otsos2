@@ -143,6 +143,12 @@ hive BOOT @access(read=user, add=kusr, edit=kusr) {
 	key Modules.swm {
 		string Dest = "/usr/bin/swm"
 	}
+	key Modules.x4sprotd {
+		string Dest = "/usr/bin/x4sprotd"
+	}
+	key Modules.x4sprot-posix {
+		string Dest = "/usr/share/compat/posix/libx4sprotposix.so"
+	}
 
 	key Modules.de {
 		string Dest = "/usr/bin/de"

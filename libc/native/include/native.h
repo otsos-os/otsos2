@@ -98,6 +98,7 @@ $define %func futexWait as function with args uint64_t uaddr, uint32_t
 	expected_val
 $define %func futexWake as function with args uint64_t uaddr, uint32_t
 	max_waiters
+$define %func futexObserve as function with args uint64_t uaddr
 $define %func kusrAuth as function with args const char *password
 $define %func sysInfo as function with args struct api_sysinfo *buf
 $define %func sysMemInfo as function with args struct api_meminfo *buf
@@ -341,6 +342,7 @@ $space %export procSetsid
 $space %export procGetsid
 $space %export futexWait
 $space %export futexWake
+$space %export futexObserve
 $space %export kusrAuth
 $space %export sysInfo
 $space %export sysMemInfo
@@ -533,6 +535,7 @@ $space %export personality
 #define CALL_PROC_SET_TID_ADDR 0x40E
 #define CALL_FUTEX_WAIT 0x40F
 #define CALL_FUTEX_WAKE 0x410
+#define CALL_FUTEX_OBSERVE 0x430
 #define CALL_PROC_SETSID 0x411
 #define CALL_PROC_GETSID 0x412
 #define CALL_PROC_PERM 0x413
@@ -730,6 +733,7 @@ $space %export personality
 #define API_ENTITY_ARCH_AUDIO 20
 #define API_ENTITY_ARCH_AUDIO_STREAM 21
 #define API_ENTITY_ARCH_CON 22
+#define API_ENTITY_ARCH_FUTEX_OBSERVER 23
 #define API_ENTITY_F_PUBLIC_READ 0x0100U
 #define API_ENTITY_F_PUBLIC_WRITE 0x0200U
 
@@ -947,6 +951,7 @@ struct api_entity_ioctl {
 #define EVFILT_ENTITY (-11)
 #define EVFILT_POWER (-12)
 #define EVFILT_DRM (-13)
+#define EVFILT_FUTEX (-15)
 #define POWER_EVENT_IDENT_SYSTEM 0
 
 #define EV_ADD 0x0001
@@ -1840,6 +1845,8 @@ int
 futexWait(uint64_t uaddr, uint32_t expected_val);
 int
 futexWake(uint64_t uaddr, uint32_t max_waiters);
+int
+futexObserve(uint64_t uaddr);
 int
 kusrAuth(const char *password);
 

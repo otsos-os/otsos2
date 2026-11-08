@@ -9,6 +9,7 @@ $define %func api_proc_exit_group as procedure with args int
 $define %func api_proc_set_tid_address as function with args u64
 $define %func api_futex_wait as function with args u64, u32
 $define %func api_futex_wake as function with args u64, u32
+$define %func api_futex_observe as function with args u64
 
 */
 
@@ -17,6 +18,7 @@ $define %func api_futex_wake as function with args u64, u32
 $space %export api_proc_gettid, api_thread_exit, api_thread_join
 $space %export api_proc_exit_group, api_proc_set_tid_address
 $space %export api_futex_wait, api_futex_wake
+$space %export api_futex_observe
 
 */
 
@@ -48,6 +50,8 @@ $space %export api_futex_wait, api_futex_wake
 
 #include <kernel/api/api.h>
 #include <kernel/futex.h>
+#include <kernel/futex_io.h>
+#include <kernel/entity/entity.h>
 #include <kernel/process.h>
 #include <kernel/thread.h>
 #include <kernel/useraddr.h>
@@ -132,4 +136,21 @@ api_futex_wake(u64 uaddr, u32 max_waiters)
 	}
 
 	return (futex_wake(uaddr, max_waiters));
+}
+
+int
+api_futex_observe(u64 uaddr)
+{
+	u64 entity;
+	int error, handle;
+
+	entity = futex_observer_create(uaddr, &error);
+	if (entity == 0) {
+		return (error);
+	}
+	handle = entity_io_attach(entity, ENTITY_ACCESS_READ | ENTITY_ACCESS_WRITE);
+	if (handle < 0) {
+		entity_destroy(entity);
+	}
+	return (handle);
 }

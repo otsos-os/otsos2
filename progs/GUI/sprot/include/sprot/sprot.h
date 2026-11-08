@@ -42,6 +42,11 @@ $define %type sprot_body_shell_sync_t as window snapshot generation and
 $define %type sprot_body_configure_t as requested content geometry and window
 	state
 $define %type sprot_body_frame_t as published frame time and request serial
+$define %type sprot_keymap_t as native Unicode keyboard snapshot
+$define %type sprot_keymap_query_t as generation-checked physical key range
+$define %type sprot_keymap_reply_t as one bounded keyboard snapshot range
+$define %func sprot_call_keymap as function with args int,
+	const sprot_header_t *, const sprot_keymap_query_t *, sprot_keymap_reply_t *
 $define %func sprot_send_message as function with args int, const sprot_header_t
 	*, const void *, size_t, int
 $define %func sprot_call_message as function with args int, const sprot_header_t
@@ -64,6 +69,7 @@ $define %func sprot_msg_type_name as function with args uint16_t
 $space %export sprot_send_message
 $space %export sprot_call_message
 $space %export sprot_call_surface_create
+$space %export sprot_call_keymap
 $space %export sprot_recv_message
 $space %export sprot_send_message_to
 $space %export sprot_recv_message_from
@@ -145,6 +151,7 @@ typedef enum {
 	SPROT_REQ_SHELL_SUBSCRIBE = 0x0020,
 	SPROT_REQ_SHELL_ACTION = 0x0021,
 	SPROT_REQ_SURFACE_INHIBIT_SHORTCUTS = 0x0022,
+	SPROT_REQ_KEYMAP_QUERY = 0x0023,
 	SPROT_REQ_PING = 0x0080,
 
 	SPROT_EVT_WELCOME = 0x4001,
@@ -168,6 +175,31 @@ typedef enum {
 	SPROT_EVT_PONG = 0x4080,
 	SPROT_EVT_ERROR = 0x40FF,
 } sprot_msg_type_t;
+
+#define SPROT_KEYMAP_KEYS 256u
+#define SPROT_KEYMAP_LEVELS 4u
+#define SPROT_KEYMAP_CHUNK 16u
+
+typedef struct {
+	uint64_t generation;
+	uint32_t symbols[SPROT_KEYMAP_KEYS][SPROT_KEYMAP_LEVELS];
+	uint8_t flags[SPROT_KEYMAP_KEYS];
+	char id[32], name[96];
+} sprot_keymap_t;
+
+typedef struct {
+	uint64_t generation;
+	uint32_t first, count;
+} sprot_keymap_query_t;
+
+typedef struct {
+	int32_t status;
+	uint32_t first, count, reserved;
+	uint64_t generation;
+	uint32_t symbols[SPROT_KEYMAP_CHUNK][SPROT_KEYMAP_LEVELS];
+	uint8_t flags[SPROT_KEYMAP_CHUNK];
+	char id[32], name[96];
+} sprot_keymap_reply_t;
 
 typedef struct {
 	uint32_t version_major;
@@ -398,6 +430,9 @@ sprot_call_message(int endpoint, const sprot_header_t *header, const void *body,
 int
 sprot_call_surface_create(int endpoint, const sprot_header_t *header,
     const sprot_body_surface_create_t *body, uint32_t *surface_id);
+int
+sprot_call_keymap(int endpoint, const sprot_header_t *header,
+    const sprot_keymap_query_t *query, sprot_keymap_reply_t *reply);
 int
 sprot_recv_message(int endpoint, sprot_header_t *header_out, void *body_out,
     size_t body_cap, int *received_handle);

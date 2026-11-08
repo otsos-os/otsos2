@@ -131,6 +131,8 @@ $define %func libgFillRect as procedure with args libg_context_t *, libg_rect_t,
 	uint32_t
 $define %func libgStrokeRect as procedure with args libg_context_t *,
 	libg_rect_t, uint32_t
+$define %func libgStrokeRectWidth as procedure with args libg_context_t *,
+	libg_rect_t, int32_t, uint32_t
 $define %func libgLine as procedure with args libg_context_t *, int32_t,
 	int32_t, int32_t, int32_t, uint32_t
 $define %func libgFillCircle as procedure with args libg_context_t *, int32_t,
@@ -157,7 +159,9 @@ $define %func libgSvgDoc as procedure with args libg_context_t *, const
 $define %func libgText as procedure with args libg_context_t *, int32_t,
 	int32_t, const char *, uint32_t
 $define %func libg_blit_glyph as function with args libg_context_t *,
-	libg_cache_entry_t *, int32_t, int32_t, uint32_t
+	libg_cache_entry_t *, int32_t, int32_t, uint32_t, uint32_t
+$define %func libgGlyphDraw as function with args libg_context_t *,
+	const ttf_glyph_t *, int32_t, int32_t, uint32_t, uint32_t
 $define %func libgTextMetrics as procedure with args libg_context_t *, int32_t,
 	libg_text_metrics_t *
 $define %func libgRowHeight as function with args libg_context_t *, int32_t
@@ -266,6 +270,7 @@ $space %export libgGetStyle
 $space %export libgMousePosition
 $space %export libgFillRect
 $space %export libgStrokeRect
+$space %export libgStrokeRectWidth
 $space %export libgLine
 $space %export libgFillCircle
 $space %export libgStrokeCircle
@@ -280,6 +285,7 @@ $space %export libgSvgShape
 $space %export libgSvgDoc
 $space %export libgText
 $space %internal libg_blit_glyph
+$space %export libgGlyphDraw
 $space %export libgTextMetrics
 $space %export libgRowHeight
 $space %export libgLineBoxHeight
@@ -1698,7 +1704,7 @@ libgCreateForTarget(void *pixels, uint32_t width, uint32_t height,
 
 	if (pixels == NULL || width == 0 || height == 0 || width > INT32_MAX ||
 	    height > INT32_MAX || (uint64_t)width * sizeof(uint32_t) > pitch ||
-	    present == NULL || out == NULL) {
+	    out == NULL) {
 		return (LIBG_ERR_INVAL);
 	}
 	*out = NULL;
@@ -1891,6 +1897,10 @@ libgPresent(libg_context_t *ctx)
 		return (libg_from_srapi(
 		    ctx->present(ctx->present_userdata, region_ptr)));
 	}
+	if (ctx->device == NULL) {
+		/* Borrowed memory targets are updated by the drawing operations. */
+		return (LIBG_OK);
+	}
 	if (ctx->cmd == NULL || ctx->surface == NULL) {
 		return (LIBG_ERR_INVAL);
 	}
@@ -2063,6 +2073,37 @@ libgStrokeRect(libg_context_t *ctx, libg_rect_t rect, uint32_t color)
 	part.height = rect.height;
 	libgFillRect(ctx, part, color);
 	part.x = rect.x + rect.width - 1;
+	libgFillRect(ctx, part, color);
+}
+
+void
+libgStrokeRectWidth(libg_context_t *ctx, libg_rect_t rect, int32_t width,
+    uint32_t color)
+{
+	libg_rect_t part;
+
+	if (ctx == NULL || width <= 0 || rect.width <= 0 || rect.height <= 0 ||
+	    (int64_t)rect.x + rect.width > INT32_MAX ||
+	    (int64_t)rect.y + rect.height > INT32_MAX) {
+		return;
+	}
+	if ((int64_t)width * 2 >= rect.width ||
+	    (int64_t)width * 2 >= rect.height) {
+		libgFillRect(ctx, rect, color);
+		return;
+	}
+	part = rect;
+	part.height = width;
+	libgFillRect(ctx, part, color);
+	part.y = rect.y + rect.height - width;
+	libgFillRect(ctx, part, color);
+
+	part.x = rect.x;
+	part.y = rect.y + width;
+	part.width = width;
+	part.height = rect.height - 2 * width;
+	libgFillRect(ctx, part, color);
+	part.x = rect.x + rect.width - width;
 	libgFillRect(ctx, part, color);
 }
 
@@ -2493,7 +2534,7 @@ libgText(libg_context_t *ctx, int32_t x, int32_t y, const char *text,
 
 static int32_t
 libg_blit_glyph(libg_context_t *ctx, libg_cache_entry_t *entry, int32_t x,
-		int32_t y, uint32_t color)
+		int32_t y, uint32_t color, uint32_t flags)
 {
 	ttf_glyph_t *g;
 	const uint32_t *src;
@@ -2521,6 +2562,9 @@ libg_blit_glyph(libg_context_t *ctx, libg_cache_entry_t *entry, int32_t x,
 			}
 			cov = src[sy * ttfGlyphWidth(g) + sx];
 			a = (uint8_t)(cov >> 24);
+			if (flags & LIBG_GLYPH_MONOCHROME) {
+				a = a >= 128 ? 255 : 0;
+			}
 			if (a == 0) {
 				continue;
 			}
@@ -2538,6 +2582,20 @@ libg_blit_glyph(libg_context_t *ctx, libg_cache_entry_t *entry, int32_t x,
 		}
 	}
 	return (advance);
+}
+
+int32_t
+libgGlyphDraw(libg_context_t *ctx, const ttf_glyph_t *glyph, int32_t x,
+    int32_t baseline, uint32_t color, uint32_t flags)
+{
+	libg_cache_entry_t entry;
+
+	if (ctx == NULL || glyph == NULL || (flags & ~LIBG_GLYPH_MONOCHROME) != 0) {
+		return (LIBG_ERR_INVAL);
+	}
+	memset(&entry, 0, sizeof(entry));
+	entry.glyph = (ttf_glyph_t *)glyph;
+	return (libg_blit_glyph(ctx, &entry, x, baseline, color, flags));
 }
 
 static void
@@ -3017,7 +3075,7 @@ libgTextPx(libg_context_t *ctx, int32_t x, int32_t y, const char *text,
 
 		entry = libg_cache_glyph(ctx, cp, size_ff);
 		if (entry && entry->glyph) {
-			adv = libg_blit_glyph(ctx, entry, pen_x, y, color);
+			adv = libg_blit_glyph(ctx, entry, pen_x, y, color, 0);
 		} else {
 			adv = 0;
 		}
@@ -3062,7 +3120,7 @@ libg_monospace_cell(libg_context_t *ctx, uint32_t cp, int32_t size_px,
 		size_ff = (uint32_t)((float)size_px * 65536.0f);
 		entry = libg_font_glyph(ctx->monospace_font.cache, cp, size_ff);
 		(void)libg_blit_glyph(ctx, entry, x, y + metrics->ascent,
-		    color);
+				      color, 0);
 	} else {
 		cells = libg_bitmap_cells(size_px);
 		for (row = 0; row < LIBG_FONT_HEIGHT; row++) {

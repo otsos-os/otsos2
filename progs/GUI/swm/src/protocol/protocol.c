@@ -136,6 +136,7 @@ $space %export swm_protocol_dispatch
 #include "../interaction/interaction.h"
 #include "../surface/surface.h"
 #include "../window/window.h"
+#include "../keyboard/keyboard.h"
 
 #include <native.h>
 
@@ -1558,6 +1559,8 @@ dispatch_message(swm_state_t *swm, swm_client_t *client,
 	case SPROT_REQ_PING:
 		return (swm_protocol_send_event(swm, client->peer,
 		    SPROT_EVT_PONG, 0, hdr->serial, NULL, 0));
+	case SPROT_REQ_KEYMAP_QUERY:
+		return (length == sizeof(sprot_keymap_query_t) ? 0 : -1);
 	default:
 		return (-1);
 	}
@@ -1575,6 +1578,8 @@ swm_protocol_dispatch(swm_state_t *swm)
 	sprot_header_t hdr;
 	swm_client_t *client;
 	sprot_body_surface_create_t create;
+	sprot_keymap_query_t keymap_query;
+	sprot_keymap_reply_t keymap_reply;
 	uint8_t body[SPROT_MAX_MESSAGE - sizeof(sprot_header_t)];
 	uint64_t peer, request_id;
 	int32_t status;
@@ -1627,6 +1632,17 @@ swm_protocol_dispatch(swm_state_t *swm)
 	}
 	ret = dispatch_message(swm, client, &hdr, body, (size_t)ret, handle);
 	swm_window_sync(swm);
+	if (hdr.type == SPROT_REQ_KEYMAP_QUERY && ret == 0) {
+		memcpy(&keymap_query, body, sizeof(keymap_query));
+		swm_keyboard_snapshot(swm, &keymap_query, &keymap_reply);
+		memset(&reply, 0, sizeof(reply));
+		reply.peer = peer;
+		reply.reply_to = request_id;
+		reply.flags = IPC_MSG_REPLY | IPC_MSG_NONBLOCK;
+		reply.data = &keymap_reply;
+		reply.length = sizeof(keymap_reply);
+		ret = ipcSend(swm->ipc, &reply) < 0 ? -1 : 0;
+	}
 	if (hdr.type == SPROT_REQ_SURFACE_CREATE_SYNC) {
 		memset(&created, 0, sizeof(created));
 		created.status = ret == 0 ? 0 : (ret > 0 ? ret : EPROTO);

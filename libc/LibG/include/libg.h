@@ -84,6 +84,8 @@ $define %func libgFillRect as procedure with args libg_context_t *, libg_rect_t,
 	uint32_t
 $define %func libgStrokeRect as procedure with args libg_context_t *,
 	libg_rect_t, uint32_t
+$define %func libgStrokeRectWidth as procedure with args libg_context_t *,
+	libg_rect_t, int32_t, uint32_t
 $define %func libgLine as procedure with args libg_context_t *, int32_t,
 	int32_t, int32_t, int32_t, uint32_t
 $define %func libgFillCircle as procedure with args libg_context_t *, int32_t,
@@ -104,6 +106,8 @@ $define %func libgTextPx as procedure with args libg_context_t *, int32_t,
 	int32_t, const char *, uint32_t, int32_t
 $define %func libgMeasureText as procedure with args libg_context_t *, const
 	char *, int32_t, int32_t *, int32_t *
+$define %func libgGlyphDraw as function with args libg_context_t *,
+	const struct ttf_glyph *, int32_t, int32_t, uint32_t, uint32_t
 $define %func libgTextMetrics as procedure with args libg_context_t *, int32_t,
 	libg_text_metrics_t *
 $define %func libgRowHeight as function with args libg_context_t *, int32_t
@@ -315,6 +319,7 @@ $space %export libgRectIntersects
 $space %export libgRectContains
 $space %export libgFillRect
 $space %export libgStrokeRect
+$space %export libgStrokeRectWidth
 $space %export libgLine
 $space %export libgFillCircle
 $space %export libgStrokeCircle
@@ -324,6 +329,7 @@ $space %export libgClearClip
 $space %export libgSvgShape
 $space %export libgSvgDoc
 $space %export libgText
+$space %export libgGlyphDraw
 $space %export libgTextPx
 $space %export libgMeasureText
 $space %export libgTextMetrics
@@ -480,6 +486,10 @@ $space %export libgSetWindowState
 #include <svg.h>
 #include <stddef.h>
 #include <stdint.h>
+
+struct ttf_glyph;
+
+#define LIBG_GLYPH_MONOCHROME 0x01u
 
 #define LIBG_DEFAULT_FONT \
 	"/usr/fonts/Google_Sans/Google_Sans/static/GoogleSans-Regular.ttf"
@@ -704,6 +714,7 @@ libgCreate(srapi_device_t *device, const libg_style_t *style,
 int
 libgCreateForImage(srapi_image_t *image, const libg_style_t *style,
 		   libg_context_t **out);
+/* Borrows pixels; NULL present selects a memory target without display I/O. */
 int
 libgCreateForTarget(void *pixels, uint32_t width, uint32_t height,
 		    uint32_t pitch, libg_present_fn present, void *userdata,
@@ -730,6 +741,7 @@ libgHandleText(libg_context_t *ctx, const char *utf8, size_t length);
 /* Preserve control focus while a host window is inactive or modal-blocked. */
 void
 libgSetWindowState(libg_context_t *ctx, int active, int enabled);
+/* Memory targets only finish frame bookkeeping; drawing already wrote pixels. */
 int
 libgPresent(libg_context_t *ctx);
 uint32_t
@@ -790,6 +802,10 @@ void
 libgFillRect(libg_context_t *ctx, libg_rect_t rect, uint32_t color);
 void
 libgStrokeRect(libg_context_t *ctx, libg_rect_t rect, uint32_t color);
+/* Paints an inset frame; each pixel is covered once, including the corners. */
+void
+libgStrokeRectWidth(libg_context_t *ctx, libg_rect_t rect, int32_t width,
+    uint32_t color);
 void
 libgLine(libg_context_t *ctx, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
 	 uint32_t color);
@@ -828,6 +844,10 @@ libgSvgDoc(libg_context_t *ctx, const svg_doc_t *doc, libg_rect_t rect);
 void
 libgText(libg_context_t *ctx, int32_t x, int32_t y, const char *text,
 	 uint32_t color);
+/* Draw a borrowed glyph bitmap at a baseline, returning its advance. */
+int32_t
+libgGlyphDraw(libg_context_t *ctx, const struct ttf_glyph *glyph,
+    int32_t x, int32_t baseline, uint32_t color, uint32_t flags);
 void
 libgTextPx(libg_context_t *ctx, int32_t x, int32_t y, const char *text,
 	   uint32_t color, int32_t size_px);

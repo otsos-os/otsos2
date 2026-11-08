@@ -6,6 +6,7 @@ build/protocol/protocol.o: src/protocol/protocol.c \
   src/protocol/../render/render.h src/protocol/../buffer/buffer.h \
   src/protocol/../interaction/interaction.h \
   src/protocol/../surface/surface.h src/protocol/../window/window.h \
+  src/protocol/../keyboard/keyboard.h \
   ../../../libc/native/include/native.h \
   ../../../libc/native/include/io.h \
   ../../../libc/native/include/../../../src/kernel/api/io_abi.h \
@@ -28,6 +29,7 @@ src/protocol/../buffer/buffer.h:
 src/protocol/../interaction/interaction.h:
 src/protocol/../surface/surface.h:
 src/protocol/../window/window.h:
+src/protocol/../keyboard/keyboard.h:
 ../../../libc/native/include/native.h:
 ../../../libc/native/include/io.h:
 ../../../libc/native/include/../../../src/kernel/api/io_abi.h:

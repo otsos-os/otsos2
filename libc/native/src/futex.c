@@ -2,12 +2,15 @@
 
 $define %type uint64_t as user address integer
 $define %func futexWait as function with args uint64_t, uint32_t
+$define %func futexWake as function with args uint64_t, uint32_t
+$define %func futexObserve as function with args uint64_t
 
 */
 
 /* !SPACE!
 
 $space %export futexWait, futexWake
+$space %export futexObserve
 
 */
 
@@ -27,4 +30,10 @@ futexWake(uint64_t uaddr, uint32_t max_waiters)
 {
 	return (__sysret_int(__syscall2(CALL_FUTEX_WAKE, (long)uaddr,
 	    (long)max_waiters)));
+}
+
+int
+futexObserve(uint64_t uaddr)
+{
+	return (__sysret_int(__syscall1(CALL_FUTEX_OBSERVE, (long)uaddr)));
 }

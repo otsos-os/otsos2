@@ -1,0 +1,15 @@
+{
+	global:
+		X*;
+		_X*;
+		xcb_*;
+		x4Connect;
+		x4Shutdown;
+		x4Disconnect;
+		x4Send;
+		x4Receive;
+		x4ServerAlive;
+		x4ConnectionNumber;
+	local:
+		*;
+};

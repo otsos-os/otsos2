@@ -163,6 +163,7 @@ $space %export syscall_is_initialized
 #define CALL_PROC_UPCALL 0x41A
 #define CALL_FUTEX_WAIT 0x40F
 #define CALL_FUTEX_WAKE 0x410
+#define CALL_FUTEX_OBSERVE 0x430
 #define CALL_APC_RETURN 0x420
 #define CALL_APC_ALERT 0x421
 #define CALL_APC_QUEUE 0x422

@@ -283,6 +283,7 @@ typedef struct entity_meta_block {
 #define	ENTITY_ARCH_AUDIO		20
 #define	ENTITY_ARCH_AUDIO_STREAM	21
 #define ENTITY_ARCH_CON 22
+#define ENTITY_ARCH_FUTEX_OBSERVER 23
 #define	ENTITY_ARCH_MAX			63
 
 #define	ENTITY_STATE_ACTIVE		1

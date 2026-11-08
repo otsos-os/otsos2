@@ -48,7 +48,8 @@ $define %func posix_brk as function with args u64, u64, u64, u64, u64,
 /* !SPACE!
 
 $space %internal align_up, align_length, posix_mmap_fbdev
-$space %internal posix_errno_from_api, posix_unmap_pages
+$space %export posix_errno_from_api
+$space %internal posix_unmap_pages
 $space %internal posix_resize_mremap_object, posix_mremap_move
 $space %export posix_mmap, posix_munmap, posix_mremap, posix_mprotect
 $space %export posix_shmget, posix_shmat, posix_shmdt, posix_shmctl, posix_brk
@@ -210,7 +211,7 @@ struct posix_shmid_ds {
 	u64			pad2;
 };
 
-static s64
+s64
 posix_errno_from_api(int error)
 {
 	if (error > 0) {

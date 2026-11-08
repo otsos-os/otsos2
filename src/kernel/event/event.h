@@ -91,6 +91,8 @@ $define %func proc_wakeup_one as procedure with args void *channel
 $define %func event_lock as procedure with args void
 $define %func event_unlock as procedure with args void
 $define %func event_knote_release as procedure with args knote_t *kn, u64 entity
+$define %func event_knote_release_object as procedure with args knote_t *,
+	struct vm_object *
 $define %func event_lock_owned as function with args void
 $define %func event_sleep_locked as procedure with args void *channel
 $define %func kqueue_alloc as function with args struct process *owner
@@ -144,6 +146,7 @@ $space %export proc_wakeup_one
 $space %export event_lock
 $space %export event_unlock
 $space %export event_knote_release
+$space %export event_knote_release_object
 $space %export event_lock_owned
 $space %export event_sleep_locked
 $space %export kqueue_alloc
@@ -179,7 +182,8 @@ $space %export filter_io_event
 #define	EVFILT_DRM	(-13)
 
 #define	EVFILT_POLL	(-14)
-#define	EVFILT_SYSCOUNT	14
+#define	EVFILT_FUTEX	(-15)
+#define	EVFILT_SYSCOUNT	15
 
 #define	EV_ADD		0x0001
 #define	EV_DELETE	0x0002
@@ -258,6 +262,7 @@ struct thread;
 struct pipe;
 struct net_endpoint;
 struct ipc_endpoint;
+struct vm_object;
 
 typedef int	(*filter_attach_fn)(struct knote *kn);
 typedef void	(*filter_detach_fn)(struct knote *kn);
@@ -296,6 +301,7 @@ typedef struct knote {
 	u64			udata;
 	u64			fpriv;
 	u64 retired_entity;
+	struct vm_object *retired_object;
 	u32 retired;
 	u32 dispose;
 	struct api_input_event	input;
@@ -396,6 +402,8 @@ event_unlock(void);
 /* One acquired entity pin per note lifetime; no provider hooks here. */
 void
 event_knote_release(knote_t *kn, u64 entity);
+void
+event_knote_release_object(knote_t *kn, struct vm_object *object);
 int
 event_lock_owned(void);
 void

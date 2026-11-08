@@ -630,6 +630,9 @@ syscall_handler(registers_t *regs)
 	case CALL_FUTEX_WAKE:
 		regs->rax = (u64)api_futex_wake(arg1, (u32)arg2);
 		break;
+	case CALL_FUTEX_OBSERVE:
+		regs->rax = (u64)api_futex_observe(arg1);
+		break;
 	case CALL_SYS_RANDOM:
 		regs->rax = (u64)api_sys_random((u8 *)arg1, (u32)arg2);
 		break;

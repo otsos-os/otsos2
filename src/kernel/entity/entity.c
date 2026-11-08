@@ -386,6 +386,7 @@ entity_init(void)
 	entity_arch_names[ENTITY_ARCH_AUDIO] = "audio";
 	entity_arch_names[ENTITY_ARCH_AUDIO_STREAM] = "audio_stream";
 	entity_arch_names[ENTITY_ARCH_CON] = "con";
+	entity_arch_names[ENTITY_ARCH_FUTEX_OBSERVER] = "futex_observer";
 	entity_initialized = 1;
 	drivers_log("[ENTITY] initialized: %d slots (%d blocks x %d), "
 		    "%d handles, %d namespace nodes\n",

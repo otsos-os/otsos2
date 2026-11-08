@@ -60,6 +60,8 @@ $define %func vm_map_remove_range as function with args vm_map_t *, u64, u64
 $define %func vm_map_relocate as function with args vm_map_t *,
 	vm_map_entry_t *, u64, u64
 $define %func vm_map_lookup as function with args vm_map_t *, u64
+$define %func vm_map_reference_object as function with args vm_map_t *, u64,
+	u64, u64 *, u32 *
 $define %func vm_map_free_all as procedure with args vm_map_t *
 $define %func vm_map_unmap_page as procedure with args vm_map_entry_t *, u64
 $define %func vm_map_unmap_pages as procedure with args vm_map_t *, u64, u64
@@ -90,6 +92,7 @@ $space %export vm_map_protect
 $space %export vm_map_insert, vm_map_create_user_stack
 $space %export vm_map_remove, vm_map_remove_range
 $space %export vm_map_relocate, vm_map_lookup, vm_map_free_all
+$space %export vm_map_reference_object
 $space %export vm_map_unmap_pages
 $space %export vm_map_fork, vm_map_fault, vm_cow_fault
 
@@ -1131,6 +1134,35 @@ vm_map_lookup(vm_map_t *map, u64 addr)
 	entry = vm_map_lookup_locked(map, addr);
 	spin_unlock(&map->spin);
 	return (entry);
+}
+
+vm_object_t *
+vm_map_reference_object(vm_map_t *map, u64 addr, u64 length,
+    u64 *offset, u32 *flags)
+{
+	vm_map_entry_t *entry;
+	vm_object_t *object;
+	u64 delta;
+
+	if (map == NULL || offset == NULL || flags == NULL || length == 0 ||
+	    addr > UINT64_MAX - length) {
+		return (NULL);
+	}
+	object = NULL;
+	spin_lock(&map->spin);
+	entry = vm_map_lookup_locked(map, addr);
+	if (entry != NULL && length <= entry->end - addr &&
+	    entry->object != NULL) {
+		delta = addr - entry->start;
+		if (entry->object_offset <= UINT64_MAX - delta) {
+			*offset = entry->object_offset + delta;
+			*flags = entry->flags;
+			object = entry->object;
+			vm_object_ref(object);
+		}
+	}
+	spin_unlock(&map->spin);
+	return (object);
 }
 
 void
