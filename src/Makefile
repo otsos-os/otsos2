@@ -287,6 +287,7 @@ DMA_MAP_O = ../bin/dma_map.o
 DMA_BOUNCE_O = ../bin/dma_bounce.o
 DMA_SYNC_O = ../bin/dma_sync.o
 PMAP_O = ../bin/pmap.o
+TLB_O = ../bin/tlb.o
 VM_PHYS_O = ../bin/vm_phys.o
 VM_PAGE_O = ../bin/vm_page.o
 VM_MAP_O = ../bin/vm_map.o
@@ -549,10 +550,12 @@ OBJ_NO_KSYMTAB = $(BOOT_O) $(KERNEL_O) $(STRING_O) $(ITOA_O) $(HARDWARE_O) $(UAR
        $(USB_CORE_O) $(XHCI_O) $(EHCI_O) $(OHCI_O) $(HID_CORE_O) $(USB_MOUSE_O) $(USB_KEYBOARD_O) $(USB_RNDIS_O) \
       $(TIME_O) $(CLOCKSOURCE_O) $(ET_CLOCKSOURCE_O) $(ACPI_PM_O) $(CMOS_RTC_O)
 
+OBJ_NO_KSYMTAB += $(TLB_O)
 OBJ = $(OBJ_NO_KSYMTAB) $(KOFO_KSYMTAB_O)
 
 CORE_ABI_HEADERS = kernel/process.h kernel/thread.h kernel/entity/entity.h \
-    kernel/api/io_abi.h
+    kernel/api/io_abi.h kernel/mm/vm/pmap.h kernel/mm/vm/tlb.h \
+    kernel/mm/vm/vm_map.h kernel/interrupts/irq.h
 $(filter-out $(BOOT_O) $(IDT_ASM_O) $(GDT_ASM_O) $(USERSPACE_ASM_O) \
     $(SYSCALL_ASM_O) $(SMP_ASM_O) $(ELF_O),$(OBJ_NO_KSYMTAB)): \
     $(CORE_ABI_HEADERS)
@@ -1417,6 +1420,12 @@ $(DMA_SYNC_O): kernel/mm/dma/dma_sync.c $(DMA_HEADERS)
 	@$(CC) $(CFLAGS) -c $< -o $@
 
 $(PMAP_O): kernel/mm/vm/pmap.c kernel/mm/vm/pmap.h kernel/mm/vm/vm_page.h kernel/mm/kmem.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(TLB_O): kernel/mm/vm/tlb.c kernel/mm/vm/tlb.h kernel/mm/vm/pmap.h \
+	kernel/smp/smp.h kernel/smp/pcpu.h kernel/interrupts/irq.h \
+	kernel/interrupts/apic/lapic.h kernel/panic.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 

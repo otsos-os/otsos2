@@ -138,6 +138,7 @@ $space %export ap_main
 #include <kernel/interrupts/idt.h>
 #include <kernel/mm/kmem.h>
 #include <kernel/mm/vm/pmap.h>
+#include <mm/vm/tlb.h>
 #include <kernel/panic.h>
 #include <kernel/process.h>
 #include <kernel/smp/pcpu.h>
@@ -505,6 +506,7 @@ smp_lock(void)
 	smp_bkl_flags[cpu] = flags;
 	while (__atomic_exchange_n(&smp_bkl.locked, 1,
 	    __ATOMIC_ACQUIRE) != 0) {
+		tlb_poll();
 		__asm__ volatile("pause");
 	}
 	smp_bkl.owner = cpu;
@@ -847,6 +849,7 @@ smp_init(void)
 
 	smp_ap_sched = cm_get_bool_default(0, "SYSTEM", "Scheduler",
 	    "ApScheduling", 0);
+	tlb_ipi_init();
 
 	smp_init_bsp();
 

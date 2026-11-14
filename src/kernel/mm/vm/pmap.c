@@ -5,14 +5,19 @@ $define %type u16 as 16 bit unsigned
 $define %type u32 as 32 bit unsigned
 $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
+$define %type tlb_batch_t as accumulated translations for one page table root
 
 $define %func pmap_alloc_table as function with args void
+$define %func pmap_table_ptr as function with args u64
+$define %func pmap_changed as procedure with args tlb_batch_t *, u64, u64, u32
+$define %func pmap_assert_inactive as procedure with args u64
 $define %func pmap_alloc_zeroed_page as function with args void
 $define %func pmap_free_phys_page as procedure with args u64
 $define %func pmap_wrmsr as procedure with args u32, u64
 $define %func pmap_rdmsr as function with args u32
 $define %func split_huge_pde as function with args u64 *, u16, u64
-$define %func get_next_level_from as function with args u64 *, u16, int, u64
+$define %func get_next_level_from as function with args u64 *, u16, int,
+	u64, tlb_batch_t *
 $define %func pmap_share_user_pages_cow as function with args u64 *, u64 *
 $define %func pmap_init as procedure with args void
 $define %func pmap_is_initialized as function with args void
@@ -20,6 +25,11 @@ $define %func pmap_enter as procedure with args u64, u64, u64
 $define %func pmap_remove as procedure with args u64
 $define %func pmap_extract as function with args u64
 $define %func pmap_enter_in as procedure with args u64 *, u64, u64, u64
+$define %func pmap_enter_batch as procedure with args tlb_batch_t *, u64,
+	u64, u64
+$define %func pmap_remove_batch as procedure with args tlb_batch_t *, u64
+$define %func pmap_extract_in as function with args u64, u64
+$define %func pmap_extract_flags_in as function with args u64, u64
 $define %func pmap_create as function with args void
 $define %func pmap_kernel_cr3 as function with args void
 $define %func pmap_extract_flags as function with args u64
@@ -40,12 +50,15 @@ $define %func pmap_map_framebuffer as function with args u64, u64
 /* !SPACE!
 
 $space %internal pmap_alloc_table, pmap_alloc_zeroed_page
+$space %internal pmap_table_ptr, pmap_changed, pmap_assert_inactive
 $space %internal pmap_free_phys_page, pmap_wrmsr, pmap_rdmsr
 $space %internal split_huge_pde, get_next_level_from
 $space %internal pmap_share_user_pages_cow
 $space %internal pmap_cpuid, pmap_map_range
 $space %export pmap_init, pmap_is_initialized, pmap_enter
 $space %export pmap_remove, pmap_extract, pmap_enter_in
+$space %export pmap_enter_batch, pmap_remove_batch
+$space %export pmap_extract_in, pmap_extract_flags_in
 $space %export pmap_create, pmap_kernel_cr3, pmap_extract_flags
 $space %export pmap_clear_user_range, pmap_clone, pmap_destroy
 $space %export pmap_destroy_page_tables_only
@@ -85,6 +98,7 @@ $space %export pmap_map_mmio, pmap_map_framebuffer
 #include <mlibc/stdio.h>
 #include <mm/kmem.h>
 #include <mm/vm/vm_page.h>
+#include <kernel/panic.h>
 
 #define MSR_EFER		0xC0000080
 #define EFER_NXE		(1ULL << 11)
@@ -102,6 +116,25 @@ $space %export pmap_map_mmio, pmap_map_framebuffer
 static u64	g_kernel_cr3 = 0;
 static int	pmap_initialized = 0;
 static int	pmap_pat_wc_ready = 0;
+
+static void
+pmap_changed(tlb_batch_t *batch, u64 vaddr, u64 old, u32 flags)
+{
+	if (((vaddr >> 39) & 0x1FF) >= 256 || (old & PTE_GLOBAL) != 0) {
+		flags |= TLB_SHARED;
+	}
+	vaddr &= ~((u64)PAGE_SIZE - 1);
+	tlb_batch_add(batch, vaddr, vaddr + PAGE_SIZE, flags);
+}
+
+static void
+pmap_assert_inactive(u64 cr3)
+{
+	if (tlb_active_cpus(cr3) != 0) {
+		panic("[PMAP] freeing active page table %p\n", (void *)cr3);
+	}
+}
+
 static u64 *
 pmap_table_ptr(u64 phys)
 {
@@ -206,7 +239,7 @@ pmap_pat_init(void)
 	pat |= PAT_ENTRY(4, PAT_TYPE_WC);
 
 	pmap_wrmsr(MSR_IA32_PAT, pat);
-	pmap_load(pmap_get_cr3());
+	tlb_flush_local();
 
 	pmap_pat_wc_ready = 1;
 	printk("[PMAP] PAT programmed, PA4=WC\n");
@@ -237,7 +270,7 @@ split_huge_pde(u64 *pd, u16 pd_index, u64 flags)
 		return (NULL);
 	}
 
-	base = pde & PTE_ADDR_MASK;
+	base = pde & PTE_ADDR_MASK & ~((1ULL << 21) - 1);
 	pde_flags = pde & PTE_FLAGS_MASK;
 
 	pt = pmap_alloc_table();
@@ -249,6 +282,10 @@ split_huge_pde(u64 *pd, u16 pd_index, u64 flags)
 	memset(ptv, 0, PAGE_SIZE);
 
 	entry_flags = (pde_flags & ~PTE_HUGE) | PTE_PRESENT;
+	/* The PAT bit moves from bit 12 in a huge PDE to bit 7 in a PTE. */
+	if ((pde & (1ULL << 12)) != 0) {
+		entry_flags |= PTE_PAT;
+	}
 	for (i = 0; i < 512; i++) {
 		ptv[i] = (base + (i * PAGE_SIZE)) | entry_flags;
 	}
@@ -275,6 +312,7 @@ pmap_init(void)
 		pmap_wrmsr(MSR_EFER, efer | EFER_NXE);
 	}
 	pmap_pat_init();
+	tlb_cpu_init();
 	cr3 = pmap_get_cr3();
 	if (g_kernel_cr3 == 0) {
 		g_kernel_cr3 = cr3;
@@ -301,7 +339,7 @@ pmap_is_initialized(void)
 
 static u64 *
 get_next_level_from(u64 *current_table, u16 index, int alloc,
-    u64 flags)
+    u64 flags, tlb_batch_t *batch)
 {
 	u64	*table;
 	u64	*new_table;
@@ -313,6 +351,9 @@ get_next_level_from(u64 *current_table, u16 index, int alloc,
 	entry = table[index];
 
 	if (entry & PTE_PRESENT) {
+		if ((entry & PTE_HUGE) != 0) {
+			return (NULL);
+		}
 		if (flags & PTE_USER) {
 			if (!(entry & PTE_USER)) {
 				old_table = pmap_table_ptr(entry);
@@ -328,6 +369,9 @@ get_next_level_from(u64 *current_table, u16 index, int alloc,
 				    (entry & PTE_FLAGS_MASK) |
 				    PTE_USER | PTE_PRESENT;
 				table[index] = new_entry;
+				/* Flush users of the replaced ancestor. */
+				tlb_batch_add(batch, 0, 0,
+				    TLB_FULL | TLB_SHARED);
 				entry = new_entry;
 			} else {
 				table[index] |= PTE_USER;
@@ -358,6 +402,16 @@ get_next_level_from(u64 *current_table, u16 index, int alloc,
 void
 pmap_enter(u64 vaddr, u64 paddr, u64 flags)
 {
+	tlb_batch_t	batch;
+
+	tlb_batch_init(&batch, pmap_get_cr3());
+	pmap_enter_batch(&batch, vaddr, paddr, flags);
+	tlb_batch_flush(&batch);
+}
+
+void
+pmap_enter_batch(tlb_batch_t *batch, u64 vaddr, u64 paddr, u64 flags)
+{
 	u64	*pml4;
 	u64	*pdpt;
 	u64	*pd;
@@ -371,21 +425,27 @@ pmap_enter(u64 vaddr, u64 paddr, u64 flags)
 	u64	pde;
 	u64	pte;
 
+	if ((flags & PTE_USER) != 0) {
+		flags &= ~PTE_GLOBAL;
+	}
 	pml4_index = (vaddr >> 39) & 0x1FF;
 	pdpt_index = (vaddr >> 30) & 0x1FF;
 	pd_index = (vaddr >> 21) & 0x1FF;
 	pt_index = (vaddr >> 12) & 0x1FF;
 
-	pml4 = (u64 *)(pmap_get_cr3() & PTE_ADDR_MASK);
+	pml4 = (u64 *)batch->cr3;
+	if (pml4 == NULL) {
+		return;
+	}
 
 	pdpt = get_next_level_from(pml4, (u16)pml4_index, 1,
-	    flags);
+	    flags, batch);
 	if (pdpt == NULL) {
 		return;
 	}
 
 	pd = get_next_level_from(pdpt, (u16)pdpt_index, 1,
-	    flags);
+	    flags, batch);
 	if (pd == NULL) {
 		return;
 	}
@@ -397,9 +457,10 @@ pmap_enter(u64 vaddr, u64 paddr, u64 flags)
 		    == NULL) {
 			return;
 		}
+		pmap_changed(batch, vaddr, pde, TLB_FULL);
 	}
 
-	pt = get_next_level_from(pd, (u16)pd_index, 1, flags);
+	pt = get_next_level_from(pd, (u16)pd_index, 1, flags, batch);
 	if (pt == NULL) {
 		return;
 	}
@@ -410,20 +471,34 @@ pmap_enter(u64 vaddr, u64 paddr, u64 flags)
 	    (pte & PTE_ADDR_MASK) == (paddr & PTE_ADDR_MASK)) {
 		flags |= pte & PTE_PMAP_REF;
 	}
-	ptv[pt_index] = (paddr & PTE_ADDR_MASK) |
+	paddr = (paddr & PTE_ADDR_MASK) |
 	    (flags & PTE_FLAGS_MASK) | PTE_PRESENT;
-
-	pmap_invlpg(vaddr);
+	if (pte != paddr) {
+		ptv[pt_index] = paddr;
+		pmap_changed(batch, vaddr, pte | paddr, 0);
+	}
 }
 
 void
 pmap_remove(u64 vaddr)
+{
+	tlb_batch_t	batch;
+
+	tlb_batch_init(&batch, pmap_get_cr3());
+	pmap_remove_batch(&batch, vaddr);
+	tlb_batch_flush(&batch);
+}
+
+void
+pmap_remove_batch(tlb_batch_t *batch, u64 vaddr)
 {
 	u64	*pml4;
 	u64	*pdpt;
 	u64	*pd;
 	u64	*pt;
 	u64	*ptv;
+	u64	*pdv;
+	u64	pde, pte;
 	u64	pml4_index;
 	u64	pdpt_index;
 	u64	pd_index;
@@ -434,26 +509,41 @@ pmap_remove(u64 vaddr)
 	pd_index = (vaddr >> 21) & 0x1FF;
 	pt_index = (vaddr >> 12) & 0x1FF;
 
-	pml4 = (u64 *)(pmap_get_cr3() & PTE_ADDR_MASK);
+	pml4 = (u64 *)batch->cr3;
+	if (pml4 == NULL) {
+		return;
+	}
 
-	pdpt = get_next_level_from(pml4, (u16)pml4_index, 0, 0);
+	pdpt = get_next_level_from(pml4, (u16)pml4_index, 0, 0, NULL);
 	if (pdpt == NULL) {
 		return;
 	}
 
-	pd = get_next_level_from(pdpt, (u16)pdpt_index, 0, 0);
+	pd = get_next_level_from(pdpt, (u16)pdpt_index, 0, 0, NULL);
 	if (pd == NULL) {
 		return;
 	}
 
-	pt = get_next_level_from(pd, (u16)pd_index, 0, 0);
+	pdv = pmap_table_ptr((u64)pd);
+	pde = pdv[pd_index];
+	if ((pde & (PTE_PRESENT | PTE_HUGE)) ==
+	    (PTE_PRESENT | PTE_HUGE)) {
+		if (split_huge_pde(pd, (u16)pd_index, pde) == NULL) {
+			return;
+		}
+		pmap_changed(batch, vaddr, pde, TLB_FULL);
+	}
+	pt = get_next_level_from(pd, (u16)pd_index, 0, 0, NULL);
 	if (pt == NULL) {
 		return;
 	}
 
 	ptv = pmap_table_ptr((u64)pt);
-	ptv[pt_index] = 0;
-	pmap_invlpg(vaddr);
+	pte = ptv[pt_index];
+	if ((pte & PTE_PRESENT) != 0) {
+		ptv[pt_index] = 0;
+		pmap_changed(batch, vaddr, pte, 0);
+	}
 }
 
 void *
@@ -469,9 +559,11 @@ pmap_direct_map(u64 paddr, u64 size)
 static void *
 pmap_map_range(u64 paddr, u64 size, u64 cache_flags)
 {
-	u64	end, last, page;
+	tlb_batch_t	batch;
+	u64	end, last, page, flags;
 
-	if (size == 0 || paddr > ~0ULL - size) {
+	if (size == 0 || paddr >= PMAP_DMAP_SIZE ||
+	    size > PMAP_DMAP_SIZE - paddr) {
 		return (NULL);
 	}
 	last = paddr + size - 1;
@@ -479,10 +571,21 @@ pmap_map_range(u64 paddr, u64 size, u64 cache_flags)
 		return (NULL);
 	}
 	end = (last + PAGE_SIZE) & ~((u64)PAGE_SIZE - 1);
+	tlb_batch_init(&batch, pmap_kernel_cr3());
 	for (page = paddr & ~((u64)PAGE_SIZE - 1); page < end;
 	    page += PAGE_SIZE) {
-		pmap_enter(DMAP_BASE + page, page, PTE_RW | cache_flags);
+		pmap_enter_batch(&batch, DMAP_BASE + page, page,
+		    PTE_RW | cache_flags);
+		flags = pmap_extract_flags_in(batch.cr3, DMAP_BASE + page);
+		if (pmap_extract_in(batch.cr3, DMAP_BASE + page) != page ||
+		    (flags & (PTE_PRESENT | PTE_RW | PTE_PAT |
+		    PMAP_CACHE_UC)) !=
+		    (PTE_PRESENT | PTE_RW | cache_flags)) {
+			tlb_batch_flush(&batch);
+			return (NULL);
+		}
 	}
+	tlb_batch_flush(&batch);
 	return ((void *)(DMAP_BASE + paddr));
 }
 
@@ -504,6 +607,12 @@ pmap_map_framebuffer(u64 paddr, u64 size)
 u64
 pmap_extract(u64 vaddr)
 {
+	return (pmap_extract_in(pmap_get_cr3(), vaddr));
+}
+
+u64
+pmap_extract_in(u64 cr3, u64 vaddr)
+{
 	u64	*pml4;
 	u64	*pdpt;
 	u64	*pd;
@@ -523,7 +632,10 @@ pmap_extract(u64 vaddr)
 	pd_index = (vaddr >> 21) & 0x1FF;
 	pt_index = (vaddr >> 12) & 0x1FF;
 
-	pml4 = pmap_table_ptr(pmap_get_cr3());
+	if ((cr3 & PTE_ADDR_MASK) == 0) {
+		return (0);
+	}
+	pml4 = pmap_table_ptr(cr3);
 
 	pml4e = pml4[pml4_index];
 	if (!(pml4e & PTE_PRESENT)) {
@@ -537,7 +649,7 @@ pmap_extract(u64 vaddr)
 	}
 
 	if (pdpte & PTE_HUGE) {
-		return ((pdpte & PTE_ADDR_MASK) +
+		return ((pdpte & PTE_ADDR_MASK & ~((1ULL << 30) - 1)) +
 		    (vaddr & 0x3FFFFFFF));
 	}
 
@@ -548,7 +660,7 @@ pmap_extract(u64 vaddr)
 	}
 
 	if (pde & PTE_HUGE) {
-		return ((pde & PTE_ADDR_MASK) +
+		return ((pde & PTE_ADDR_MASK & ~((1ULL << 21) - 1)) +
 		    (vaddr & 0x1FFFFF));
 	}
 
@@ -564,44 +676,11 @@ pmap_extract(u64 vaddr)
 void
 pmap_enter_in(u64 *pml4, u64 vaddr, u64 paddr, u64 flags)
 {
-	u64	*pdpt;
-	u64	*pd;
-	u64	*pt;
-	u64	*ptv;
-	u64	pml4_index;
-	u64	pdpt_index;
-	u64	pd_index;
-	u64	pt_index;
+	tlb_batch_t	batch;
 
-	if (pml4 == NULL) {
-		return;
-	}
-
-	pml4_index = (vaddr >> 39) & 0x1FF;
-	pdpt_index = (vaddr >> 30) & 0x1FF;
-	pd_index = (vaddr >> 21) & 0x1FF;
-	pt_index = (vaddr >> 12) & 0x1FF;
-
-	pdpt = get_next_level_from(pml4, (u16)pml4_index, 1,
-	    flags);
-	if (pdpt == NULL) {
-		return;
-	}
-
-	pd = get_next_level_from(pdpt, (u16)pdpt_index, 1,
-	    flags);
-	if (pd == NULL) {
-		return;
-	}
-
-	pt = get_next_level_from(pd, (u16)pd_index, 1, flags);
-	if (pt == NULL) {
-		return;
-	}
-
-	ptv = pmap_table_ptr((u64)pt);
-	ptv[pt_index] = (paddr & PTE_ADDR_MASK) |
-	    (flags & PTE_FLAGS_MASK) | PTE_PRESENT;
+	tlb_batch_init(&batch, (u64)pml4);
+	pmap_enter_batch(&batch, vaddr, paddr, flags);
+	tlb_batch_flush(&batch);
 }
 
 u64
@@ -653,6 +732,12 @@ pmap_kernel_cr3(void)
 u64
 pmap_extract_flags(u64 vaddr)
 {
+	return (pmap_extract_flags_in(pmap_get_cr3(), vaddr));
+}
+
+u64
+pmap_extract_flags_in(u64 cr3, u64 vaddr)
+{
 	u64	*pml4;
 	u64	*pdpt;
 	u64	*pd;
@@ -671,7 +756,10 @@ pmap_extract_flags(u64 vaddr)
 	pd_index = (vaddr >> 21) & 0x1FF;
 	pt_index = (vaddr >> 12) & 0x1FF;
 
-	pml4 = pmap_table_ptr(pmap_get_cr3());
+	if ((cr3 & PTE_ADDR_MASK) == 0) {
+		return (0);
+	}
+	pml4 = pmap_table_ptr(cr3);
 
 	pml4e = pml4[pml4_index];
 	if (!(pml4e & PTE_PRESENT)) {
@@ -683,7 +771,8 @@ pmap_extract_flags(u64 vaddr)
 		return (0);
 	}
 	if (pdpte & PTE_HUGE) {
-		return (pdpte & PTE_FLAGS_MASK);
+		return ((pdpte & PTE_FLAGS_MASK & ~PTE_HUGE) |
+		    ((pdpte & (1ULL << 12)) != 0 ? PTE_PAT : 0));
 	}
 	pd = pmap_table_ptr(pdpte);
 	pde = pd[pd_index];
@@ -691,7 +780,8 @@ pmap_extract_flags(u64 vaddr)
 		return (0);
 	}
 	if (pde & PTE_HUGE) {
-		return (pde & PTE_FLAGS_MASK);
+		return ((pde & PTE_FLAGS_MASK & ~PTE_HUGE) |
+		    ((pde & (1ULL << 12)) != 0 ? PTE_PAT : 0));
 	}
 	pt = pmap_table_ptr(pde);
 	pte = pt[pt_index];
@@ -704,6 +794,7 @@ pmap_extract_flags(u64 vaddr)
 void
 pmap_clear_user_range(u64 start, u64 end)
 {
+	tlb_batch_t	batch;
 	u64	*pml4;
 	u64	*pdpt;
 	u64	*pd;
@@ -723,6 +814,7 @@ pmap_clear_user_range(u64 start, u64 end)
 		return;
 	}
 
+	tlb_batch_init(&batch, pmap_get_cr3());
 	vaddr = start & ~(PAGE_SIZE - 1);
 	for (; vaddr < end; vaddr += PAGE_SIZE) {
 		pml4_index = (vaddr >> 39) & 0x1FF;
@@ -757,6 +849,7 @@ pmap_clear_user_range(u64 start, u64 end)
 			    pde & PTE_FLAGS_MASK) == NULL) {
 				continue;
 			}
+			pmap_changed(&batch, vaddr, pde, TLB_FULL);
 			pde = pd[pd_index];
 			if (!(pde & PTE_PRESENT) ||
 			    (pde & PTE_HUGE)) {
@@ -770,15 +863,17 @@ pmap_clear_user_range(u64 start, u64 end)
 			continue;
 		}
 		if (*pte_ptr & PTE_USER) {
+			pmap_changed(&batch, vaddr, *pte_ptr, 0);
 			*pte_ptr &= ~PTE_USER;
-			pmap_invlpg(vaddr);
 		}
 	}
+	tlb_batch_flush(&batch);
 }
 
 static int
 pmap_share_user_pages_cow(u64 *dst_pml4, u64 *src_pml4)
 {
+	tlb_batch_t	batch;
 	u64	*src_pml4v;
 	u64	*dst_pml4v;
 	u64	*src_pdpt;
@@ -808,6 +903,7 @@ pmap_share_user_pages_cow(u64 *dst_pml4, u64 *src_pml4)
 	u64	k;
 	u64	l;
 
+	tlb_batch_init(&batch, (u64)src_pml4);
 	src_pml4v = pmap_table_ptr((u64)src_pml4);
 	dst_pml4v = pmap_table_ptr((u64)dst_pml4);
 	for (i = 0; i < 512; i++) {
@@ -824,7 +920,7 @@ pmap_share_user_pages_cow(u64 *dst_pml4, u64 *src_pml4)
 		src_pdptv = pmap_table_ptr((u64)src_pdpt);
 		dst_pdpt = pmap_alloc_table();
 		if (dst_pdpt == NULL) {
-			return (-1);
+			goto fail;
 		}
 		dst_pdptv = pmap_table_ptr((u64)dst_pdpt);
 		pml4_flags = pml4e & PTE_FLAGS_MASK;
@@ -843,7 +939,7 @@ pmap_share_user_pages_cow(u64 *dst_pml4, u64 *src_pml4)
 				}
 				printk("[PMAP] 1GB huge not "
 				    "supported in clone\n");
-				return (-1);
+				goto fail;
 			}
 			if (!(pdpte & PTE_USER)) {
 				dst_pdptv[j] = pdpte;
@@ -854,7 +950,7 @@ pmap_share_user_pages_cow(u64 *dst_pml4, u64 *src_pml4)
 			src_pdv = pmap_table_ptr((u64)src_pd);
 			dst_pd = pmap_alloc_table();
 			if (dst_pd == NULL) {
-				return (-1);
+				goto fail;
 			}
 			dst_pdv = pmap_table_ptr((u64)dst_pd);
 			pdpt_flags = pdpte & PTE_FLAGS_MASK;
@@ -875,8 +971,12 @@ pmap_share_user_pages_cow(u64 *dst_pml4, u64 *src_pml4)
 					    (u16)k,
 					    pde & PTE_FLAGS_MASK)
 					    == NULL) {
-						return (-1);
+						goto fail;
 					}
+					vaddr = (i << 39) | (j << 30) |
+					    (k << 21);
+					pmap_changed(&batch, vaddr, pde,
+					    TLB_FULL);
 					pde = src_pdv[k];
 					if (!(pde & PTE_PRESENT) ||
 					    (pde & PTE_HUGE)) {
@@ -893,7 +993,7 @@ pmap_share_user_pages_cow(u64 *dst_pml4, u64 *src_pml4)
 				src_ptv = pmap_table_ptr((u64)src_pt);
 				dst_pt = pmap_alloc_table();
 				if (dst_pt == NULL) {
-					return (-1);
+					goto fail;
 				}
 				dst_ptv = pmap_table_ptr((u64)dst_pt);
 				pd_flags = pde & PTE_FLAGS_MASK;
@@ -931,13 +1031,22 @@ pmap_share_user_pages_cow(u64 *dst_pml4, u64 *src_pml4)
 					    (j << 30) |
 					    (k << 21) |
 					    (l << 12);
-					pmap_invlpg(vaddr);
+					if ((pte & PTE_FLAGS_MASK) !=
+					    ro_flags) {
+						pmap_changed(&batch, vaddr,
+						    pte, 0);
+					}
 				}
 			}
 		}
 	}
 
+	tlb_batch_flush(&batch);
 	return (0);
+fail:
+	/* Partially protected source mappings also need a completed flush. */
+	tlb_batch_flush(&batch);
+	return (-1);
 }
 
 u64
@@ -989,6 +1098,7 @@ pmap_destroy(u64 cr3)
 	    (g_kernel_cr3 & PTE_ADDR_MASK)) {
 		return;
 	}
+	pmap_assert_inactive(cr3);
 
 	pml4v = pmap_table_ptr((u64)pml4);
 	for (i = 0; i < 512; i++) {
@@ -1088,6 +1198,7 @@ pmap_destroy_page_tables_only(u64 cr3)
 	    (g_kernel_cr3 & PTE_ADDR_MASK)) {
 		return;
 	}
+	pmap_assert_inactive(cr3);
 
 	pml4v = pmap_table_ptr((u64)pml4);
 	for (i = 0; i < 512; i++) {

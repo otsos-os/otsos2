@@ -977,7 +977,7 @@ process_yield(void)
 static void
 process_teardown_resources(process_t *proc)
 {
-	u64		old_cr3;
+	u32		active;
 	int		expected;
 
 	if (proc == NULL || proc->resources_released) {
@@ -999,14 +999,14 @@ process_teardown_resources(process_t *proc)
 		return;
 	}
 	if (proc->owns_address_space && proc->cr3 != 0) {
-		old_cr3 = pmap_get_cr3();
-		if (old_cr3 == proc->cr3) {
-			vm_map_free_all(&proc->vm_map);
+		active = tlb_active_cpus(proc->cr3);
+		if ((active & ~(1U << pcpu_id())) != 0) {
+			return;
+		}
+		vm_map_free_all_in(&proc->vm_map, proc->cr3);
+		if ((pmap_get_cr3() & PTE_ADDR_MASK) ==
+		    (proc->cr3 & PTE_ADDR_MASK)) {
 			pmap_load(pmap_kernel_cr3());
-		} else {
-			pmap_load(proc->cr3);
-			vm_map_free_all(&proc->vm_map);
-			pmap_load(old_cr3);
 		}
 		pmap_destroy(proc->cr3);
 		proc->cr3 = 0;

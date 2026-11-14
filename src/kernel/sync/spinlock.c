@@ -64,6 +64,7 @@ $space %export spin_deadlock_spins
 #include <kernel/panic.h>
 #include <kernel/smp/pcpu.h>
 #include <kernel/sync/sync.h>
+#include <mm/vm/tlb.h>
 
 #define	SPIN_DEADLOCK_SPINS	200000000UL
 
@@ -143,6 +144,7 @@ spin_lock(spin_t *sp)
 	while (__atomic_exchange_n(&sp->lock, 1, __ATOMIC_ACQUIRE) != 0) {
 		sp->contested++;
 		do {
+			tlb_poll();
 			__asm__ volatile("pause");
 			spins++;
 			if (spin_deadlock_spins != 0 &&

@@ -87,9 +87,10 @@ ioapic_discover_cb(acpi_madt_entry_header_t *entry, void *arg)
 	}
 	madt_ioapic = (acpi_madt_io_apic_t *)entry;
 	ioapic = &ioapics[ctx->count];
-	vaddr = APIC_MMIO_VBASE + madt_ioapic->io_apic_address;
-	pmap_enter(vaddr, madt_ioapic->io_apic_address,
-	    PTE_RW | PTE_PCD | PTE_PWT);
+	vaddr = (u64)pmap_map_mmio(madt_ioapic->io_apic_address, PAGE_SIZE);
+	if (vaddr == 0) {
+		return;
+	}
 	ioapic->base = vaddr;
 	ioapic->gsi_base = madt_ioapic->global_system_interrupt_base;
 	ioapic->id = madt_ioapic->io_apic_id;

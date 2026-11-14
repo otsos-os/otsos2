@@ -36,6 +36,8 @@ $define %func vm_map_insert_locked as function with args vm_map_t *,
 	u64, u64, u32, u32, u32, vm_object_t *, u64
 $define %func vm_map_entry_remove_locked as procedure with args vm_map_t *,
 	vm_map_entry_t *
+$define %func vm_map_entry_remove_in as procedure with args vm_map_t *,
+	vm_map_entry_t *, u64
 $define %func vm_map_entry_destroy as procedure with args vm_map_entry_t *
 $define %func vm_map_entry_list_destroy as procedure with args vm_map_entry_t *
 $define %func vm_map_module_init as procedure with args void
@@ -63,7 +65,11 @@ $define %func vm_map_lookup as function with args vm_map_t *, u64
 $define %func vm_map_reference_object as function with args vm_map_t *, u64,
 	u64, u64 *, u32 *
 $define %func vm_map_free_all as procedure with args vm_map_t *
-$define %func vm_map_unmap_page as procedure with args vm_map_entry_t *, u64
+$define %func vm_map_free_all_in as procedure with args vm_map_t *, u64
+$define %type vm_unmap_batch_t as translations and deferred page references
+$define %func vm_map_unmap_flush as procedure with args vm_unmap_batch_t *
+$define %func vm_map_unmap_page as procedure with args vm_map_entry_t *,
+	u64, vm_unmap_batch_t *
 $define %func vm_map_unmap_pages as procedure with args vm_map_t *, u64, u64
 $define %func vm_map_fork as function with args vm_map_t *, vm_map_t *
 $define %func vm_map_fault as function with args vm_map_t *, u64, u64
@@ -83,7 +89,7 @@ $space %internal vm_map_lookup_locked, vm_map_range_free_locked
 $space %internal vm_map_clip_locked, vm_map_find_free_locked
 $space %internal vm_map_insert_locked, vm_map_entry_destroy
 $space %internal vm_map_entry_remove_locked, vm_map_entry_list_destroy
-$space %internal vm_map_unmap_page
+$space %internal vm_map_entry_remove_in, vm_map_unmap_page, vm_map_unmap_flush
 $space %export vm_map_module_init, vm_map_init, vm_map_create, vm_map_destroy
 $space %export vm_map_first, vm_map_next, vm_map_entry_count
 $space %export vm_map_hint_get, vm_map_hint_set
@@ -94,6 +100,7 @@ $space %export vm_map_remove, vm_map_remove_range
 $space %export vm_map_relocate, vm_map_lookup, vm_map_free_all
 $space %export vm_map_reference_object
 $space %export vm_map_unmap_pages
+$space %export vm_map_free_all_in
 $space %export vm_map_fork, vm_map_fault, vm_cow_fault
 
 */
@@ -695,31 +702,63 @@ vm_map_insert_locked(vm_map_t *map, u64 start, u64 end, u32 prot,
 	return (0);
 }
 
+typedef struct vm_unmap_batch {
+	tlb_batch_t	tlb;
+	u64		pages[TLB_MAX_PAGES];
+	u32		count;
+} vm_unmap_batch_t;
+
 static void
-vm_map_unmap_page(vm_map_entry_t *entry, u64 va)
+vm_map_unmap_flush(vm_unmap_batch_t *batch)
+{
+	u32	i;
+
+	tlb_batch_flush(&batch->tlb);
+	for (i = 0; i < batch->count; i++) {
+		vm_page_free_phys(batch->pages[i]);
+	}
+	batch->count = 0;
+}
+
+static void
+vm_map_unmap_page(vm_map_entry_t *entry, u64 va, vm_unmap_batch_t *batch)
 {
 	u64	phys, flags;
 
-	phys = pmap_extract(va);
-	flags = pmap_extract_flags(va);
-	pmap_remove(va);
+	phys = pmap_extract_in(batch->tlb.cr3, va);
+	flags = pmap_extract_flags_in(batch->tlb.cr3, va);
+	pmap_remove_batch(&batch->tlb, va);
 	if (phys != 0 && (entry == NULL || entry->object == NULL ||
-	    (flags & PTE_PMAP_REF) != 0)) {
-		vm_page_free_phys(phys);
+	    (flags & PTE_PMAP_REF) != 0) &&
+	    pmap_extract_in(batch->tlb.cr3, va) == 0) {
+		batch->pages[batch->count++] = phys;
+		if (batch->count == TLB_MAX_PAGES) {
+			vm_map_unmap_flush(batch);
+		}
 	}
+}
+
+static void
+vm_map_entry_remove_in(vm_map_t *map, vm_map_entry_t *entry, u64 cr3)
+{
+	vm_unmap_batch_t	batch;
+	u64	va;
+
+	spin_assert_owned(&map->spin, "vm_map_entry_remove_locked");
+	tlb_batch_init(&batch.tlb, cr3);
+	batch.count = 0;
+	/* Remove translations before making the virtual range reusable. */
+	for (va = entry->start; va < entry->end; va += VM_MAP_PAGE_SIZE) {
+		vm_map_unmap_page(entry, va, &batch);
+	}
+	vm_map_unmap_flush(&batch);
+	vm_map_unlink(map, entry);
 }
 
 static void
 vm_map_entry_remove_locked(vm_map_t *map, vm_map_entry_t *entry)
 {
-	u64	va;
-
-	spin_assert_owned(&map->spin, "vm_map_entry_remove_locked");
-	/* Remove translations before making the virtual range reusable. */
-	for (va = entry->start; va < entry->end; va += VM_MAP_PAGE_SIZE) {
-		vm_map_unmap_page(entry, va);
-	}
-	vm_map_unlink(map, entry);
+	vm_map_entry_remove_in(map, entry, pmap_get_cr3());
 }
 
 static void
@@ -909,6 +948,7 @@ vm_map_clip_range(vm_map_t *map, u64 start, u64 end)
 int
 vm_map_protect(vm_map_t *map, u64 start, u64 end, u32 prot)
 {
+	tlb_batch_t	batch;
 	vm_map_entry_t	*entry;
 	u64		va, phys, flags, index;
 	u64		pflags;
@@ -938,6 +978,7 @@ vm_map_protect(vm_map_t *map, u64 start, u64 end, u32 prot)
 		spin_unlock(&map->spin);
 		return (-1);
 	}
+	tlb_batch_init(&batch, pmap_get_cr3());
 	for (va = start; va < end; va += VM_MAP_PAGE_SIZE) {
 		entry = vm_map_lookup_locked(map, va);
 		if (entry != NULL) {
@@ -963,8 +1004,9 @@ vm_map_protect(vm_map_t *map, u64 start, u64 end, u32 prot)
 		if ((flags & PTE_RW) != 0 && cow) {
 			flags = (flags & ~(u64)PTE_RW) | PTE_COW;
 		}
-		pmap_enter(va, phys, flags);
+		pmap_enter_batch(&batch, va, phys, flags);
 	}
+	tlb_batch_flush(&batch);
 	spin_unlock(&map->spin);
 	return (0);
 }
@@ -1168,6 +1210,7 @@ vm_map_reference_object(vm_map_t *map, u64 addr, u64 length,
 void
 vm_map_unmap_pages(vm_map_t *map, u64 start, u64 end)
 {
+	vm_unmap_batch_t	batch;
 	vm_map_entry_t	*entry;
 	u64		va;
 
@@ -1175,15 +1218,24 @@ vm_map_unmap_pages(vm_map_t *map, u64 start, u64 end)
 		return;
 	}
 	spin_lock(&map->spin);
+	tlb_batch_init(&batch.tlb, pmap_get_cr3());
+	batch.count = 0;
 	for (va = start; va < end; va += VM_MAP_PAGE_SIZE) {
 		entry = vm_map_lookup_locked(map, va);
-		vm_map_unmap_page(entry, va);
+		vm_map_unmap_page(entry, va, &batch);
 	}
+	vm_map_unmap_flush(&batch);
 	spin_unlock(&map->spin);
 }
 
 void
 vm_map_free_all(vm_map_t *map)
+{
+	vm_map_free_all_in(map, pmap_get_cr3());
+}
+
+void
+vm_map_free_all_in(vm_map_t *map, u64 cr3)
 {
 	vm_map_entry_t	*entry, *list;
 
@@ -1193,7 +1245,7 @@ vm_map_free_all(vm_map_t *map)
 	list = NULL;
 	spin_lock(&map->spin);
 	while ((entry = map->head) != NULL) {
-		vm_map_entry_remove_locked(map, entry);
+		vm_map_entry_remove_in(map, entry, cr3);
 		entry->next = list;
 		list = entry;
 	}
@@ -1432,8 +1484,12 @@ vm_cow_fault(u64 addr, u64 err_code)
 		}
 		memcpy((void *)(new_phys + DMAP_BASE),
 		    (void *)((phys & ~0xFFFULL) + DMAP_BASE), VM_MAP_PAGE_SIZE);
-		vm_page_free_phys(phys);
 		pmap_enter(page_va, new_phys, new_flags);
+		if (pmap_extract(page_va) != new_phys) {
+			vm_page_free_phys(new_phys);
+			return (-1);
+		}
+		vm_page_free_phys(phys);
 	} else {
 		pmap_enter(page_va, phys, new_flags);
 	}

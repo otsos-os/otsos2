@@ -50,6 +50,8 @@ extern smp_lock
 extern smp_unlock
 extern scheduler_return_frame
 extern scheduler_interrupt_enter
+extern tlb_ipi_vector
+extern tlb_ipi
 
 ; registers_t follows the 15 saved registers below (8 bytes each).
 %define SAVED_INT_NO 120
@@ -164,6 +166,9 @@ irq_common:
     push r13
     push r14
     push r15
+    mov eax, [rel tlb_ipi_vector]
+    cmp [rsp + SAVED_INT_NO], rax
+    je .tlb_interrupt
     call scheduler_interrupt_enter
     call smp_lock
 
@@ -173,6 +178,11 @@ irq_common:
     PREPARE_RETURN_STACK
     call smp_unlock
 
+    RETURN_TO_INTERRUPTED
+
+.tlb_interrupt:
+    call tlb_ipi
+    call scheduler_interrupt_enter
     RETURN_TO_INTERRUPTED
 
 ; Exceptions 0-31

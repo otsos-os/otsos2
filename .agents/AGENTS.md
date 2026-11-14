@@ -84,6 +84,7 @@ Monolithic kernel with the following rough layers:
   `vm_pager.c` consume that stack and must not reintroduce an allocator beneath it.
   `vm_object` stores owned pages in a four-level radix tree; `vm_map` is a
   standalone RB-tree-backed address space
+  Common TLB management lives in `mm/vm/tlb.*`.
 - `mm/dma/` — the single kernel DMA framework inspired by FreeBSD `bus_dma(9)`
 - `drivers/` — storage, filesystem, video, keyboard, timer, ACPI, power, PCI,
   watchdog, PMU. Early serial console setup goes through `console_early_init()`;

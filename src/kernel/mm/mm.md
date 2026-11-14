@@ -12,6 +12,7 @@ mm/
   uma.h/.c          — UMA zone (slab) allocator with type tracking
   vm/
     pmap.h/.c       — physical-to-virtual mapping (x86_64 page tables)
+    tlb.h/.c        — common local and SMP TLB management
     vm_page.h/.c    — physical page frame allocator
     vm_map.h/.c     — virtual memory map (per-process VMA tracking)
     vm_object.h/.c  — VM objects (anonymous / file-backed memory)
@@ -66,12 +67,41 @@ x86_64 four-level page table operations. Moved from `kernel/mmu.c`.
   the existing 64-GiB kernel direct map; does not allocate, modify page tables
   or change cache attributes. Firmware table readers use this general API.
 - `pmap_create()` — create new address space (copies kernel mappings)
-- `pmap_clone(src_cr3)` — deep-copy user space (for fork)
+- `pmap_clone(src_cr3)` — clone user mappings with copy-on-write (for fork)
 - `pmap_destroy(cr3)` — free all user pages and page tables
 - `pmap_clear_user_range(start, end)` — strip USER bit from kernel pages
 
 Backward-compatible aliases: `mmu_init`, `mmu_map_page`, `mmu_unmap_page`,
 `mmu_virt_to_phys`, etc.
+
+### vm/tlb — Common TLB Management
+
+`tlb.c` owns runtime CR3 writes, local invalidations and synchronous SMP
+shootdowns. `pmap_load()` calls `tlb_activate()`, which records each CPU's
+active root and avoids reloading an unchanged CR3. Explicit local flushes
+use `tlb_flush_local()`, including global entries when CR4.PGE is enabled.
+
+`tlb_invalidate(cr3, start, end, flags)` completes before returning.
+User changes target online CPUs using that root; shared kernel and global
+changes target all online CPUs. Small ranges use INVLPG; ranges above
+`TLB_MAX_PAGES` or structural changes flush the context. PCID is disabled,
+so activating an inactive root flushes its old user translations.
+
+The IRQ core reserves an IPI vector before AP startup. Its handler bypasses
+the BKL and acknowledges only after invalidating. `tlb_poll()` also handles
+requests while CPUs wait for the BKL, spin mutexes or the TLB interlock with
+IRQs disabled. Switching roots and selecting targets share that interlock.
+
+`tlb_batch_init/add/flush()` combines updates from `pmap_enter_batch()` and
+`pmap_remove_batch()`. COW, protection changes, mremap, MMIO and framebuffer
+mapping use batches; flush before sleeping, switching CR3 or freeing pages.
+VM unmapping retains physical references until remote completion. Existing
+VM-map and process lifetime locks still protect page-table ownership.
+
+`pmap_extract_in()` and `vm_map_free_all_in()` access a supplied root without
+temporary CR3 switches. Teardown waits for peers to leave; destruction
+requires an inactive root. Exec retains its old image and returns EBUSY
+for live siblings or active peers. Runtime validation remains pending.
 
 ### vm/vm_page — Physical Page Allocator
 

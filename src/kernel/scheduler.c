@@ -657,8 +657,7 @@ scheduler_switch(registers_t *regs, int voluntary)
 		thread_unlock();
 		spin_unlock(&sched_spin);
 		trace_sched_switch(current, next, TRACE_SCHED_SLEEP, regs);
-		if (next->proc && next->proc->cr3 != 0 &&
-		    next->proc->cr3 != pmap_get_cr3()) {
+		if (next->proc && next->proc->cr3 != 0) {
 			pmap_load(next->proc->cr3);
 		}
 		thread_load_context(next, regs);
@@ -711,8 +710,7 @@ scheduler_switch(registers_t *regs, int voluntary)
 	thread_unlock();
 	spin_unlock(&sched_spin);
 	trace_sched_switch(current, next, trace_reason, regs);
-	if (next->proc && next->proc->cr3 != 0 &&
-	    next->proc->cr3 != pmap_get_cr3()) {
+	if (next->proc && next->proc->cr3 != 0) {
 		pmap_load(next->proc->cr3);
 	}
 

@@ -33,7 +33,6 @@ $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
 $define %type i6300esb_priv_t as struct with mmio/io mode, base addr, size
 
-$define %func i6300esb_mmio_map as procedure with args u64, u64
 $define %func i6300esb_write as procedure with args i6300esb_priv_t *, u16, u32
 $define %func i6300esb_read as function with args i6300esb_priv_t *, u16
 $define %func i6300esb_set_timeout as function with args watchdog_device_t *, u32
@@ -47,7 +46,7 @@ $define %func watchdog_i6300esb_init as function with args void
 
 /* !SPACE!
 
-$space %internal i6300esb_mmio_map, i6300esb_write, i6300esb_read
+$space %internal i6300esb_write, i6300esb_read
 $space %internal i6300esb_set_timeout, i6300esb_start
 $space %internal i6300esb_stop, i6300esb_ping, i6300esb_probe
 $space %export watchdog_i6300esb_init
@@ -77,24 +76,6 @@ typedef struct i6300esb_priv {
 } i6300esb_priv_t;
 
 static i6300esb_priv_t	i6300esb_priv;
-
-static void
-i6300esb_mmio_map(u64 base, u64 size)
-{
-	u64	start, end, addr;
-
-	if (size == 0) {
-		size = PAGE_SIZE;
-	}
-
-	start = base & ~(PAGE_SIZE - 1);
-	end = (base + size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-
-	for (addr = start; addr < end; addr += PAGE_SIZE) {
-		pmap_enter(DMAP_BASE + addr, addr,
-		    PTE_RW | PTE_PCD | PTE_PWT);
-	}
-}
 
 static void
 i6300esb_write(i6300esb_priv_t *priv, u16 offset, u32 value)
@@ -230,11 +211,12 @@ i6300esb_probe(pci_device_t *dev, const pci_match_t *match)
 	} else {
 		pci_enable_memory_space(dev);
 		i6300esb_priv.use_mmio = 1;
-		/* Access MMIO through the direct map (see i6300esb_mmio_map). */
-		i6300esb_priv.mmio_base =
-		    (volatile u32 *)((u64)bar0.base + DMAP_BASE);
 		i6300esb_priv.mmio_size = bar0.size;
-		i6300esb_mmio_map(bar0.base, bar0.size);
+		i6300esb_priv.mmio_base = pmap_map_mmio(bar0.base,
+		    bar0.size != 0 ? bar0.size : PAGE_SIZE);
+		if (i6300esb_priv.mmio_base == NULL) {
+			return (-1);
+		}
 	}
 	i6300esb_device.pci_dev = dev;
 

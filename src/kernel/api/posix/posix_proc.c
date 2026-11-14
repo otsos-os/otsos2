@@ -1813,8 +1813,16 @@ posix_execve(u64 path_u, u64 argv_u, u64 envp_u, u64 a4, u64 a5, u64 a6,
 	if (proc->owns_address_space && proc->cr3) {
 		u64	dead_cr3;
 
+		if (thread_count_alive(proc) > 1 ||
+		    (tlb_active_cpus(proc->cr3) & ~(1U << pcpu_id())) != 0) {
+			vm_map_free_all_in(&new_as.vm_map, new_cr3);
+			pmap_destroy(new_cr3);
+			process_image_release(image);
+			kmem_free(kpath);
+			return (-POSIX_EBUSY);
+		}
 		dead_cr3 = proc->cr3;
-		vm_map_free_all(&proc->vm_map);
+		vm_map_free_all_in(&proc->vm_map, dead_cr3);
 		pmap_load(new_cr3);
 		pmap_destroy(dead_cr3);
 	} else {

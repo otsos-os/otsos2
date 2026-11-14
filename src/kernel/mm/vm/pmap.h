@@ -5,6 +5,7 @@ $define %type u16 as 16 bit unsigned
 $define %type u32 as 32 bit unsigned
 $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
+$define %type tlb_batch_t as accumulated translations for one page table root
 
 $define %func pmap_init as procedure with args void
 $define %func pmap_is_initialized as function with args void
@@ -23,9 +24,13 @@ $define %func pmap_clone as function with args u64
 $define %func pmap_destroy as procedure with args u64
 $define %func pmap_destroy_page_tables_only as procedure with args u64
 $define %func pmap_enter_in as procedure with args u64 *, u64, u64, u64
+$define %func pmap_enter_batch as procedure with args tlb_batch_t *, u64,
+	u64, u64
+$define %func pmap_remove_batch as procedure with args tlb_batch_t *, u64
+$define %func pmap_extract_in as function with args u64, u64
+$define %func pmap_extract_flags_in as function with args u64, u64
 $define %func pmap_kernel_cr3 as function with args void
 $define %func pmap_clear_user_range as procedure with args u64, u64
-$define %func pmap_invlpg as procedure with args u64
 $define %func pmap_load as procedure with args u64
 $define %func pmap_get_cr3 as function with args void
 
@@ -37,7 +42,9 @@ $space %export pmap_init, pmap_is_initialized, pmap_enter, pmap_remove
 $space %export pmap_extract, pmap_extract_flags, pmap_create, pmap_clone
 $space %export pmap_destroy, pmap_destroy_page_tables_only, pmap_enter_in
 $space %export pmap_kernel_cr3, pmap_clear_user_range
-$space %export pmap_invlpg, pmap_load, pmap_get_cr3
+$space %export pmap_load, pmap_get_cr3
+$space %export pmap_enter_batch, pmap_remove_batch
+$space %export pmap_extract_in, pmap_extract_flags_in
 $space %export pmap_pat_init, pmap_pat_is_wc_available
 $space %export pmap_direct_map
 $space %export pmap_map_mmio, pmap_map_framebuffer, pmap_wc_fence
@@ -74,6 +81,7 @@ $space %export pmap_map_mmio, pmap_map_framebuffer, pmap_wc_fence
 #define PMAP_H
 
 #include <mlibc/mlibc.h>
+#include <mm/vm/tlb.h>
 
 #define PAGE_SIZE		4096
 
@@ -115,20 +123,21 @@ u64	pmap_clone(u64 src_cr3);
 void	pmap_destroy(u64 cr3);
 void	pmap_destroy_page_tables_only(u64 cr3);
 void	pmap_enter_in(u64 *pml4, u64 vaddr, u64 paddr, u64 flags);
+void
+pmap_enter_batch(tlb_batch_t *batch, u64 vaddr, u64 paddr, u64 flags);
+void
+pmap_remove_batch(tlb_batch_t *batch, u64 vaddr);
+u64
+pmap_extract_in(u64 cr3, u64 vaddr);
+u64
+pmap_extract_flags_in(u64 cr3, u64 vaddr);
 u64	pmap_kernel_cr3(void);
 void	pmap_clear_user_range(u64 start, u64 end);
 
 static inline void
-pmap_invlpg(u64 vaddr)
-{
-	__asm__ volatile("invlpg (%0)" : : "r"(vaddr) : "memory");
-}
-
-static inline void
 pmap_load(u64 pml4_addr)
 {
-	__asm__ volatile("mov %0, %%cr3" : : "r"(pml4_addr) :
-	    "memory");
+	tlb_activate(pml4_addr);
 }
 
 static inline u64

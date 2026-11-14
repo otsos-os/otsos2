@@ -181,18 +181,10 @@ $space %export virtio_hw_read_gpu_config
 static u64
 mmio_remap(u64 phys_base, u64 size)
 {
-	u64	phys_start, phys_end, vaddr, p;
-
 	if (size == 0) {
 		size = PAGE_SIZE;
 	}
-	phys_start = phys_base & ~((u64)PAGE_SIZE - 1);
-	phys_end = (phys_base + size + PAGE_SIZE - 1) & ~((u64)PAGE_SIZE - 1);
-	vaddr = MMIO_VBASE + phys_start;
-	for (p = phys_start; p < phys_end; p += PAGE_SIZE, vaddr += PAGE_SIZE) {
-		pmap_enter(vaddr, p, PTE_RW | PTE_PCD | PTE_PWT);
-	}
-	return (MMIO_VBASE + phys_base);
+	return ((u64)pmap_map_mmio(phys_base, size));
 }
 
 static u8

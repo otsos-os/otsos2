@@ -6,6 +6,7 @@ $define %type irq_handler_t as interrupt action callback
 $define %type irq_source_t as hardware interrupt identity
 
 $define %func irq_init as procedure with args void
+$define %func irq_reserve_ipi as function with args void
 $define %func irq_source_isa as function with args u32
 $define %func irq_source_gsi as function with args u32, u32
 $define %func irq_source_local as function with args u32
@@ -24,6 +25,7 @@ $define %func irq_vector_info as function with args u32, u32 *, u32 *
 /* !SPACE!
 
 $space %export irq_init, irq_source_isa, irq_source_gsi
+$space %export irq_reserve_ipi
 $space %export irq_source_local, irq_request, irq_release
 $space %export irq_source_msi, irq_source_msi_release
 $space %export irq_dispatch, irq_ioapic_online, irq_stats_dump
@@ -74,6 +76,8 @@ typedef struct irq_source {
 } irq_source_t;
 
 void		irq_init(void);
+int
+irq_reserve_ipi(void);
 irq_source_t	irq_source_isa(u32 isa_irq);
 irq_source_t	irq_source_gsi(u32 gsi, u32 flags);
 irq_source_t	irq_source_local(u32 vector);

@@ -154,7 +154,6 @@ lapic_init(void)
 {
 	u64	apic_msr;
 	u64	apic_phys;
-	u64	vaddr;
 	u32	svr;
 
 	apic_msr = lapic_rdmsr(IA32_APIC_BASE);
@@ -163,9 +162,10 @@ lapic_init(void)
 		lapic_wrmsr(IA32_APIC_BASE, apic_msr);
 	}
 	apic_phys = apic_msr & 0xFFFFF000ULL;
-	vaddr = APIC_MMIO_VBASE + apic_phys;
-	lapic_base = vaddr;
-	pmap_enter(vaddr, apic_phys, PTE_RW | PTE_PCD | PTE_PWT);
+	lapic_base = (u64)pmap_map_mmio(apic_phys, PAGE_SIZE);
+	if (lapic_base == 0) {
+		return (-1);
+	}
 
 	svr = lapic_read(LAPIC_SVR);
 	lapic_write(LAPIC_SVR, (svr & ~0xFFU) | 0xFF | LAPIC_SVR_ENABLE);

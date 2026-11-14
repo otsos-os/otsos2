@@ -5,6 +5,7 @@ $define %type irq_desc_t as allocated logical interrupt descriptor
 $define %type irq_source_t as hardware interrupt identity
 
 $define %func irq_vector_alloc as function with args void
+$define %func irq_reserve_ipi as function with args void
 $define %func irq_source_msi as function with args irq_source_t *
 $define %func irq_source_msi_release as procedure with args irq_source_t *
 $define %func irq_desc_find as function with args irq_source_t
@@ -24,6 +25,7 @@ $space %internal irq_vector_alloc, irq_vector_free, irq_desc_find
 $space %internal irq_desc_alloc, irq_route, irq_mask, irq_unmask, irq_eoi
 $space %internal irq_eoi_source, irq_eoi_orphan
 $space %export irq_init, irq_source_isa, irq_source_gsi
+$space %export irq_reserve_ipi
 $space %export irq_source_local, irq_request, irq_release
 $space %export irq_source_msi, irq_source_msi_release
 $space %export irq_dispatch, irq_ioapic_online, irq_stats_dump
@@ -249,6 +251,22 @@ int
 irq_vector_is_software(u32 vector)
 {
 	return (vector == IRQ_VECTOR_YIELD);
+}
+
+int
+irq_reserve_ipi(void)
+{
+	irq_source_t	source;
+	int		vector;
+
+	vector = irq_vector_alloc();
+	if (vector < 0) {
+		return (-1);
+	}
+	source = irq_source_local((u32)vector);
+	irq_vector_sources[vector] = source;
+	irq_vector_source_valid[vector] = 1;
+	return (vector);
 }
 
 int

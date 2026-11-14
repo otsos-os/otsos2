@@ -279,6 +279,7 @@ static s64
 posix_mremap_move(struct process *proc, vm_map_entry_t *vma, u64 old_addr,
     u64 old_length, u64 new_addr, u64 new_length)
 {
+	tlb_batch_t	batch;
 	u64	va;
 	u64	phys;
 	u64	pflags;
@@ -289,18 +290,20 @@ posix_mremap_move(struct process *proc, vm_map_entry_t *vma, u64 old_addr,
 		}
 	}
 
+	tlb_batch_init(&batch, proc->cr3);
 	for (va = new_addr; va < new_addr + new_length; va += PAGE_SIZE) {
-		pmap_remove(va);
+		pmap_remove_batch(&batch, va);
 	}
 
 	for (va = 0; va < old_length && va < new_length; va += PAGE_SIZE) {
 		phys = pmap_extract(old_addr + va);
 		pflags = pmap_extract_flags(old_addr + va);
 		if (phys != 0 && pflags != 0) {
-			pmap_enter(new_addr + va, phys, pflags);
+			pmap_enter_batch(&batch, new_addr + va, phys, pflags);
 		}
-		pmap_remove(old_addr + va);
+		pmap_remove_batch(&batch, old_addr + va);
 	}
+	tlb_batch_flush(&batch);
 	if (old_length > new_length) {
 		posix_unmap_pages(proc, old_addr + new_length,
 		    old_addr + old_length);
