@@ -38,6 +38,7 @@ $define %func rw_runlock as procedure with args rw_t *
 $define %func rw_wlock as procedure with args rw_t *
 $define %func rw_wunlock as procedure with args rw_t *
 $define %func rw_try_upgrade as function with args rw_t *
+$define %func rw_try_wlock as function with args rw_t *
 $define %func rw_downgrade as procedure with args rw_t *
 $define %func rw_wowned as function with args rw_t *
 
@@ -47,6 +48,7 @@ $define %func rw_wowned as function with args rw_t *
 
 $space %export rw_init, rw_rlock, rw_runlock, rw_wlock, rw_wunlock
 $space %export rw_try_upgrade, rw_downgrade, rw_wowned
+$space %export rw_try_wlock
 
 */
 
@@ -186,6 +188,21 @@ rw_wunlock(rw_t *rp)
 	if (wake_w != 0) {
 		proc_wakeup(&rp->wchan);
 	}
+}
+
+int
+rw_try_wlock(rw_t *rp)
+{
+	spin_lock(&rp->interlock);
+	if (rp->writer != 0 || rp->readers != 0 || rp->wwaiters != 0) {
+		spin_unlock(&rp->interlock);
+		return (0);
+	}
+	rp->writer = 1;
+	rp->wowner = thread_current();
+	spin_unlock(&rp->interlock);
+	witness_sleep_lock(rp->name, rp->level);
+	return (1);
 }
 
 int

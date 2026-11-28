@@ -38,6 +38,12 @@ $define %func disk_manager_init as procedure with args void
 $define %func disk_manager_is_initialized as function with args void
 $define %func disk_register as function with args disk_t *
 $define %func disk_unregister as function with args disk_t *
+$define %type disk_claim_t as exclusive mount or media-write ownership
+$define %func disk_claim as function with args disk_t *, disk_claim_t
+$define %func disk_unclaim as procedure with args disk_t *
+$define %func disk_pin as function with args disk_t *
+$define %func disk_unpin as procedure with args disk_t *
+$define %func disk_is_busy as function with args const disk_t *
 $define %func disk_get as function with args int
 $define %func disk_find as function with args const char *
 $define %func disk_count as function with args void
@@ -56,6 +62,7 @@ $const DISK_F_NO_FLUSH as flag marking a device with no volatile write cache
 
 $space %export disk_manager_init, disk_manager_is_initialized
 $space %export disk_register, disk_unregister
+$space %export disk_claim, disk_unclaim, disk_pin, disk_unpin, disk_is_busy
 $space %export disk_get, disk_find, disk_count
 $space %export disk_capacity_bytes, disk_dump
 
@@ -89,6 +96,12 @@ typedef struct disk_ops {
 	int	(*timeout)(struct disk *disk, struct bio *bio);
 } disk_ops_t;
 
+typedef enum {
+	DISK_CLAIM_NONE = 0,
+	DISK_CLAIM_MOUNT,
+	DISK_CLAIM_WRITE
+} disk_claim_t;
+
 typedef struct disk {
 	char			name[DISK_NAME_MAX];
 	char			model[DISK_MODEL_MAX];
@@ -103,7 +116,8 @@ typedef struct disk {
 	disk_type_t		type;
 	u32			flags;
 	int			index;
-	int			pad;
+	disk_claim_t		claim;
+	u32			pins;
 	u64			id;
 	u32			partition_index;
 } disk_t;
@@ -113,6 +127,11 @@ int	disk_manager_is_initialized(void);
 
 int	disk_register(disk_t *disk);
 int	disk_unregister(disk_t *disk);
+int	disk_claim(disk_t *disk, disk_claim_t claim);
+void	disk_unclaim(disk_t *disk);
+int	disk_pin(disk_t *disk);
+void	disk_unpin(disk_t *disk);
+int	disk_is_busy(const disk_t *disk);
 disk_t	*disk_get(int index);
 disk_t	*disk_find(const char *name);
 int	disk_count(void);

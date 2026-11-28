@@ -147,6 +147,7 @@ $space %export process_send_signal
 #include <kernel/interrupts/irq.h>
 #include <kernel/panic.h>
 #include <kernel/process.h>
+#include <kernel/drivers/fs/vfs/vfs.h>
 #include <kernel/scheduler.h>
 #include <kernel/signal.h>
 #include <kernel/thread.h>
@@ -1011,6 +1012,9 @@ process_teardown_resources(process_t *proc)
 		pmap_destroy(proc->cr3);
 		proc->cr3 = 0;
 		proc->owns_address_space = 0;
+	}
+	if (vfs_cleanup_process_mounts(proc) != 0) {
+		return;
 	}
 	vm_map_init(&proc->vm_map, 0, VM_MAP_STACK_END);
 	vm_map_hint_set(&proc->vm_map, MMAP_BASE);

@@ -28,7 +28,7 @@ $define %type dioc_u32 as 32 bit unsigned, from the compiler not from a libc
 $define %type dioc_u64 as 64 bit unsigned, from the compiler not from a libc
 $define %type char as 8 bit signed
 $define %type dioc_info_t as disk geometry and identity reported to userspace
-$define %type dioc_mkfs_chainfs_t as ChainFS format request
+$define %type dioc_mkfs_nsfs_t as NSFS format request
 $define %type dioc_mkfs_fat32_t as FAT32 format request
 $define %type dioc_gpt_add_t as GPT partition add request
 $define %type dioc_file_t as file transfer request with offset and total size
@@ -42,7 +42,7 @@ $const DIOC_MODEL_MAX as ceiling on a block device model string including termin
 
 /* !SPACE!
 
-$space %export dioc_info_t, dioc_mkfs_chainfs_t, dioc_mkfs_fat32_t
+$space %export dioc_info_t, dioc_mkfs_nsfs_t, dioc_mkfs_fat32_t
 $space %export dioc_gpt_add_t, dioc_file_t, dioc_bootinst_t
 
 */
@@ -62,25 +62,21 @@ typedef __UINT64_TYPE__	dioc_u64;
 #define	DIOC_GETINFO		0x4401
 #define	DIOC_FLUSH		0x4402
 #define	DIOC_RESCAN		0x4403
-#define	DIOC_MKFS_CHAINFS	0x4404
 #define	DIOC_GPT_INIT		0x4405
 #define	DIOC_GPT_ADD		0x4406
 #define	DIOC_GPT_COMMIT		0x4407
 #define	DIOC_MKFS_FAT32		0x4408
-#define	DIOC_CFS_WRITE		0x4409
-#define	DIOC_CFS_MKDIR		0x440A
-#define	DIOC_CFS_READ		0x440B
 #define	DIOC_FAT_WRITE		0x440C
 #define	DIOC_FAT_MKDIR		0x440D
-#define	DIOC_CFS_TRUNC		0x440E
 #define	DIOC_BOOTINST		0x440F
 #define	DIOC_PROBEFS		0x4410
+#define	DIOC_MKFS_NSFS		0x4411
 #define	DIOC_INFO_F_READONLY	0x0001
 #define	DIOC_INFO_F_NOFLUSH	0x0002
 #define	DIOC_INFO_F_SLICE	0x0004
-#define	DIOC_INFO_F_CHAINFS	0x0008
 #define	DIOC_INFO_F_FAT		0x0010
 #define	DIOC_INFO_F_ROOT	0x0020
+#define	DIOC_INFO_F_NSFS		0x0040
 #define	DIOC_PART_NAME_MAX	36
 #define	DIOC_PATH_MAX		128
 #define	DIOC_FILE_MAX		(16U * 1024U * 1024U)
@@ -107,11 +103,9 @@ typedef struct dioc_info {
 	dioc_u32	pad;
 } dioc_info_t;
 
-typedef struct dioc_mkfs_chainfs {
-	dioc_u32	max_files;
-	dioc_u32	pad;
+typedef struct dioc_mkfs_nsfs {
 	dioc_u64	total_blocks;
-} dioc_mkfs_chainfs_t;
+} dioc_mkfs_nsfs_t;
 
 typedef struct dioc_mkfs_fat32 {
 	char		label[12];

@@ -185,6 +185,12 @@ api_fs_listdir_at(const char *path, u32 offset, struct api_dirent *buf,
 			count = want;
 		}
 
+		if (!user_range_fault_in(buf + listed, count * sizeof(*buf),
+		    1)) {
+			kmem_free(entries);
+			vnode_release(vn);
+			return (-API_ERR_BAD_ADDR);
+		}
 		for (i = 0; i < count; i++) {
 			copy_dirent_to_user(&buf[listed + i], &entries[i]);
 		}

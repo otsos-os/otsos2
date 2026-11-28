@@ -515,6 +515,7 @@ thread_mark_dead(thread_t *td)
 	}
 	thread_runq_remove(td);
 	thread_unlock();
+	api_fs_transaction_cleanup(td);
 }
 
 int
@@ -1067,6 +1068,7 @@ thread_destroy(thread_t *td)
 	thread_unlock();
 	apc_flush_thread(td);
 	futex_thread_cleanup(td);
+	api_fs_transaction_cleanup(td);
 	thread_lock();
 	memset(td, 0, sizeof(thread_t));
 	td->apc_head = -1;
@@ -1112,6 +1114,7 @@ thread_exit(int code)
 		return;
 	}
 
+	api_fs_transaction_cleanup(td);
 	proc = td->proc;
 
 	printk("[THREAD] tid=%d (PID %d) exiting code=%d\n", td->tid,
@@ -1213,30 +1216,17 @@ thread_kill_all(process_t *proc)
 {
 	thread_t	*td, *next;
 
-	if (!proc) {
+	if (proc == NULL) {
 		return;
 	}
-
-	thread_lock();
-	td = proc->thread_list;
-	while (td) {
+	smp_lock();
+	for (td = proc->thread_list; td != NULL; td = next) {
 		next = td->next;
 		if (td != proc->cur_thread &&
-			thread_state_get(td) != PROC_STATE_TERMINATED) {
+		    thread_state_get(td) != PROC_STATE_TERMINATED) {
 			td->exit_code = -1;
-			if (io_thread_defer_retirement(td, td->exit_code)) {
-				td = next;
-				continue;
-			}
-			thread_state_set(td, PROC_STATE_TERMINATED);
-			thread_runq_remove(td);
-			if (__atomic_load_n(&td->running_cpu,
-				    __ATOMIC_ACQUIRE) >= 0) {
-				__atomic_fetch_add(&thread_dead_pending, 1,
-					__ATOMIC_RELAXED);
-			}
+			thread_mark_dead(td);
 		}
-		td = next;
 	}
-	thread_unlock();
+	smp_unlock();
 }

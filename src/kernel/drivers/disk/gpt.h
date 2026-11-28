@@ -35,7 +35,7 @@ $define %type gpt_entry_t as GPT partition entry on disk
 
 $define %func gpt_probe as function with args disk_t *
 $define %func gpt_rescan as function with args disk_t *
-$define %func gpt_detach as procedure with args disk_t *
+$define %func gpt_detach as function with args disk_t *
 $define %func gpt_layout_init as function with args disk_t *
 $define %func gpt_layout_add as function with args disk_t *, struct dioc_gpt_add *
 $define %func gpt_layout_commit as function with args disk_t *
@@ -96,7 +96,7 @@ typedef struct gpt_entry {
 
 int	gpt_probe(disk_t *disk);
 int	gpt_rescan(disk_t *disk);
-void	gpt_detach(disk_t *disk);
+int	gpt_detach(disk_t *disk);
 
 int	gpt_layout_init(disk_t *disk);
 int	gpt_layout_add(disk_t *disk, struct dioc_gpt_add *add);

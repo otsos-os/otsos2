@@ -3,6 +3,7 @@
 $define %func state_path as function with args state directory, path
 $define %func state_value as function with args package, name, value
 $define %func state_flags as function with args package
+$define %func pm_state_check as function with args catalogue, configuration
 $define %func pm_state_load as function with args catalogue, config
 
 */
@@ -10,7 +11,7 @@ $define %func pm_state_load as function with args catalogue, config
 /* !SPACE!
 
 $space %internal state_path, state_value, state_flags
-$space %export pm_state_load
+$space %export pm_state_load, pm_state_check
 
 */
 
@@ -152,4 +153,37 @@ pm_state_load(struct pm_catalogue *catalogue, const struct pm_config *config)
 	free(catalogue->sorted);
 	catalogue->sorted = NULL;
 	return (pm_catalogue_sort(catalogue));
+}
+
+int
+pm_state_check(const struct pm_catalogue *planned,
+    const struct pm_config *config)
+{
+	struct pm_catalogue	current;
+	const struct pkg_package	*entry;
+	size_t			i, installed;
+	int			error;
+
+	pm_catalogue_init(&current);
+	error = pm_state_load(&current, config);
+	installed = 0;
+	for (i = 0; error == PKG_OK && i < planned->db.count; i++) {
+		entry = &planned->db.packages[i];
+		if ((entry->flags & PKG_INSTALLED) == 0) {
+			continue;
+		}
+		if (installed >= current.db.count ||
+		    strcmp(entry->control,
+		    current.db.packages[installed].control) != 0 ||
+		    entry->flags != current.db.packages[installed].flags) {
+			error = PKG_ECONFLICT;
+			break;
+		}
+		installed++;
+	}
+	if (error == PKG_OK && installed != current.db.count) {
+		error = PKG_ECONFLICT;
+	}
+	pm_catalogue_free(&current);
+	return (error);
 }

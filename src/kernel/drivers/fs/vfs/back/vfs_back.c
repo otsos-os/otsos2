@@ -1,92 +1,93 @@
 /* !DEFINES!
 
-$define %type u8 as 8 bit unsigned
-$define %type u32 as 32 bit unsigned
-$define %type u64 as 64 bit unsigned
-$define %type int as 32 bit signed
-$define %type char as 8 bit signed
-$define %type vnode_t as VFS vnode
-$define %type vfs_dirent_t as VFS directory entry
-$define %type vfs_back_ops_t as backend operation table
-$define %type vfs_mount_t as mounted backend slot
-$define %type vfs_mount_info_t as copied mount identity, path and policy
-$define %type vfs_type_info_t as copied backend name and device requirement
-$define %type chainfs_file_entry_t as ChainFS file table entry
-
-$define %func vfs_path_starts_with as function with args
-	const char *, const char *
-$define %func vfs_mount_path_copy as function with args
-	const char *, char *, int
-$define %func vfs_path_expand_link as function with args
-	const char *, size_t, const char *, const char *, char *
-$define %func vfs_back_resolve_path as function with args
-	const char *, char **, int, int
+$define %type vfs_mount_t as a mount point and its pinned backend instance
+$define %type vfs_transaction as a thread-owned transaction on one mount
+$define %func vfs_path_starts_with as function with args const char *,
+	const char *
+$define %func vfs_mount_path_copy as function with args const char *,
+	char *, int
+$define %func vfs_collapse_slashes as procedure with args char *
+$define %func vfs_readlink_view as function with args vnode_t *, char *,
+	size_t, const struct vfs_transaction *
+$define %func vfs_path_from_dir as function with args vnode_t *, const char *,
+	const struct vfs_transaction *, char *
+$define %func vfs_change_paths as function with args const struct vfs_change *,
+	const struct vfs_transaction *, char **, char **
+$define %func vfs_path_has_mount as function with args const char *
+$define %func vfs_mount_visible as function with args const vfs_mount_t *,
+	const process_t *
+$define %func vfs_detach_mount as function with args int
+$define %func vfs_cleanup_process_mounts as function with args
+	const struct process *
+$define %func vfs_mount_requires_device as function with args const char *
+$define %func vfs_tx_begin as function with args vfs_mount_t *,
+	struct vfs_transaction *, int
+$define %func vfs_tx_finish as function with args struct vfs_transaction *, int
+$define %func vfs_back_tx_pin as function with args struct vfs_transaction **
+$define %func vfs_back_tx_view as function with args
+	const struct vfs_transaction *, u32
+$define %func vfs_back_tx_check_mount as function with args u32
+$define %func vfs_transaction_open as function with args const char *,
+	struct vfs_transaction **
+$define %func vfs_transaction_complete as function with args
+	struct vfs_transaction *, int
+$define %func vfs_transaction_destroy as procedure with args
+	struct vfs_transaction *
+$define %func vfs_resolve_at as function with args vnode_t *, const char *,
+	vnode_t **, int
+$define %func vfs_path_expand_link as function with args const char *, size_t,
+	const char *, const char *, char *
+$define %func vfs_back_resolve_path as function with args const char *, char **,
+	int, int
 $define %func vfs_back_root_mount as function with args void
 $define %func vfs_back_find_ops as function with args const char *
 $define %func vfs_back_find_mount as function with args const char *
 $define %func vfs_back_find_mount_id as function with args u32
-$define %func vfs_back_mount_access_ok as function with args
-	vfs_mount_t *, int, int
-$define %func vfs_back_lookup as function with args const char *, vnode_t **
-$define %func vfs_mount_root_name as function with args
-	const char *, char *, int
-$define %func chainfs_back_ready as function with args void
-$define %func chainfs_entry_vtype as function with args u8
-$define %func chainfs_entry_dtype as function with args u8
-$define %func chainfs_copy_name as procedure with args const char *, char *
-$define %func chainfs_vnode_read as function with args
-	vnode_t *, void *, u64, u64
-$define %func chainfs_vnode_write as function with args
-	vnode_t *, const void *, u64, u64
-$define %func chainfs_vnode_readlink as function with args
-	vnode_t *, char *, size_t
-$define %func chainfs_vnode_stat as function with args vnode_t *, posix_stat_t *
-$define %func chainfs_vnode_setattr as function with args
-	vnode_t *, const vfs_attr_t *
-$define %func chainfs_vnode_readdir as function with args
-	vnode_t *, u32, char *, int *
-$define %func chainfs_vnode_listdir as function with args
-	vnode_t *, u32, vfs_dirent_t *, u32, u32 *
-$define %func vfs_root_readdir as function with args
-	vnode_t *, u32, char *, int *
-$define %func vfs_root_listdir as function with args
-	vnode_t *, u32, vfs_dirent_t *, u32, u32 *
-$define %func vfs_root_chain_name_exists as function with args const char *
-$define %func chainfs_back_lookup as function with args const char *
-$define %func chainfs_back_init as function with args void
-$define %func chainfs_back_create_file as function with args const char *
-$define %func chainfs_back_mkdir as function with args const char *
-$define %func chainfs_back_rmdir as function with args const char *
-$define %func chainfs_back_unlink as function with args const char *
-$define %func chainfs_back_rename as function with args
-	const char *, const char *
-$define %func chainfs_back_truncate as function with args const char *, u64
-$define %func chainfs_back_symlink as function with args
-	const char *, const char *
-$define %func chainfs_back_link as function with args const char *, const char *
-$define %func chainfs_back_write_file as function with args
-	const char *, const u8 *, u32
+$define %func vfs_back_mount_access_ok as function with args vfs_mount_t *,
+	int, int
+$define %func vfs_mount_relative as function with args const vfs_mount_t *,
+	const char *
+$define %func vfs_backend_lookup as function with args vfs_mount_t *, void *,
+	const char *, vnode_t **
+$define %func vfs_backend_change as function with args vfs_mount_t *, void *,
+	const struct vfs_change *
+$define %func vfs_back_lookup as function with args const char *, vnode_t **,
+	const struct vfs_transaction *
+$define %func vfs_mount_root_name as function with args const char *,
+	char *, int
+$define %func vfs_back_list_root as function with args vnode_t *, u32,
+	vfs_dirent_t *, u32, u32 *
 $define %func devfs_back_init as function with args void
 $define %func devfs_back_lookup as function with args const char *
 $define %func vfs_back_init as function with args void
 $define %func vfs_back_register_ops as function with args const vfs_back_ops_t *
-$define %func vfs_chainfs_back_ops as function with args void
 $define %func vfs_devfs_back_ops as function with args void
-$define %func vfs_back_mount as function with args
-	const char *, const vfs_back_ops_t *
-$define %func vfs_back_mount_flags as function with args
-	const char *, const vfs_back_ops_t *, u64
-$define %func vfs_back_mount_named as function with args
+$define %func vfs_back_mount as function with args const char *,
+	const vfs_back_ops_t *
+$define %func vfs_publish_mount as function with args const char *,
+	const vfs_back_ops_t *, u64, disk_t *, void *
+$define %func vfs_back_mount_flags as function with args const char *,
+	const vfs_back_ops_t *, u64
+$define %func vfs_back_mount_disk as function with args const char *,
+	const vfs_back_ops_t *, disk_t *, u64
+$define %func vfs_back_mount_named as function with args const char *,
 	const char *, const char *, u64
 $define %func vfs_back_umount as function with args const char *
 $define %func vfs_back_mount_can_read as function with args u32
 $define %func vfs_back_mount_can_write as function with args u32
 $define %func vfs_back_mount_can_exec as function with args const char *
+$define %func vfs_back_mount_check_write as function with args u32
+$define %func vfs_back_mount_list as function with args u32,
+	vfs_mount_info_t *, u32, u32 *
+$define %func vfs_back_type_list as function with args u32,
+	vfs_type_info_t *, u32, u32 *
 $define %func vfs_back_mount_can_exec_id as function with args u32
 $define %func vfs_back_mount_ref as function with args u32
+$define %func vfs_back_vnode_unpin as procedure with args vnode_t *
 $define %func vfs_back_mount_unref as function with args u32
-$define %func vfs_back_resolve as function with args
-	const char *, vnode_t **, int
+$define %func vfs_back_resolve as function with args const char *,
+	vnode_t **, int
+$define %func vfs_back_change as function with args const vfs_change *
 $define %func vfs_back_create_file as function with args const char *
 $define %func vfs_back_mkdir as function with args const char *
 $define %func vfs_back_rmdir as function with args const char *
@@ -95,18 +96,15 @@ $define %func vfs_back_rename as function with args const char *, const char *
 $define %func vfs_back_truncate as function with args const char *, u64
 $define %func vfs_back_symlink as function with args const char *, const char *
 $define %func vfs_back_link as function with args const char *, const char *
-$define %func vfs_back_readlink as function with args
-	const char *, char *, size_t
+$define %func vfs_back_write_file as function with args const char *,
+	const u8 *, u32
 $define %func vfs_back_fsinfo as function with args u32, vfs_fsinfo_t *
-$define %func vfs_back_mount_check_write as function with args u32
-$define %func vfs_back_mount_list as function with args
-	u32, vfs_mount_info_t *, u32, u32 *
-$define %func vfs_back_type_list as function with args
-	u32, vfs_type_info_t *, u32, u32 *
+$define %func vfs_back_readlink as function with args const char *,
+	char *, size_t
 $define %func vfs_back_chdir as function with args const char *
 $define %func vfs_back_getcwd as function with args char *, u32
-$define %func vfs_back_write_file as function with args
-	const char *, const u8 *, u32
+$define %func vfs_root_disk as function with args void
+$define %func vfs_root_volatile as function with args void
 
 */
 
@@ -114,39 +112,34 @@ $define %func vfs_back_write_file as function with args
 
 $space %internal vfs_path_starts_with, vfs_mount_path_copy
 $space %internal vfs_path_expand_link, vfs_back_resolve_path
-$space %internal vfs_back_root_mount, vfs_back_find_ops
-$space %internal vfs_back_find_mount, vfs_back_find_mount_id
-$space %internal vfs_back_mount_access_ok, vfs_back_lookup
-$space %internal vfs_mount_root_name
-$space %internal chainfs_back_ready, chainfs_entry_vtype
-$space %internal chainfs_entry_dtype, chainfs_copy_name
-$space %internal chainfs_vnode_read, chainfs_vnode_write
-$space %internal chainfs_vnode_readlink, chainfs_vnode_stat
-$space %internal chainfs_vnode_readdir, chainfs_vnode_listdir
-$space %internal vfs_root_readdir, vfs_root_listdir
-$space %internal vfs_root_chain_name_exists
-$space %internal chainfs_back_lookup, chainfs_back_init
-$space %internal chainfs_back_create_file, chainfs_back_mkdir
-$space %internal chainfs_back_rmdir, chainfs_back_unlink
-$space %internal chainfs_back_rename, chainfs_back_truncate
-$space %internal chainfs_back_symlink, chainfs_back_link
-$space %internal chainfs_back_write_file
-$space %internal devfs_back_init, devfs_back_lookup
-$space %export vfs_back_init, vfs_back_register_ops
-$space %export vfs_chainfs_back_ops, vfs_devfs_back_ops
-$space %export vfs_back_mount, vfs_back_mount_flags
-$space %export vfs_back_mount_named, vfs_back_umount
+$space %internal vfs_back_root_mount, vfs_back_find_ops, vfs_back_find_mount
+$space %internal vfs_back_find_mount_id, vfs_back_mount_access_ok
+$space %internal vfs_mount_relative, vfs_back_lookup, vfs_mount_root_name
+$space %internal devfs_back_init, devfs_back_lookup, vfs_publish_mount
+$space %internal vfs_backend_lookup, vfs_backend_change, vfs_tx_begin
+$space %internal vfs_tx_finish, vfs_collapse_slashes, vfs_readlink_view
+$space %internal vfs_path_from_dir, vfs_change_paths, vfs_path_has_mount
+$space %internal vfs_mount_visible, vfs_detach_mount
+$space %export vfs_resolve_at, vfs_mount_requires_device
+$space %export vfs_cleanup_process_mounts
+$space %export vfs_back_init, vfs_back_register_ops, vfs_devfs_back_ops
+$space %export vfs_back_mount, vfs_back_mount_flags, vfs_back_mount_disk
+$space %export vfs_back_mount_named, vfs_back_umount, vfs_back_list_root
 $space %export vfs_back_mount_can_read, vfs_back_mount_can_write
-$space %export vfs_back_mount_check_write
+$space %export vfs_back_mount_can_exec, vfs_back_mount_check_write
 $space %export vfs_back_mount_list, vfs_back_type_list
-$space %export vfs_back_mount_can_exec, vfs_back_mount_can_exec_id
+$space %export vfs_back_mount_can_exec_id
 $space %export vfs_back_mount_ref, vfs_back_mount_unref
-$space %export vfs_back_resolve
+$space %export vfs_back_vnode_unpin
+$space %export vfs_back_resolve, vfs_back_change
 $space %export vfs_back_create_file, vfs_back_mkdir, vfs_back_rmdir
 $space %export vfs_back_unlink, vfs_back_rename, vfs_back_truncate
-$space %export vfs_back_symlink, vfs_back_link, vfs_back_readlink
-$space %export vfs_back_fsinfo
-$space %export vfs_back_chdir, vfs_back_getcwd, vfs_back_write_file
+$space %export vfs_back_symlink, vfs_back_link, vfs_back_write_file
+$space %export vfs_back_readlink, vfs_back_chdir, vfs_back_getcwd
+$space %export vfs_back_fsinfo, vfs_root_disk, vfs_root_volatile
+$space %export vfs_back_tx_pin, vfs_back_tx_view, vfs_back_tx_check_mount
+$space %export vfs_transaction_open, vfs_transaction_complete
+$space %export vfs_transaction_destroy
 
 */
 
@@ -177,90 +170,75 @@ $space %export vfs_back_chdir, vfs_back_getcwd, vfs_back_write_file
  */
 
 #include <kernel/api/errno.h>
-#include <kernel/drivers/fs/chainFS/chainfs.h>
+#include <kernel/api/api.h>
+#include <kernel/drivers/disk/disk.h>
 #include <kernel/drivers/fs/posix/devfs.h>
 #include <kernel/drivers/fs/vfs/back/vfs_back.h>
 #include <kernel/process.h>
 #include <kernel/smp/smp.h>
+#include <kernel/sync/sync.h>
+#include <kernel/thread.h>
 #include <mlibc/mlibc.h>
 #include <mlibc/stdio.h>
 #include <mm/kmem.h>
+#include <kernel/io/io.h>
 
 #define	VFS_BACK_MAX_MOUNTS	8
 #define	VFS_BACK_MAX_OPS	16
 #define	VFS_BACK_MAX_PATH	VFS_PATH_MAX
-#define	VFS_BACK_LISTDIR_BATCH	32
 
 typedef struct vfs_mount {
 	char			path[VFS_BACK_MAX_PATH];
 	const vfs_back_ops_t	*ops;
+	disk_t			*disk;
+	void			*context;
 	u64			flags;
+	entity_id_t		owner;
 	u32			id;
 	u32			refs;
 } vfs_mount_t;
 
-static vfs_mount_t	vfs_mounts[VFS_BACK_MAX_MOUNTS];
+struct vfs_transaction {
+	vfs_mount_t	*mount;
+	void		*data;
+	u64		generation;
+};
+
+static vfs_mount_t	*vfs_mounts[VFS_BACK_MAX_MOUNTS];
 static int		vfs_mount_count;
 static u32		vfs_next_mount_id;
+static u64		vfs_mount_generation;
+static rw_t		vfs_namespace_lock;
 static const vfs_back_ops_t *vfs_back_ops_registry[VFS_BACK_MAX_OPS];
 static int		vfs_back_ops_count;
 static char		vfs_back_cwd[VFS_BACK_MAX_PATH] = "/";
 
-static int	chainfs_vnode_listdir(vnode_t *vn, u32 start,
-		    vfs_dirent_t *entries, u32 max_entries, u32 *count);
-static int	vfs_back_lookup(const char *path, vnode_t **out);
-static int	vfs_root_listdir(vnode_t *vn, u32 start,
-		    vfs_dirent_t *entries, u32 max_entries, u32 *count);
-static int	vfs_root_chain_name_exists(const char *name);
-static int	chainfs_back_init(void);
-static vnode_t	*chainfs_back_lookup(const char *path);
-static int	chainfs_back_create_file(const char *path);
-static int	chainfs_back_mkdir(const char *path);
-static int	chainfs_back_rmdir(const char *path);
-static int	chainfs_back_unlink(const char *path);
-static int	chainfs_back_rename(const char *oldpath,
-		    const char *newpath);
-static int	chainfs_back_truncate(const char *path, u64 length);
-static int	chainfs_back_symlink(const char *target,
-		    const char *linkpath);
-static int	chainfs_back_link(const char *oldpath,
-		    const char *newpath);
-static int	chainfs_back_write_file(const char *path, const u8 *data,
-		    u32 size);
+static int	vfs_back_lookup(const char *, vnode_t **,
+		    const struct vfs_transaction *);
+static int	vfs_tx_begin(vfs_mount_t *, struct vfs_transaction *, int);
+static int	vfs_tx_finish(struct vfs_transaction *, int);
 static int	devfs_back_init(void);
-static vnode_t	*devfs_back_lookup(const char *path);
+static int	devfs_back_lookup(void *, void *, const char *, vnode_t **);
 
-static const vfs_back_ops_t	chainfs_back_ops = {
-	.name = "chainfs",
-	.requires_device = 1,
-	.init = chainfs_back_init,
-	.lookup = chainfs_back_lookup,
-	.create_file = chainfs_back_create_file,
-	.mkdir = chainfs_back_mkdir,
-	.rmdir = chainfs_back_rmdir,
-	.unlink = chainfs_back_unlink,
-	.rename = chainfs_back_rename,
-	.truncate = chainfs_back_truncate,
-	.symlink = chainfs_back_symlink,
-	.link = chainfs_back_link,
-	.write_file = chainfs_back_write_file,
-	.umount = NULL,
-};
+static int
+vfs_readlink_view(vnode_t *vn, char *buf, size_t length,
+    const struct vfs_transaction *view)
+{
+	struct vnode_request	request;
+
+	if (vn->submit == NULL) {
+		return (vnode_readlink(vn, buf, length));
+	}
+	request = (struct vnode_request){ .output = buf, .length = length,
+	    .operation = VNODE_READLINK };
+	return (vnode_submit_view(vn, &request,
+	    vfs_back_tx_view(view, vn->mount_id)));
+}
 
 static const vfs_back_ops_t	devfs_back_ops = {
 	.name = "devfs",
 	.init = devfs_back_init,
 	.lookup = devfs_back_lookup,
-	.create_file = NULL,
-	.mkdir = NULL,
-	.rmdir = NULL,
-	.unlink = NULL,
-	.rename = NULL,
-	.truncate = NULL,
-	.symlink = NULL,
-	.link = NULL,
-	.write_file = NULL,
-	.umount = NULL,
 };
 
 static int
@@ -308,6 +286,21 @@ vfs_mount_path_copy(const char *src, char *dst, int size)
 	return (0);
 }
 
+static void
+vfs_collapse_slashes(char *path)
+{
+	char	*src, *dst;
+
+	dst = path;
+	for (src = path; *src != '\0'; src++) {
+		if (*src == '/' && dst != path && dst[-1] == '/') {
+			continue;
+		}
+		*dst++ = *src;
+	}
+	*dst = '\0';
+}
+
 static int
 vfs_path_expand_link(const char *path, size_t prefix_len,
     const char *target, const char *suffix, char *out)
@@ -345,11 +338,11 @@ vfs_path_expand_link(const char *path, size_t prefix_len,
 
 static int
 vfs_back_resolve_path(const char *path, char **out, int follow_final,
-    int allow_missing_final)
+    int allow_missing_final, const struct vfs_transaction *view)
 {
 	char		*current, *expanded, *link_target, *resolved, *storage;
 	vnode_t		*vn;
-	size_t		component_len, current_len, prefix_len;
+	size_t		component_len, current_len, prefix_len, parent_len;
 	int		 end, last, link_count, next, pos, restart, ret;
 	int		 result, start, trailing;
 	char		 saved;
@@ -383,13 +376,14 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 	link_count = 0;
 	result = -API_ERR_NOT_FOUND;
 	for (;;) {
+		vfs_collapse_slashes(current);
 		current_len = strlen(current);
 		pos = 0;
 		while (current[pos] == '/') {
 			pos++;
 		}
 		if (current[pos] == '\0') {
-			result = vfs_back_lookup(current, &vn);
+			result = vfs_back_lookup(current, &vn, view);
 			if (result != 0) {
 				break;
 			}
@@ -423,17 +417,20 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 			if (current[0] == '/' && current[start] == '.' &&
 			    (component_len == 1 || (component_len == 2 &&
 			    current[start + 1] == '.'))) {
-				size_t parent_len;
-
 				parent_len = start;
 				if (component_len == 2) {
-					while (parent_len > 1 && current[parent_len - 1] == '/')
+					while (parent_len > 1 &&
+					    current[parent_len - 1] == '/') {
 						parent_len--;
-					while (parent_len > 1 && current[parent_len - 1] != '/')
+					}
+					while (parent_len > 1 &&
+					    current[parent_len - 1] != '/') {
 						parent_len--;
+					}
 				}
-				if (parent_len == 0)
+				if (parent_len == 0) {
 					parent_len = 1;
+				}
 				memmove(current + parent_len, current + next,
 				    strlen(current + next) + 1);
 				restart = 1;
@@ -442,7 +439,7 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 			prefix_len = (size_t)end;
 			saved = current[end];
 			current[end] = '\0';
-			ret = vfs_back_lookup(current, &vn);
+			ret = vfs_back_lookup(current, &vn, view);
 			current[end] = saved;
 			if (ret != 0) {
 				if (last && allow_missing_final &&
@@ -456,13 +453,13 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 
 			if (vn->type == VLNK &&
 			    (!last || follow_final || trailing)) {
-				if (!vn->readlink_fn || link_count >= 40) {
+				if (link_count >= 40) {
 					vnode_release(vn);
 					result = -API_ERR_TOO_BIG;
 					goto done;
 				}
-				ret = vn->readlink_fn(vn, link_target,
-				    VFS_BACK_MAX_PATH);
+				ret = vfs_readlink_view(vn, link_target,
+				    VFS_BACK_MAX_PATH, view);
 				vnode_release(vn);
 				if (ret < 0) {
 					result = ret;
@@ -509,6 +506,9 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 done:
 	if (result == 0) {
 		current_len = strlen(current);
+		while (current_len > 1 && current[current_len - 1] == '/') {
+			current[--current_len] = '\0';
+		}
 		resolved = kmem_alloc(current_len + 1);
 		if (resolved == NULL) {
 			result = -API_ERR_NO_MEMORY;
@@ -527,8 +527,8 @@ vfs_back_root_mount(void)
 	int	i;
 
 	for (i = 0; i < vfs_mount_count; i++) {
-		if (strcmp(vfs_mounts[i].path, "/") == 0) {
-			return (&vfs_mounts[i]);
+		if (strcmp(vfs_mounts[i]->path, "/") == 0) {
+			return (vfs_mounts[i]);
 		}
 	}
 	return (NULL);
@@ -552,10 +552,31 @@ vfs_back_find_ops(const char *fstype)
 	return (NULL);
 }
 
+int
+vfs_mount_requires_device(const char *fstype)
+{
+	const vfs_back_ops_t	*ops;
+	int			result;
+
+	smp_lock();
+	ops = vfs_back_find_ops(fstype);
+	result = ops != NULL ? ops->mount != NULL : -API_ERR_NODEV;
+	smp_unlock();
+	return (result);
+}
+
+static int
+vfs_mount_visible(const vfs_mount_t *mount, const process_t *process)
+{
+	return (mount->owner == 0 ||
+	    (process != NULL && mount->owner == process->entity));
+}
+
 static vfs_mount_t *
 vfs_back_find_mount(const char *path)
 {
 	vfs_mount_t	*best_mount;
+	process_t	*process;
 	int		best_len, len, i;
 
 	if (!path) {
@@ -563,14 +584,16 @@ vfs_back_find_mount(const char *path)
 	}
 
 	best_mount = NULL;
+	process = process_current();
 	best_len = -1;
 	for (i = 0; i < vfs_mount_count; i++) {
-		if (!vfs_path_starts_with(path, vfs_mounts[i].path)) {
+		if (!vfs_mount_visible(vfs_mounts[i], process) ||
+		    !vfs_path_starts_with(path, vfs_mounts[i]->path)) {
 			continue;
 		}
-		len = strlen(vfs_mounts[i].path);
+		len = strlen(vfs_mounts[i]->path);
 		if (len > best_len) {
-			best_mount = &vfs_mounts[i];
+			best_mount = vfs_mounts[i];
 			best_len = len;
 		}
 	}
@@ -589,8 +612,8 @@ vfs_back_find_mount_id(u32 mount_id)
 		return (NULL);
 	}
 	for (i = 0; i < vfs_mount_count; i++) {
-		if (vfs_mounts[i].id == mount_id) {
-			return (&vfs_mounts[i]);
+		if (vfs_mounts[i]->id == mount_id) {
+			return (vfs_mounts[i]);
 		}
 	}
 	return (NULL);
@@ -601,7 +624,7 @@ vfs_back_mount_access_ok(vfs_mount_t *mnt, int write, int exec)
 {
 	process_t	*proc;
 
-	if (!mnt) {
+	if (mnt == NULL || !vfs_mount_visible(mnt, process_current())) {
 		return (0);
 	}
 	if (write && (mnt->flags & VFS_MNT_RDONLY)) {
@@ -621,64 +644,112 @@ vfs_back_mount_access_ok(vfs_mount_t *mnt, int write, int exec)
 	return (proc_has_privilege(proc));
 }
 
-static int
-vfs_back_lookup(const char *path, vnode_t **out)
+static const char *
+vfs_mount_relative(const vfs_mount_t *mnt, const char *path)
 {
-	vfs_mount_t	*mnt;
-	vnode_t		*vn;
-	const char	*relative;
-	int		ret;
+	const char *relative;
+
+	relative = path;
+	if (strcmp(mnt->path, "/") != 0) {
+		relative += strlen(mnt->path);
+	}
+	return (*relative == '\0' ? "/" : relative);
+}
+
+static int
+vfs_backend_lookup(vfs_mount_t *mount, void *view, const char *path,
+    vnode_t **out)
+{
+	struct io_execution	execution;
+	int			error;
+
+	if ((mount->ops->flags & VFS_BACK_MPSAFE) == 0) {
+		return (mount->ops->lookup(mount->context, view, path, out));
+	}
+	error = io_execution_enter(&execution);
+	if (error == 0) {
+		error = mount->ops->lookup(mount->context, view, path, out);
+		io_execution_leave(&execution);
+	}
+	return (error);
+}
+
+static int
+vfs_backend_change(vfs_mount_t *mount, void *view,
+    const struct vfs_change *change)
+{
+	struct io_execution	execution;
+	int			error;
+
+	if (mount->ops->change == NULL) {
+		return (-API_ERR_NOT_SUPPORTED);
+	}
+	if ((mount->ops->flags & VFS_BACK_MPSAFE) == 0) {
+		return (mount->ops->change(mount->context, view, change));
+	}
+	error = io_execution_enter(&execution);
+	if (error == 0) {
+		error = mount->ops->change(mount->context, view, change);
+		io_execution_leave(&execution);
+	}
+	return (error);
+}
+
+static int
+vfs_back_lookup(const char *path, vnode_t **out,
+    const struct vfs_transaction *view)
+{
+	vfs_mount_t *mnt;
+	vnode_t *vn;
+	const char *relative;
+	u64 flags;
+	u32 id;
+	int ret;
 
 	*out = NULL;
+	smp_lock();
 	mnt = vfs_back_find_mount(path);
-	if (!mnt || !mnt->ops ||
-	    (!mnt->ops->lookup && !mnt->ops->lookup_relative &&
-	    !mnt->ops->lookup_relative_checked)) {
-		return (-API_ERR_NOT_FOUND);
+	if (mnt == NULL || mnt->ops == NULL) {
+		ret = -API_ERR_NOT_FOUND;
+		goto out;
 	}
 	if (!vfs_back_mount_access_ok(mnt, 0, 0)) {
-		return (-API_ERR_ACCESS);
+		ret = -API_ERR_ACCESS;
+		goto out;
 	}
+	flags = mnt->flags;
+	id = mnt->id;
+	__atomic_add_fetch(&mnt->refs, 1, __ATOMIC_RELAXED);
+	relative = (mnt->ops->flags & VFS_BACK_RELATIVE) != 0 ?
+	    vfs_mount_relative(mnt, path) : path;
 	vn = NULL;
-	if (mnt->ops->lookup_relative_checked != NULL ||
-	    mnt->ops->lookup_relative != NULL) {
-		relative = path + strlen(mnt->path);
-		if (strcmp(mnt->path, "/") == 0) {
-			relative = path;
-		}
-		if (*relative == '\0') {
-			relative = "/";
-		}
-		if (mnt->ops->lookup_relative_checked != NULL) {
-			ret = mnt->ops->lookup_relative_checked(relative, &vn);
-			if (ret != 0) {
-				vnode_release(vn);
-				return (ret);
-			}
+	ret = vfs_backend_lookup(mnt, vfs_back_tx_view(view, id), relative,
+	    &vn);
+	if (ret == 0) {
+		if (vn == NULL) {
+			ret = -API_ERR_NOT_FOUND;
+		} else if ((flags & VFS_MNT_NODEV) != 0 &&
+		    (vn->type == VCHR || vn->type == VBLK)) {
+			ret = -API_ERR_NODEV;
 		} else {
-			vn = mnt->ops->lookup_relative(relative);
+			vn->path = kmem_alloc(strlen(path) + 1);
+			if (vn->path == NULL) {
+				ret = -API_ERR_NO_MEMORY;
+			}
 		}
+	}
+	if (ret != 0) {
+		vnode_release(vn);
+		vfs_back_mount_unref(id);
 	} else {
-		vn = mnt->ops->lookup(path);
+		strcpy(vn->path, path);
+		vn->mount_id = id;
+		vn->mount = mnt;
+		*out = vn;
 	}
-	if (!vn) {
-		return (-API_ERR_NOT_FOUND);
-	}
-	if ((mnt->flags & VFS_MNT_NODEV) && vn->type == VCHR) {
-		vnode_release(vn);
-		return (-API_ERR_NODEV);
-	}
-	vn->path = kmem_alloc(strlen(path) + 1);
-	if (vn->path == NULL) {
-		vnode_release(vn);
-		return (-API_ERR_NO_MEMORY);
-	}
-	strcpy(vn->path, path);
-
-	vn->mount_id = mnt->id;
-	mnt->refs++;
-	*out = vn;
-	return (0);
+out:
+	smp_unlock();
+	return (ret);
 }
 
 static int
@@ -705,563 +776,78 @@ vfs_mount_root_name(const char *path, char *out, int size)
 	return (0);
 }
 
-static int
-chainfs_back_ready(void)
+int
+vfs_back_list_root(vnode_t *vn, u32 start, vfs_dirent_t *entries,
+    u32 maximum, u32 *count)
 {
-	return (g_chainfs.superblock.magic == CHAINFS_MAGIC);
-}
+	char path[VFS_NAME_MAX + 1];
+	char name[VFS_NAME_MAX];
+	char (*names)[VFS_NAME_MAX];
+	vfs_mount_t *root;
+	vnode_t *existing;
+	u32 i, j, candidates, synthetic, read;
+	int error;
 
-static int
-chainfs_entry_vtype(u8 type)
-{
-	if (type == CHAINFS_TYPE_DIR) {
-		return (VDIR);
-	}
-	if (type == CHAINFS_TYPE_SYMLINK) {
-		return (VLNK);
-	}
-	if (type == CHAINFS_TYPE_SOCK) {
-		return (VSOCK);
-	}
-	return (VREG);
-}
-
-static int
-chainfs_entry_dtype(u8 type)
-{
-	if (type == CHAINFS_TYPE_DIR) {
-		return (VDIR);
-	}
-	if (type == CHAINFS_TYPE_SYMLINK) {
-		return (VLNK);
-	}
-	if (type == CHAINFS_TYPE_SOCK) {
-		return (VSOCK);
-	}
-	return (VREG);
-}
-
-static void
-chainfs_copy_name(const char *src, char *dst)
-{
-	int	j;
-
-	for (j = 0; j < VFS_NAME_MAX - 1 && src[j] != '\0'; j++) {
-		dst[j] = src[j];
-	}
-	dst[j] = '\0';
-}
-
-static int
-chainfs_vnode_read(vnode_t *vn, void *buf, u64 count, u64 offset)
-{
-	chainfs_file_entry_t	entry;
-	u32			bytes_read, to_read;
-	int			ret;
-
-	if (!buf || !vn->data) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	ret = chainfs_read_entry_at(vn->fs_entry_block, vn->fs_entry_offset,
-	    &entry);
-	if (ret != 0) {
-		return (ret);
-	}
-	if (entry.type == CHAINFS_TYPE_DIR) {
-		return (-API_ERR_IS_DIR);
-	}
-	if (offset >= entry.size) {
-		return (0);
-	}
-
-	to_read = (count > 0xFFFFFFFFULL) ? 0xFFFFFFFFU : (u32)count;
-	if (to_read > entry.size - (u32)offset) {
-		to_read = entry.size - (u32)offset;
-	}
-
-	bytes_read = 0;
-	ret = chainfs_read_file_range((const char *)vn->data, (u8 *)buf,
-	    to_read, (u32)offset, &bytes_read);
-	if (ret != 0) {
-		return (ret);
-	}
-
-	vn->size = entry.size;
-	return ((int)bytes_read);
-}
-
-static int
-chainfs_vnode_write(vnode_t *vn, const void *buf, u64 count, u64 offset)
-{
-	chainfs_file_entry_t	entry;
-	u32			end_pos, new_size, old_size, write_off;
-	int			ret;
-
-	if (!vn->data || !buf || offset > 0xFFFFFFFFULL ||
-	    count > 0x7FFFFFFFULL) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	ret = chainfs_read_entry_at(vn->fs_entry_block, vn->fs_entry_offset,
-	    &entry);
-	if (ret != 0) {
-		return (ret);
-	}
-	if (entry.type == CHAINFS_TYPE_DIR) {
-		return (-API_ERR_IS_DIR);
-	}
-
-	write_off = (u32)offset;
-	if ((u32)count > 0xFFFFFFFFU - write_off) {
-		return (-API_ERR_FILE_TOO_BIG);
-	}
-
-	old_size = entry.size;
-	end_pos = write_off + (u32)count;
-	new_size = (end_pos > old_size) ? end_pos : old_size;
-
-	if (new_size != old_size) {
-		ret = chainfs_truncate((const char *)vn->data, new_size);
-		if (ret != 0) {
-			return (ret);
-		}
-	}
-	if (count != 0) {
-		ret = chainfs_write_file_range((const char *)vn->data,
-		    (const u8 *)buf, (u32)count, write_off);
-		if (ret != 0) {
-			return (ret);
-		}
-	}
-
-	vn->size = new_size;
-	return ((int)count);
-}
-
-static int
-chainfs_vnode_readlink(vnode_t *vn, char *buf, size_t bufsize)
-{
-	chainfs_file_entry_t	entry;
-	int			ret;
-
-	if (!vn->data || !buf || bufsize == 0) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	ret = chainfs_read_entry_at(vn->fs_entry_block, vn->fs_entry_offset,
-	    &entry);
-	if (ret != 0) {
-		return (ret);
-	}
-	if (entry.type != CHAINFS_TYPE_SYMLINK) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	return (chainfs_readlink((const char *)vn->data, buf,
-	    (u32)bufsize));
-}
-
-static int
-chainfs_vnode_stat(vnode_t *vn, posix_stat_t *st)
-{
-	chainfs_file_entry_t	entry;
-	int			ret;
-
-	if (!vn->data || !st) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	ret = chainfs_read_entry_at(vn->fs_entry_block, vn->fs_entry_offset,
-	    &entry);
-	if (ret != 0) {
-		return (ret);
-	}
-
-	memset(st, 0, sizeof(posix_stat_t));
-	st->st_mode = entry.mode;
-	st->st_size = (s64)entry.size;
-	st->st_blksize = CHAINFS_CLUSTER_SIZE;
-	st->st_blocks = (s64)((entry.size + CHAINFS_CLUSTER_SIZE - 1) /
-	    CHAINFS_CLUSTER_SIZE);
-	st->st_nlink = entry.nlink;
-	st->st_uid = entry.uid;
-	st->st_gid = entry.gid;
-	st->st_ino = entry.inode;
-	st->st_atime = entry.atime;
-	st->st_atime_nsec = entry.atime_nsec;
-	st->st_mtime = entry.mtime;
-	st->st_mtime_nsec = entry.mtime_nsec;
-	st->st_ctime = entry.ctime;
-	st->st_ctime_nsec = entry.ctime_nsec;
-	vn->size = entry.size;
-	vn->mode = entry.mode;
-	vn->uid = entry.uid;
-	vn->gid = entry.gid;
-	return (0);
-}
-
-static int
-chainfs_vnode_setattr(vnode_t *vn, const vfs_attr_t *attr)
-{
-	if (vn == NULL || vn->data == NULL || attr == NULL) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	return (chainfs_setattr((const char *)vn->data, attr->mask,
-	    attr->mode, attr->uid, attr->gid, attr->atime,
-	    attr->atime_nsec, attr->mtime, attr->mtime_nsec));
-}
-
-static int
-chainfs_vnode_readdir(vnode_t *vn, u32 index, char *name, int *type)
-{
-	vfs_dirent_t		entry;
-	u32			count;
-	int			ret;
-
-	count = 0;
-	ret = chainfs_vnode_listdir(vn, index, &entry, 1, &count);
-	if (ret != 0) {
-		return (ret);
-	}
-	if (count == 0) {
-		return (0);
-	}
-	chainfs_copy_name(entry.name, name);
-	if (type) {
-		*type = entry.type;
-	}
-	return (1);
-}
-
-static int
-chainfs_vnode_listdir(vnode_t *vn, u32 start, vfs_dirent_t *entries,
-    u32 max_entries, u32 *count)
-{
-	chainfs_file_entry_t	*files;
-	char			*path;
-	u32			fs_count, i, limit;
-	int			ret;
-
-	path = (char *)vn->data;
-	if (!path || !entries || !count) {
-		return (-API_ERR_BAD_VALUE);
-	}
-
-	*count = 0;
-	if (max_entries == 0) {
-		return (0);
-	}
-	limit = max_entries;
-	if (limit > VFS_BACK_LISTDIR_BATCH) {
-		limit = VFS_BACK_LISTDIR_BATCH;
-	}
-	files = kmem_alloc(VFS_BACK_LISTDIR_BATCH * sizeof(*files));
-	if (files == NULL) {
+	names = kmem_alloc(VFS_BACK_MAX_MOUNTS * sizeof(*names));
+	if (names == NULL) {
 		return (-API_ERR_NO_MEMORY);
 	}
-
-	fs_count = 0;
-	ret = chainfs_list_dir_range(path, start, files, limit,
-	    &fs_count, NULL);
-	if (ret != 0) {
-		kmem_free(files);
-		return (ret);
+	smp_lock();
+	root = vfs_back_root_mount();
+	if (root == NULL) {
+		smp_unlock();
+		kmem_free(names);
+		return (vnode_listdir_chunk(vn, start, entries, maximum,
+		    count));
 	}
-
-	for (i = 0; i < fs_count; i++) {
-		memset(&entries[i], 0, sizeof(entries[i]));
-		chainfs_copy_name(files[i].name, entries[i].name);
-		entries[i].type = chainfs_entry_dtype(files[i].type);
+	candidates = 0;
+	for (i = 0; i < (u32)vfs_mount_count; i++) {
+		if (vfs_back_mount_access_ok(vfs_mounts[i], 0, 0) &&
+		    vfs_mount_root_name(vfs_mounts[i]->path, name,
+		    sizeof(name)) == 0) {
+			for (j = 0; j < candidates; j++) {
+				if (strcmp(name, names[j]) == 0) {
+					break;
+				}
+			}
+			if (j == candidates) {
+				strcpy(names[candidates++], name);
+			}
+		}
 	}
-	*count = fs_count;
-	kmem_free(files);
-	return (0);
-}
-
-static int
-vfs_root_readdir(vnode_t *vn, u32 index, char *name, int *type)
-{
-	vfs_dirent_t	entry;
-	u32		count;
-	int		ret;
-
-	if (!name) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	count = 0;
-	ret = vfs_root_listdir(vn, index, &entry, 1, &count);
-	if (ret != 0) {
-		return (ret);
-	}
-	if (count == 0) {
-		return (0);
-	}
-	chainfs_copy_name(entry.name, name);
-	if (type) {
-		*type = entry.type;
-	}
-	return (1);
-}
-
-static int
-vfs_root_chain_name_exists(const char *name)
-{
-	chainfs_file_entry_t	entry;
-	char			path[VFS_BACK_MAX_PATH];
-	u32			entry_block, entry_offset;
-	int			len, i;
-
-	if (!name || name[0] == '\0') {
-		return (0);
-	}
-	len = strlen(name);
-	if (len + 2 > VFS_BACK_MAX_PATH) {
-		return (0);
-	}
-
 	path[0] = '/';
-	for (i = 0; i < len; i++) {
-		path[i + 1] = name[i];
-	}
-	path[len + 1] = '\0';
-
-	return (chainfs_resolve_path(path, &entry, &entry_block,
-	    &entry_offset) == 0);
-}
-
-static int
-vfs_root_listdir(vnode_t *vn, u32 start, vfs_dirent_t *entries,
-    u32 max_entries, u32 *count)
-{
-	chainfs_file_entry_t	*files;
-	char			mount_name[VFS_NAME_MAX];
-	u32			chain_count, fs_count, copied, mount_index;
-	u32			seen, i, limit;
-	int			ret;
-
-	(void)vn;
-
-	if (!entries || !count) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	if (!chainfs_back_ready()) {
-		return (-API_ERR_IO);
-	}
-
-	*count = 0;
-	if (max_entries == 0) {
-		return (0);
-	}
-
-	limit = max_entries;
-	if (limit > VFS_BACK_LISTDIR_BATCH) {
-		limit = VFS_BACK_LISTDIR_BATCH;
-	}
-	files = kmem_alloc(VFS_BACK_LISTDIR_BATCH * sizeof(*files));
-	if (files == NULL) {
-		return (-API_ERR_NO_MEMORY);
-	}
-
-	chain_count = 0;
-	fs_count = 0;
-	ret = chainfs_list_dir_range("/", start, files, limit,
-	    &fs_count, &chain_count);
-	if (ret != 0) {
-		kmem_free(files);
-		return (ret);
-	}
-
-	copied = 0;
-	for (i = 0; i < fs_count; i++) {
-		memset(&entries[copied], 0, sizeof(entries[copied]));
-		chainfs_copy_name(files[i].name, entries[copied].name);
-		entries[copied].type = chainfs_entry_dtype(files[i].type);
-		copied++;
-	}
-	if (copied >= max_entries ||
-	    (start < chain_count && start + copied < chain_count)) {
-		*count = copied;
-		kmem_free(files);
-		return (0);
-	}
-
-	mount_index = (start > chain_count) ? start - chain_count : 0;
-	seen = 0;
-	for (i = 0; i < (u32)vfs_mount_count && copied < max_entries; i++) {
-		if (strcmp(vfs_mounts[i].path, "/") == 0) {
+	synthetic = 0;
+	error = 0;
+	for (i = 0; i < candidates && *count < maximum; i++) {
+		root = vfs_back_root_mount();
+		strcpy(path + 1, names[i]);
+		existing = NULL;
+		error = vfs_backend_lookup(root, NULL, path, &existing);
+		vnode_release(existing);
+		if (error == 0) {
 			continue;
 		}
-		if (vfs_mount_root_name(vfs_mounts[i].path, mount_name,
-		    sizeof(mount_name)) != 0) {
-			continue;
+		if (error != -API_ERR_NOT_FOUND) {
+			goto out;
 		}
-		if (vfs_root_chain_name_exists(mount_name)) {
-			continue;
+		error = 0;
+		if (synthetic++ >= start) {
+			strcpy(entries[*count].name, names[i]);
+			entries[*count].type = 4;
+			(*count)++;
 		}
-		if (seen < mount_index) {
-			seen++;
-			continue;
-		}
-
-		memset(&entries[copied], 0, sizeof(entries[copied]));
-		chainfs_copy_name(mount_name, entries[copied].name);
-		entries[copied].type = VDIR;
-		copied++;
-		seen++;
 	}
-
-	*count = copied;
-	kmem_free(files);
-	return (0);
-}
-
-static vnode_t *
-chainfs_back_lookup(const char *path)
-{
-	chainfs_file_entry_t	entry;
-	char			*path_copy;
-	vnode_t			*vn;
-	u32			entry_block, entry_offset;
-	int			len, vtype;
-
-	if (!chainfs_back_ready()) {
-		return (NULL);
+	if (*count < maximum) {
+		read = 0;
+		error = vnode_listdir_chunk(vn, start > synthetic ?
+		    start - synthetic : 0, entries + *count, maximum - *count,
+		    &read);
+		*count += read;
 	}
-	if (chainfs_resolve_path(path, &entry, &entry_block,
-	    &entry_offset) != 0) {
-		return (NULL);
-	}
-
-	vtype = chainfs_entry_vtype(entry.type);
-	vn = vnode_alloc(vtype, entry.name);
-	if (!vn) {
-		return (NULL);
-	}
-
-	vn->size = entry.size;
-	vn->mode = entry.mode;
-	vn->uid = entry.uid;
-	vn->gid = entry.gid;
-	if (vtype == VSOCK) {
-		return (vn);
-	}
-
-	path_copy = (char *)kmem_calloc(VFS_BACK_MAX_PATH, 1);
-	if (!path_copy) {
-		vnode_release(vn);
-		return (NULL);
-	}
-
-	len = strlen(path);
-	if (len >= VFS_BACK_MAX_PATH) {
-		len = VFS_BACK_MAX_PATH - 1;
-	}
-	memcpy(path_copy, path, len);
-	path_copy[len] = '\0';
-
-	vn->data = path_copy;
-	vn->data_owned = 1;
-	vn->fs_entry_block = entry_block;
-	vn->fs_entry_offset = entry_offset;
-	vn->read_fn = chainfs_vnode_read;
-	vn->write_fn = chainfs_vnode_write;
-	vn->stat_fn = chainfs_vnode_stat;
-	vn->setattr_fn = chainfs_vnode_setattr;
-	vn->readdir_fn = chainfs_vnode_readdir;
-	vn->listdir_fn = chainfs_vnode_listdir;
-	vn->readlink_fn = chainfs_vnode_readlink;
-
-	if (strcmp(path, "/") == 0) {
-		vn->readdir_fn = vfs_root_readdir;
-		vn->listdir_fn = vfs_root_listdir;
-	}
-	return (vn);
-}
-
-static int
-chainfs_back_init(void)
-{
-	if (!chainfs_back_ready()) {
-		return (-API_ERR_IO);
-	}
-	return (0);
-}
-
-static int
-chainfs_back_create_file(const char *path)
-{
-	if (!chainfs_back_ready()) {
-		return (-API_ERR_IO);
-	}
-	return (chainfs_write_file(path, (const u8 *)"", 0, 0));
-}
-
-static int
-chainfs_back_mkdir(const char *path)
-{
-	if (!chainfs_back_ready()) {
-		return (-API_ERR_IO);
-	}
-	return (chainfs_mkdir(path));
-}
-
-static int
-chainfs_back_rmdir(const char *path)
-{
-	if (!chainfs_back_ready()) {
-		return (-API_ERR_IO);
-	}
-	return (chainfs_rmdir(path));
-}
-
-static int
-chainfs_back_unlink(const char *path)
-{
-	if (!chainfs_back_ready()) {
-		return (-API_ERR_IO);
-	}
-	return (chainfs_delete_file(path));
-}
-
-static int
-chainfs_back_rename(const char *oldpath, const char *newpath)
-{
-	if (!chainfs_back_ready()) {
-		return (-API_ERR_IO);
-	}
-	return (chainfs_rename(oldpath, newpath));
-}
-
-static int
-chainfs_back_truncate(const char *path, u64 length)
-{
-	if (!chainfs_back_ready()) {
-		return (-API_ERR_IO);
-	}
-	return (chainfs_truncate(path, length));
-}
-
-static int
-chainfs_back_symlink(const char *target, const char *linkpath)
-{
-	if (!chainfs_back_ready()) {
-		return (-API_ERR_IO);
-	}
-	return (chainfs_symlink(target, linkpath));
-}
-
-static int
-chainfs_back_link(const char *oldpath, const char *newpath)
-{
-	if (!chainfs_back_ready()) {
-		return (-API_ERR_IO);
-	}
-	return (chainfs_link(oldpath, newpath));
-}
-
-static int
-chainfs_back_write_file(const char *path, const u8 *data, u32 size)
-{
-	if (!chainfs_back_ready()) {
-		return (-API_ERR_IO);
-	}
-	return (chainfs_write_file(path, data, size, size));
+out:
+	smp_unlock();
+	kmem_free(names);
+	return (error);
 }
 
 static int
@@ -1271,14 +857,18 @@ devfs_back_init(void)
 	return (0);
 }
 
-static vnode_t *
-devfs_back_lookup(const char *path)
+static int
+devfs_back_lookup(void *context, void *view, const char *path, vnode_t **out)
 {
 	vnode_t	*vn;
 
+	(void)context;
+	(void)view;
+	*out = NULL;
 	vn = devfs_lookup(path);
-	if (vn) {
-		return (vn);
+	if (vn != NULL) {
+		*out = vn;
+		return (0);
 	}
 	if (strcmp(path, "/dev") == 0 || strcmp(path, "/dev/") == 0) {
 		vn = vnode_alloc(VDIR, "dev");
@@ -1287,14 +877,16 @@ devfs_back_lookup(const char *path)
 			vn->listdir_fn = devfs_root_listdir;
 			vn->data = NULL;
 		}
-		return (vn);
+		*out = vn;
+		return (vn != NULL ? 0 : -API_ERR_NO_MEMORY);
 	}
-	return (NULL);
+	return (-API_ERR_NOT_FOUND);
 }
 
 int
 vfs_back_init(void)
 {
+	rw_init(&vfs_namespace_lock, "VFS mount topology", LO_VFS_NAMESPACE);
 	vfs_mount_count = 0;
 	vfs_next_mount_id = 1;
 	vfs_back_ops_count = 0;
@@ -1310,8 +902,10 @@ vfs_back_register_ops(const vfs_back_ops_t *ops)
 
 	if (ops == NULL || ops->name == NULL ||
 	    strlen(ops->name) >= VFS_FSTYPE_MAX ||
-	    (ops->lookup == NULL && ops->lookup_relative == NULL &&
-	    ops->lookup_relative_checked == NULL)) {
+	    ops->lookup == NULL ||
+	    (ops->mount == NULL) != (ops->unmount == NULL) ||
+	    (ops->begin == NULL) != (ops->finish == NULL) ||
+	    (ops->begin != NULL && ops->change == NULL)) {
 		return (-API_ERR_BAD_VALUE);
 	}
 	for (i = 0; i < vfs_back_ops_count; i++) {
@@ -1329,12 +923,6 @@ vfs_back_register_ops(const vfs_back_ops_t *ops)
 }
 
 const vfs_back_ops_t *
-vfs_chainfs_back_ops(void)
-{
-	return (&chainfs_back_ops);
-}
-
-const vfs_back_ops_t *
 vfs_devfs_back_ops(void)
 {
 	return (&devfs_back_ops);
@@ -1346,111 +934,258 @@ vfs_back_mount(const char *path, const vfs_back_ops_t *ops)
 	return (vfs_back_mount_flags(path, ops, 0));
 }
 
-int
-vfs_back_mount_flags(const char *path, const vfs_back_ops_t *ops, u64 flags)
+static int
+vfs_publish_mount(const char *path, const vfs_back_ops_t *ops, u64 flags,
+    disk_t *disk, void *context)
 {
-	char	mount_path[VFS_BACK_MAX_PATH];
-	int	i, len, ret;
+	vfs_mount_t	*mount;
+	process_t	*process;
+	int		i, ret, locked;
 
-	if (!path || !ops || (!ops->lookup && !ops->lookup_relative &&
-	    !ops->lookup_relative_checked)) {
+	if (path == NULL || ops == NULL ||
+	    (flags & ~VFS_MNT_SUPPORTED) != 0) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	flags |= ops->required_flags;
-	if ((flags & ~VFS_MNT_SUPPORTED) != 0) {
-		return (-API_ERR_NOT_SUPPORTED);
+	mount = kmem_calloc(1, sizeof(*mount));
+	if (mount == NULL) {
+		return (-API_ERR_NO_MEMORY);
 	}
-	if (vfs_mount_count >= VFS_BACK_MAX_MOUNTS) {
-		return (-API_ERR_OBJECTS_FULL);
-	}
-
-	ret = vfs_mount_path_copy(path, mount_path,
-	    sizeof(mount_path));
+	ret = vfs_mount_path_copy(path, mount->path, sizeof(mount->path));
 	if (ret != 0) {
+		kmem_free(mount);
 		return (ret);
 	}
-	len = strlen(mount_path);
-
+	locked = rw_wowned(&vfs_namespace_lock);
+	if (!locked) {
+		rw_wlock(&vfs_namespace_lock);
+	}
+	smp_lock();
+	if (vfs_mount_count == VFS_BACK_MAX_MOUNTS) {
+		ret = -API_ERR_OBJECTS_FULL;
+		goto out;
+	}
 	for (i = 0; i < vfs_mount_count; i++) {
-		if (strcmp(vfs_mounts[i].path, mount_path) == 0) {
-			return (-API_ERR_EXISTS);
+		if (strcmp(vfs_mounts[i]->path, mount->path) == 0) {
+			ret = -API_ERR_EXISTS;
+			goto out;
 		}
 	}
-
-	memset(vfs_mounts[vfs_mount_count].path, 0, VFS_BACK_MAX_PATH);
-	memcpy(vfs_mounts[vfs_mount_count].path, mount_path, len);
-	vfs_mounts[vfs_mount_count].path[len] = '\0';
-	vfs_mounts[vfs_mount_count].ops = ops;
-	vfs_mounts[vfs_mount_count].flags = flags;
-	vfs_mounts[vfs_mount_count].id = vfs_next_mount_id++;
-	vfs_mounts[vfs_mount_count].refs = 0;
+	mount->ops = ops;
+	mount->flags = flags | ops->required_flags;
+	if ((mount->flags & VFS_MNT_PROCESS) != 0) {
+		process = process_current();
+		if (process == NULL || process->entity == 0 ||
+		    process->resources_closing) {
+			ret = -API_ERR_BAD_HANDLE;
+			goto out;
+		}
+		mount->owner = process->entity;
+	}
+	mount->disk = disk;
+	mount->context = context;
+	mount->id = vfs_next_mount_id++;
 	if (vfs_next_mount_id == 0) {
 		vfs_next_mount_id = 1;
 	}
-	vfs_mount_count++;
-	return (0);
+	vfs_mounts[vfs_mount_count++] = mount;
+	vfs_mount_generation++;
+	mount = NULL;
+out:
+	smp_unlock();
+	if (!locked) {
+		rw_wunlock(&vfs_namespace_lock);
+	}
+	kmem_free(mount);
+	return (ret);
 }
 
 int
-vfs_back_mount_named(const char *path, const char *fstype, u64 flags)
+vfs_back_mount_flags(const char *path, const vfs_back_ops_t *ops, u64 flags)
 {
-	const vfs_back_ops_t	*ops;
+	if (ops == NULL || ops->mount != NULL || ops->lookup == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	return (vfs_publish_mount(path, ops, flags, NULL, NULL));
+}
 
-	ops = vfs_back_find_ops(fstype);
-	if (!ops) {
+int
+vfs_back_mount_disk(const char *path, const vfs_back_ops_t *ops,
+    const struct vfs_mount_args *args)
+{
+	struct io_execution	execution;
+	struct vfs_mount_args	mount;
+	void			*context;
+	int			error, unlocked;
+
+	if (ops == NULL || ops->mount == NULL || args->disk == NULL) {
 		return (-API_ERR_NODEV);
 	}
-	return (vfs_back_mount_flags(path, ops, flags));
+	mount = *args;
+	mount.flags |= ops->required_flags;
+	if ((mount.disk->flags & DISK_F_READONLY) != 0) {
+		mount.flags |= VFS_MNT_RDONLY;
+	}
+	error = disk_claim(mount.disk, DISK_CLAIM_MOUNT);
+	if (error != 0) {
+		return (error);
+	}
+	unlocked = (ops->flags & VFS_BACK_MPSAFE) != 0;
+	if (unlocked) {
+		error = io_execution_enter(&execution);
+	}
+	if (error == 0) {
+		error = ops->mount(&mount, &context);
+		if (unlocked) {
+			io_execution_leave(&execution);
+		}
+	}
+	if (error == 0) {
+		error = vfs_publish_mount(path, ops, mount.flags, mount.disk,
+		    context);
+		if (error == 0) {
+			return (0);
+		}
+		ops->unmount(context);
+	}
+	disk_unclaim(mount.disk);
+	return (error);
+}
+
+int
+vfs_back_mount_named(disk_t *disk, const char *path, const char *fstype,
+    u64 flags)
+{
+	struct vfs_mount_args	mount;
+	const vfs_back_ops_t	*ops;
+	vnode_t			*vn;
+	int			error;
+
+	vn = NULL;
+	rw_wlock(&vfs_namespace_lock);
+	ops = vfs_back_find_ops(fstype);
+	if (ops == NULL) {
+		error = -API_ERR_NODEV;
+		goto out;
+	}
+	error = vfs_back_resolve(path, &vn, 1);
+	if (error != 0) {
+		goto out;
+	}
+	if (vn->type != VDIR) {
+		error = -API_ERR_NOT_DIR;
+		goto out;
+	}
+	if (strcmp(vn->path, "/") == 0) {
+		error = -API_ERR_BUSY;
+		goto out;
+	}
+	if (ops->mount == NULL) {
+		error = vfs_back_mount_flags(vn->path, ops, flags);
+	} else {
+		mount.disk = disk;
+		mount.options = NULL;
+		mount.flags = flags;
+		error = vfs_back_mount_disk(vn->path, ops, &mount);
+	}
+out:
+	vnode_release(vn);
+	rw_wunlock(&vfs_namespace_lock);
+	return (error);
+}
+
+static int
+vfs_detach_mount(int index)
+{
+	vfs_mount_t	*mount;
+	int		i;
+
+	mount = vfs_mounts[index];
+	if (__atomic_load_n(&mount->refs, __ATOMIC_ACQUIRE) != 0) {
+		return (-API_ERR_BUSY);
+	}
+	for (i = 0; i < vfs_mount_count; i++) {
+		if (i != index && vfs_path_starts_with(vfs_mounts[i]->path,
+		    mount->path)) {
+			return (-API_ERR_BUSY);
+		}
+	}
+	for (i = index; i < vfs_mount_count - 1; i++) {
+		vfs_mounts[i] = vfs_mounts[i + 1];
+	}
+	vfs_mounts[--vfs_mount_count] = NULL;
+	vfs_mount_generation++;
+	if (mount->ops->unmount != NULL) {
+		mount->ops->unmount(mount->context);
+		disk_unclaim(mount->disk);
+	}
+	kmem_free(mount);
+	return (0);
 }
 
 int
 vfs_back_umount(const char *path)
 {
-	char	mount_path[VFS_BACK_MAX_PATH];
-	int	i, j;
-	int	ret;
+	char	*mount_path;
+	int	i, error;
 
-	ret = vfs_mount_path_copy(path, mount_path,
-	    sizeof(mount_path));
-	if (ret != 0) {
-		return (ret);
+	mount_path = kmem_alloc(VFS_BACK_MAX_PATH);
+	if (mount_path == NULL) {
+		return (-API_ERR_NO_MEMORY);
 	}
-	if (strcmp(mount_path, "/") == 0) {
-		return (-API_ERR_BUSY);
+	error = vfs_mount_path_copy(path, mount_path, VFS_BACK_MAX_PATH);
+	if (error != 0 || strcmp(mount_path, "/") == 0) {
+		kmem_free(mount_path);
+		return (error != 0 ? error : -API_ERR_BUSY);
 	}
-
+	rw_wlock(&vfs_namespace_lock);
+	smp_lock();
+	error = -API_ERR_NOT_FOUND;
 	for (i = 0; i < vfs_mount_count; i++) {
-		if (strcmp(vfs_mounts[i].path, mount_path) != 0) {
-			continue;
+		if (vfs_mount_visible(vfs_mounts[i], process_current()) &&
+		    strcmp(vfs_mounts[i]->path, mount_path) == 0) {
+			error = vfs_detach_mount(i);
+			break;
 		}
-		if (vfs_mounts[i].refs != 0) {
-			return (-API_ERR_BUSY);
-		}
-		for (j = 0; j < vfs_mount_count; j++) {
-			if (j == i) {
-				continue;
-			}
-			if (vfs_path_starts_with(vfs_mounts[j].path,
-			    mount_path)) {
-				return (-API_ERR_BUSY);
-			}
-		}
-		if (vfs_mounts[i].ops && vfs_mounts[i].ops->umount) {
-			ret = vfs_mounts[i].ops->umount(mount_path);
-			if (ret != 0) {
-				return (ret);
-			}
-		}
-		for (j = i; j < vfs_mount_count - 1; j++) {
-			vfs_mounts[j] = vfs_mounts[j + 1];
-		}
-		memset(&vfs_mounts[vfs_mount_count - 1], 0,
-		    sizeof(vfs_mount_t));
-		vfs_mount_count--;
+	}
+	smp_unlock();
+	rw_wunlock(&vfs_namespace_lock);
+	kmem_free(mount_path);
+	return (error);
+}
+
+int
+vfs_cleanup_process_mounts(const struct process *process)
+{
+	int	i, error;
+
+	if (process == NULL || process->entity == 0) {
 		return (0);
 	}
-
-	return (-API_ERR_NOT_FOUND);
+	smp_lock();
+	for (i = 0; i < vfs_mount_count; i++) {
+		if (vfs_mounts[i]->owner == process->entity) {
+			break;
+		}
+	}
+	if (i == vfs_mount_count) {
+		smp_unlock();
+		return (0);
+	}
+	smp_unlock();
+	error = 0;
+	if (!rw_try_wlock(&vfs_namespace_lock)) {
+		return (-API_ERR_BUSY);
+	}
+	smp_lock();
+	for (i = vfs_mount_count - 1; i >= 0; i--) {
+		if (vfs_mounts[i]->owner == process->entity &&
+		    vfs_detach_mount(i) != 0) {
+			error = -API_ERR_BUSY;
+		}
+	}
+	smp_unlock();
+	rw_wunlock(&vfs_namespace_lock);
+	return (error);
 }
 
 int
@@ -1458,11 +1193,16 @@ vfs_back_mount_can_read(u32 mount_id)
 {
 	vfs_mount_t	*mnt;
 
+	int allowed;
+
 	if (mount_id == 0) {
 		return (1);
 	}
+	smp_lock();
 	mnt = vfs_back_find_mount_id(mount_id);
-	return (vfs_back_mount_access_ok(mnt, 0, 0));
+	allowed = vfs_back_mount_access_ok(mnt, 0, 0);
+	smp_unlock();
+	return (allowed);
 }
 
 int
@@ -1519,7 +1259,10 @@ vfs_back_mount_list(u32 start, vfs_mount_info_t *entries, u32 maximum,
 	smp_lock();
 	for (index = start; index < (u32)vfs_mount_count &&
 	    *count < maximum; index++) {
-		mnt = &vfs_mounts[index];
+		mnt = vfs_mounts[index];
+		if (!vfs_mount_visible(mnt, process_current())) {
+			continue;
+		}
 		info = &entries[*count];
 		memset(info, 0, sizeof(*info));
 		info->mount_id = mnt->id;
@@ -1552,7 +1295,7 @@ vfs_back_type_list(u32 start, vfs_type_info_t *entries, u32 maximum,
 		info = &entries[*count];
 		memset(info, 0, sizeof(*info));
 		strncpy(info->name, ops->name, sizeof(info->name) - 1);
-		info->requires_device = ops->requires_device;
+		info->requires_device = ops->mount != NULL;
 		(*count)++;
 	}
 	smp_unlock();
@@ -1573,419 +1316,437 @@ vfs_back_mount_can_exec_id(u32 mount_id)
 int
 vfs_back_mount_ref(u32 mount_id)
 {
-	int	i;
+	vfs_mount_t *mnt;
 
 	if (mount_id == 0) {
 		return (0);
 	}
-	for (i = 0; i < vfs_mount_count; i++) {
-		if (vfs_mounts[i].id == mount_id) {
-			vfs_mounts[i].refs++;
-			return (0);
-		}
+	smp_lock();
+	mnt = vfs_back_find_mount_id(mount_id);
+	if (mnt != NULL) {
+		__atomic_add_fetch(&mnt->refs, 1, __ATOMIC_RELAXED);
 	}
-	return (-API_ERR_BAD_VALUE);
+	smp_unlock();
+	return (mnt != NULL ? 0 : -API_ERR_BAD_VALUE);
 }
 
 int
 vfs_back_mount_unref(u32 mount_id)
 {
-	int	i;
+	vfs_mount_t *mnt;
+	int error;
 
 	if (mount_id == 0) {
 		return (0);
 	}
-	for (i = 0; i < vfs_mount_count; i++) {
-		if (vfs_mounts[i].id != mount_id) {
-			continue;
-		}
-		if (vfs_mounts[i].refs > 0) {
-			vfs_mounts[i].refs--;
-		}
-		return (0);
+	smp_lock();
+	mnt = vfs_back_find_mount_id(mount_id);
+	error = -API_ERR_BAD_VALUE;
+	if (mnt != NULL) {
+		__atomic_sub_fetch(&mnt->refs, 1, __ATOMIC_RELEASE);
+		error = 0;
 	}
-	return (-API_ERR_BAD_VALUE);
+	smp_unlock();
+	return (error);
+}
+
+void
+vfs_back_vnode_unpin(vnode_t *vn)
+{
+	if (vn->mount != NULL) {
+		__atomic_sub_fetch(&vn->mount->refs, 1, __ATOMIC_RELEASE);
+	}
+}
+
+static int
+vfs_path_from_dir(vnode_t *directory, const char *name,
+    const struct vfs_transaction *view, char *buffer)
+{
+	struct vnode_request	request;
+	const char		*mount;
+	size_t			prefix, length;
+	int			error;
+
+	if (directory->type != VDIR) {
+		return (-API_ERR_NOT_DIR);
+	}
+	prefix = 0;
+	if (directory->submit != NULL && directory->mount != NULL) {
+		mount = directory->mount->path;
+		if (strcmp(mount, "/") != 0) {
+			prefix = strlen(mount);
+			memcpy(buffer, mount, prefix);
+		}
+		request = (struct vnode_request){
+		    .operation = VNODE_DIRECTORY_PATH,
+		    .output = buffer + prefix,
+		    .length = VFS_PATH_MAX - prefix };
+		error = vnode_submit_view(directory, &request,
+		    vfs_back_tx_view(view, directory->mount_id));
+		if (error != 0) {
+			return (error);
+		}
+	} else {
+		if (directory->path == NULL) {
+			return (-API_ERR_NOT_FOUND);
+		}
+		strcpy(buffer, directory->path);
+	}
+	prefix = strlen(buffer);
+	length = strlen(name);
+	if (prefix + length + 2 > VFS_PATH_MAX) {
+		return (-API_ERR_TOO_BIG);
+	}
+	if (prefix != 0 && buffer[prefix - 1] != '/') {
+		buffer[prefix++] = '/';
+	}
+	memcpy(buffer + prefix, name, length + 1);
+	return (0);
+}
+
+int
+vfs_resolve_at(vnode_t *directory, const char *path, vnode_t **out, int follow)
+{
+	struct vfs_transaction	local, *view;
+	char			*resolved, *joined;
+	entity_id_t		pin;
+	int			error;
+
+	if (path == NULL || out == NULL || path[0] == '\0') {
+		return (-API_ERR_BAD_VALUE);
+	}
+	*out = NULL;
+	resolved = NULL;
+	joined = NULL;
+	memset(&local, 0, sizeof(local));
+	smp_lock();
+	pin = vfs_back_tx_pin(&view);
+	error = 0;
+	if (directory != NULL && path[0] != '/') {
+		joined = kmem_alloc(VFS_PATH_MAX);
+		if (joined == NULL) {
+			error = -API_ERR_NO_MEMORY;
+			goto done;
+		}
+		if (view == NULL && directory->mount != NULL &&
+		    directory->mount->ops->begin != NULL) {
+			error = vfs_tx_begin(directory->mount, &local, 0);
+			if (error != 0) {
+				goto done;
+			}
+			view = &local;
+		}
+		error = vfs_path_from_dir(directory, path, view, joined);
+		path = joined;
+	}
+	if (error == 0) {
+		error = vfs_back_resolve_path(path, &resolved, follow, 0, view);
+	}
+	if (error == 0) {
+		error = vfs_back_lookup(resolved, out, view);
+	}
+done:
+	if (local.mount != NULL) {
+		(void)vfs_transaction_complete(&local, 0);
+	}
+	if (pin != 0) {
+		entity_release(pin);
+	}
+	smp_unlock();
+	kmem_free(resolved);
+	kmem_free(joined);
+	return (error);
 }
 
 int
 vfs_back_resolve(const char *path, vnode_t **out, int follow)
 {
-	char	*resolved;
-	vnode_t	*vn;
-	int	ret;
+	return (vfs_resolve_at(NULL, path, out, follow));
+}
 
-	if (!path || !out || path[0] == '\0') {
+static int
+vfs_change_paths(const struct vfs_change *request,
+    const struct vfs_transaction *view, char **path, char **peer)
+{
+	vnode_t		*existing;
+	const char	*name;
+	char		*joined;
+	int		error, follow, missing;
+
+	missing = request->kind == VFS_CREATE || request->kind == VFS_MKDIR ||
+	    request->kind == VFS_SYMLINK || request->kind == VFS_REPLACE ||
+	    request->kind == VFS_MKSOCK;
+	follow = request->kind == VFS_TRUNCATE ||
+	    request->kind == VFS_REPLACE || (request->kind == VFS_CREATE &&
+	    (request->flags & VFS_CHANGE_NOFOLLOW) == 0);
+	joined = NULL;
+	name = request->path;
+	if (name == NULL) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	ret = vfs_back_resolve_path(path, &resolved, follow, 0);
-	if (ret != 0) {
-		return (ret);
+	if (request->directory != NULL && name[0] != '/') {
+		joined = kmem_alloc(VFS_PATH_MAX);
+		if (joined == NULL) {
+			return (-API_ERR_NO_MEMORY);
+		}
+		error = vfs_path_from_dir(request->directory, name, view,
+		    joined);
+		if (error != 0) {
+			kmem_free(joined);
+			return (error);
+		}
+		name = joined;
 	}
-	ret = vfs_back_lookup(resolved, &vn);
-	kmem_free(resolved);
-	if (ret != 0) {
-		return (ret);
+	error = vfs_back_resolve_path(name, path, follow, missing, view);
+	kmem_free(joined);
+	if (error != 0) {
+		return (error);
 	}
-	*out = vn;
+	if (request->kind == VFS_MKDIR) {
+		error = vfs_back_lookup(*path, &existing, view);
+		if (error == 0) {
+			vnode_release(existing);
+			return (-API_ERR_EXISTS);
+		}
+		if (error != -API_ERR_NOT_FOUND) {
+			return (error);
+		}
+	}
+	if (request->kind == VFS_RENAME || request->kind == VFS_LINK) {
+		return (vfs_back_resolve_path(request->other, peer, 0, 1,
+		    view));
+	}
 	return (0);
+}
+
+static int
+vfs_path_has_mount(const char *path)
+{
+	int	i;
+
+	for (i = 0; i < vfs_mount_count; i++) {
+		if (vfs_path_starts_with(vfs_mounts[i]->path, path)) {
+			return (1);
+		}
+	}
+	return (0);
+}
+
+int
+vfs_back_change(const struct vfs_change *request)
+{
+	struct vfs_change	change;
+	struct vfs_transaction	local, *bound, *view;
+	vfs_mount_t		*mount;
+	char			*path, *peer;
+	entity_id_t		pin;
+	u64			generation;
+	u32			mount_id;
+	int			error, attempt;
+
+	if (request == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	rw_rlock(&vfs_namespace_lock);
+	smp_lock();
+	pin = vfs_back_tx_pin(&bound);
+	if (bound != NULL && (request->flags & VFS_CHANGE_IMMEDIATE) != 0) {
+		entity_release(pin);
+		smp_unlock();
+		rw_runlock(&vfs_namespace_lock);
+		return (-API_ERR_BUSY);
+	}
+	for (attempt = 0; attempt < 16; attempt++) {
+		view = bound;
+		path = NULL;
+		peer = NULL;
+		memset(&local, 0, sizeof(local));
+		generation = vfs_mount_generation;
+		error = vfs_change_paths(request, view, &path, &peer);
+		if (error != 0) {
+			goto done;
+		}
+		mount = vfs_back_find_mount(path);
+		if (mount == NULL) {
+			error = -API_ERR_NOT_FOUND;
+			goto done;
+		}
+		if (view == NULL && mount->ops->begin != NULL) {
+			error = vfs_tx_begin(mount, &local, 1);
+			if (error != 0) {
+				goto done;
+			}
+			view = &local;
+			kmem_free(path);
+			kmem_free(peer);
+			path = NULL;
+			peer = NULL;
+			error = vfs_change_paths(request, view, &path, &peer);
+			if (error != 0) {
+				goto done;
+			}
+			mount = vfs_back_find_mount(path);
+		}
+		if (generation != vfs_mount_generation || mount == NULL ||
+		    (view == &local && mount != local.mount)) {
+			error = -API_ERR_RETRY;
+			goto done;
+		}
+		if ((bound != NULL && mount != bound->mount) ||
+		    (peer != NULL && vfs_back_find_mount(peer) != mount)) {
+			error = -API_ERR_CROSS_DEVICE;
+			goto done;
+		}
+		if (((request->kind == VFS_RENAME ||
+		    request->kind == VFS_RMDIR) && vfs_path_has_mount(path)) ||
+		    (request->kind == VFS_RENAME && vfs_path_has_mount(peer))) {
+			error = -API_ERR_BUSY;
+			goto done;
+		}
+		mount_id = mount->id;
+		error = vfs_back_mount_check_write(mount_id);
+		if (error != 0) {
+			goto done;
+		}
+		change = *request;
+		change.path = path;
+		if (peer != NULL) {
+			change.other = peer;
+		}
+		if ((mount->ops->flags & VFS_BACK_RELATIVE) != 0) {
+			change.path = vfs_mount_relative(mount, path);
+			if (peer != NULL) {
+				change.other = vfs_mount_relative(mount, peer);
+			}
+		}
+		__atomic_add_fetch(&mount->refs, 1, __ATOMIC_RELAXED);
+		error = vfs_backend_change(mount,
+		    vfs_back_tx_view(view, mount_id), &change);
+		vfs_back_mount_unref(mount_id);
+		if (error == 0 && request->mount_id != NULL) {
+			*request->mount_id = mount_id;
+		}
+done:
+		if (local.mount != NULL) {
+			if (error == 0) {
+				error = vfs_tx_finish(&local, 1);
+			} else {
+				(void)vfs_transaction_complete(&local, 0);
+			}
+		}
+		kmem_free(peer);
+		kmem_free(path);
+		if (bound != NULL || error != -API_ERR_RETRY) {
+			break;
+		}
+	}
+	if (pin != 0) {
+		entity_release(pin);
+	}
+	smp_unlock();
+	rw_runlock(&vfs_namespace_lock);
+	return (error);
 }
 
 int
 vfs_back_create_file(const char *path)
 {
-	char		*resolved;
-	vfs_mount_t	*mnt;
-	int		 ret;
-
-	if (!path || path[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
-	}
-	ret = vfs_back_resolve_path(path, &resolved, 1, 1);
-	if (ret != 0) {
-		return (ret);
-	}
-	mnt = vfs_back_find_mount(resolved);
-	if (!mnt || !mnt->ops) {
-		ret = -API_ERR_NOT_FOUND;
-		goto out;
-	}
-	if (!mnt->ops->create_file) {
-		ret = -API_ERR_NOT_SUPPORTED;
-		goto out;
-	}
-	if ((mnt->flags & VFS_MNT_RDONLY) != 0) {
-		ret = -API_ERR_READ_ONLY;
-		goto out;
-	}
-	if (!vfs_back_mount_access_ok(mnt, 1, 0)) {
-		ret = -API_ERR_ACCESS;
-		goto out;
-	}
-	ret = mnt->ops->create_file(resolved);
-out:
-	kmem_free(resolved);
-	return (ret);
+	return (vfs_back_change(&(struct vfs_change){ .path = path,
+	    .kind = VFS_CREATE }));
 }
 
 int
 vfs_back_mkdir(const char *path)
 {
-	char		*resolved;
-	vfs_mount_t	*mnt;
-	vnode_t		*existing;
-	int		 ret;
-
-	if (!path || path[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
-	}
-	ret = vfs_back_resolve_path(path, &resolved, 0, 1);
-	if (ret != 0) {
-		return (ret);
-	}
-	ret = vfs_back_lookup(resolved, &existing);
-	if (ret == 0) {
-		vnode_release(existing);
-		kmem_free(resolved);
-		return (-API_ERR_EXISTS);
-	}
-	if (ret != -API_ERR_NOT_FOUND) {
-		kmem_free(resolved);
-		return (ret);
-	}
-	mnt = vfs_back_find_mount(resolved);
-	if (!mnt || !mnt->ops) {
-		ret = -API_ERR_NOT_FOUND;
-		goto out;
-	}
-	if (!mnt->ops->mkdir) {
-		ret = -API_ERR_NOT_SUPPORTED;
-		goto out;
-	}
-	if ((mnt->flags & VFS_MNT_RDONLY) != 0) {
-		ret = -API_ERR_READ_ONLY;
-		goto out;
-	}
-	if (!vfs_back_mount_access_ok(mnt, 1, 0)) {
-		ret = -API_ERR_ACCESS;
-		goto out;
-	}
-	ret = mnt->ops->mkdir(resolved);
-out:
-	kmem_free(resolved);
-	return (ret);
+	return (vfs_back_change(&(struct vfs_change){ .path = path,
+	    .kind = VFS_MKDIR }));
 }
 
 int
 vfs_back_rmdir(const char *path)
 {
-	char		*resolved;
-	vfs_mount_t	*mnt;
-	int		 ret;
-
-	if (!path || path[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
-	}
-	ret = vfs_back_resolve_path(path, &resolved, 0, 0);
-	if (ret != 0) {
-		return (ret);
-	}
-	mnt = vfs_back_find_mount(resolved);
-	if (!mnt || !mnt->ops) {
-		ret = -API_ERR_NOT_FOUND;
-		goto out;
-	}
-	if (!mnt->ops->rmdir) {
-		ret = -API_ERR_NOT_SUPPORTED;
-		goto out;
-	}
-	if ((mnt->flags & VFS_MNT_RDONLY) != 0) {
-		ret = -API_ERR_READ_ONLY;
-		goto out;
-	}
-	if (!vfs_back_mount_access_ok(mnt, 1, 0)) {
-		ret = -API_ERR_ACCESS;
-		goto out;
-	}
-	ret = mnt->ops->rmdir(resolved);
-out:
-	kmem_free(resolved);
-	return (ret);
+	return (vfs_back_change(&(struct vfs_change){ .path = path,
+	    .kind = VFS_RMDIR }));
 }
 
 int
 vfs_back_unlink(const char *path)
 {
-	char		*resolved;
-	vfs_mount_t	*mnt;
-	int		 ret;
-
-	if (!path || path[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
-	}
-	ret = vfs_back_resolve_path(path, &resolved, 0, 0);
-	if (ret != 0) {
-		return (ret);
-	}
-	mnt = vfs_back_find_mount(resolved);
-	if (!mnt || !mnt->ops) {
-		ret = -API_ERR_NOT_FOUND;
-		goto out;
-	}
-	if (!mnt->ops->unlink) {
-		ret = -API_ERR_NOT_SUPPORTED;
-		goto out;
-	}
-	if ((mnt->flags & VFS_MNT_RDONLY) != 0) {
-		ret = -API_ERR_READ_ONLY;
-		goto out;
-	}
-	if (!vfs_back_mount_access_ok(mnt, 1, 0)) {
-		ret = -API_ERR_ACCESS;
-		goto out;
-	}
-	ret = mnt->ops->unlink(resolved);
-out:
-	kmem_free(resolved);
-	return (ret);
+	return (vfs_back_change(&(struct vfs_change){ .path = path,
+	    .kind = VFS_UNLINK }));
 }
 
 int
 vfs_back_rename(const char *oldpath, const char *newpath)
 {
-	char		*old_resolved, *new_resolved;
-	vfs_mount_t	*old_mnt, *new_mnt;
-	int		 ret;
-
-	if (!oldpath || !newpath || oldpath[0] == '\0' ||
-	    newpath[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
-	}
-	ret = vfs_back_resolve_path(oldpath, &old_resolved, 0, 0);
-	if (ret != 0) {
-		return (ret);
-	}
-	ret = vfs_back_resolve_path(newpath, &new_resolved, 0, 1);
-	if (ret != 0) {
-		kmem_free(old_resolved);
-		return (ret);
-	}
-	old_mnt = vfs_back_find_mount(old_resolved);
-	new_mnt = vfs_back_find_mount(new_resolved);
-	if (!old_mnt || !new_mnt) {
-		ret = -API_ERR_NOT_FOUND;
-		goto out;
-	}
-	if (old_mnt != new_mnt) {
-		ret = -API_ERR_CROSS_DEVICE;
-		goto out;
-	}
-	if (!old_mnt->ops || !old_mnt->ops->rename) {
-		ret = -API_ERR_NOT_SUPPORTED;
-		goto out;
-	}
-	if ((old_mnt->flags & VFS_MNT_RDONLY) != 0) {
-		ret = -API_ERR_READ_ONLY;
-		goto out;
-	}
-	if (!vfs_back_mount_access_ok(old_mnt, 1, 0)) {
-		ret = -API_ERR_ACCESS;
-		goto out;
-	}
-	ret = old_mnt->ops->rename(old_resolved, new_resolved);
-out:
-	kmem_free(old_resolved);
-	kmem_free(new_resolved);
-	return (ret);
+	return (vfs_back_change(&(struct vfs_change){ .path = oldpath,
+	    .other = newpath, .kind = VFS_RENAME }));
 }
 
 int
 vfs_back_truncate(const char *path, u64 length)
 {
-	char		*resolved;
-	vfs_mount_t	*mnt;
-	int		 ret;
-
-	if (!path || path[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
-	}
-	ret = vfs_back_resolve_path(path, &resolved, 1, 0);
-	if (ret != 0) {
-		return (ret);
-	}
-	mnt = vfs_back_find_mount(resolved);
-	if (!mnt || !mnt->ops) {
-		ret = -API_ERR_NOT_FOUND;
-		goto out;
-	}
-	if (!mnt->ops->truncate) {
-		ret = -API_ERR_NOT_SUPPORTED;
-		goto out;
-	}
-	if ((mnt->flags & VFS_MNT_RDONLY) != 0) {
-		ret = -API_ERR_READ_ONLY;
-		goto out;
-	}
-	if (!vfs_back_mount_access_ok(mnt, 1, 0)) {
-		ret = -API_ERR_ACCESS;
-		goto out;
-	}
-	ret = mnt->ops->truncate(resolved, length);
-out:
-	kmem_free(resolved);
-	return (ret);
+	return (vfs_back_change(&(struct vfs_change){ .path = path,
+	    .length = length, .kind = VFS_TRUNCATE }));
 }
 
 int
 vfs_back_symlink(const char *target, const char *linkpath)
 {
-	char		*resolved;
-	vfs_mount_t	*mnt;
-	int		 ret;
-
-	if (!target || !linkpath || target[0] == '\0' ||
-	    linkpath[0] == '\0') {
+	if (target == NULL || *target == '\0') {
 		return (-API_ERR_BAD_VALUE);
 	}
-	ret = vfs_back_resolve_path(linkpath, &resolved, 0, 1);
-	if (ret != 0) {
-		return (ret);
-	}
-	mnt = vfs_back_find_mount(resolved);
-	if (!mnt || !mnt->ops) {
-		ret = -API_ERR_NOT_FOUND;
-		goto out;
-	}
-	if (!mnt->ops->symlink) {
-		ret = -API_ERR_NOT_SUPPORTED;
-		goto out;
-	}
-	if ((mnt->flags & VFS_MNT_RDONLY) != 0) {
-		ret = -API_ERR_READ_ONLY;
-		goto out;
-	}
-	if (!vfs_back_mount_access_ok(mnt, 1, 0)) {
-		ret = -API_ERR_ACCESS;
-		goto out;
-	}
-	ret = mnt->ops->symlink(target, resolved);
-out:
-	kmem_free(resolved);
-	return (ret);
+	return (vfs_back_change(&(struct vfs_change){ .path = linkpath,
+	    .other = target, .kind = VFS_SYMLINK }));
 }
 
 int
 vfs_back_link(const char *oldpath, const char *newpath)
 {
-	char		*old_resolved, *new_resolved;
-	vfs_mount_t	*old_mnt, *new_mnt;
-	int		 ret;
-
-	if (!oldpath || !newpath || oldpath[0] == '\0' ||
-	    newpath[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
-	}
-	ret = vfs_back_resolve_path(oldpath, &old_resolved, 0, 0);
-	if (ret != 0) {
-		return (ret);
-	}
-	ret = vfs_back_resolve_path(newpath, &new_resolved, 0, 1);
-	if (ret != 0) {
-		kmem_free(old_resolved);
-		return (ret);
-	}
-	old_mnt = vfs_back_find_mount(old_resolved);
-	new_mnt = vfs_back_find_mount(new_resolved);
-	if (!old_mnt || !new_mnt) {
-		ret = -API_ERR_NOT_FOUND;
-		goto out;
-	}
-	if (old_mnt != new_mnt) {
-		ret = -API_ERR_CROSS_DEVICE;
-		goto out;
-	}
-	if (!old_mnt->ops || !old_mnt->ops->link) {
-		ret = -API_ERR_NOT_SUPPORTED;
-		goto out;
-	}
-	if ((old_mnt->flags & VFS_MNT_RDONLY) != 0) {
-		ret = -API_ERR_READ_ONLY;
-		goto out;
-	}
-	if (!vfs_back_mount_access_ok(old_mnt, 1, 0)) {
-		ret = -API_ERR_ACCESS;
-		goto out;
-	}
-	ret = old_mnt->ops->link(old_resolved, new_resolved);
-out:
-	kmem_free(old_resolved);
-	kmem_free(new_resolved);
-	return (ret);
+	return (vfs_back_change(&(struct vfs_change){ .path = oldpath,
+	    .other = newpath, .kind = VFS_LINK }));
 }
 
 int
 vfs_back_fsinfo(u32 mount_id, vfs_fsinfo_t *info)
 {
-	vfs_mount_t *mount;
-	int i, result;
+	struct io_execution	execution;
+	vfs_mount_t		*mount;
+	u64			flags;
+	int			result;
 
 	if (info == NULL) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	for (i = 0; i < vfs_mount_count; i++) {
-		mount = &vfs_mounts[i];
-		if (mount->id != mount_id) {
-			continue;
-		}
-		if (mount->ops->fsinfo == NULL) {
-			return (-API_ERR_NOT_SUPPORTED);
-		}
-		memset(info, 0, sizeof(*info));
-		result = mount->ops->fsinfo(info);
-		info->mount_id = mount_id;
-		info->flags = mount->flags;
-		return (result);
+	smp_lock();
+	mount = vfs_back_find_mount_id(mount_id);
+	if (mount == NULL) {
+		smp_unlock();
+		return (-API_ERR_NOT_FOUND);
 	}
-	return (-API_ERR_NOT_FOUND);
+	if (!vfs_back_mount_access_ok(mount, 0, 0)) {
+		smp_unlock();
+		return (-API_ERR_ACCESS);
+	}
+	flags = mount->flags;
+	__atomic_add_fetch(&mount->refs, 1, __ATOMIC_RELAXED);
+	memset(info, 0, sizeof(*info));
+	if (mount->ops->info == NULL) {
+		result = -API_ERR_NOT_SUPPORTED;
+	} else if ((mount->ops->flags & VFS_BACK_MPSAFE) != 0) {
+		result = io_execution_enter(&execution);
+		if (result == 0) {
+			result = mount->ops->info(mount->context, info);
+			io_execution_leave(&execution);
+		}
+	} else {
+		result = mount->ops->info(mount->context, info);
+	}
+	info->mount_id = mount_id;
+	info->flags |= flags;
+	vfs_back_mount_unref(mount_id);
+	smp_unlock();
+	return (result);
 }
 
 int
@@ -2013,29 +1774,22 @@ vfs_back_readlink(const char *path, char *buf, size_t bufsize)
 int
 vfs_back_chdir(const char *path)
 {
-	char		*resolved;
-	vnode_t		*vn;
-	int		 ret;
+	vnode_t	*vn;
+	int	error;
 
-	if (!path || path[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
+	error = vfs_back_resolve(path, &vn, 1);
+	if (error != 0) {
+		return (error);
 	}
-	ret = vfs_back_resolve_path(path, &resolved, 1, 0);
-	if (ret != 0) {
-		return (ret);
+	if (vn->type != VDIR) {
+		error = -API_ERR_NOT_DIR;
+	} else {
+		smp_lock();
+		strcpy(vfs_back_cwd, vn->path);
+		smp_unlock();
 	}
-	ret = vfs_back_lookup(resolved, &vn);
-	if (ret != 0) {
-		goto out;
-	}
-	ret = vn->type == VDIR ? 0 : -API_ERR_NOT_DIR;
 	vnode_release(vn);
-	if (ret == 0) {
-		strcpy(vfs_back_cwd, resolved);
-	}
-out:
-	kmem_free(resolved);
-	return (ret);
+	return (error);
 }
 
 int
@@ -2057,36 +1811,199 @@ vfs_back_getcwd(char *buf, u32 size)
 int
 vfs_back_write_file(const char *path, const u8 *data, u32 size)
 {
-	char		*resolved;
-	vfs_mount_t	*mnt;
-	int		 ret;
-
-	if (!path || path[0] == '\0' || (!data && size != 0)) {
+	if (data == NULL && size != 0) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	ret = vfs_back_resolve_path(path, &resolved, 1, 1);
-	if (ret != 0) {
-		return (ret);
+	return (vfs_back_change(&(struct vfs_change){ .path = path,
+	    .data = data, .length = size, .kind = VFS_REPLACE }));
+}
+
+disk_t *
+vfs_root_disk(void)
+{
+	vfs_mount_t *root;
+
+	root = vfs_back_root_mount();
+	return (root != NULL ? root->disk : NULL);
+}
+
+int
+vfs_root_volatile(void)
+{
+	disk_t *disk;
+
+	disk = vfs_root_disk();
+	return (disk != NULL && disk->type == DISK_TYPE_RAM);
+}
+
+static int
+vfs_tx_begin(vfs_mount_t *mount, struct vfs_transaction *tx, int write)
+{
+	struct io_execution	execution;
+	int			error, unlock;
+
+	if (mount->ops->begin == NULL) {
+		return (-API_ERR_NOT_SUPPORTED);
 	}
-	mnt = vfs_back_find_mount(resolved);
-	if (!mnt || !mnt->ops) {
-		ret = -API_ERR_NOT_FOUND;
-		goto out;
+	error = write ? vfs_back_mount_check_write(mount->id) :
+	    (vfs_back_mount_can_read(mount->id) ? 0 : -API_ERR_ACCESS);
+	if (error != 0) {
+		return (error);
 	}
-	if (!mnt->ops->write_file) {
-		ret = -API_ERR_NOT_SUPPORTED;
-		goto out;
+	__atomic_add_fetch(&mount->refs, 1, __ATOMIC_RELAXED);
+	unlock = (mount->ops->flags & VFS_BACK_MPSAFE) != 0;
+	if (unlock) {
+		error = io_execution_enter(&execution);
 	}
-	if ((mnt->flags & VFS_MNT_RDONLY) != 0) {
-		ret = -API_ERR_READ_ONLY;
-		goto out;
+	if (error == 0) {
+		error = mount->ops->begin(mount->context, write, &tx->data);
+		if (unlock) {
+			io_execution_leave(&execution);
+		}
 	}
-	if (!vfs_back_mount_access_ok(mnt, 1, 0)) {
-		ret = -API_ERR_ACCESS;
-		goto out;
+	if (error == 0) {
+		tx->mount = mount;
+		tx->generation = vfs_mount_generation;
+	} else {
+		vfs_back_mount_unref(mount->id);
 	}
-	ret = mnt->ops->write_file(resolved, data, size);
-out:
-	kmem_free(resolved);
-	return (ret);
+	return (error);
+}
+
+int
+vfs_transaction_open(const char *path, struct vfs_transaction **out)
+{
+	struct vfs_transaction	*tx;
+	vnode_t			*vn;
+	int			error;
+
+	*out = NULL;
+	error = vfs_back_resolve(path, &vn, 1);
+	if (error != 0) {
+		return (error);
+	}
+	if (vn->mount == NULL) {
+		vnode_release(vn);
+		return (-API_ERR_NOT_SUPPORTED);
+	}
+	tx = kmem_calloc(1, sizeof(*tx));
+	if (tx == NULL) {
+		vnode_release(vn);
+		return (-API_ERR_NO_MEMORY);
+	}
+	error = vfs_tx_begin(vn->mount, tx, 1);
+	vnode_release(vn);
+	if (error == 0) {
+		*out = tx;
+	} else {
+		kmem_free(tx);
+	}
+	return (error);
+}
+
+static int
+vfs_tx_finish(struct vfs_transaction *tx, int commit)
+{
+	struct io_execution	execution;
+	vfs_mount_t		*mount;
+	void			*data;
+	int			error;
+
+	if (tx == NULL || tx->mount == NULL) {
+		return (-API_ERR_BAD_HANDLE);
+	}
+	mount = tx->mount;
+	data = tx->data;
+	tx->mount = NULL;
+	tx->data = NULL;
+
+	if (commit && (mount->ops->flags & VFS_BACK_MPSAFE) != 0) {
+		error = io_execution_enter(&execution);
+		if (error == 0) {
+			error = mount->ops->finish(data, 1);
+			io_execution_leave(&execution);
+		} else {
+			(void)mount->ops->finish(data, 0);
+		}
+	} else {
+		error = mount->ops->finish(data, commit);
+	}
+	vfs_back_mount_unref(mount->id);
+	return (error);
+}
+
+int
+vfs_transaction_complete(struct vfs_transaction *tx, int commit)
+{
+	int	error;
+
+	if (!commit || tx == NULL || tx->mount == NULL) {
+		return (vfs_tx_finish(tx, commit));
+	}
+	rw_rlock(&vfs_namespace_lock);
+	if (tx->generation != vfs_mount_generation) {
+		(void)vfs_tx_finish(tx, 0);
+		error = -API_ERR_RETRY;
+	} else {
+		error = vfs_tx_finish(tx, 1);
+	}
+	rw_runlock(&vfs_namespace_lock);
+	return (error);
+}
+
+void
+vfs_transaction_destroy(struct vfs_transaction *tx)
+{
+	if (tx != NULL) {
+		if (tx->mount != NULL) {
+			(void)vfs_transaction_complete(tx, 0);
+		}
+		kmem_free(tx);
+	}
+}
+
+entity_id_t
+vfs_back_tx_pin(struct vfs_transaction **out)
+{
+	thread_t	*td;
+	entity_id_t	id;
+
+	*out = NULL;
+	td = thread_current();
+	id = td != NULL ? td->fs_transaction : 0;
+	if (id == 0 || entity_pin(id) != 0) {
+		return (0);
+	}
+	*out = entity_io_ptr(id, 0);
+	if (*out == NULL || (*out)->mount == NULL) {
+		*out = NULL;
+		entity_release(id);
+		return (0);
+	}
+	return (id);
+}
+
+void *
+vfs_back_tx_view(const struct vfs_transaction *tx, u32 mount_id)
+{
+	if (tx != NULL && tx->mount != NULL && tx->mount->id == mount_id) {
+		return (tx->data);
+	}
+	return (NULL);
+}
+
+int
+vfs_back_tx_check_mount(u32 mount_id)
+{
+	struct vfs_transaction	*tx;
+	entity_id_t		id;
+	int			error;
+
+	id = vfs_back_tx_pin(&tx);
+	error = tx != NULL && tx->mount->id != mount_id ?
+	    -API_ERR_CROSS_DEVICE : 0;
+	if (id != 0) {
+		entity_release(id);
+	}
+	return (error);
 }

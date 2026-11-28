@@ -36,8 +36,8 @@ TRUST_SRC = trust_probe.c ../src/trust.c ../src/file.c ../src/release.c \
 	$(CRYPTO)/src/sha512.c $(CRYPTO)/src/util.c \
 	$(CRYPTO)/src/bignum.c $(CRYPTO)/src/rsa.c
 HTTP_SRC = http_test.c ../src/http.c $(PKG)/tests/host_fault.c
-UPDATE_SRC = update_test.c ../src/update.c ../src/fetch.c ../src/http.c \
-	../src/release.c \
+UPDATE_SRC = update_test.c host_transaction.c ../src/update.c ../src/fetch.c \
+	../src/http.c ../src/release.c \
 	$(PKG)/src/control.c $(PKG)/src/database.c $(PKG)/src/relation.c \
 	$(PKG)/src/version.c $(ARCHIVE)/src/inflate.c \
 	$(ARCHIVE)/src/gzip_stream.c $(ARCHIVE)/src/xz.c \
@@ -48,8 +48,8 @@ ARCHIVE_TEST_SRC = archive_test.c ../src/archive.c ../src/fetch.c \
 	$(PKG)/src/database.c $(PKG)/src/relation.c $(PKG)/src/version.c \
 	$(CRYPTO)/src/sha256.c \
 	$(CRYPTO)/src/sha512.c $(CRYPTO)/src/util.c
-APPLY_TEST_SRC = apply_test.c ../src/apply.c ../src/catalogue.c \
-	../src/file.c ../src/release.c \
+APPLY_TEST_SRC = apply_test.c host_transaction.c ../src/apply.c \
+	../src/catalogue.c ../src/file.c ../src/release.c ../src/state.c \
 	$(PKG)/src/control.c $(PKG)/src/database.c $(PKG)/src/deb.c \
 	$(PKG)/src/relation.c $(PKG)/src/version.c \
 	$(ARCHIVE)/src/inflate.c $(ARCHIVE)/src/ar.c $(ARCHIVE)/src/tar.c \
@@ -72,7 +72,7 @@ check-archive: build/archive-tests
 build/apply-tests: $(APPLY_TEST_SRC) $(HDR) Makefile
 	mkdir -p build
 	@echo "  CC       $@"
-	@$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -include sys/types.h \
+	@$(CC) $(CFLAGS) -D_XOPEN_SOURCE=700 -include sys/types.h \
 		-idirafter $(ROOT)/libc/native/include $(APPLY_TEST_SRC) -o $@
 
 check-apply: build/apply-tests
@@ -135,7 +135,7 @@ check-http: build/http-tests
 build/update-tests: $(UPDATE_SRC) $(HDR) Makefile
 	mkdir -p build
 	@echo "  CC       $@"
-	@$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -include sys/types.h \
+	@$(CC) $(CFLAGS) -D_XOPEN_SOURCE=700 -include sys/types.h \
 		-idirafter $(ROOT)/libc/native/include $(UPDATE_SRC) -o $@
 
 check-update: build/update-tests

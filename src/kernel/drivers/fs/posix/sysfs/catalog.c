@@ -24,10 +24,8 @@ $define %func sysfs_release as procedure with args vnode
 $define %func sysfs_lookup as function with args relative path
 $define %func sysfs_identify as procedure with args driver, parent
 $define %func sysfs_attach as function with args device
-$define %func sysfs_deny_path as function with args path
-$define %func sysfs_deny_pair as function with args path, path
-$define %func sysfs_deny_truncate as function with args path, length
-$define %func sysfs_fsinfo as function with args filesystem metadata
+$define %func sysfs_fsinfo as function with args context, filesystem metadata
+$define %func sysfs_vfs_lookup as function with args context, view, path, output
 
 */
 
@@ -40,8 +38,7 @@ $space %internal sysfs_free_node, sysfs_catalog_put, sysfs_update
 $space %internal sysfs_current_node, sysfs_read, sysfs_write, sysfs_stat
 $space %internal sysfs_listdir, sysfs_readlink, sysfs_release, sysfs_lookup
 $space %internal sysfs_identify, sysfs_attach
-$space %internal sysfs_deny_path, sysfs_deny_pair, sysfs_deny_truncate
-$space %internal sysfs_fsinfo
+$space %internal sysfs_fsinfo, sysfs_vfs_lookup
 
 */
 
@@ -709,29 +706,18 @@ sysfs_lookup(const char *path)
 }
 
 static int
-sysfs_deny_path(const char *path)
+sysfs_vfs_lookup(void *context, void *view, const char *path, vnode_t **out)
 {
-	(void)path;
-	return (-API_ERR_PERM);
+	(void)context;
+	(void)view;
+	*out = sysfs_lookup(path);
+	return (*out != NULL ? 0 : -API_ERR_NOT_FOUND);
 }
 
 static int
-sysfs_deny_pair(const char *left, const char *right)
+sysfs_fsinfo(void *context, vfs_fsinfo_t *info)
 {
-	(void)right;
-	return (sysfs_deny_path(left));
-}
-
-static int
-sysfs_deny_truncate(const char *path, u64 length)
-{
-	(void)length;
-	return (sysfs_deny_path(path));
-}
-
-static int
-sysfs_fsinfo(vfs_fsinfo_t *info)
-{
+	(void)context;
 	memset(info, 0, sizeof(*info));
 	info->type = 0x62656572;
 	info->block_size = SYSFS_PAGE_SIZE;
@@ -741,16 +727,10 @@ sysfs_fsinfo(vfs_fsinfo_t *info)
 
 static const vfs_back_ops_t sysfs_ops = {
 	.name = "sysfs",
-	.lookup_relative = sysfs_lookup,
-	.fsinfo = sysfs_fsinfo,
-	.create_file = sysfs_deny_path,
-	.mkdir = sysfs_deny_path,
-	.rmdir = sysfs_deny_path,
-	.unlink = sysfs_deny_path,
-	.rename = sysfs_deny_pair,
-	.truncate = sysfs_deny_truncate,
-	.symlink = sysfs_deny_pair,
-	.link = sysfs_deny_pair,
+	.lookup = sysfs_vfs_lookup,
+	.info = sysfs_fsinfo,
+	.flags = VFS_BACK_RELATIVE,
+	.required_flags = VFS_MNT_RDONLY,
 };
 
 static void

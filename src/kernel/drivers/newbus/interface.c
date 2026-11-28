@@ -36,6 +36,8 @@ $define %func newbus_interface_register as function with args device_t, interfac
 $define %func newbus_interface_unregister as function with args device_t, interface
 $define %func newbus_interface_count as function with args device_t
 $define %func newbus_interface_get as function with args device_t, int
+$define %func newbus_interface_device as function with args entity_id_t,
+	const newbus_interface_t *
 $define %func newbus_interface_find as function with args device_t, const char *
 $define %func newbus_interface_open as function with args device_t, const char *
 $define %func newbus_interface_close as procedure with args int
@@ -63,6 +65,7 @@ $space %internal newbus_device_entity_release
 $space %export newbus_interface_register, newbus_interface_unregister
 $space %export newbus_interface_count, newbus_interface_get
 $space %export newbus_interface_find, newbus_interface_open
+$space %export newbus_interface_device
 $space %export newbus_interface_close
 $space %export newbus_entity_device_sync, newbus_entity_init
 $space %export newbus_interface_read_entity, newbus_interface_write_entity
@@ -310,6 +313,32 @@ newbus_interface_register(device_t dev, const newbus_interface_t *iface)
 	return (0);
 }
 
+static int
+newbus_interface_busy(const newbus_interface_entry_t *entry)
+{
+	return (entry->open_count != 0 || (entry->entity != 0 &&
+	    entity_valid(entry->entity) && entity_refs(entry->entity) > 1));
+}
+
+int
+newbus_interface_can_unregister(device_t dev, const newbus_interface_t *iface)
+{
+	const newbus_interface_entry_t	*entry;
+	int				i, idle;
+
+	idle = 1;
+	smp_lock();
+	for (i = 0; i < NEWBUS_MAX_INTERFACES; i++) {
+		entry = &newbus_interface_slots[i];
+		if (entry->used && entry->dev == dev && entry->iface == iface) {
+			idle = !newbus_interface_busy(entry);
+			break;
+		}
+	}
+	smp_unlock();
+	return (idle);
+}
+
 int
 newbus_interface_unregister(device_t dev, const newbus_interface_t *iface)
 {
@@ -330,13 +359,7 @@ newbus_interface_unregister(device_t dev, const newbus_interface_t *iface)
 		    iface->name) != 0) {
 			continue;
 		}
-		if (newbus_interface_slots[i].open_count != 0) {
-			smp_unlock();
-			return (-1);
-		}
-		if (newbus_interface_slots[i].entity != 0 &&
-		    entity_valid(newbus_interface_slots[i].entity) &&
-		    entity_refs(newbus_interface_slots[i].entity) > 1) {
+		if (newbus_interface_busy(&newbus_interface_slots[i])) {
 			smp_unlock();
 			return (-1);
 		}
@@ -483,6 +506,20 @@ newbus_interface_entry_by_id(entity_id_t id)
 		return (NULL);
 	}
 	return (entry);
+}
+
+device_t
+newbus_interface_device(entity_id_t id, const newbus_interface_t *iface)
+{
+	newbus_interface_entry_t	*entry;
+	device_t			dev;
+
+	smp_lock();
+	entry = entity_id_archetype(id) == ENTITY_ARCH_NB_INTERFACE ?
+	    newbus_interface_entry_by_id(id) : NULL;
+	dev = entry != NULL && entry->iface == iface ? entry->dev : NULL;
+	smp_unlock();
+	return (dev);
 }
 
 int

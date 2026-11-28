@@ -47,12 +47,10 @@ $define %func ldisk_rescan as function with args ldisk_dev_t *
 $define %func ldisk_gpt_begin as function with args ldisk_dev_t *
 $define %func ldisk_gpt_add as function with args ldisk_dev_t *, ldisk_part_t *
 $define %func ldisk_gpt_commit as function with args ldisk_dev_t *
-$define %func ldisk_mkfs_chainfs as function with args ldisk_dev_t *, uint64_t, uint32_t
+$define %func ldisk_mkfs_nsfs as function with args ldisk_dev_t *, uint64_t
 $define %func ldisk_mkfs_fat32 as function with args ldisk_dev_t *, const char *
 $define %func ldisk_mkdir as function with args ldisk_dev_t *, ldisk_fs_t, const char *
 $define %func ldisk_write as function with args ldisk_dev_t *, ldisk_fs_t, const char *, const void *, uint64_t, uint64_t, uint64_t
-$define %func ldisk_truncate as function with args ldisk_dev_t *, const char *, uint64_t
-$define %func ldisk_read as function with args ldisk_dev_t *, const char *, void *, uint64_t, uint64_t *
 $define %func ldisk_boot_install as function with args ldisk_dev_t *, const void *, uint64_t, const void *, uint64_t, uint64_t
 $define %func ldisk_chunk_max as function with args void
 $define %func ldisk_boot_sector as function with args void
@@ -68,8 +66,8 @@ $space %export ldisk_enumerate, ldisk_find_slice
 $space %export ldisk_open, ldisk_close, ldisk_refresh, ldisk_probe_fs
 $space %export ldisk_flush, ldisk_rescan
 $space %export ldisk_gpt_begin, ldisk_gpt_add, ldisk_gpt_commit
-$space %export ldisk_mkfs_chainfs, ldisk_mkfs_fat32
-$space %export ldisk_mkdir, ldisk_write, ldisk_truncate, ldisk_read
+$space %export ldisk_mkfs_nsfs, ldisk_mkfs_fat32
+$space %export ldisk_mkdir, ldisk_write
 $space %export ldisk_boot_install
 $space %export ldisk_chunk_max, ldisk_boot_sector, ldisk_stage2_max
 
@@ -93,7 +91,7 @@ $space %export ldisk_chunk_max, ldisk_boot_sector, ldisk_stage2_max
 #define LDISK_F_READONLY	DIOC_INFO_F_READONLY
 #define LDISK_F_NOFLUSH		DIOC_INFO_F_NOFLUSH
 #define LDISK_F_SLICE		DIOC_INFO_F_SLICE
-#define LDISK_F_CHAINFS		DIOC_INFO_F_CHAINFS
+#define LDISK_F_NSFS		DIOC_INFO_F_NSFS
 #define LDISK_F_FAT		DIOC_INFO_F_FAT
 #define LDISK_F_ROOT		DIOC_INFO_F_ROOT
 #define LDISK_PART_ESP		DIOC_GPT_KIND_ESP
@@ -102,7 +100,6 @@ $space %export ldisk_chunk_max, ldisk_boot_sector, ldisk_stage2_max
 #define LDISK_PART_REST		(~0ULL)
 
 typedef enum ldisk_fs {
-	LDISK_FS_CHAINFS = 0,
 	LDISK_FS_FAT32 = 1
 } ldisk_fs_t;
 
@@ -156,19 +153,13 @@ int		ldisk_gpt_begin(ldisk_dev_t *dev);
 int		ldisk_gpt_add(ldisk_dev_t *dev, ldisk_part_t *part);
 int		ldisk_gpt_commit(ldisk_dev_t *dev);
 
-int		ldisk_mkfs_chainfs(ldisk_dev_t *dev, uint64_t total_blocks,
-		    uint32_t max_files);
+int		ldisk_mkfs_nsfs(ldisk_dev_t *dev, uint64_t total_blocks);
 int		ldisk_mkfs_fat32(ldisk_dev_t *dev, const char *label);
 
 int		ldisk_mkdir(ldisk_dev_t *dev, ldisk_fs_t fs, const char *path);
 int		ldisk_write(ldisk_dev_t *dev, ldisk_fs_t fs, const char *path,
 		    const void *data, uint64_t size, uint64_t offset,
 		    uint64_t total);
-int		ldisk_truncate(ldisk_dev_t *dev, const char *path,
-		    uint64_t size);
-int		ldisk_read(ldisk_dev_t *dev, const char *path, void *buf,
-		    uint64_t size, uint64_t *got);
-
 int		ldisk_boot_install(ldisk_dev_t *dev, const void *stage1,
 		    uint64_t stage1_size, const void *stage2,
 		    uint64_t stage2_size, uint64_t stage2_lba);

@@ -43,19 +43,28 @@ $define %func api_fs_setattr as function with args
 	const char *, const api_fs_attr *
 $define %func api_fs_rename as function with args const char *, const char *
 $define %func api_fs_unlink as function with args const char *
+$define %func api_fs_transaction as function with args u32, const char *
+$define %func ftx_complete as function with args thread_t *, int
+$define %func api_fs_transaction_release as procedure with args entity_id_t
+$define %func api_fs_transaction_cleanup as procedure with args thread_t *
 
 */
 
 /* !SPACE!
 
-$space %internal copy_user_path, api_fs_stat_common
+$space %internal copy_user_path, api_fs_stat_common, ftx_complete
 $space %export api_fs_stat, api_fs_setattr
 $space %export api_fs_rename, api_fs_unlink
+$space %export api_fs_transaction
+$space %export api_fs_transaction_release, api_fs_transaction_cleanup
 
 */
 
 #include <kernel/api/api.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
+#include <kernel/process.h>
+#include <kernel/thread.h>
+#include <mm/kmem.h>
 #include <kernel/other/restrict.h>
 #include <kernel/useraddr.h>
 #include <mlibc/mlibc.h>
@@ -65,17 +74,17 @@ copy_user_path(const char *path, char *out)
 {
 	int	len;
 
-	if (!path || !is_user_address(path, 1)) {
+	if (path == NULL) {
 		return (-API_ERR_BAD_ADDR);
 	}
 
 	len = 0;
-	while (len < API_FS_PATH_MAX - 1) {
-		if (!is_user_address(path + len, 1)) {
+	while (len < API_FS_PATH_MAX) {
+		if (!user_range_fault_in(path + len, 1, 0)) {
 			return (-API_ERR_BAD_ADDR);
 		}
 		out[len] = path[len];
-		if (path[len] == '\0') {
+		if (out[len] == '\0') {
 			if (len == 0) {
 				return (-API_ERR_BAD_VALUE);
 			}
@@ -138,9 +147,13 @@ api_fs_stat_common(const char *path, struct api_fs_stat *buf, int follow)
 	kst.atime_nsec = (u32)st.st_atime_nsec;
 	kst.mtime_nsec = (u32)st.st_mtime_nsec;
 	kst.ctime_nsec = (u32)st.st_ctime_nsec;
+	kst.mount_id = vn->mount_id;
 	memcpy(kst.name, vn->name, sizeof(kst.name) - 1);
 
 	vnode_release(vn);
+	if (!user_range_fault_in(buf, sizeof(kst), 1)) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	memcpy(buf, &kst, sizeof(kst));
 	return (0);
 }
@@ -234,5 +247,104 @@ api_fs_unlink(const char *path)
 	if (ret != 0) {
 		return (ret);
 	}
+	return (0);
+}
+
+void
+api_fs_transaction_release(entity_id_t id)
+{
+	vfs_transaction_destroy(entity_io_ptr(id, 0));
+}
+
+static int
+ftx_complete(thread_t *td, int commit)
+{
+	struct vfs_transaction	*tx;
+	entity_id_t		id, pinned;
+	u32			access;
+	int			handle, error;
+
+	id = td->fs_transaction;
+	handle = td->fs_transaction_handle;
+	td->fs_transaction = 0;
+	td->fs_transaction_handle = 0;
+	if (id == 0 || entity_handle_pin(td->proc, handle, &pinned, &access)
+	    != 0) {
+		return (-API_ERR_BAD_HANDLE);
+	}
+	if (pinned != id) {
+		entity_release(pinned);
+		return (-API_ERR_BAD_HANDLE);
+	}
+	tx = entity_io_ptr(id, 0);
+	error = vfs_transaction_complete(tx, commit);
+	(void)entity_handle_free(td->proc, handle);
+	entity_release(id);
+	return (error);
+}
+
+void
+api_fs_transaction_cleanup(thread_t *td)
+{
+	if (td != NULL && td->fs_transaction != 0) {
+		(void)ftx_complete(td, 0);
+	}
+}
+
+int
+api_fs_transaction(u32 action, const char *path)
+{
+	struct vfs_transaction	*tx;
+	thread_t		*td;
+	char			*kernel_path;
+	entity_id_t		id;
+	int			error, handle;
+
+	td = thread_current();
+	if (td == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	if (action == API_FS_TX_COMMIT || action == API_FS_TX_ROLLBACK) {
+		return (ftx_complete(td, action == API_FS_TX_COMMIT));
+	}
+	if (action != API_FS_TX_BEGIN) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	if (td->fs_transaction != 0) {
+		return (-API_ERR_BUSY);
+	}
+	kernel_path = kmem_alloc(API_FS_PATH_MAX);
+	if (kernel_path == NULL) {
+		return (-API_ERR_NO_MEMORY);
+	}
+	error = copy_user_path(path, kernel_path);
+	if (error == 0 && restrict_kusr_check(kernel_path)) {
+		error = -API_ERR_PERM;
+	}
+	if (error == 0) {
+		error = vfs_transaction_open(kernel_path, &tx);
+	}
+	kmem_free(kernel_path);
+	if (error != 0) {
+		return (error);
+	}
+	id = entity_io_create_raw(ENTITY_ARCH_FS_TRANSACTION, 0);
+	if (id == 0) {
+		vfs_transaction_destroy(tx);
+		return (-API_ERR_NO_MEMORY);
+	}
+	error = entity_set_data(id, 0, (u64)tx);
+	if (error != 0) {
+		entity_destroy(id);
+		vfs_transaction_destroy(tx);
+		return (error);
+	}
+	handle = entity_io_attach(id, ENTITY_ACCESS_WRITE);
+	if (handle < 0) {
+		entity_destroy(id);
+		return (handle);
+	}
+	td->fs_transaction = id;
+	td->fs_transaction_handle = handle;
 	return (0);
 }

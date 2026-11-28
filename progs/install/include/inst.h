@@ -70,7 +70,8 @@ $space %export inst_sectors, inst_bytes
 
 #include "plan.h"
 
-#define INST_PATH_MAX		256
+#define INST_PATH_MAX		API_FS_PATH_MAX
+#define INST_MOUNT_PATH_MAX	48
 #define INST_NAME_MAX		64
 #define INST_ROLE_MAX		32
 #define INST_LABEL_MAX		96
@@ -125,13 +126,13 @@ typedef struct inst_ctx {
 	inst_target_t	target;
 	inst_cand_t	cands[INST_CANDS_MAX];
 	char		err[INST_ERR_MAX];
+	char		mount_path[INST_MOUNT_PATH_MAX];
 	int		cand_count;
 	int		selected;
 	int		want_uefi;
 	int		want_bios;
 
 	uint64_t	esp_bytes;
-	uint32_t	root_max_files;
 	int		copied;
 	int		boot_done;
 } inst_ctx_t;

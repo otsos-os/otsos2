@@ -169,14 +169,14 @@ BIOS_STAGE2_OBJS = \
 	$(BIOS_BUILD_DIR)/lib_bootpack.o \
 	$(BIOS_BUILD_DIR)/lib_elf64.o \
 	$(BIOS_BUILD_DIR)/lib_multiboot2.o \
-	$(BIOS_BUILD_DIR)/lib_cfsread.o \
+	$(BIOS_BUILD_DIR)/lib_nsfsread.o \
 	$(BIOS_BUILD_DIR)/lib_gptread.o
 UEFI_LIB_OBJS = \
 	$(UEFI_BUILD_DIR)/lib_string.obj \
 	$(UEFI_BUILD_DIR)/lib_bootpack.obj \
 	$(UEFI_BUILD_DIR)/lib_elf64.obj \
 	$(UEFI_BUILD_DIR)/lib_multiboot2.obj \
-	$(UEFI_BUILD_DIR)/lib_cfsread.obj \
+	$(UEFI_BUILD_DIR)/lib_nsfsread.obj \
 	$(UEFI_BUILD_DIR)/lib_gptread.obj
 
 ifeq ($(LIBC_ENABLED),true)
@@ -236,7 +236,11 @@ BLOCKDEV_O = ../bin/blockdev.o
 GPT_O = ../bin/gpt.o
 FAT32_O = ../bin/fat32.o
 RAMDISK_O = ../bin/ramdisk.o
-CHAINFS_O = ../bin/chainfs.o
+NSFS_VOLUME_O = ../bin/nsfs_volume.o
+NSFS_TREE_O = ../bin/nsfs_tree.o
+NSFS_TRANSACTION_O = ../bin/nsfs_transaction.o
+NSFS_OBJECTS_O = ../bin/nsfs_objects.o
+NSFS_VFS_O = ../bin/nsfs_vfs.o
 HIVEFS_O = ../bin/hivefs.o
 PTY_O = ../bin/console_pty.o
 I8042_O = ../bin/i8042.o
@@ -512,7 +516,7 @@ CMOS_RTC_O = ../bin/cmos_rtc.o
 
 OBJ_NO_KSYMTAB = $(BOOT_O) $(KERNEL_O) $(STRING_O) $(ITOA_O) $(HARDWARE_O) $(UART_O) $(STDIO_O) $(BOOTMEM_O) $(IDT_ASM_O) $(IDT_C_O) $(PIC_O) $(IRQ_O) \
       $(KERNEL_GUI_O) $(KERNEL_GUI_SCANF_O) $(RAPI_OBJ) $(EVR_O) $(KLOG_O) \
-      $(HANDLERS_O) $(PANIC_O) $(KMEM_O) $(UMA_O) $(DMA_O) $(DMA_TAG_O) $(DMA_MEM_O) $(DMA_MAP_O) $(DMA_BOUNCE_O) $(DMA_SYNC_O) $(PMAP_O) $(VM_PHYS_O) $(VM_PAGE_O) $(VM_MAP_O) $(VM_OBJECT_O)     $(VM_PAGER_O) $(DISK_OBJ) $(NVME_OBJ) $(DISK_O) $(BIO_O) $(BLOCKDEV_O) $(GPT_O) $(FAT32_O) $(RAMDISK_O) $(CHAINFS_O) $(CONSOLE_O)  $(PTY_O) $(I8042_O) $(INPUT_CORE_O) $(PS2_O) $(KEYBOARD_O) $(KEYMAP_O) $(MOUSE_PS2_O) $(FONT_O)  $(DRM_CORE_O) $(DRM_GEM_O) $(DRM_OBJ_O) $(DRM_AUTH_O) $(DRM_INIT_O) $(DRM_MODES_O) $(DRM_EDID_O) $(DRM_FBDEV_O) $(DRM_KMS_FB_O) $(DRM_KMS_PLANE_O) $(DRM_KMS_CRTC_O) $(DRM_KMS_CONN_O) $(DRM_KMS_ATOMIC_O)        $(DRM_RAPI_O) $(TIMER_O) $(EVENTTIMER_O) $(PIT_O) $(APIC_TIMER_O) $(LAPIC_O) $(IOAPIC_O) $(STDLIB_O) $(WRITE_O) $(READ_O) $(OPEN_O) $(CLOSE_O) $(LSEEK_O) $(WAIT_O) $(MMAP_O) $(SHM_O) $(API_NET_O) $(API_REG_O) $(API_TRACE_O) $(IPC_O) $(API_IPC_O) $(PIPE_O) $(DATA_DIR_O) $(CLONE_O) $(SYSCALL_O) \
+      $(HANDLERS_O) $(PANIC_O) $(KMEM_O) $(UMA_O) $(DMA_O) $(DMA_TAG_O) $(DMA_MEM_O) $(DMA_MAP_O) $(DMA_BOUNCE_O) $(DMA_SYNC_O) $(PMAP_O) $(VM_PHYS_O) $(VM_PAGE_O) $(VM_MAP_O) $(VM_OBJECT_O)     $(VM_PAGER_O) $(DISK_OBJ) $(NVME_OBJ) $(DISK_O) $(BIO_O) $(BLOCKDEV_O) $(GPT_O) $(FAT32_O) $(RAMDISK_O) $(CONSOLE_O)  $(PTY_O) $(I8042_O) $(INPUT_CORE_O) $(PS2_O) $(KEYBOARD_O) $(KEYMAP_O) $(MOUSE_PS2_O) $(FONT_O)  $(DRM_CORE_O) $(DRM_GEM_O) $(DRM_OBJ_O) $(DRM_AUTH_O) $(DRM_INIT_O) $(DRM_MODES_O) $(DRM_EDID_O) $(DRM_FBDEV_O) $(DRM_KMS_FB_O) $(DRM_KMS_PLANE_O) $(DRM_KMS_CRTC_O) $(DRM_KMS_CONN_O) $(DRM_KMS_ATOMIC_O)        $(DRM_RAPI_O) $(TIMER_O) $(EVENTTIMER_O) $(PIT_O) $(APIC_TIMER_O) $(LAPIC_O) $(IOAPIC_O) $(STDLIB_O) $(WRITE_O) $(READ_O) $(OPEN_O) $(CLOSE_O) $(LSEEK_O) $(WAIT_O) $(MMAP_O) $(SHM_O) $(API_NET_O) $(API_REG_O) $(API_TRACE_O) $(IPC_O) $(API_IPC_O) $(PIPE_O) $(DATA_DIR_O) $(CLONE_O) $(SYSCALL_O) \
       $(KOFO_O) $(ENTITY_O) $(ENTITY_HANDLE_O) $(ENTITY_NS_O) $(API_ENTITY_O) $(API_ENTITY_IO_O) $(IO_OBJ) \
       $(CON_PROVIDER_O) $(CON_TERMIOS_O) $(POSIX_IO_ENTITY_O) \
       $(GDT_O) $(GDT_ASM_O) $(PROCESS_O) $(COPY_O) $(SPAWN_O) $(SESSION_O) $(THREAD_O) $(APC_O) $(CHDIR_O) $(GETCWD_O) $(LISTDIR_O) $(FS_META_O) $(MOUNT_O) $(PROCLIST_O) $(ELF_O) $(USERSPACE_O) $(USERSPACE_ASM_O) $(SYSCALL_ASM_O) $(USERADDR_O) $(SCHEDULER_O) \
@@ -541,7 +545,8 @@ OBJ_NO_KSYMTAB = $(BOOT_O) $(KERNEL_O) $(STRING_O) $(ITOA_O) $(HARDWARE_O) $(UAR
       $(EVENT_POLL_O) $(EVENT_POLL_FILTER_O) $(EVENT_IO_O) $(POSIX_EPOLL_O) \
       $(POSIX_DESCRIPTOR_O) $(POSIX_READINESS_O) \
       $(VFS_O) $(VFS_BACK_O) $(DEVFS_O) $(PROCFS_O) $(SYSFS_OBJ) \
-      $(HIVEFS_O) $(LINK_O) \
+      $(NSFS_VOLUME_O) $(NSFS_TREE_O) $(NSFS_TRANSACTION_O) \
+      $(NSFS_OBJECTS_O) $(NSFS_VFS_O) $(HIVEFS_O) $(LINK_O) \
       $(POSIX_O) $(POSIX_IO_O) $(POSIX_PROC_O) $(POSIX_FS_O) \
       $(POSIX_MEM_O) $(POSIX_SOCKET_O) $(POSIX_SIGNAL_O) $(SIGNAL_O) \
       $(PROC_PID_O) $(PROC_PERM_O) $(THREAD_API_O) $(FUTEX_O) $(FUTEX_IO_O) $(SYS_O) \
@@ -921,6 +926,9 @@ $(BIOS_BUILD_DIR)/lib_%.o: boot/bootloader/lib/%.c | $(BIOS_BUILD_DIR)
 	@echo "  CC      $<"
 	@$(CC) $(BIOS_CFLAGS) -c $< -o $@
 
+$(BIOS_BUILD_DIR)/main.o: boot/bootloader/lib/nsfsread.h
+$(BIOS_BUILD_DIR)/lib_nsfsread.o: boot/bootloader/lib/nsfsread.h
+
 $(BIOS_BUILD_DIR)/main.o $(BIOS_BUILD_DIR)/lib_multiboot2.o \
     $(UEFI_BUILD_DIR)/lib_multiboot2.obj: boot/bootloader/lib/multiboot2.h
 
@@ -1114,6 +1122,8 @@ $(UEFI_BUILD_DIR)/lib_%.obj: boot/bootloader/lib/%.c | $(UEFI_BUILD_DIR)
 	@echo "  CC      $<"
 	@$(CC) $(UEFI_CFLAGS) -c $< -o $@
 
+$(UEFI_BUILD_DIR)/lib_nsfsread.obj: boot/bootloader/lib/nsfsread.h
+
 $(UEFI_BOOTX64): boot/bootloader/uefi/main.zig $(UEFI_TRAMPOLINE_OBJ) $(UEFI_LIB_OBJS) | $(UEFI_BUILD_DIR)
 	@echo "  ZIG     $@"
 	@$(ZIG) build-exe boot/bootloader/uefi/main.zig \
@@ -1210,7 +1220,30 @@ $(CONSOLE_O): kernel/console/console.c kernel/console/console.h \
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(CHAINFS_O): kernel/drivers/fs/chainFS/chainfs.c
+$(NSFS_VOLUME_O): kernel/drivers/fs/nsfs/volume.c \
+    kernel/drivers/fs/nsfs/nsfs.h kernel/drivers/fs/nsfs/format.h \
+    kernel/drivers/disk/bio.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(NSFS_TREE_O): kernel/drivers/fs/nsfs/tree.c \
+    kernel/drivers/fs/nsfs/nsfs.h kernel/drivers/fs/nsfs/format.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(NSFS_TRANSACTION_O): kernel/drivers/fs/nsfs/transaction.c \
+    kernel/drivers/fs/nsfs/nsfs.h kernel/drivers/fs/nsfs/format.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(NSFS_OBJECTS_O): kernel/drivers/fs/nsfs/objects.c \
+    kernel/drivers/fs/nsfs/nsfs.h kernel/drivers/fs/nsfs/format.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(NSFS_VFS_O): kernel/drivers/fs/nsfs/vfs.c \
+    kernel/drivers/fs/nsfs/nsfs.h kernel/drivers/fs/nsfs/format.h \
+    kernel/drivers/fs/vfs/back/vfs_back.h kernel/multiboot2.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -2060,8 +2093,7 @@ $(VFS_O): kernel/drivers/fs/vfs/vfs.c kernel/drivers/fs/vfs/vfs.h \
 
 $(VFS_BACK_O): kernel/drivers/fs/vfs/back/vfs_back.c \
     kernel/drivers/fs/vfs/back/vfs_back.h kernel/drivers/fs/vfs/vfs.h \
-    kernel/drivers/fs/chainFS/chainfs.h kernel/drivers/fs/posix/devfs.h \
-    kernel/drivers/fs/hivefs/hivefs.h
+    kernel/drivers/fs/posix/devfs.h kernel/io/io.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -2092,7 +2124,9 @@ $(PROCFS_O): kernel/drivers/fs/posix/procfs.c \
 # Shared structure changes must also rebuild consumers of indirect headers.
 $(OBJ): kernel/drivers/fs/vfs/vfs.h kernel/drivers/disk/disk.h \
     kernel/drivers/fs/vfs/back/vfs_back.h \
-    kernel/drivers/fs/chainFS/chainfs.h kernel/drivers/USB/usb.h \
+    kernel/drivers/USB/usb.h \
+    kernel/entity/entity.h kernel/io/io.h kernel/sync/sync.h \
+    kernel/pci/pci.h \
     kernel/net/net.h kernel/net/netdev/netdev.h kernel/process.h \
     kernel/thread.h kernel/api/posix/posix.h kernel/smp/pcpu.h
 
@@ -2191,8 +2225,8 @@ $(BIO_O): kernel/drivers/disk/bio.c kernel/drivers/disk/bio.h \
 $(BLOCKDEV_O): kernel/drivers/disk/blockdev.c \
     kernel/drivers/disk/blockdev.h kernel/drivers/disk/disk.h \
     kernel/drivers/disk/bio.h kernel/drivers/disk/gpt.h \
-    kernel/drivers/fs/chainFS/chainfs.h \
-    kernel/drivers/fs/fat32/fat32.h
+    kernel/drivers/fs/nsfs/nsfs.h kernel/drivers/fs/nsfs/format.h \
+    kernel/drivers/fs/fat32/fat32.h kernel/api/disk_abi.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 

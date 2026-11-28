@@ -52,7 +52,7 @@ $define %func virtio_net_ndev_transmit as function with args netdev_t *, const u
 $define %func virtio_net_ndev_poll as function with args netdev_t *
 $define %func virtio_net_ndev_is_link_up as function with args netdev_t *
 $define %func virtio_net_pci_probe as function with args pci_device_t *, const pci_match_t *
-$define %func virtio_net_pci_remove as procedure with args pci_device_t *
+$define %func virtio_net_pci_remove as function with args pci_device_t *
 $define %func virtio_net_pci_register as function with args void
 
 */
@@ -554,17 +554,11 @@ virtio_net_pci_probe(pci_device_t *dev, const pci_match_t *match)
 	return (0);
 }
 
-static void
+static int
 virtio_net_pci_remove(pci_device_t *dev)
 {
-	virtio_net_state_t	*st;
-
-	if (!dev) {
-		return;
-	}
-	st = dev->driver_data;
-	dev->driver_data = NULL;
-	virtio_net_destroy(st);
+	virtio_net_destroy(dev->driver_data);
+	return (0);
 }
 
 static pci_match_t virtio_net_matches[] = {

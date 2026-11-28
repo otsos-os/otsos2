@@ -37,8 +37,8 @@ $define %type mb2_framebuffer_t as RGB framebuffer geometry and channel bit
 	ranges
 $define %type mb2_mmap_entry_t as multiboot2 memory map entry
 $define %type module_ctx_t as module loading context
-$define %type cfsr_volume_t as mounted read-only ChainFS volume
-$define %type cfsr_entry_t as ChainFS file table entry
+$define %type nsfsr_volume_t as mounted read-only NSFS volume
+$define %type nsfsr_entry_t as NSFS file identity and size
 $define %type gptr_part_t as located GPT partition range
 
 $define %func add_memory_map as function with args mb2_builder_t *
@@ -46,12 +46,12 @@ $define %func load_module as function with args const bootpack_file_t *, const
 	char *, module_ctx_t *
 $define %func module_cb as function with args const bootpack_file_t *, void *
 $define %func panic as procedure with args const char *
-$define %func cfs_disk_read as function with args void *, u64, u32, void *
-$define %func cfs_memory_limit as function with args void
-$define %func cfs_alloc as function with args u32
-$define %func cfs_mount_root as function with args u32
-$define %func cfs_load_kernel as function with args u64 *, u64 *
-$define %func cfs_load_cmseed as function with args mb2_builder_t *
+$define %func nsfs_disk_read as function with args void *, u64, u32, void *
+$define %func nsfs_memory_limit as function with args void
+$define %func nsfs_alloc as function with args u32
+$define %func nsfs_mount_root as function with args u32
+$define %func nsfs_load_kernel as function with args u64 *, u64 *
+$define %func nsfs_load_cmseed as function with args mb2_builder_t *
 $define %func live_load_kernel as function with args u64 *
 $define %func try_installed as function with args u32, u64 *, u64 *
 $define %func bios_main as start with args void
@@ -61,8 +61,8 @@ $define %func bios_main as start with args void
 /* !SPACE!
 
 $space %internal add_memory_map, load_module, module_cb, panic
-$space %internal cfs_disk_read, cfs_memory_limit, cfs_alloc
-$space %internal cfs_mount_root, cfs_load_kernel, cfs_load_cmseed
+$space %internal nsfs_disk_read, nsfs_memory_limit, nsfs_alloc
+$space %internal nsfs_mount_root, nsfs_load_kernel, nsfs_load_cmseed
 $space %internal live_load_kernel, try_installed
 $space %export bios_main
 
@@ -70,7 +70,7 @@ $space %export bios_main
 
 #include <boot/bootloader/bios/bios.h>
 #include <boot/bootloader/lib/bootpack.h>
-#include <boot/bootloader/lib/cfsread.h>
+#include <boot/bootloader/lib/nsfsread.h>
 #include <boot/bootloader/lib/elf64.h>
 #include <boot/bootloader/lib/gptread.h>
 #include <boot/bootloader/lib/multiboot2.h>
@@ -79,13 +79,12 @@ $space %export bios_main
 #define BOOTPACK_LOAD_ADDR	0x02000000U
 #define MB2_INFO_ADDR		0x00800000U
 #define MB2_INFO_CAP		0x00010000U
-#define CFS_LOAD_BASE		0x02000000U
-#define CFS_LOAD_LIMIT		0x40000000U
-#define CFS_MAX_RUN		64U
-#define CFS_MODULE_ALIGN	4096U
-#define CFS_KERNEL_PATH		"/system/init/kernel.bin"
-#define CFS_CMSEED_PATH		"/system/init/cmseed"
-#define CFS_CMSEED_NAME		"cmseed"
+#define NSFS_LOAD_BASE		0x02000000U
+#define NSFS_LOAD_LIMIT		0x40000000U
+#define NSFS_MODULE_ALIGN	4096U
+#define NSFS_KERNEL_PATH		"/system/init/kernel.bin"
+#define NSFS_CMSEED_PATH		"/system/init/cmseed"
+#define NSFS_CMSEED_NAME		"cmseed"
 #define BOOTPACK_KERNEL_NAME	"kernel"
 
 typedef struct {
@@ -93,11 +92,11 @@ typedef struct {
 	int		failed;
 } module_ctx_t;
 
-static cfsr_volume_t	cfs_vol;
+static nsfsr_volume_t	nsfs_vol;
 static bootpack_t	live_pack;
-static u32		cfs_load_ptr;
-static u32		cfs_load_end;
-static u32		cfs_drive;
+static u32		nsfs_load_ptr;
+static u32		nsfs_load_end;
+static u32		nsfs_drive;
 
 static void
 panic(const char *msg)
@@ -110,7 +109,7 @@ panic(const char *msg)
 
 
 static int
-cfs_disk_read(void *ctx, u64 lba, u32 count, void *dst)
+nsfs_disk_read(void *ctx, u64 lba, u32 count, void *dst)
 {
 
 	if ((lba >> 32) != 0 || count == 0) {
@@ -124,7 +123,7 @@ cfs_disk_read(void *ctx, u64 lba, u32 count, void *dst)
 
 
 static u32
-cfs_memory_limit(void)
+nsfs_memory_limit(void)
 {
 	const bios_mmap_entry_t	*e;
 	u64			end;
@@ -136,26 +135,26 @@ cfs_memory_limit(void)
 		if (e->type != 1 || e->length == 0) {
 			continue;
 		}
-		if (e->base_addr > CFS_LOAD_BASE) {
+		if (e->base_addr > NSFS_LOAD_BASE) {
 			continue;
 		}
 		end = e->base_addr + e->length;
-		if (end <= (u64)CFS_LOAD_BASE) {
+		if (end <= (u64)NSFS_LOAD_BASE) {
 			continue;
 		}
-		if (end > (u64)CFS_LOAD_LIMIT) {
-			limit = CFS_LOAD_LIMIT;
+		if (end > (u64)NSFS_LOAD_LIMIT) {
+			limit = NSFS_LOAD_LIMIT;
 		} else {
 			limit = (u32)end;
 		}
 		break;
 	}
 	if (limit == 0) {
-		if (bios_boot_info.mem_upper_kb > (CFS_LOAD_BASE / 1024U)) {
+		if (bios_boot_info.mem_upper_kb > (NSFS_LOAD_BASE / 1024U)) {
 			limit = 0x00100000U +
 			    bios_boot_info.mem_upper_kb * 1024U;
-			if (limit > CFS_LOAD_LIMIT) {
-				limit = CFS_LOAD_LIMIT;
+			if (limit > NSFS_LOAD_LIMIT) {
+				limit = NSFS_LOAD_LIMIT;
 			}
 		}
 	}
@@ -163,24 +162,25 @@ cfs_memory_limit(void)
 }
 
 static u32
-cfs_alloc(u32 size)
+nsfs_alloc(u32 size)
 {
 	u32	addr, next;
 
-	if (size == 0 || cfs_load_ptr < CFS_LOAD_BASE) {
+	if (size == 0 || nsfs_load_ptr < NSFS_LOAD_BASE) {
 		return (0);
 	}
-	addr = cfs_load_ptr;
-	if (size > cfs_load_end - addr) {
+	addr = nsfs_load_ptr;
+	if (size > nsfs_load_end - addr) {
 		return (0);
 	}
 	next = addr + size;
-	if (next > cfs_load_end - CFS_MODULE_ALIGN) {
-		next = cfs_load_end;
+	if (next > nsfs_load_end - NSFS_MODULE_ALIGN) {
+		next = nsfs_load_end;
 	} else {
-		next = (next + CFS_MODULE_ALIGN - 1U) & ~(CFS_MODULE_ALIGN - 1U);
+		next = (next + NSFS_MODULE_ALIGN - 1U) &
+		    ~(NSFS_MODULE_ALIGN - 1U);
 	}
-	cfs_load_ptr = next;
+	nsfs_load_ptr = next;
 	return (addr);
 }
 
@@ -242,19 +242,21 @@ load_module(const bootpack_file_t *file, const char *name, module_ctx_t *ctx)
 
 
 static int
-cfs_mount_root(u32 drive)
+nsfs_mount_root(u32 drive)
 {
 	gptr_part_t	part;
 
-	cfs_drive = drive;
-	if (gptr_find(cfs_disk_read, &cfs_drive, gptr_type_otsos, &part) != 0) {
+	nsfs_drive = drive;
+	if (gptr_find(nsfs_disk_read, &nsfs_drive, gptr_type_otsos,
+	    &part) != 0) {
 		return (-1);
 	}
-	if (cfsr_mount(&cfs_vol, cfs_disk_read, &cfs_drive, part.first_lba,
-	    CFS_MAX_RUN) != 0) {
+	if (part.last_lba < part.first_lba ||
+	    nsfsr_mount(&nsfs_vol, nsfs_disk_read, &nsfs_drive, part.first_lba,
+	    part.last_lba - part.first_lba + 1) != 0) {
 		return (-1);
 	}
-	bios_console_puts("[BIOS] chainfs root on drive ");
+	bios_console_puts("[BIOS] nsfs root on drive ");
 	bios_console_puthex(drive);
 	bios_console_puts(" lba ");
 	bios_console_puthex((u32)part.first_lba);
@@ -263,22 +265,23 @@ cfs_mount_root(u32 drive)
 }
 
 static int
-cfs_load_kernel(u64 *entry, u64 *kernel_end)
+nsfs_load_kernel(u64 *entry, u64 *kernel_end)
 {
-	cfsr_entry_t	file;
+	nsfsr_entry_t	file;
 	u32		addr, got;
 
-	if (cfsr_lookup(&cfs_vol, CFS_KERNEL_PATH, &file) != 0) {
+	if (nsfsr_lookup(&nsfs_vol, NSFS_KERNEL_PATH, &file) != 0) {
 		return (-1);
 	}
-	if (file.type != CFSR_TYPE_FILE || file.size == 0) {
+	if (file.type != NSFSR_TYPE_FILE || file.size == 0 ||
+	    file.size > (u32)-1) {
 		return (-1);
 	}
-	addr = cfs_alloc(file.size);
+	addr = nsfs_alloc(file.size);
 	if (addr == 0) {
 		return (-1);
 	}
-	if (cfsr_read(&cfs_vol, &file, (void *)addr, file.size, &got) != 0 ||
+	if (nsfsr_read(&nsfs_vol, &file, (void *)addr, file.size, &got) != 0 ||
 	    got != file.size) {
 		return (-1);
 	}
@@ -288,27 +291,28 @@ cfs_load_kernel(u64 *entry, u64 *kernel_end)
 
 
 static int
-cfs_load_cmseed(mb2_builder_t *mb)
+nsfs_load_cmseed(mb2_builder_t *mb)
 {
-	cfsr_entry_t	file;
+	nsfsr_entry_t	file;
 	u32		addr, got;
 
-	if (cfsr_lookup(&cfs_vol, CFS_CMSEED_PATH, &file) != 0) {
+	if (nsfsr_lookup(&nsfs_vol, NSFS_CMSEED_PATH, &file) != 0) {
 		return (-1);
 	}
-	if (file.type != CFSR_TYPE_FILE || file.size == 0) {
+	if (file.type != NSFSR_TYPE_FILE || file.size == 0 ||
+	    file.size > (u64)~0U) {
 		return (-1);
 	}
-	addr = cfs_alloc(file.size);
+	addr = nsfs_alloc(file.size);
 	if (addr == 0) {
 		return (-1);
 	}
-	if (cfsr_read(&cfs_vol, &file, (void *)addr, file.size, &got) != 0 ||
+	if (nsfsr_read(&nsfs_vol, &file, (void *)addr, file.size, &got) != 0 ||
 	    got != file.size) {
 		return (-1);
 	}
 	if (mb2_add_module(mb, addr, addr + file.size,
-	    CFS_CMSEED_NAME) != 0) {
+	    NSFS_CMSEED_NAME) != 0) {
 		return (-1);
 	}
 	bios_console_puts("[BIOS] module cmseed ");
@@ -357,20 +361,20 @@ live_load_kernel(u64 *entry)
 static int
 try_installed(u32 drive, u64 *entry, u64 *kernel_end)
 {
-	if (cfs_mount_root(drive) != 0) {
+	if (nsfs_mount_root(drive) != 0) {
 		return (-1);
 	}
-	cfs_load_ptr = CFS_LOAD_BASE;
-	if (cfs_load_kernel(entry, kernel_end) != 0) {
+	nsfs_load_ptr = NSFS_LOAD_BASE;
+	if (nsfs_load_kernel(entry, kernel_end) != 0) {
 		return (-1);
 	}
-	cfs_load_ptr = CFS_LOAD_BASE;
-	if (*kernel_end > (u64)CFS_LOAD_BASE) {
-		if (*kernel_end >= (u64)cfs_load_end) {
+	nsfs_load_ptr = NSFS_LOAD_BASE;
+	if (*kernel_end > (u64)NSFS_LOAD_BASE) {
+		if (*kernel_end >= (u64)nsfs_load_end) {
 			panic("kernel image fills staging area");
 		}
-		cfs_load_ptr = ((u32)*kernel_end + CFS_MODULE_ALIGN - 1U) &
-		    ~(CFS_MODULE_ALIGN - 1U);
+		nsfs_load_ptr = ((u32)*kernel_end + NSFS_MODULE_ALIGN - 1U) &
+		    ~(NSFS_MODULE_ALIGN - 1U);
 	}
 	return (0);
 }
@@ -402,12 +406,12 @@ bios_main(void)
 
 	entry = 0;
 	kernel_end = 0;
-	cfs_load_end = cfs_memory_limit();
-	cfs_load_ptr = CFS_LOAD_BASE;
+	nsfs_load_end = nsfs_memory_limit();
+	nsfs_load_ptr = NSFS_LOAD_BASE;
 	installed = 0;
 	boot_drive = bios_boot_info.boot_drive;
 
-	if (cfs_load_end <= CFS_LOAD_BASE) {
+	if (nsfs_load_end <= NSFS_LOAD_BASE) {
 		panic("no usable memory for staging");
 	}
 
@@ -464,7 +468,8 @@ bios_main(void)
 	}
 
 	if (installed) {
-		if (cfs_load_cmseed(&mb) != 0) {
+		if (mb2_add_root_volume(&mb, nsfs_vol.uuid,
+		    nsfs_vol.generation) != 0 || nsfs_load_cmseed(&mb) != 0) {
 			panic("cmseed missing on installed root");
 		}
 	} else {

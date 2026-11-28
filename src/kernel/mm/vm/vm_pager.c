@@ -146,8 +146,9 @@ vnode_getpage(vm_pager_t *pager, u64 offset, u64 *out_phys)
 	memset((void *)(phys + DMAP_BASE), 0, PAGE_SIZE);
 	bytes = 0;
 	while (bytes < PAGE_SIZE) {
-		n = vnode_read(pager->vn, (void *)(phys + DMAP_BASE + bytes),
-			PAGE_SIZE - bytes, offset + bytes);
+		n = vnode_read_committed(pager->vn,
+		    (void *)(phys + DMAP_BASE + bytes), PAGE_SIZE - bytes,
+		    offset + bytes);
 		if (n < 0) {
 			vm_page_free_phys(phys);
 			printk("[VM] file read failed: %s "
@@ -191,7 +192,7 @@ vm_pager_create_vnode(struct vnode *vn, u64 size)
 {
 	vm_pager_t	*p;
 
-	if (vn == NULL || vn->read_fn == NULL) {
+	if (vn == NULL || (vn->read_fn == NULL && vn->submit == NULL)) {
 		return (NULL);
 	}
 	p = kmem_calloc(1, sizeof(*p));

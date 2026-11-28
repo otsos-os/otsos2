@@ -1,6 +1,5 @@
 #include <kernel/drivers/net/unix_sock.h>
 #include <kernel/api/errno.h>
-#include <kernel/drivers/fs/chainFS/chainfs.h>
 #include <kernel/api/posix/posix.h>
 #include <kernel/process.h>
 #include <mlibc/stdio.h>
@@ -141,16 +140,28 @@ unix_sock_put(unix_sock_t *s)
 unix_sock_t *
 unix_sock_find_by_path(const char *path)
 {
+	posix_stat_t	stat;
+	vnode_t		*vn;
 	unix_sock_t	*s;
-	int		i;
+	int		i, error;
 
+	error = vfs_resolve(path, &vn);
+	if (error != 0) {
+		return (NULL);
+	}
+	error = vn->type == VSOCK ? vnode_stat(vn, &stat) : -API_ERR_BAD_VALUE;
+	vnode_release(vn);
+	if (error != 0) {
+		return (NULL);
+	}
 	for (i = 0; i < UNIX_SOCK_MAX; i++) {
 		s = &unix_socks[i];
 		if (s->state != UNIX_SOCK_FREE &&
 		    s->state != UNIX_SOCK_CLOSED &&
-		    s->bound_path[0] != '\0' &&
-		    strcmp(s->bound_path, path) == 0)
+		    s->bound_inode == stat.st_ino &&
+		    s->bound_mount == stat.st_dev) {
 			return (s);
+		}
 	}
 	return (NULL);
 }
@@ -158,26 +169,28 @@ unix_sock_find_by_path(const char *path)
 int
 unix_sock_bind(unix_sock_t *s, const char *path)
 {
+	u64	inode;
+	u32	mount;
 	int	len, ret;
 
-	if (!path) {
+	if (path == NULL) {
 		return (-POSIX_EINVAL);
 	}
 	len = strlen(path);
-	if (len <= 0 || len >= 108)
+	if (len <= 0 || len >= 108 || s->state != UNIX_SOCK_UNBOUND) {
 		return (-POSIX_EINVAL);
-
-	if (unix_sock_find_by_path(path) != NULL)
-		return (-POSIX_EADDRINUSE);
-
-	strcpy(s->bound_path, path);
-
-	ret = chainfs_create_socket(path);
+	}
+	s->state = UNIX_SOCK_BINDING;
+	ret = vfs_create_socket(path, &inode, &mount);
 	if (ret != 0) {
-		s->bound_path[0] = '\0';
-		return (unix_sock_api_ret(ret));
+		s->state = UNIX_SOCK_UNBOUND;
+		return (ret == -API_ERR_EXISTS ? -POSIX_EADDRINUSE :
+		    unix_sock_api_ret(ret));
 	}
 
+	strcpy(s->bound_path, path);
+	s->bound_inode = inode;
+	s->bound_mount = mount;
 	s->state = UNIX_SOCK_BOUND;
 	event_source_notify(&s->event_source, EVENT_READ | EVENT_WRITE |
 	    EVENT_ERR | EVENT_HUP | EVENT_READ_HUP);
@@ -187,10 +200,9 @@ unix_sock_bind(unix_sock_t *s, const char *path)
 void
 unix_sock_unbind(unix_sock_t *s)
 {
-	if (s->bound_path[0] != '\0') {
-		chainfs_delete_file(s->bound_path);
-		s->bound_path[0] = '\0';
-	}
+	s->bound_inode = 0;
+	s->bound_mount = 0;
+	s->bound_path[0] = '\0';
 }
 
 int

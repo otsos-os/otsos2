@@ -2,8 +2,6 @@
 
 $define %type update_memory as growable bytes and sequential reader
 $define %type update_output as decompressor output with retained error
-$define %type update_stage as one staged list replacement
-$define %type update_transaction as staged list replacements
 $define %func update_memory_read as function with args context, buffer, size
 $define %func update_source_read as function with args context, offset,
 	buffer, size
@@ -12,14 +10,13 @@ $define %func update_archive_error as function with args error
 $define %func update_decode as function with args path, data, size, output
 $define %func update_validate_packages as function with args data, size, origin
 $define %func update_suffix as function with args text, suffix, output
-$define %func update_parent as function with args path
+$define %func update_mkdir as function with args path
 $define %func update_write as function with args path, data, size
-$define %func update_transaction_free as procedure with args transaction
-$define %func update_transaction_stage as function with args transaction,
-	path, data, size
-$define %func update_transaction_rollback as procedure with args transaction,
-	count
-$define %func update_transaction_commit as function with args transaction
+$define %type update_batch as pending verified index publications
+$define %type update_file as a staged index and its publication path
+$define %func update_discard as procedure with args struct update_batch *
+$define %func update_publish as function with args const struct update_batch *
+$define %func update_store as function with args path, data, size
 $define %func update_relative as function with args suite, path, relative
 $define %func update_hex as procedure with args bytes, size, text
 $define %func update_index_path as function with args release, index, path
@@ -27,11 +24,11 @@ $define %func update_list_file as function with args lists, repository, name,
 	path
 $define %func update_verify as function with args index, data, size
 $define %func update_metadata as function with args config, repository,
-	transport, transaction, release, now
+	transport, release, now
 $define %func update_index as function with args config, repository, release,
-	component, architecture, transport, transaction
+	component, architecture, transport
 $define %func update_repository as function with args config, repository,
-	transport, transaction, now
+	transport, now
 $define %func pm_update_run as function with args config
 
 */
@@ -41,9 +38,9 @@ $define %func pm_update_run as function with args config
 $space %internal update_memory_read, update_source_read, update_memory_write
 $space %internal update_archive_error, update_decode
 $space %internal update_validate_packages, update_suffix, update_parent
-$space %internal update_write, update_transaction_free
-$space %internal update_transaction_stage, update_transaction_rollback
-$space %internal update_transaction_commit, update_relative, update_hex
+$space %internal update_write, update_store
+
+$space %internal update_relative, update_hex
 $space %internal update_index_path, update_list_file, update_verify
 $space %internal update_metadata, update_index, update_repository
 $space %export pm_update_run
@@ -82,6 +79,18 @@ $space %export pm_update_run
 #include <stdlib.h>
 #include <string.h>
 
+struct update_file {
+	struct update_file	*next;
+	char			*target, *temporary;
+};
+
+struct update_batch {
+	struct update_file	*first, *last;
+	const char		*directory;
+	uint64_t		nonce;
+	size_t			count;
+};
+
 struct update_memory {
 	unsigned char *data;
 	size_t size, capacity, offset;
@@ -92,15 +101,6 @@ struct update_output {
 	int error;
 };
 
-struct update_stage {
-	char *path, *temporary, *backup;
-	int had_old, committed;
-};
-
-struct update_transaction {
-	struct update_stage *stages;
-	size_t count, capacity;
-};
 
 static long
 update_memory_read(void *context, void *buffer, size_t size)
@@ -271,7 +271,7 @@ update_suffix(const char *text, const char *suffix, char **output)
 }
 
 static int
-update_parent(const char *path)
+update_mkdir(const char *path, int include_last)
 {
 	struct api_fs_stat status;
 	char *parent;
@@ -284,14 +284,16 @@ update_parent(const char *path)
 		return (PKG_ENOMEM);
 	}
 	memcpy(parent, path, length + 1);
-	while (length != 0 && parent[length - 1] != '/') {
-		length--;
+	if (!include_last) {
+		while (length != 0 && parent[length - 1] != '/') {
+			length--;
+		}
+		if (length <= 1) {
+			free(parent);
+			return (PKG_OK);
+		}
+		parent[length - 1] = '\0';
 	}
-	if (length <= 1) {
-		free(parent);
-		return (PKG_OK);
-	}
-	parent[length - 1] = 0;
 	for (i = 1;; i++) {
 		if (parent[i] != '/' && parent[i] != 0) {
 			continue;
@@ -334,133 +336,85 @@ update_write(const char *path, const void *data, size_t size)
 	return (ret);
 }
 
-static void
-update_transaction_free(struct update_transaction *transaction)
-{
-	struct update_stage *stage;
-	size_t i;
-
-	for (i = 0; i < transaction->count; i++) {
-		stage = &transaction->stages[i];
-		if (!stage->committed) {
-			(void)fsUnlink(stage->temporary);
-		}
-		free(stage->path);
-		free(stage->temporary);
-		free(stage->backup);
-	}
-	free(transaction->stages);
-	memset(transaction, 0, sizeof(*transaction));
-}
-
 static int
-update_transaction_stage(struct update_transaction *transaction,
-    const char *path, const void *data, size_t size)
+update_store(struct update_batch *batch, const char *path, const void *data,
+    size_t size)
 {
-	struct update_stage *grown, *stage;
-	size_t capacity;
-	int ret;
+	struct update_file	*file;
+	int			error;
+	char			name[80];
 
-	if (transaction->count == transaction->capacity) {
-		capacity = transaction->capacity == 0 ? 8 :
-		    transaction->capacity * 2;
-		if (capacity < transaction->capacity ||
-		    capacity > SIZE_MAX / sizeof(*grown)) {
-			return (PKG_EOVERFLOW);
+	file = calloc(1, sizeof(*file));
+	if (file == NULL) {
+		return (PKG_ENOMEM);
+	}
+	snprintf(name, sizeof(name), "/.apt-download.%016llx.%zu",
+	    (unsigned long long)batch->nonce, batch->count++);
+	error = update_suffix(batch->directory, name, &file->temporary);
+	if (error == PKG_OK) {
+		error = update_suffix(path, "", &file->target);
+	}
+	if (error == PKG_OK) {
+		error = update_write(file->temporary, data, size);
+		if (error != PKG_OK) {
+			(void)fsUnlink(file->temporary);
 		}
-		grown = realloc(transaction->stages, capacity * sizeof(*grown));
-		if (grown == NULL) {
-			return (PKG_ENOMEM);
-		}
-		transaction->stages = grown;
-		transaction->capacity = capacity;
 	}
-	stage = &transaction->stages[transaction->count];
-	memset(stage, 0, sizeof(*stage));
-	ret = update_suffix(path, ".new", &stage->temporary);
-	if (ret == PKG_OK) {
-		ret = update_suffix(path, ".old", &stage->backup);
+	if (error != PKG_OK) {
+		free(file->temporary);
+		free(file->target);
+		free(file);
+		return (error);
 	}
-	if (ret == PKG_OK) {
-		struct pkg_slice slice;
-
-		slice.data = path;
-		slice.size = strlen(path);
-		ret = pkg_slice_copy(slice, &stage->path);
+	if (batch->last != NULL) {
+		batch->last->next = file;
+	} else {
+		batch->first = file;
 	}
-	if (ret == PKG_OK) {
-		ret = update_parent(path);
-	}
-	if (ret == PKG_OK) {
-		ret = update_write(stage->temporary, data, size);
-	}
-	if (ret != PKG_OK) {
-		(void)fsUnlink(stage->temporary);
-		free(stage->path);
-		free(stage->temporary);
-		free(stage->backup);
-		memset(stage, 0, sizeof(*stage));
-		return (ret);
-	}
-	transaction->count++;
+	batch->last = file;
 	return (PKG_OK);
 }
 
 static void
-update_transaction_rollback(struct update_transaction *transaction,
-    size_t count)
+update_discard(struct update_batch *batch)
 {
-	struct update_stage *stage;
+	struct update_file	*file;
 
-	while (count != 0) {
-		stage = &transaction->stages[--count];
-		if (!stage->committed) {
-			continue;
-		}
-		(void)fsUnlink(stage->path);
-		if (stage->had_old) {
-			(void)fsRename(stage->backup, stage->path);
-		}
-		stage->committed = 0;
+	while (batch->first != NULL) {
+		file = batch->first;
+		batch->first = file->next;
+		(void)fsUnlink(file->temporary);
+		free(file->temporary);
+		free(file->target);
+		free(file);
 	}
 }
 
 static int
-update_transaction_commit(struct update_transaction *transaction)
+update_publish(const struct update_batch *batch)
 {
-	struct update_stage *stage;
-	struct api_fs_stat status;
-	size_t i;
+	const struct update_file	*file;
+	int				error;
 
-	for (i = 0; i < transaction->count; i++) {
-		stage = &transaction->stages[i];
-		memset(&status, 0, sizeof(status));
-		stage->had_old = fsStat(stage->path, &status, 0) == 0;
-		if (stage->had_old) {
-			if (fsStat(stage->backup, &status, 0) == 0 &&
-			    fsUnlink(stage->backup) != 0) {
-				update_transaction_rollback(transaction, i);
-				return (PKG_EIO);
-			}
-			if (fsRename(stage->path, stage->backup) != 0) {
-				update_transaction_rollback(transaction, i);
-				return (PKG_EIO);
-			}
-		}
-		if (fsRename(stage->temporary, stage->path) != 0) {
-			if (stage->had_old) {
-				(void)fsRename(stage->backup, stage->path);
-			}
-			update_transaction_rollback(transaction, i);
-			return (PKG_EIO);
-		}
-		stage->committed = 1;
+	if (batch->first == NULL) {
+		return (PKG_OK);
 	}
-	for (i = 0; i < transaction->count; i++) {
-		stage = &transaction->stages[i];
-		if (stage->had_old) {
-			(void)fsUnlink(stage->backup);
+	if (fsTransactionBegin(batch->directory) != 0) {
+		return (PKG_EIO);
+	}
+	for (file = batch->first; file != NULL; file = file->next) {
+		error = update_mkdir(file->target, 0);
+		if (error == PKG_OK &&
+		    fsRename(file->temporary, file->target) != 0) {
+			error = PKG_EIO;
 		}
+		if (error != PKG_OK) {
+			(void)fsTransactionRollback();
+			return (error);
+		}
+	}
+	if (fsTransactionCommit() != 0) {
+		return (errno == EAGAIN ? PKG_ECONFLICT : PKG_EIO);
 	}
 	return (PKG_OK);
 }
@@ -609,8 +563,7 @@ update_verify(const struct pm_index *index, unsigned char *data, size_t size)
 static int
 update_metadata(const struct pm_config *config,
     const struct pm_repository *repository, struct pm_transport *transport,
-    struct update_transaction *transaction, struct pm_release *release,
-    int64_t now)
+    struct pm_release *release, int64_t now, struct update_batch *batch)
 {
 	struct lopgp_result signature;
 	struct pm_url url;
@@ -649,7 +602,7 @@ update_metadata(const struct pm_config *config,
 			    repository->name, "InRelease", &list_path);
 		}
 		if (ret == PKG_OK) {
-			ret = update_transaction_stage(transaction, list_path,
+			ret = update_store(batch, list_path,
 			    inrelease, inrelease_size);
 		}
 	} else if (status == 404) {
@@ -699,7 +652,7 @@ update_metadata(const struct pm_config *config,
 			    repository->name, "Release", &list_path);
 		}
 		if (ret == PKG_OK) {
-			ret = update_transaction_stage(transaction, list_path,
+			ret = update_store(batch, list_path,
 			    release_text, release_size);
 		}
 		free(list_path);
@@ -709,7 +662,7 @@ update_metadata(const struct pm_config *config,
 			    repository->name, "Release.gpg", &list_path);
 		}
 		if (ret == PKG_OK) {
-			ret = update_transaction_stage(transaction, list_path,
+			ret = update_store(batch, list_path,
 			    detached, detached_size);
 		}
 	} else {
@@ -736,7 +689,7 @@ static int
 update_index(const struct pm_config *config,
     const struct pm_repository *repository, const struct pm_release *release,
     const char *component, const char *architecture,
-    struct pm_transport *transport, struct update_transaction *transaction)
+    struct pm_transport *transport, struct update_batch *batch)
 {
 	const struct pm_index *index;
 	struct update_memory decoded;
@@ -785,7 +738,7 @@ update_index(const struct pm_config *config,
 		    component, architecture, &list_path);
 	}
 	if (ret == PKG_OK) {
-		ret = update_transaction_stage(transaction, list_path,
+		ret = update_store(batch, list_path,
 		    decoded.data, decoded.size);
 	}
 	free(body);
@@ -799,7 +752,7 @@ update_index(const struct pm_config *config,
 static int
 update_repository(const struct pm_config *config,
     const struct pm_repository *repository, struct pm_transport *transport,
-    struct update_transaction *transaction, int64_t now)
+    int64_t now, struct update_batch *batch)
 {
 	struct pm_release release;
 	size_t i, j;
@@ -808,8 +761,8 @@ update_repository(const struct pm_config *config,
 	memset(&release, 0, sizeof(release));
 	printf("Get: %s %s InRelease\n", repository->uri,
 	    repository->suite);
-	ret = update_metadata(config, repository, transport, transaction,
-	    &release, now);
+	ret = update_metadata(config, repository, transport, &release, now,
+	    batch);
 	for (i = 0; ret == PKG_OK && i < repository->component_count; i++) {
 		for (j = 0; ret == PKG_OK &&
 		    j < repository->architecture_count; j++) {
@@ -819,7 +772,7 @@ update_repository(const struct pm_config *config,
 				ret = update_index(config, repository, &release,
 				    repository->components[i],
 				    repository->architectures[j], transport,
-				    transaction);
+				    batch);
 		}
 	}
 	pm_release_free(&release);
@@ -829,18 +782,27 @@ update_repository(const struct pm_config *config,
 int
 pm_update_run(const struct pm_config *config)
 {
-	struct update_transaction transaction;
-	struct pm_transport transport;
-	struct api_timeinfo time;
+	struct pm_transport	transport;
+	struct api_timeinfo	time;
+	struct update_batch	batch;
 	size_t i;
 	int ret;
 
 	if (config == NULL) {
 		return (PKG_EINVAL);
 	}
-	memset(&transaction, 0, sizeof(transaction));
 	memset(&time, 0, sizeof(time));
 	if (sysTimeInfo(&time) != 0 || time.wall_sec > INT64_MAX) {
+		return (PKG_EIO);
+	}
+	ret = update_mkdir(config->lists_path, 1);
+	if (ret != PKG_OK) {
+		return (ret);
+	}
+	memset(&batch, 0, sizeof(batch));
+	batch.directory = config->lists_path;
+	if (sysRandom(&batch.nonce, sizeof(batch.nonce)) !=
+	    (int)sizeof(batch.nonce)) {
 		return (PKG_EIO);
 	}
 	ret = pm_transport_init(&transport, config->timeout_seconds, NULL);
@@ -849,13 +811,13 @@ pm_update_run(const struct pm_config *config)
 			continue;
 		}
 		ret = update_repository(config, &config->repositories[i],
-		    &transport, &transaction, (int64_t)time.wall_sec);
+		    &transport, (int64_t)time.wall_sec, &batch);
 	}
-	if (ret == PKG_OK) {
-		ret = update_transaction_commit(&transaction);
-	}
-	update_transaction_free(&transaction);
 	pm_transport_free(&transport);
+	if (ret == PKG_OK) {
+		ret = update_publish(&batch);
+	}
+	update_discard(&batch);
 	if (ret == PKG_OK) {
 		puts("Reading package lists... Done");
 	}

@@ -297,21 +297,25 @@ pci_newbus_attach(device_t dev, pci_driver_t *driver)
 int
 pci_newbus_detach(device_t dev, pci_driver_t *driver)
 {
-  pci_device_t *pdev;
+	pci_device_t *pdev;
+	int error;
 
-  if (dev == NULL || driver == NULL) {
-    return (-1);
-  }
-  pdev = (pci_device_t *)device_get_ivars(dev);
-  if (pdev == NULL || pdev->driver != driver) {
-    return (-1);
-  }
-  if (driver->remove != NULL) {
-    driver->remove(pdev);
-  }
-  pdev->driver = NULL;
-  pdev->driver_data = NULL;
-  return (0);
+	if (dev == NULL || driver == NULL) {
+		return (-1);
+	}
+	pdev = device_get_ivars(dev);
+	if (pdev == NULL || pdev->driver != driver) {
+		return (-1);
+	}
+	if (driver->remove != NULL) {
+		error = driver->remove(pdev);
+		if (error != 0) {
+			return (error);
+		}
+	}
+	pdev->driver = NULL;
+	pdev->driver_data = NULL;
+	return (0);
 }
 
 int

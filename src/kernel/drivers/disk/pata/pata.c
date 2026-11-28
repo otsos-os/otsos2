@@ -39,8 +39,6 @@ $define %func pata_wait_not_bsy as function with args u32
 $define %func pata_wait_drq as function with args u32
 $define %func pata_guard_init as procedure with args void
 $define %func pata_guard_check as procedure with args const char *
-$define %func debug_chainfs_overlap as procedure with args const void *, u32, const char *
-$define %func debug_chainfs_magic_change as procedure with args u32, const char *
 $define %func pata_identify as procedure with args void
 $define %func pata_error_status as function with args void
 $define %func pata_read_sector as function with args u32, u8 *
@@ -59,7 +57,6 @@ $const PATA_PIO_TIMEOUT as poll budget for one BSY or DRQ transition
 
 $space %internal pata_wait_not_bsy, pata_wait_drq
 $space %internal pata_guard_init, pata_guard_check
-$space %internal debug_chainfs_overlap, debug_chainfs_magic_change
 $space %internal pata_error_status
 $space %internal pata_read_sector, pata_write_sector
 $space %internal pata_cache_flush, pata_submit
@@ -68,7 +65,7 @@ $space %internal pata_model_from_identify, pata_identify
 #include <kernel/drivers/disk/bio.h>
 #include <kernel/drivers/disk/disk.h>
 #include <kernel/drivers/disk/pata/pata.h>
-#include <kernel/drivers/fs/chainFS/chainfs.h>
+#include <kernel/sync/sync.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
@@ -77,6 +74,7 @@ $space %internal pata_model_from_identify, pata_identify
 #define	PATA_PIO_TIMEOUT	1000000
 #define	PATA_FALLBACK_SECTORS	20480
 
+static mtx_t	pata_channel;
 static int	pata_registered;
 
 static int
@@ -155,34 +153,6 @@ pata_guard_check(const char *where)
 	}
 }
 
-static void
-debug_chainfs_overlap(const void *buffer, u32 words, const char *op)
-{
-	const u8	*start, *end, *magic;
-
-	start = (const u8 *)buffer;
-	end = start + (words * 2);
-	magic = (const u8 *)&g_chainfs.superblock.magic;
-
-	if (start <= magic && magic < end) {
-		drivers_log("[CHAINFS] magic overlap in %s: "
-		    "buf=%p words=%u\n", op, buffer, words);
-	}
-}
-
-static void
-debug_chainfs_magic_change(u32 before, const char *op)
-{
-	u32	after;
-
-	after = g_chainfs.superblock.magic;
-	if (after != before) {
-		drivers_log("[CHAINFS] magic changed during %s: "
-		    "old=0x%x new=0x%x ra=%p\n", before, after,
-		    op, __builtin_return_address(0));
-	}
-}
-
 static int
 pata_error_status(void)
 {
@@ -198,7 +168,6 @@ pata_error_status(void)
 static int
 pata_read_sector(u32 lba, u8 *buffer)
 {
-	u32	magic_before;
 	u8	status;
 
 	memset(buffer, 0, PATA_SECTOR_SIZE);
@@ -231,10 +200,7 @@ pata_read_sector(u32 lba, u8 *buffer)
 		return (BIO_STATUS_TIMEOUT);
 	}
 
-	debug_chainfs_overlap(buffer, PATA_SECTOR_WORDS, "pata_read_sector");
-	magic_before = g_chainfs.superblock.magic;
 	insw(IDE_DATA, buffer, PATA_SECTOR_WORDS);
-	debug_chainfs_magic_change(magic_before, "pata_read_sector");
 
 	return (BIO_STATUS_OK);
 }
@@ -312,12 +278,15 @@ pata_submit(disk_t *self, bio_t *bio)
 {
 	u8	*buf;
 	u32	done;
-	int	status, flush;
+	int	status, flushed;
 
 	(void)self;
 
+	mtx_lock(&pata_channel);
 	if (bio->cmd == BIO_FLUSH) {
-		bio_done(bio, pata_cache_flush(), 0);
+		status = pata_cache_flush();
+		mtx_unlock(&pata_channel);
+		bio_done(bio, status, 0);
 		return (0);
 	}
 
@@ -325,6 +294,7 @@ pata_submit(disk_t *self, bio_t *bio)
 	if (bio->lba + (u64)bio->nsectors > PATA_LBA28_MAX + 1ULL) {
 		drivers_log("[PATA] request beyond LBA28: lba=%u n=%u\n",
 		    (u32)bio->lba, bio->nsectors);
+		mtx_unlock(&pata_channel);
 		bio_done(bio, BIO_STATUS_INVAL, bio->nsectors);
 		return (0);
 	}
@@ -346,13 +316,13 @@ pata_submit(disk_t *self, bio_t *bio)
 		}
 	}
 
-	if (bio->cmd == BIO_WRITE && done > 0) {
-		flush = pata_cache_flush();
+	if (bio->cmd == BIO_WRITE && done != 0) {
+		flushed = pata_cache_flush();
 		if (status == BIO_STATUS_OK) {
-			status = flush;
+			status = flushed;
 		}
 	}
-
+	mtx_unlock(&pata_channel);
 	bio_done(bio, status, bio->nsectors - done);
 	return (0);
 }
@@ -393,7 +363,6 @@ static void
 pata_identify(void)
 {
 	u64	capacity;
-	u32	magic_before;
 	u8	status;
 
 	drivers_log("PATA: Identifying drive...\n");
@@ -428,13 +397,9 @@ pata_identify(void)
 		return;
 	}
 
-	magic_before = g_chainfs.superblock.magic;
-	debug_chainfs_overlap(pata_dummy_area.buffer, PATA_SECTOR_WORDS,
-	    "pata_identify");
 	pata_guard_init();
 	insw(IDE_DATA, pata_dummy_area.buffer, PATA_SECTOR_WORDS);
 	pata_guard_check("identify");
-	debug_chainfs_magic_change(magic_before, "pata_identify");
 
 	drivers_log("PATA: Drive identified successfully.\n");
 	if (pata_registered) {
@@ -495,6 +460,7 @@ static int
 pata_attach_newbus(device_t dev)
 {
 	pata_dev = dev;
+	mtx_init(&pata_channel, "PATA channel", LO_PATA_CHANNEL);
 	pata_identify();
 	return (0);
 }

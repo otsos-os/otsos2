@@ -48,7 +48,7 @@ $define %func xhci_control_locked as function with args xhci_state_t *, usb_devi
 $define %func xhci_normal_transfer_locked as function with args xhci_state_t *, usb_device_t *, usb_endpoint_t *, void *, u32 *, u32
 $define %func xhci_interrupt_locked as function with args xhci_state_t *, usb_device_t *, usb_endpoint_t *, void *, u32, usb_complete_t, void *
 $define %func xhci_pci_probe as function with args pci_device_t *, match
-$define %func xhci_pci_remove as procedure with args pci_device_t *
+$define %func xhci_pci_remove as function with args pci_device_t *
 $define %func xhci_pci_register as function with args void
 
 */
@@ -1782,7 +1782,7 @@ xhci_state_destroy(xhci_state_t *state)
 	kmem_free(state);
 }
 
-static void
+static int
 xhci_pci_remove(pci_device_t *pdev)
 {
 	xhci_state_t	*state;
@@ -1790,7 +1790,7 @@ xhci_pci_remove(pci_device_t *pdev)
 
 	state = (xhci_state_t *)pdev->driver_data;
 	if (state == NULL) {
-		return;
+		return (0);
 	}
 	if (state->irq_cookie != NULL) {
 		bus_teardown_intr(state->nb_dev, state->irq_intr_res,
@@ -1810,6 +1810,7 @@ xhci_pci_remove(pci_device_t *pdev)
 		}
 	}
 	xhci_state_destroy(state);
+	return (0);
 }
 
 static const pci_match_t xhci_matches[] = {

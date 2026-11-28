@@ -347,6 +347,7 @@ device_delete_child(device_t parent, device_t child)
 		if (ret != 0) {
 			drivers_log("[NEWBUS] detach failed: %s by %s (%d)\n",
 			    child->nameunit, child->driver->name, ret);
+			return (ret);
 		}
 	}
 	link = &parent->child;

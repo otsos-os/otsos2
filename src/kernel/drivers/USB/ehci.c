@@ -577,13 +577,16 @@ fail:
 	return (-1);
 }
 
-static void
+static int
 ehci_pci_remove(pci_device_t *pdev)
 {
 	ehci_state_t *st;
 	int i;
 
-	st = pdev->driver_data; if (st == NULL) return;
+	st = pdev->driver_data;
+	if (st == NULL) {
+		return (0);
+	}
 	*(volatile u32 *)(st->op + EHCI_USBINTR) = 0;
 	if (st->irq_cookie) bus_teardown_intr(st->nb_dev, st->irq_intr_res,
 	    st->irq_cookie);
@@ -595,7 +598,8 @@ ehci_pci_remove(pci_device_t *pdev)
 		if (ehci_states[i] == st) ehci_states[i] = NULL;
 	dma_mem_free(&st->periodic_dma); dma_mem_free(&st->async_dma);
 	ehci_tags_destroy(st);
-	pdev->driver_data = NULL; kmem_free(st);
+	kmem_free(st);
+	return (0);
 }
 
 static const pci_match_t ehci_matches[] = {

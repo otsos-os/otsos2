@@ -125,7 +125,7 @@ $space %internal devfs_mount_attach
 
 typedef struct devfs_node {
 	char			name[32];
-	int			device_id;
+	int			device_id, type;
 	u32 refs;
 	vnode_t *(*open_fn)(void *);
 	int			(*read_fn)(vnode_t *, void *, u64, u64);
@@ -363,6 +363,7 @@ devfs_register(const char *name, int device_id,
 		return (-API_ERR_NO_MEMORY);
 	}
 	node->device_id = device_id;
+	node->type = VCHR;
 	node->read_fn = read_fn;
 	node->write_fn = write_fn;
 	node->ioctl_fn = ioctl_fn;
@@ -377,8 +378,8 @@ devfs_register(const char *name, int device_id,
 }
 
 int
-devfs_register_open(const char *name, int device_id,
-	vnode_t *(*open_fn)(void *), void *data)
+devfs_register_open_type(const char *name, int device_id, int type,
+    vnode_t *(*open_fn)(void *), void *data)
 {
 	devfs_node_t *node;
 	int error;
@@ -391,6 +392,7 @@ devfs_register_open(const char *name, int device_id,
 		return (-API_ERR_NO_MEMORY);
 	}
 	node->device_id = device_id;
+	node->type = type;
 	node->open_fn = open_fn;
 	node->data = data;
 	error = devfs_insert(node, name);
@@ -398,6 +400,14 @@ devfs_register_open(const char *name, int device_id,
 		kmem_free(node);
 	}
 	return (error);
+}
+
+int
+devfs_register_open(const char *name, int device_id,
+    vnode_t *(*open_fn)(void *), void *data)
+{
+	return (devfs_register_open_type(name, device_id, VCHR, open_fn,
+	    data));
 }
 
 int
@@ -507,7 +517,7 @@ devfs_root_readdir(vnode_t *vnode, u32 index, char *name, int *type)
 		if (current++ == target) {
 			memcpy(name, node->name, sizeof(node->name));
 			if (type != NULL) {
-				*type = VCHR;
+				*type = node->type;
 			}
 			spin_unlock(&devfs_lock);
 			return (1);
@@ -539,7 +549,7 @@ devfs_root_listdir(vnode_t *vnode, u32 start, vfs_dirent_t *entries,
 		slot = position - start;
 		memset(&entries[slot], 0, sizeof(entries[slot]));
 		memcpy(entries[slot].name, node->name, sizeof(node->name));
-		entries[slot].type = VCHR;
+		entries[slot].type = node->type;
 		copied++;
 	}
 	spin_unlock(&devfs_lock);

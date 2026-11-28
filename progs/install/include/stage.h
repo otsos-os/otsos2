@@ -34,6 +34,8 @@ $define %func inst_plan_load as function with args inst_ctx_t *
 $define %func inst_scan as function with args inst_ctx_t *
 $define %func inst_partition as function with args inst_ctx_t *
 $define %func inst_format as function with args inst_ctx_t *
+$define %func inst_mount_target as function with args inst_ctx_t *, uint64_t
+$define %func inst_unmount_target as function with args inst_ctx_t *, int
 $define %func inst_copy as function with args inst_ctx_t *, inst_progress_fn, void *
 $define %func inst_copy_total as function with args inst_ctx_t *, uint64_t *
 $define %func inst_boot as function with args inst_ctx_t *
@@ -45,6 +47,7 @@ $define %func inst_verify as function with args inst_ctx_t *
 
 $space %export inst_plan_load, inst_scan
 $space %export inst_partition, inst_format
+$space %export inst_mount_target, inst_unmount_target
 $space %export inst_copy, inst_copy_total, inst_boot, inst_verify
 
 */
@@ -53,6 +56,9 @@ $space %export inst_copy, inst_copy_total, inst_boot, inst_verify
 #define INSTALL_STAGE_H
 
 #include "inst.h"
+
+int	inst_mount_target(inst_ctx_t *ctx, uint64_t flags);
+int	inst_unmount_target(inst_ctx_t *ctx, int previous);
 int	inst_plan_load(inst_ctx_t *ctx);
 int	inst_scan(inst_ctx_t *ctx);
 int	inst_partition(inst_ctx_t *ctx);

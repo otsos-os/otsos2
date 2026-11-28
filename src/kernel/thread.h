@@ -219,6 +219,8 @@ typedef struct thread {
 	u32 apc_special_count;
 	u32 wait_interruptible;
 	struct io_request *io_requests;
+	entity_id_t fs_transaction;
+	int fs_transaction_handle;
 	u32 io_retire_pending;
 	u32 retiring;
 	int			apc_alertable;

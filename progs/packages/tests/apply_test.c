@@ -255,6 +255,7 @@ fsStat(const char *path, struct api_fs_stat *status, uint32_t flags)
 	status->uid = (uint32_t)host.st_uid;
 	status->gid = (uint32_t)host.st_gid;
 	status->size = (uint64_t)host.st_size;
+	status->mount_id = (uint32_t)host.st_dev;
 	return (0);
 }
 
@@ -291,6 +292,8 @@ fsLinkNew(const char *target, const char *path, uint32_t flags)
 	return (flags == API_LINK_SYMLINK ? symlink(target, path) :
 	    link(target, path));
 }
+
+void	host_transaction_paths(const char *, const char *);
 
 int
 main(int argc, char **argv)
@@ -337,6 +340,7 @@ main(int argc, char **argv)
 	memset(&config, 0, sizeof(config));
 	config.root_path = argv[1];
 	config.state_path = argv[2];
+	host_transaction_paths(argv[1], argv[2]);
 	config.timeout_seconds = 30;
 	snprintf(path, sizeof(path), "%s/usr/bin/apply-test", argv[1]);
 	snprintf(manual, sizeof(manual),

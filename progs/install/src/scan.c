@@ -146,6 +146,9 @@ inst_scan(inst_ctx_t *ctx)
 		if (cand->entry.info.sector_size == 0 ||
 		    cand->entry.info.total_sectors == 0) {
 			inst_cand_reject(cand, "no usable geometry");
+		} else if (cand->entry.info.sector_size != DIOC_BOOT_SECTOR) {
+			inst_cand_reject(cand,
+			    "boot requires 512-byte sectors");
 		} else {
 			min = inst_sectors(INST_MIN_BYTES,
 			    cand->entry.info.sector_size);

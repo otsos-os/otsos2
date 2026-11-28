@@ -31,6 +31,7 @@ $space %export pm_apply_plan
 
 #include <pm_plan.h>
 
+/* Prepare the archives, then publish the plan in a filesystem transaction. */
 int	pm_apply_plan(const struct pm_config *config,
 	    const struct pm_catalogue *catalogue, const struct pm_plan *plan);
 

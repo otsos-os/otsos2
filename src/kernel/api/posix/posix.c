@@ -99,6 +99,12 @@ $define %func posix_fcntl as function with args u64 fd, u64 cmd, u64 arg, u64
 	a4, u64 a5, u64 a6, registers_t *regs
 $define %func posix_flock as function with args u64 fd, u64 op, u64 a3, u64 a4,
 	u64 a5, u64 a6, registers_t *regs
+$define %func posix_fsync as function with args u64, u64, u64, u64, u64, u64,
+	registers_t *
+$define %func posix_truncate as function with args u64, u64, u64, u64, u64,
+	u64, registers_t *
+$define %func posix_ftruncate as function with args u64, u64, u64, u64, u64,
+	u64, registers_t *
 $define %func posix_mount as function with args u64 source, u64 target, u64
 	fstype, u64 flags, u64 data, u64 a6, registers_t *regs
 $define %func posix_umount2 as function with args u64 target, u64 flags, u64 a3,
@@ -535,6 +541,15 @@ posix_fcntl(u64 fd, u64 cmd, u64 arg, u64 a4, u64 a5, u64 a6,
 s64
 posix_flock(u64 fd, u64 op, u64 a3, u64 a4, u64 a5, u64 a6, registers_t *regs);
 s64
+posix_fsync(u64 fd, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
+    registers_t *regs);
+s64
+posix_truncate(u64 path, u64 length, u64 a3, u64 a4, u64 a5, u64 a6,
+    registers_t *regs);
+s64
+posix_ftruncate(u64 fd, u64 length, u64 a3, u64 a4, u64 a5, u64 a6,
+    registers_t *regs);
+s64
 posix_mount(u64 source, u64 target, u64 fstype, u64 flags, u64 data, u64 a6,
 	registers_t *regs);
 s64
@@ -909,6 +924,16 @@ posix_syscall_handler(registers_t *regs)
 		break;
 	case SYS_readlinkat:
 		ret = posix_readlinkat(a1, a2, a3, a4, a5, a6, regs);
+		break;
+	case SYS_fsync:
+	case SYS_fdatasync:
+		ret = posix_fsync(a1, a2, a3, a4, a5, a6, regs);
+		break;
+	case SYS_truncate:
+		ret = posix_truncate(a1, a2, a3, a4, a5, a6, regs);
+		break;
+	case SYS_ftruncate:
+		ret = posix_ftruncate(a1, a2, a3, a4, a5, a6, regs);
 		break;
 	case SYS_statfs:
 		ret = posix_statfs(a1, a2, a3, a4, a5, a6, regs);

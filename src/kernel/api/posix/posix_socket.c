@@ -699,81 +699,83 @@ posix_socket(u64 domain_u, u64 type_u, u64 protocol_u, u64 a4, u64 a5, u64 a6,
 
 s64
 posix_bind(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5, u64 a6,
-	registers_t *regs)
+    registers_t *regs)
 {
-	net_endpoint_addr_t	addr;
 	struct sockaddr_un	sun;
+	net_endpoint_addr_t	addr;
+	posix_fd_t		fd;
 	posix_socket_t		*sock;
-	int			ret;
+	int			error;
 
 	(void)a4;
 	(void)a5;
 	(void)a6;
 	(void)regs;
 
-	sock = posix_socket_from_fd((int)sockfd_u, NULL);
-	if (!sock) {
-		return (-POSIX_EBADF);
+	error = posix_fd_pin(process_current(), (int)sockfd_u, &fd);
+	if (error != 0) {
+		return (error);
 	}
-	if (sock->kind == POSIX_SOCKET_INET) {
-		ret = posix_sockaddr_in_from_user(addr_u, addrlen_u, &addr);
-		if (ret != 0) {
-			return ((s64)ret);
+	sock = posix_socket_from_vnode(fd.vnode);
+	if (sock == NULL) {
+		error = -POSIX_EBADF;
+	} else if (sock->kind == POSIX_SOCKET_INET) {
+		error = posix_sockaddr_in_from_user(addr_u, addrlen_u, &addr);
+		if (error == 0) {
+			error = posix_net_ret(net_endpoint_bind(sock->u.inet,
+			    &addr));
 		}
-		ret = net_endpoint_bind(sock->u.inet, &addr);
-		return (posix_net_ret(ret));
+	} else {
+		error = posix_sockaddr_un_from_user(addr_u, addrlen_u, &sun);
+		if (error == 0) {
+			error = sun.sun_path[0] == '\0' ? -POSIX_EINVAL :
+			    unix_sock_bind(sock->u.local, sun.sun_path);
+		}
 	}
-
-	ret = posix_sockaddr_un_from_user(addr_u, addrlen_u, &sun);
-	if (ret != 0) {
-		return ((s64)ret);
-	}
-	if (sun.sun_path[0] == '\0') {
-		return (-POSIX_EINVAL);
-	}
-	return ((s64)unix_sock_bind(sock->u.local, sun.sun_path));
+	posix_fd_unpin(&fd);
+	return (error);
 }
 
 s64
 posix_connect(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 a4, u64 a5, u64 a6,
-	registers_t *regs)
+    registers_t *regs)
 {
-	net_endpoint_addr_t	addr;
 	struct sockaddr_un	sun;
+	net_endpoint_addr_t	addr;
+	posix_fd_t		fd;
 	posix_socket_t		*sock;
 	unix_sock_t		*target;
-	int			ret;
+	int			error;
 
 	(void)a4;
 	(void)a5;
 	(void)a6;
 	(void)regs;
 
-	sock = posix_socket_from_fd((int)sockfd_u, NULL);
-	if (!sock) {
-		return (-POSIX_EBADF);
+	error = posix_fd_pin(process_current(), (int)sockfd_u, &fd);
+	if (error != 0) {
+		return (error);
 	}
-	if (sock->kind == POSIX_SOCKET_INET) {
-		ret = posix_sockaddr_in_from_user(addr_u, addrlen_u, &addr);
-		if (ret != 0) {
-			return ((s64)ret);
+	sock = posix_socket_from_vnode(fd.vnode);
+	if (sock == NULL) {
+		error = -POSIX_EBADF;
+	} else if (sock->kind == POSIX_SOCKET_INET) {
+		error = posix_sockaddr_in_from_user(addr_u, addrlen_u, &addr);
+		if (error == 0) {
+			error = net_endpoint_connect(sock->u.inet, &addr);
+			error = error == -API_ERR_RETRY ? -POSIX_EINPROGRESS :
+			    posix_net_ret(error);
 		}
-		ret = net_endpoint_connect(sock->u.inet, &addr);
-		if (ret == -API_ERR_RETRY) {
-			return (-POSIX_EINPROGRESS);
+	} else {
+		error = posix_sockaddr_un_from_user(addr_u, addrlen_u, &sun);
+		if (error == 0) {
+			target = unix_sock_find_by_path(sun.sun_path);
+			error = target == NULL ? -POSIX_ECONNREFUSED :
+			    unix_sock_connect_stream(sock->u.local, target);
 		}
-		return (posix_net_ret(ret));
 	}
-
-	ret = posix_sockaddr_un_from_user(addr_u, addrlen_u, &sun);
-	if (ret != 0) {
-		return ((s64)ret);
-	}
-	target = unix_sock_find_by_path(sun.sun_path);
-	if (!target) {
-		return (-POSIX_ECONNREFUSED);
-	}
-	return ((s64)unix_sock_connect_stream(sock->u.local, target));
+	posix_fd_unpin(&fd);
+	return (error);
 }
 
 s64

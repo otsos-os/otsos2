@@ -23,6 +23,9 @@ $define %func fsListdir as function with args const char *path, struct
 	api_dirent *buf, uint32_t max_entries
 $define %func fsListdirAt as function with args const char *path, uint32_t
 	offset, struct api_dirent *buf, uint32_t max_entries
+$define %func fsTransactionBegin as function with args const char *
+$define %func fsTransactionCommit as function with args void
+$define %func fsTransactionRollback as function with args void
 $define %func fsStat as function with args const char *path, struct api_fs_stat
 	*buf, uint32_t flags
 $define %func fsSetAttr as function with args const char *path, const struct
@@ -291,6 +294,7 @@ $space %export fsChdir
 $space %export fsGetcwd
 $space %export fsListdir
 $space %export fsListdirAt
+$space %export fsTransactionBegin, fsTransactionCommit, fsTransactionRollback
 $space %export fsStat
 $space %export fsSetAttr
 $space %export fsRename
@@ -506,6 +510,7 @@ $space %export personality
 #define CALL_FS_LISTDIR 0x208
 #define CALL_FS_LISTDIR_AT 0x211
 #define CALL_FS_SETATTR 0x212
+#define CALL_FS_TRANSACTION 0x213
 #define CALL_FS_STAT 0x209
 #define CALL_FS_RENAME 0x20A
 #define CALL_FS_UNLINK 0x20B
@@ -918,6 +923,11 @@ struct api_entity_ioctl {
 #define API_FS_TYPE_LNK 5
 #define API_FS_NAME_MAX 256
 #define API_FS_PATH_MAX 4096
+
+#define API_FS_TX_BEGIN		1U
+#define API_FS_TX_COMMIT	2U
+#define API_FS_TX_ROLLBACK	3U
+
 #define API_FS_ATTR_MODE 0x00000001U
 #define API_FS_ATTR_UID 0x00000002U
 #define API_FS_ATTR_GID 0x00000004U
@@ -927,6 +937,7 @@ struct api_entity_ioctl {
 #define API_LINK_SYMLINK 0U
 #define API_LINK_HARD 1U
 
+#define API_MS_PROCESS 0x200000000ULL
 #define API_MS_RDONLY 0x00000001ULL
 #define API_MS_NOSUID 0x00000002ULL
 #define API_MS_NODEV 0x00000004ULL
@@ -1091,7 +1102,7 @@ struct api_fs_stat {
 	uint32_t atime_nsec;
 	uint32_t mtime_nsec;
 	uint32_t ctime_nsec;
-	uint32_t reserved;
+	uint32_t mount_id;
 	char name[API_FS_NAME_MAX];
 };
 
@@ -1734,6 +1745,12 @@ fsListdirAt(const char *path, uint32_t offset, struct api_dirent *buf,
 	uint32_t max_entries);
 int
 fsStat(const char *path, struct api_fs_stat *buf, uint32_t flags);
+int
+fsTransactionBegin(const char *volume_path);
+int
+fsTransactionCommit(void);
+int
+fsTransactionRollback(void);
 int
 fsSetAttr(const char *path, const struct api_fs_attr *attr);
 int

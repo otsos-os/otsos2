@@ -6,12 +6,12 @@ OTSOS supports several core drivers for hardware interaction, storage, and user 
 Driver for IDE/PATA hard drives using PIO mode.
 - **Support**: Identify drive, read blocks, and write blocks.
 
-## 2. File System: ChainFS (`src/kernel/drivers/fs/chainFS/chainfs.c`)
-The default file system for OTSOS.
-- **Type**: Linked-block based file system.
-- **Features**:
-    - File creation, deletion, reading, and writing.
-    - Basic directory support.
+## 2. NSFS
+
+NSFS supplies the live and installed root volumes. The newbus driver mounts
+it through VFS and claims the backing block device. Its indexed inodes,
+checksummed data and transaction checkpoints are described in the
+[NSFS format](fs/nsfs/FORMAT.md).
 
 ## 3. Serial Port (COM1) (`src/lib/com1.c`)
 Used primarily for kernel debugging and logging.

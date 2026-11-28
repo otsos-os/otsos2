@@ -42,6 +42,7 @@ $define %func api_fs_listdir as function with args const char *path, struct
 	api_dirent *buf, u32 max_entries
 $define %func api_fs_listdir_at as function with args const char *path, u32
 	offset, struct api_dirent *buf, u32 max_entries
+$define %func api_fs_transaction as function with args u32, const char *
 $define %func api_fs_stat as function with args const char *path, struct
 	api_fs_stat *buf, u32 flags
 $define %func api_fs_setattr as function with args const char *path, const
@@ -228,6 +229,7 @@ $space %export api_fs_chdir
 $space %export api_fs_getcwd
 $space %export api_fs_listdir
 $space %export api_fs_listdir_at
+$space %export api_fs_transaction
 $space %export api_fs_stat
 $space %export api_fs_setattr
 $space %export api_fs_rename
@@ -427,6 +429,11 @@ struct api_key_event {
 #define API_FS_TYPE_LNK 5
 #define API_FS_NAME_MAX 256
 #define API_FS_PATH_MAX 4096
+
+#define API_FS_TX_BEGIN		1U
+#define API_FS_TX_COMMIT	2U
+#define API_FS_TX_ROLLBACK	3U
+
 #define API_FS_ATTR_MODE 0x00000001U
 #define API_FS_ATTR_UID 0x00000002U
 #define API_FS_ATTR_GID 0x00000004U
@@ -435,6 +442,7 @@ struct api_key_event {
 #define API_FS_STAT_NOFOLLOW 0x00000001U
 
 #define API_MS_RDONLY VFS_MNT_RDONLY
+#define API_MS_PROCESS VFS_MNT_PROCESS
 #define API_MS_NOSUID VFS_MNT_NOSUID
 #define API_MS_NODEV VFS_MNT_NODEV
 #define API_MS_NOEXEC VFS_MNT_NOEXEC
@@ -461,7 +469,7 @@ struct api_fs_stat {
 	u32 atime_nsec;
 	u32 mtime_nsec;
 	u32 ctime_nsec;
-	u32 reserved;
+	u32 mount_id;
 	char name[API_FS_NAME_MAX];
 };
 
@@ -1264,6 +1272,12 @@ api_fs_listdir_at(const char *path, u32 offset, struct api_dirent *buf,
 	u32 max_entries);
 int
 api_fs_stat(const char *path, struct api_fs_stat *buf, u32 flags);
+int
+api_fs_transaction(u32 action, const char *path);
+void
+api_fs_transaction_release(entity_id_t id);
+void
+api_fs_transaction_cleanup(struct thread *td);
 int
 api_fs_setattr(const char *path, const struct api_fs_attr *attr);
 int

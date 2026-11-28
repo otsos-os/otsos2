@@ -59,6 +59,7 @@ $space %export syscall_is_initialized
 #define CALL_DATA_DIR 0x210
 #define CALL_FS_LISTDIR_AT 0x211
 #define CALL_FS_SETATTR 0x212
+#define CALL_FS_TRANSACTION 0x213
 #define CALL_FS_CHDIR 0x206
 #define CALL_FS_GETCWD 0x207
 #define CALL_FS_LISTDIR 0x208

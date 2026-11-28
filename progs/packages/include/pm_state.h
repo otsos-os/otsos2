@@ -34,4 +34,8 @@ $space %export pm_state_load
 int	pm_state_load(struct pm_catalogue *catalogue,
 	    const struct pm_config *config);
 
+int
+pm_state_check(const struct pm_catalogue *planned,
+    const struct pm_config *config);
+
 #endif

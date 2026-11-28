@@ -69,8 +69,8 @@ inst_format(inst_ctx_t *ctx)
 		    strerror(errno));
 		return (-1);
 	}
-	if (ldisk_mkfs_chainfs(&dev, 0, ctx->root_max_files) != 0) {
-		inst_fail(ctx, "cannot create a ChainFS on the root partition: "
+	if (ldisk_mkfs_nsfs(&dev, 0) != 0) {
+		inst_fail(ctx, "cannot format the root partition as NSFS: "
 		    "%s", strerror(errno));
 		ldisk_close(&dev);
 		return (-1);

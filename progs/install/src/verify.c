@@ -30,7 +30,8 @@ $define %type int as 32 bit signed
 $define %type uint64_t as 64 bit unsigned
 $define %type inst_ctx_t as installer run state
 
-$define %func inst_check_role as function with args inst_ctx_t *, ldisk_dev_t *, const char *, void *, uint64_t
+$define %func inst_check_role as function with args inst_ctx_t *, const char *,
+	void *, size_t
 $define %func inst_verify as function with args inst_ctx_t *
 
 */
@@ -42,7 +43,8 @@ $space %export inst_verify
 
 */
 
-#include <disk.h>
+#include <native.h>
+#include <stdio.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,73 +56,52 @@ $space %export inst_verify
 #define INST_VERIFY_PROBE	512U
 
 static int
-inst_check_role(inst_ctx_t *ctx, ldisk_dev_t *dev, const char *role,
-    void *probe, uint64_t probe_size)
+inst_check_role(inst_ctx_t *ctx, const char *role, void *probe, size_t size)
 {
-	const inst_module_t	*mod;
-	uint64_t		got;
+	char path[INST_PATH_MAX];
+	const inst_module_t *module;
+	ssize_t got;
+	int handle;
 
-	mod = inst_module_by_role(&ctx->plan, role);
-	if (mod == NULL) {
+	module = inst_module_by_role(&ctx->plan, role);
+	if (module == NULL) {
 		inst_fail(ctx, "no module carries the %s role", role);
 		return (-1);
 	}
-
-	got = 0;
-	if (ldisk_read(dev, mod->dest, probe, probe_size, &got) != 0) {
-		inst_fail(ctx, "the installed system has no readable %s at %s: "
-		    "%s", role, mod->dest, strerror(errno));
-		return (-1);
+	snprintf(path, sizeof(path), "%s%s", ctx->mount_path, module->dest);
+	handle = dataOpen(path, API_OPEN_READ);
+	got = handle >= 0 ? dataRead(handle, probe, size) : -1;
+	if (got <= 0) {
+		inst_fail(ctx, "cannot read installed %s at %s: %s", role,
+		    module->dest, got < 0 ? strerror(errno) : "empty file");
 	}
-	if (got == 0) {
-
-		inst_fail(ctx, "the installed %s at %s is empty", role,
-		    mod->dest);
-		return (-1);
+	if (handle >= 0) {
+		(void)dataClose(handle);
 	}
-	return (0);
+	return (got > 0 ? 0 : -1);
 }
 
 int
 inst_verify(inst_ctx_t *ctx)
 {
-	ldisk_dev_t	dev;
-	void		*probe;
-	int		ret;
+	unsigned char probe[INST_VERIFY_PROBE];
+	int error;
 
 	if (ctx == NULL) {
 		return (-1);
 	}
-	if (ctx->copied == 0) {
-		inst_fail(ctx, "nothing has been copied to the target yet");
+	if (!ctx->copied || !ctx->target.root.present) {
+		inst_fail(ctx, "the target root has not been installed");
 		return (-1);
 	}
-	if (ctx->target.root.present == 0) {
-		inst_fail(ctx, "the target has no root partition");
-		return (-1);
+	error = inst_mount_target(ctx, API_MS_RDONLY);
+	if (error != 0) {
+		return (error);
 	}
-
-	probe = malloc(INST_VERIFY_PROBE);
-	if (probe == NULL) {
-		inst_fail(ctx, "out of memory verifying the install");
-		return (-1);
+	error = inst_check_role(ctx, INST_ROLE_KERNEL, probe, sizeof(probe));
+	if (error == 0) {
+		error = inst_check_role(ctx, INST_ROLE_CMSEED, probe,
+		    sizeof(probe));
 	}
-	if (ldisk_open(ctx->target.root.slice.path, &dev) != 0) {
-		inst_fail(ctx, "cannot open the root partition: %s",
-		    strerror(errno));
-		free(probe);
-		return (-1);
-	}
-
-
-	ret = inst_check_role(ctx, &dev, INST_ROLE_KERNEL, probe,
-	    INST_VERIFY_PROBE);
-	if (ret == 0) {
-		ret = inst_check_role(ctx, &dev, INST_ROLE_CMSEED, probe,
-		    INST_VERIFY_PROBE);
-	}
-
-	ldisk_close(&dev);
-	free(probe);
-	return (ret);
+	return (inst_unmount_target(ctx, error));
 }

@@ -45,6 +45,7 @@ $space %export main
  * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES.
  */
 
+#include <native.h>
 #include <pm_config.h>
 #include <pm_apply.h>
 #include <pm_plan.h>

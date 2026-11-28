@@ -4,7 +4,6 @@ $define %type apply_buffer as growable transaction metadata buffer
 $define %type apply_path as installed path and archive object type
 $define %type apply_entry as staged archive object and filesystem metadata
 $define %type apply_package as one planned package and its path manifests
-$define %type apply_undo as reversible committed filesystem operation
 $define %type apply_context as complete package transaction state
 $define %type apply_memory as borrowed in-memory package source
 $define %func apply_buffer_write as function with args buffer, data, size
@@ -42,11 +41,9 @@ $define %func apply_package_stage as function with args context, package,
 $define %func apply_find_new as function with args context, path, kind
 $define %func apply_old_owned as function with args context, path
 $define %func apply_preflight as function with args context
-$define %func apply_undo_add as function with args context, path, backup,
-	kind
-$define %func apply_backup as function with args context, path, undo kind
+$define %func apply_remove_file as function with args path
 $define %func apply_attributes as function with args path, entry
-$define %func apply_directory as function with args context, path
+$define %func apply_directory as function with args path
 $define %func apply_install_entry as function with args context, entry
 $define %func apply_remove_path as function with args context, path
 $define %func apply_remove_old as function with args context
@@ -54,8 +51,7 @@ $define %func apply_commit_files as function with args context
 $define %func apply_status_build as function with args context, buffer
 $define %func apply_state_stage as function with args context
 $define %func apply_state_commit as function with args context
-$define %func apply_rollback as procedure with args context
-$define %func apply_finish as procedure with args context, success
+$define %func apply_finish as procedure with args context
 $define %func apply_prepare as function with args context
 $define %func pm_apply_plan as function with args config, catalogue, plan
 
@@ -74,11 +70,11 @@ $space %internal apply_progress_advance, apply_progress_finish_package
 $space %internal apply_progress_end, apply_package_add, apply_entry_add
 $space %internal apply_archive_entry, apply_archive_verify
 $space %internal apply_package_stage, apply_find_new, apply_old_owned
-$space %internal apply_preflight, apply_undo_add, apply_backup
+$space %internal apply_preflight, apply_remove_file
 $space %internal apply_attributes, apply_directory, apply_install_entry
 $space %internal apply_remove_path, apply_remove_old, apply_commit_files
 $space %internal apply_status_build, apply_state_stage, apply_state_commit
-$space %internal apply_rollback, apply_finish, apply_prepare
+$space %internal apply_finish, apply_prepare
 $space %export pm_apply_plan
 
 */
@@ -103,6 +99,7 @@ $space %export pm_apply_plan
 #include <pm_archive.h>
 #include <pm_file.h>
 #include <pm_release.h>
+#include <pm_state.h>
 
 #include <errno.h>
 #include <native.h>
@@ -115,9 +112,6 @@ $space %export pm_apply_plan
 #define APPLY_ENTRY_SYMLINK	3U
 #define APPLY_ENTRY_HARDLINK	4U
 
-#define APPLY_UNDO_REPLACE	1U
-#define APPLY_UNDO_REMOVE	2U
-#define APPLY_UNDO_DIRECTORY	3U
 
 struct apply_buffer {
 	char *data;
@@ -152,12 +146,6 @@ struct apply_package {
 	enum pm_change_action action;
 };
 
-struct apply_undo {
-	char *path;
-	char *backup;
-	unsigned int kind;
-};
-
 struct apply_context {
 	const struct pm_config *config;
 	const struct pm_catalogue *catalogue;
@@ -165,12 +153,10 @@ struct apply_context {
 	struct apply_package *packages;
 	struct apply_package *active;
 	struct apply_entry *current;
-	struct apply_undo *undo;
 	char *transaction;
 	char *status_path;
 	char *status_stage;
 	size_t package_count;
-	size_t undo_count, undo_capacity;
 	size_t sequence;
 	uint64_t progress_total, progress_done;
 	uint64_t progress_package_total, progress_package_done;
@@ -737,14 +723,6 @@ apply_package_add(struct apply_context *context,
 	target->action = change->action;
 	identity = change->package != NULL ? change->package : change->installed;
 	ret = apply_info_path(context->config, identity, &target->info_path);
-	if (ret == PKG_OK && change->installed != NULL) {
-		ret = apply_manifest_load(target->info_path, &target->old_paths,
-		    &target->old_count);
-		if (ret == PKG_ENOTFOUND) {
-			ret = PKG_EFORMAT;
-		}
-		target->old_capacity = target->old_count;
-	}
 	if (ret != PKG_OK) {
 		return (ret);
 	}
@@ -1107,77 +1085,17 @@ apply_preflight(struct apply_context *context)
 }
 
 static int
-apply_undo_add(struct apply_context *context, const char *path,
-    const char *backup, unsigned int kind)
-{
-	struct apply_undo *undo, *grown;
-	char *path_copy, *backup_copy;
-	size_t capacity;
-
-	if (context->undo_count == context->undo_capacity) {
-		capacity = context->undo_capacity == 0 ? 64 :
-		    context->undo_capacity * 2;
-		if (capacity < context->undo_capacity ||
-		    capacity > SIZE_MAX / sizeof(*grown)) {
-			return (PKG_EOVERFLOW);
-		}
-		grown = realloc(context->undo, capacity * sizeof(*grown));
-		if (grown == NULL) {
-			return (PKG_ENOMEM);
-		}
-		context->undo = grown;
-		context->undo_capacity = capacity;
-	}
-	path_copy = malloc(strlen(path) + 1);
-	backup_copy = backup == NULL ? NULL : malloc(strlen(backup) + 1);
-	if (path_copy == NULL || (backup != NULL && backup_copy == NULL)) {
-		free(path_copy);
-		free(backup_copy);
-		return (PKG_ENOMEM);
-	}
-	memcpy(path_copy, path, strlen(path) + 1);
-	if (backup != NULL) {
-		memcpy(backup_copy, backup, strlen(backup) + 1);
-	}
-	undo = &context->undo[context->undo_count++];
-	undo->path = path_copy;
-	undo->backup = backup_copy;
-	undo->kind = kind;
-	return (PKG_OK);
-}
-
-static int
-apply_backup(struct apply_context *context, const char *path,
-    unsigned int undo_kind)
+apply_remove_file(const char *path)
 {
 	struct api_fs_stat status;
-	char *backup;
-	int ret;
 
-	memset(&status, 0, sizeof(status));
 	if (fsStat(path, &status, API_FS_STAT_NOFOLLOW) != 0) {
-		if (errno != ENOENT) {
-			return (PKG_EIO);
-		}
-		return (apply_undo_add(context, path, NULL, undo_kind));
+		return (errno == ENOENT ? PKG_OK : PKG_EIO);
 	}
 	if (status.type == API_FS_TYPE_DIR) {
 		return (PKG_ECONFLICT);
 	}
-	ret = apply_stage_path(context, "old", &backup);
-	if (ret != PKG_OK) {
-		return (ret);
-	}
-	if (fsRename(path, backup) != 0) {
-		free(backup);
-		return (PKG_EIO);
-	}
-	ret = apply_undo_add(context, path, backup, undo_kind);
-	if (ret != PKG_OK) {
-		(void)fsRename(backup, path);
-	}
-	free(backup);
-	return (ret);
+	return (fsUnlink(path) == 0 ? PKG_OK : PKG_EIO);
 }
 
 static int
@@ -1197,7 +1115,7 @@ apply_attributes(const char *path, const struct apply_entry *entry)
 }
 
 static int
-apply_directory(struct apply_context *context, const char *path)
+apply_directory(const char *path)
 {
 	struct api_fs_stat status;
 	char *copy;
@@ -1230,12 +1148,6 @@ apply_directory(struct apply_context *context, const char *path)
 			ret = PKG_EIO;
 		} else if (dataDir(API_DATA_DIR_MKDIR, copy, NULL) != 0) {
 			ret = PKG_EIO;
-		} else {
-			ret = apply_undo_add(context, copy, NULL,
-			    APPLY_UNDO_DIRECTORY);
-			if (ret != PKG_OK) {
-				(void)dataDir(API_DATA_DIR_RMDIR, copy, NULL);
-			}
 		}
 		copy[i] = saved;
 	}
@@ -1262,15 +1174,14 @@ apply_install_entry(struct apply_context *context,
 	existed = fsStat(target, &status, API_FS_STAT_NOFOLLOW) == 0;
 	if (entry->kind == APPLY_ENTRY_DIRECTORY) {
 		if (existed && status.type != API_FS_TYPE_DIR) {
-			ret = apply_backup(context, target,
-			    APPLY_UNDO_REPLACE);
+			ret = apply_remove_file(target);
 			if (ret != PKG_OK) {
 				free(target);
 				return (ret);
 			}
 			existed = 0;
 		}
-		ret = apply_directory(context, target);
+		ret = apply_directory(target);
 		if (ret == PKG_OK && !existed) {
 			ret = apply_attributes(target, entry);
 		}
@@ -1286,17 +1197,19 @@ apply_install_entry(struct apply_context *context,
 	slash = strrchr(parent, '/');
 	if (slash != NULL && slash != parent) {
 		*slash = 0;
-		ret = apply_directory(context, parent);
+		ret = apply_directory(parent);
 	}
 	free(parent);
 	if (ret != PKG_OK) {
 		free(target);
 		return (ret);
 	}
-	ret = apply_backup(context, target, APPLY_UNDO_REPLACE);
-	if (ret != PKG_OK) {
-		free(target);
-		return (ret);
+	if (entry->kind != APPLY_ENTRY_FILE) {
+		ret = apply_remove_file(target);
+		if (ret != PKG_OK) {
+			free(target);
+			return (ret);
+		}
 	}
 	if (entry->kind == APPLY_ENTRY_FILE) {
 		if (fsRename(entry->stage, target) != 0) {
@@ -1334,7 +1247,7 @@ apply_remove_path(struct apply_context *context,
 	if (ret != PKG_OK) {
 		return (ret);
 	}
-	ret = apply_backup(context, target, APPLY_UNDO_REMOVE);
+	ret = apply_remove_file(target);
 	free(target);
 	return (ret);
 }
@@ -1517,28 +1430,22 @@ apply_state_commit(struct apply_context *context)
 	info_directory = NULL;
 	ret = apply_join(context->config->state_path, "info", &info_directory);
 	if (ret == PKG_OK) {
-		ret = apply_directory(context, info_directory);
+		ret = apply_directory(info_directory);
 	}
 	free(info_directory);
 	if (ret != PKG_OK) {
 		return (ret);
 	}
-	ret = apply_backup(context, context->status_path,
-	    APPLY_UNDO_REPLACE);
-	if (ret == PKG_OK && fsRename(context->status_stage,
-	    context->status_path) != 0) {
+	if (fsRename(context->status_stage, context->status_path) != 0) {
 		ret = PKG_EIO;
 	}
 	for (i = 0; ret == PKG_OK && i < context->package_count; i++) {
 		package = &context->packages[i];
 		if (package->package == NULL) {
-			ret = apply_backup(context, package->info_path,
-			    APPLY_UNDO_REMOVE);
+			ret = apply_remove_file(package->info_path);
 			continue;
 		}
-		ret = apply_backup(context, package->info_path,
-		    APPLY_UNDO_REPLACE);
-		if (ret == PKG_OK && fsRename(package->manifest_stage,
+		if (fsRename(package->manifest_stage,
 		    package->info_path) != 0) {
 			ret = PKG_EIO;
 		}
@@ -1550,44 +1457,12 @@ apply_state_commit(struct apply_context *context)
 }
 
 static void
-apply_rollback(struct apply_context *context)
-{
-	struct apply_undo *undo;
-	size_t count;
-
-	count = context->undo_count;
-	while (count != 0) {
-		undo = &context->undo[--count];
-		if (undo->kind == APPLY_UNDO_DIRECTORY) {
-			(void)dataDir(API_DATA_DIR_RMDIR, undo->path, NULL);
-		} else if (undo->kind == APPLY_UNDO_REPLACE) {
-			(void)fsUnlink(undo->path);
-			if (undo->backup != NULL) {
-				(void)fsRename(undo->backup, undo->path);
-			}
-		} else if (undo->backup != NULL) {
-			(void)fsRename(undo->backup, undo->path);
-		}
-	}
-}
-
-static void
-apply_finish(struct apply_context *context, int success)
+apply_finish(struct apply_context *context)
 {
 	struct apply_package *package;
 	struct apply_entry *entry;
-	struct apply_undo *undo;
 	size_t i, j;
 
-	if (!success) {
-		apply_rollback(context);
-	}
-	for (i = 0; i < context->undo_count; i++) {
-		undo = &context->undo[i];
-		if (success && undo->backup != NULL) {
-			(void)fsUnlink(undo->backup);
-		}
-	}
 	for (i = 0; i < context->package_count; i++) {
 		package = &context->packages[i];
 		for (j = 0; j < package->entry_count; j++) {
@@ -1595,36 +1470,25 @@ apply_finish(struct apply_context *context, int success)
 			if (entry->handle >= 0) {
 				(void)dataClose(entry->handle);
 			}
+			free(entry->path);
+			free(entry->link);
 			if (entry->stage != NULL) {
 				(void)fsUnlink(entry->stage);
 			}
-			free(entry->path);
-			free(entry->link);
 			free(entry->stage);
 		}
 		for (j = 0; j < package->old_count; j++) {
 			free(package->old_paths[j].path);
-		}
-		if (package->manifest_stage != NULL) {
-			(void)fsUnlink(package->manifest_stage);
 		}
 		free(package->entries);
 		free(package->old_paths);
 		free(package->info_path);
 		free(package->manifest_stage);
 	}
-	if (context->status_stage != NULL) {
-		(void)fsUnlink(context->status_stage);
-	}
-	for (i = 0; i < context->undo_count; i++) {
-		free(context->undo[i].path);
-		free(context->undo[i].backup);
-	}
+	free(context->packages);
 	if (context->transaction != NULL) {
 		(void)dataDir(API_DATA_DIR_RMDIR, context->transaction, NULL);
 	}
-	free(context->packages);
-	free(context->undo);
 	free(context->transaction);
 	free(context->status_path);
 	free(context->status_stage);
@@ -1634,33 +1498,50 @@ apply_finish(struct apply_context *context, int success)
 static int
 apply_prepare(struct apply_context *context)
 {
-	struct api_fs_stat status;
-	struct apply_package *package;
-	char *transaction;
-	uint64_t work;
-	size_t i;
-	int ret;
+	struct api_fs_stat	root, state;
+	struct apply_package	*package;
+	char			*transaction;
+	uint64_t		work, nonce;
+	size_t			i;
+	int			ret, attempt;
+	char			name[48];
 
 	ret = apply_mkdir(context->config->state_path);
 	if (ret != PKG_OK) {
 		return (ret);
 	}
-	ret = apply_join(context->config->state_path, ".apt-transaction",
-	    &transaction);
-	if (ret != PKG_OK) {
-		return (ret);
-	}
-	memset(&status, 0, sizeof(status));
-	if (fsStat(transaction, &status, API_FS_STAT_NOFOLLOW) == 0) {
-		free(transaction);
-		return (PKG_ECONFLICT);
-	}
-	if (errno != ENOENT || dataDir(API_DATA_DIR_MKDIR, transaction,
-	    NULL) != 0) {
-		free(transaction);
+	if (fsStat(context->config->root_path, &root, 0) != 0 ||
+	    fsStat(context->config->state_path, &state, 0) != 0) {
 		return (PKG_EIO);
 	}
-	context->transaction = transaction;
+	if (root.mount_id != state.mount_id) {
+		fputs("apt: root and installed state must be on one mount\n",
+		    stderr);
+		return (PKG_ECONFLICT);
+	}
+	for (attempt = 0; attempt < 16; attempt++) {
+		if (sysRandom(&nonce, sizeof(nonce)) != (int)sizeof(nonce)) {
+			return (PKG_EIO);
+		}
+		snprintf(name, sizeof(name), ".apt-stage.%016llx",
+		    (unsigned long long)nonce);
+		ret = apply_join(context->config->state_path, name,
+		    &transaction);
+		if (ret != PKG_OK) {
+			return (ret);
+		}
+		if (dataDir(API_DATA_DIR_MKDIR, transaction, NULL) == 0) {
+			context->transaction = transaction;
+			break;
+		}
+		free(transaction);
+		if (errno != EEXIST) {
+			return (PKG_EIO);
+		}
+	}
+	if (context->transaction == NULL) {
+		return (PKG_ECONFLICT);
+	}
 	ret = apply_join(context->config->state_path, "status",
 	    &context->status_path);
 	if (ret != PKG_OK) {
@@ -1696,7 +1577,7 @@ pm_apply_plan(const struct pm_config *config,
 	struct pm_transport transport;
 	struct apply_context context;
 	size_t i;
-	int transport_ready, ret;
+	int transport_ready, ret, transaction;
 
 	if (config == NULL || catalogue == NULL || plan == NULL) {
 		return (PKG_EINVAL);
@@ -1710,6 +1591,7 @@ pm_apply_plan(const struct pm_config *config,
 	context.catalogue = catalogue;
 	context.plan = plan;
 	transport_ready = 0;
+	transaction = 0;
 	ret = apply_prepare(&context);
 	if (ret == PKG_OK) {
 		apply_progress_render(&context, "Preparing", NULL, 0, 1);
@@ -1721,6 +1603,35 @@ pm_apply_plan(const struct pm_config *config,
 	for (i = 0; ret == PKG_OK && i < context.package_count; i++) {
 		ret = apply_package_stage(&context, &context.packages[i],
 		    &transport);
+	}
+	if (transport_ready) {
+		pm_transport_free(&transport);
+	}
+	if (ret == PKG_OK) {
+		if (fsTransactionBegin(config->root_path) == 0) {
+			transaction = 1;
+			ret = pm_state_check(catalogue, config);
+		} else {
+			ret = PKG_EIO;
+		}
+	}
+	if (ret == PKG_OK) {
+		for (i = 0; i < context.package_count; i++) {
+			struct apply_package *package;
+
+			package = &context.packages[i];
+			if (package->installed != NULL) {
+				ret = apply_manifest_load(package->info_path,
+				    &package->old_paths, &package->old_count);
+				if (ret == PKG_ENOTFOUND) {
+					ret = PKG_EFORMAT;
+				}
+				package->old_capacity = package->old_count;
+				if (ret != PKG_OK) {
+					break;
+				}
+			}
+		}
 	}
 	if (ret == PKG_OK) {
 		apply_progress_render(&context, "Checking", NULL, 0, 1);
@@ -1736,10 +1647,18 @@ pm_apply_plan(const struct pm_config *config,
 	if (ret == PKG_OK) {
 		ret = apply_state_commit(&context);
 	}
-	if (transport_ready) {
-		pm_transport_free(&transport);
+	if (ret == PKG_OK &&
+	    dataDir(API_DATA_DIR_RMDIR, context.transaction, NULL) != 0) {
+		ret = PKG_EIO;
+	}
+	if (ret == PKG_OK) {
+		if (fsTransactionCommit() != 0) {
+			ret = errno == EAGAIN ? PKG_ECONFLICT : PKG_EIO;
+		}
+	} else if (transaction) {
+		(void)fsTransactionRollback();
 	}
 	apply_progress_end(&context, ret == PKG_OK);
-	apply_finish(&context, ret == PKG_OK);
+	apply_finish(&context);
 	return (ret);
 }

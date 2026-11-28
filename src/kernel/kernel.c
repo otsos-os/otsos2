@@ -93,7 +93,6 @@ $space %export kmain
 #include <kernel/cm/cm.h>
 #include <kernel/drivers/acpi/acpi.h>
 #include <kernel/drivers/disk/disk.h>
-#include <kernel/drivers/fs/chainFS/chainfs.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <kernel/drivers/keyboard/keyboard.h>
 #include <kernel/drivers/newbus/newbus.h>
@@ -375,7 +374,7 @@ kernel_install_module_cb(const char *name, const char *dest, void *ctx)
 		c->init_sz = sz;
 	}
 
-	if (!chainfs_root_is_ramdisk()) {
+	if (!vfs_root_volatile()) {
 		if (vfs_resolve(dest, &existing) == 0) {
 			vnode_release(existing);
 			return;
@@ -880,7 +879,7 @@ kmain(u64 magic, u64 addr, u64 boot_option, u64 boot_flags)
 		mod_ctx.boot_magic = boot_magic;
 
 		api_init();
-		if (!chainfs_root_is_ramdisk()) {
+		if (!vfs_root_volatile()) {
 			printk("[KERNEL] installed root, skipping module "
 			       "install pass\n");
 		} else if (cm_is_initialized()) {

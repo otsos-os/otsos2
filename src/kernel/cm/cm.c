@@ -353,7 +353,6 @@ static int
 cm_lookup_node(const char *hive, const char *key, vnode_t **out)
 {
 	char path[256];
-	const vfs_back_ops_t *ops;
 	vnode_t *vn;
 	int ret;
 
@@ -366,13 +365,9 @@ cm_lookup_node(const char *hive, const char *key, vnode_t **out)
 		return (ret);
 	}
 
-	ops = hivefs_back_ops();
-	if (!ops || !ops->lookup) {
-		return (-API_ERR_NODEV);
-	}
-	vn = ops->lookup(path);
-	if (!vn) {
-		return (-API_ERR_NOT_FOUND);
+	ret = hivefs_lookup_node(path, &vn);
+	if (ret != 0) {
+		return (ret);
 	}
 	if (vn->type != VDIR) {
 		vnode_release(vn);
@@ -388,7 +383,6 @@ cm_lookup_value(const char *hive, const char *key, const char *value,
 		vnode_t **out)
 {
 	char path[256];
-	const vfs_back_ops_t *ops;
 	vnode_t *vn;
 	int ret;
 
@@ -401,13 +395,9 @@ cm_lookup_value(const char *hive, const char *key, const char *value,
 		return (ret);
 	}
 
-	ops = hivefs_back_ops();
-	if (!ops || !ops->lookup) {
-		return (-API_ERR_NODEV);
-	}
-	vn = ops->lookup(path);
-	if (!vn) {
-		return (-API_ERR_NOT_FOUND);
+	ret = hivefs_lookup_node(path, &vn);
+	if (ret != 0) {
+		return (ret);
 	}
 	if (vn->type == VDIR) {
 		vnode_release(vn);

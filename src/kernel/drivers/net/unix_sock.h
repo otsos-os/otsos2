@@ -37,6 +37,7 @@ struct sockaddr_un {
 enum unix_sock_state {
 	UNIX_SOCK_FREE = 0,
 	UNIX_SOCK_UNBOUND,
+	UNIX_SOCK_BINDING,
 	UNIX_SOCK_BOUND,
 	UNIX_SOCK_LISTENING,
 	UNIX_SOCK_CONNECTED,
@@ -64,6 +65,8 @@ struct unix_sock {
 	int			refcount;
 	struct unix_sock	*peer;
 	char			bound_path[108];
+	u64			bound_inode;
+	u32			bound_mount;
 	int			accept_queue[UNIX_SOCK_BACKLOG];
 	int			accept_head;
 	int			accept_tail;

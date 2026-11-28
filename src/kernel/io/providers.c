@@ -90,11 +90,15 @@ io_legacy_poll(entity_id_t id, event_watch_t *watch, struct api_io_info *info)
 		return (EVENT_ERR | EVENT_HUP);
 	}
 	/* Preserve the existing offset-addressed framebuffer vnode contract. */
-	if (info != NULL && vn->type != VREG && strcmp(vn->name, "fb0") != 0) {
+	if (info != NULL && vn->type != VREG && vn->type != VBLK &&
+	    strcmp(vn->name, "fb0") != 0) {
 		info->capabilities &= ~IO_CAP_SEEK;
 	}
 	if (info != NULL) {
 		info->extent = vn->size;
+		if ((vn->flags & VNODE_F_ATOMIC_WRITE) != 0) {
+			info->capabilities |= IO_CAP_ATOMIC;
+		}
 	}
 	events = vnode_poll(vn, watch);
 	return (events);
@@ -105,6 +109,7 @@ io_legacy_submit(entity_id_t id, io_request_t *request)
 {
 	struct api_io_info info;
 	const entity_io_ops_t *ops;
+	vnode_t *vn;
 	u64 current, extent;
 	s64 result, displacement;
 	s32 flags;
@@ -119,12 +124,26 @@ io_legacy_submit(entity_id_t id, io_request_t *request)
 			return (-API_ERR_BAD_VALUE);
 		}
 		(void)io_poll(id, NULL, &info);
+		if (ops->stat != NULL && (info.capabilities & IO_CAP_SEEK)) {
+			error = ops->stat(id, &extent);
+			if (error != 0) {
+				return (error);
+			}
+			info.extent = extent;
+		}
 		memcpy(request->buffer, &info, sizeof(info));
 		return (0);
 	}
 	/* Legacy callbacks have no deadline/nonblocking/atomic contract. */
-	if (request->deadline != 0 ||
-		(request->flags & (IO_F_NONBLOCK | IO_F_ATOMIC)) != 0) {
+	vn = NULL;
+	if (entity_arch(id) == ENTITY_ARCH_FILE ||
+	    entity_arch(id) == ENTITY_ARCH_VNODE) {
+		vn = entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
+	}
+	if (request->deadline != 0 || (request->flags & IO_F_NONBLOCK) != 0 ||
+	    ((request->flags & IO_F_ATOMIC) != 0 &&
+	    (vn == NULL || (vn->flags & VNODE_F_ATOMIC_WRITE) == 0 ||
+	    request->operation != IO_OP_WRITE))) {
 		return (-API_ERR_NOT_SUPPORTED);
 	}
 	if (request->count > 0x7FFFFFFFU) {
@@ -145,9 +164,9 @@ io_legacy_submit(entity_id_t id, io_request_t *request)
 				return (error);
 			}
 			if ((flags & API_OPEN_APPEND) != 0 &&
-				ops->stat != NULL &&
-				ops->stat(id, &extent) == 0) {
-				request->offset = extent;
+			    ops->append != NULL) {
+				return (ops->append(id, request->buffer,
+				    request->count, &request->offset));
 			}
 		}
 		return (ops->write != NULL

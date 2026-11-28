@@ -3,7 +3,7 @@
 ## Project
 
 otsos2 is a hobbyist x86-64 operating system built from scratch. It has a custom
-kernel, a bespoke userspace syscall ABI, a simple VFS, a custom ChainFS
+kernel, a bespoke userspace syscall ABI, a vnode VFS, a custom NSFS
 filesystem, and enough POSIX-compatible code to run a musl-linked C program. The
 repository is primarily an OS kernel + a few small userspace programs, with a
 vendored musl libc under `libc/musl`.
@@ -142,8 +142,11 @@ Monolithic kernel with the following rough layers:
   detection, counter programming, per-CPU counter state, and `drivers_log`
   status lines. Trace code should consume it through the PMU API instead of
   programming processor counters directly.
-- `drivers/fs/chainFS/` — custom filesystem used for root disk (512-byte blocks,
-  superblock + file table + block map + chained data). Tooling in `chainfs.py`.
+- `drivers/fs/nsfs/` — installed and live root filesystem. Its 4 KiB blocks
+  hold checksummed data and an indexed inode tree. Transactions pin a
+  checkpoint, stage private changes and publish through alternating
+  checkpoints. The disk format is documented in `drivers/fs/nsfs/FORMAT.md`.
+  BIOS and UEFI have a read-only protocol implementation in the bootloader.
 - `drivers/fs/hivefs/` — read-only registry hive filesystem. It validates the
   `cmseed` boot module and exposes hives/keys/values as VFS nodes.
 - `drivers/fs/vfs/` — tiny vnode-based VFS; used by POSIX personality and devfs.
@@ -182,9 +185,11 @@ Monolithic kernel with the following rough layers:
   supply getdents64 inode values. Dynamic vnodes have size zero but full-file
   reads stream to EOF; no-mmap vnodes are rejected by both file-mapping
   adapters. Common vnode write checks report read-only policy.
-- VFS alone owns the working directory; filesystem backends have no chdir or
-  getcwd callbacks. ChainFS resolves paths from the selected volume root and
-  has a single path resolver and directory-range enumeration API.
+- VFS owns working-directory and mount topology rules. Disk filesystems
+  receive retained mount instances and explicit views through the common
+  backend contract. The I/O execution scope pins the caller while SMP-safe
+  work runs. NSFS open files retain inode identities across renames and unlink.
+  Process-owned native mounts leave the namespace on process teardown.
 - ACPI root discovery, AML, power management and metadata consumers share
   table enumeration and FADT auxiliary-table access. BIOS/UEFI vendor detection
   uses the common bounded SMBIOS record/string parser. Network configuration
@@ -408,10 +413,9 @@ Monolithic kernel with the following rough layers:
   trust and paths in their respective keys. Keep resource-limit knobs out of
   this configuration, as the user requested.
 - `progs/packages` uses the library for signed repository updates, archive
-  verification, staged extraction, in-process filesystem rollback, installed
-  status, per-package file manifests, upgrades and removal. It is not a full
-  apt/dpkg replacement: maintainer scripts, conffile merging and crash recovery
-  remain to be built.
+  verification, staged extraction, installed status, per-package file
+  manifests, upgrades and removal. These paths commit through NSFS
+  transactions. Maintainer scripts and conffile merging remain to be built.
 - Repository-relative paths and installed archive paths have separate
   validators. Repository paths reject URI delimiters and escapes; archive paths
   follow filesystem naming rules while still rejecting absolute paths, empty
@@ -421,9 +425,9 @@ Monolithic kernel with the following rough layers:
   progress from archive download/extraction work through the final commit.
   `--force-overwrite` allows a change transaction to replace existing files
   that are not owned by the package database.
-- ChainFS now moves directory entries in rename and reports sync flush failures.
-  Rename is not crash-atomic; proper inodes, filesystem attributes, long paths,
-  hard links and recovery are still needed for Debian installation semantics.
+- NSFS transactions include package files, manifests, and installed status.
+  Repository updates publish the verified indexes together in another
+  transaction.
 - `libc/LibPkg/README.md` describes the API, supported formats and host checks.
 
 ### Native OpenPGP library (`libc/LibOpenPGP`)
@@ -539,13 +543,12 @@ Rendering uses Sprot, LibG and LibTTF; SWM starts the daemon through autostart.
 - `BOOT.Modules.*.Dest` in `config/hives/BOOT.hive` maps Multiboot module
   names to filesystem destinations. The Makefile asks `tools/hivec.py` for the
   module names when building the bootpack, and the kernel reads the same keys
-  at runtime to install modules into ChainFS.
+  at runtime to install modules into the live NSFS root.
 - The `ld-musl` module in `[modules]` provides the musl dynamic linker at
   `/lib/ld-musl-x86_64.so.1` for dynamically linked programs.
 
 ### Tooling / scripts
 
-- `chainfs.py` — inspect/format/mount ChainFS images from the host.
 - `add_copyright.sh` — prepends the BSD-2-Clause copyright header to `.c`,
   `.h`, `.s` files.
 - `tools/toml_get.sh` — helper used by Makefiles to read `config.toml` values.
@@ -569,7 +572,6 @@ Rendering uses Sprot, LibG and LibTTF; SWM starts the daemon through autostart.
 - `libc/musl/` — vendored musl libc source + prebuilt objects.
 - `bin/` — build artifacts (objects, `kernel.bin`, `disk.img`, `.map`).
 - `tools/` — helper scripts for the build.
-- `chainfs.py` — host-side ChainFS tool.
 - `add_copyright.sh` — license header script.
 - `ddps.md` — project-specific C coding style (DDPS / FreeBSD-like).
 - `readme.md` — short human-oriented description.
@@ -591,7 +593,7 @@ Rendering uses Sprot, LibG and LibTTF; SWM starts the daemon through autostart.
 - `init/init.c:250` — `_start()` — first userspace process.
 - `src/kernel/scheduler.c` — `scheduler_tick()` — timer-driven preemption.
 - `src/kernel/trace/trace.c` — `trace_init()` — profiling/tracing core.
-- `src/kernel/drivers/fs/chainFS/chainfs.c:91` — `chainfs_init()` — root FS.
+- `src/kernel/drivers/fs/nsfs/vfs.c` — NSFS root mount and VFS adapter.
 - `src/kernel/drivers/video/drm/drm.c` — DRM core.
 - `src/kernel/api/api.h` — native syscall structs and constants.
 - `src/kernel/api/posix/posix.h` — POSIX syscall numbers and structs.
@@ -670,8 +672,9 @@ changes and dirty Lua/CPython submodules.
 - Do not derive interrupt vectors from IRQ or GSI numbers. Obtain vectors from
   the IRQ core; vector 48 is reserved for the LAPIC timer, 128 for `int 0x80`,
   and 255 for LAPIC spurious interrupts.
-- ChainFS is a flat, single-chain filesystem; it is not POSIX-safe for hard
-  links or large files. POSIX personality uses the VFS and devfs on top of it.
+- NSFS transactions are bound to one mount and one thread. Metadata
+  publication is serialized per volume, with concurrent preparation of
+  independent writes. POSIX callers use VFS through the personality layer.
 - POSIX personality is opt-in per process via `CALL_PERSONALITY` (`0xFFFF`);
   default is `PERSONALITY_POSIX`.
 - POSIX `vfork`/`clone3(CLONE_VM | CLONE_VFORK)` is emulated in
@@ -772,7 +775,7 @@ changes and dirty Lua/CPython submodules.
 - `process.c`/`thread.c`/`scheduler.c` → each other, `mm/vm/pmap.h`, `idt.h`.
 - `userspace.c` → `elf.zig`, `pmap`, `vm_page`, `vm_map`, `vm_object`,
   `process`, `thread`, `gdt`.
-- `api` layer → Entity I/O, VFS/devfs/ChainFS, Con/PTY, DRM, process/thread,
+- `api` layer → Entity I/O, VFS/devfs, Con/PTY, DRM, process/thread,
   memory, and time.
 - `drivers/fs/vfs` exposes backend registration; concrete filesystem/devfs
   modules register themselves through newbus.
@@ -828,7 +831,6 @@ changes and dirty Lua/CPython submodules.
 - The native syscall ABI is documented in `src/kernel/abi.md`: RAX = number,
   RDI/RSI/RDX = first three args, syscall/sysret, returns in RAX. POSIX
   personality uses Linux x86-64 calling convention (R10/R8/R9 for args 4–6).
-- ChainFS superblock magic is `0xCAFEBABE`, block size is 512 bytes.
 - There is no CI. LibPkg has explicit host test targets, but the native package
   manager is unfinished. The build is Makefile-based.
 

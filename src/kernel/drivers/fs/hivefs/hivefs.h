@@ -166,6 +166,8 @@ hivefs_foreach_key(u32 which, const char *hive, const char *key,
 		   int (*cb)(const char *name, void *ctx), void *ctx);
 const vfs_back_ops_t *
 hivefs_back_ops(void);
+int
+hivefs_lookup_node(const char *path, vnode_t **out);
 
 int
 hivefs_generation(u32 which, const char *hive, u64 *generation);

@@ -27,7 +27,7 @@ $(BIN): $(NATIVE_CRT0) $(OBJ) $(NATIVE_LIBC) linker.ld
 	@$(LD) $(LDFLAGS) $(NATIVE_CRT0) $(OBJ) $(NATIVE_LIBC) -o $@
 	@$(SIZE) $@
 
-dld.o: dld.c elf.h
+dld.o: dld.c elf.h $(NATIVE_DIR)/include/native.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 

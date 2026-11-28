@@ -57,6 +57,7 @@ $define %func rw_runlock as procedure with args rw_t *
 $define %func rw_wlock as procedure with args rw_t *
 $define %func rw_wunlock as procedure with args rw_t *
 $define %func rw_try_upgrade as function with args rw_t *
+$define %func rw_try_wlock as function with args rw_t *
 $define %func rw_downgrade as procedure with args rw_t *
 $define %func rw_wowned as function with args rw_t *
 $define %func critical_enter as procedure with args void
@@ -77,6 +78,13 @@ $define %func witness_sleep_unlock as procedure with args const char *, u32
 $define %func sync_init as procedure with args void
 $define %func sync_configure as procedure with args void
 
+$const LO_VFS_NAMESPACE as lock order level for mount topology admission
+$const LO_NSFS_COLLECT as lock order level for orphan collection
+$const LO_NSFS_COMMIT as lock order level for checkpoint publication
+$const LO_NSFS_STATE as lock order level for volume reservations and views
+$const LO_NSFS_CACHE as lock order level for metadata cache replacement
+$const LO_NSFS_OPEN as lock order level for open inode accounting
+$const LO_PATA_CHANNEL as lock order level for ATA command ownership
 $const LO_CM as lock order level of userspace registry initialization
 $const LO_HIVEFS as lock order level of the registry hive store lock
 $const LO_APC as lock order level of the APC pool lock
@@ -114,6 +122,7 @@ $space %export mtx_init, mtx_lock, mtx_unlock, mtx_trylock, mtx_owned
 $space %export mtx_assert_owned
 $space %export rw_init, rw_rlock, rw_runlock, rw_wlock, rw_wunlock
 $space %export rw_try_upgrade, rw_downgrade, rw_wowned
+$space %export rw_try_wlock
 $space %export critical_enter, critical_exit, critical_nest
 $space %export critical_preempt_pending, critical_defer_preempt
 $space %export witness_init, witness_enable, witness_enabled
@@ -130,8 +139,14 @@ $space %export sync_init, sync_configure
 #include <kernel/smp/pcpu.h>
 #include <mlibc/mlibc.h>
 
+#define	LO_VFS_NAMESPACE	2
+#define	LO_NSFS_COLLECT	3
+#define	LO_NSFS_COMMIT	4
 #define	LO_CM		8
 #define	LO_HIVEFS	16
+#define	LO_NSFS_STATE	18
+#define	LO_NSFS_CACHE	19
+#define	LO_PATA_CHANNEL	20
 #define	LO_TIMER	24
 #define	LO_SCHED	32
 #define	LO_APC		36
@@ -142,6 +157,7 @@ $space %export sync_init, sync_configure
 #define	LO_HANDLE	60
 #define	LO_ENTITY	64
 #define	LO_ENTITY_NS	72
+#define	LO_NSFS_OPEN	73
 #define	LO_NVME		74
 #define	LO_VM_MAP	76
 #define	LO_DMA		78
@@ -214,6 +230,7 @@ void	rw_runlock(rw_t *rp);
 void	rw_wlock(rw_t *rp);
 void	rw_wunlock(rw_t *rp);
 int	rw_try_upgrade(rw_t *rp);
+int	rw_try_wlock(rw_t *rp);
 void	rw_downgrade(rw_t *rp);
 int	rw_wowned(rw_t *rp);
 void	critical_enter(void);

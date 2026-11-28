@@ -58,6 +58,8 @@ $define %func mb2_add_acpi as function with args mb2_builder_t *, const void *,
 $define %func mb2_add_efi64 as function with args mb2_builder_t *, u64
 $define %func mb2_add_smbios as function with args mb2_builder_t *, const void
 	*, u32, u8, u8
+$define %func mb2_add_root_volume as function with args mb2_builder_t *,
+	const u8 *, u64
 $define %func mb2_builder_finish as function with args mb2_builder_t *
 
 */
@@ -70,6 +72,7 @@ $space %export mb2_add_basic_meminfo, mb2_add_simple_mmap
 $space %export mb2_add_mmap_entries
 $space %export mb2_add_framebuffer, mb2_add_module, mb2_builder_finish
 $space %export mb2_add_acpi, mb2_add_efi64, mb2_add_smbios
+$space %export mb2_add_root_volume
 
 */
 
@@ -349,6 +352,20 @@ mb2_add_smbios(mb2_builder_t *b, const void *entry, u32 size, u8 major,
 	p[0] = major;
 	p[1] = minor;
 	bl_memcpy((u8 *)tag + 16, entry, size);
+	return (0);
+}
+
+int
+mb2_add_root_volume(mb2_builder_t *b, const u8 *uuid, u64 generation)
+{
+	u8 *tag;
+
+	tag = tag_alloc(b, MB2_TAG_ROOT_VOLUME, 32);
+	if (tag == NULL) {
+		return (-1);
+	}
+	bl_memcpy(tag + 8, uuid, 16);
+	bl_memcpy(tag + 24, &generation, sizeof(generation));
 	return (0);
 }
 

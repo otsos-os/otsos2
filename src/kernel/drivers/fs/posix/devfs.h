@@ -58,6 +58,9 @@ devfs_register(const char *name, int device_id,
 int
 devfs_unregister(const char *name);
 int
+devfs_register_open_type(const char *name, int device_id, int type,
+	vnode_t *(*open_fn)(void *), void *data);
+int
 devfs_register_open(const char *name, int device_id,
 	vnode_t *(*open_fn)(void *), void *data);
 

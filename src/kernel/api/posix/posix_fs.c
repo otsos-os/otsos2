@@ -26,6 +26,7 @@
 
 #include <kernel/api/posix/posix.h>
 #include <kernel/api/api.h>
+#include <kernel/other/restrict.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <kernel/process.h>
 #include <kernel/useraddr.h>
@@ -33,39 +34,30 @@
 #include <mlibc/mlibc.h>
 #include <mm/kmem.h>
 
-static char *
-copy_user_string(const char *user, int max_len)
+char *
+posix_copy_user_string(const char *user, int capacity)
 {
-	char	*kbuf;
-	int	len;
+	char	*buffer;
+	int	length;
 
-	if (!user || !user_range_fault_in(user, 1, 0)) {
+	if (user == NULL || capacity <= 0) {
 		return (NULL);
 	}
-
-	len = 0;
-	while (len < max_len) {
-		if (!user_range_fault_in(user + len, 1, 0)) {
-			return (NULL);
-		}
-		if (user[len] == '\0') {
+	buffer = kmem_alloc((size_t)capacity);
+	if (buffer == NULL) {
+		return (NULL);
+	}
+	for (length = 0; length < capacity; length++) {
+		if (!user_range_fault_in(user + length, 1, 0)) {
 			break;
 		}
-		len++;
+		buffer[length] = user[length];
+		if (buffer[length] == '\0') {
+			return (buffer);
+		}
 	}
-
-	if (len >= max_len) {
-		return (NULL);
-	}
-
-	kbuf = (char *)kmem_calloc(len + 1, 1);
-	if (!kbuf) {
-		return (NULL);
-	}
-
-	memcpy(kbuf, user, len);
-	kbuf[len] = '\0';
-	return (kbuf);
+	kmem_free(buffer);
+	return (NULL);
 }
 
 static s64
@@ -134,9 +126,6 @@ posix_copy_fsinfo(vnode_t *vn, u64 buf_u)
 	posix_statfs_t output;
 	int result;
 
-	if (!user_range_fault_in((void *)buf_u, sizeof(output), 1)) {
-		return (-POSIX_EFAULT);
-	}
 	result = vnode_fsinfo(vn, &info);
 	if (result != 0) {
 		return (posix_api_ret(result));
@@ -153,6 +142,9 @@ posix_copy_fsinfo(vnode_t *vn, u64 buf_u)
 	output.namelen = info.name_max;
 	output.frsize = info.block_size;
 	output.flags = (info.flags & 0xffffffffULL) | 0x20;
+	if (!user_range_fault_in((void *)buf_u, sizeof(output), 1)) {
+		return (-POSIX_EFAULT);
+	}
 	memcpy((void *)buf_u, &output, sizeof(output));
 	return (0);
 }
@@ -166,7 +158,7 @@ posix_statfs(u64 path_u, u64 buf_u, u64 a3, u64 a4, u64 a5, u64 a6,
 	s64 result;
 
 	(void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
-	path = copy_user_string((const char *)path_u, VFS_PATH_MAX);
+	path = posix_copy_user_string((const char *)path_u, VFS_PATH_MAX);
 	if (path == NULL) {
 		return (-POSIX_EFAULT);
 	}
@@ -184,14 +176,101 @@ s64
 posix_fstatfs(u64 fd_u, u64 buf_u, u64 a3, u64 a4, u64 a5, u64 a6,
     registers_t *regs)
 {
-	posix_fd_t *fd;
+	posix_fd_t fd;
+	int error;
 
 	(void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
-	fd = posix_get_fd(process_current(), (int)fd_u);
-	if (fd == NULL || fd->vnode == NULL) {
-		return (-POSIX_EBADF);
+	error = posix_fd_pin(process_current(), (int)fd_u, &fd);
+	if (error != 0) {
+		return (error);
 	}
-	return (posix_copy_fsinfo(fd->vnode, buf_u));
+	error = posix_copy_fsinfo(fd.vnode, buf_u);
+	posix_fd_unpin(&fd);
+	return (error);
+}
+
+s64
+posix_fsync(u64 fd, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
+    registers_t *regs)
+{
+	posix_fd_t snapshot;
+	int error;
+
+	(void)a2;
+	(void)a3;
+	(void)a4;
+	(void)a5;
+	(void)a6;
+	(void)regs;
+	error = posix_fd_pin(process_current(), (int)fd, &snapshot);
+	if (error != 0) {
+		return (error);
+	}
+	error = vnode_sync(snapshot.vnode);
+	posix_fd_unpin(&snapshot);
+	return (posix_api_ret(error));
+}
+
+s64
+posix_truncate(u64 path_u, u64 length, u64 a3, u64 a4, u64 a5, u64 a6,
+    registers_t *regs)
+{
+	vnode_t	*vn;
+	char	*path;
+	int	error;
+
+	(void)a3;
+	(void)a4;
+	(void)a5;
+	(void)a6;
+	(void)regs;
+	if ((s64)length < 0) {
+		return (-POSIX_EINVAL);
+	}
+	path = posix_copy_user_string((const char *)path_u, VFS_PATH_MAX);
+	if (path == NULL) {
+		return (-POSIX_EFAULT);
+	}
+	error = restrict_kusr_check(path) ? -API_ERR_ACCESS :
+	    vfs_resolve(path, &vn);
+	kmem_free(path);
+	if (error != 0) {
+		return (posix_api_ret(error));
+	}
+	error = posix_check_perm(vn, 2);
+	if (error == 0) {
+		error = posix_api_ret(vnode_resize(vn, length));
+	}
+	vnode_release(vn);
+	return (error);
+}
+
+s64
+posix_ftruncate(u64 fd, u64 length, u64 a3, u64 a4, u64 a5, u64 a6,
+    registers_t *regs)
+{
+	posix_fd_t snapshot;
+	int error;
+
+	(void)a3;
+	(void)a4;
+	(void)a5;
+	(void)a6;
+	(void)regs;
+	if ((s64)length < 0) {
+		return (-POSIX_EINVAL);
+	}
+	error = posix_fd_pin(process_current(), (int)fd, &snapshot);
+	if (error != 0) {
+		return (error);
+	}
+	if ((snapshot.flags & (POSIX_O_WRONLY | POSIX_O_RDWR)) == 0) {
+		error = -POSIX_EINVAL;
+	} else {
+		error = posix_api_ret(vnode_resize(snapshot.vnode, length));
+	}
+	posix_fd_unpin(&snapshot);
+	return (error);
 }
 
 s64
@@ -233,7 +312,7 @@ posix_chdir(u64 path_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 
 	(void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
 
-	path = copy_user_string((const char *)path_u, 256);
+	path = posix_copy_user_string((const char *)path_u, VFS_PATH_MAX);
 	if (!path) {
 		return (-POSIX_EFAULT);
 	}
@@ -252,7 +331,7 @@ s64
 posix_getcwd(u64 buf_u, u64 size_u, u64 a3, u64 a4, u64 a5, u64 a6,
     registers_t *regs)
 {
-	char	kbuf[256];
+	char	kbuf[VFS_PATH_MAX];
 	char	*path;
 	u32	path_len;
 	char	*buf;
@@ -298,17 +377,25 @@ s64
 posix_mkdir(u64 path_u, u64 mode, u64 a3, u64 a4, u64 a5, u64 a6,
     registers_t *regs)
 {
-	char	*path;
-	int	ret;
+	vfs_attr_t	attr;
+	process_t	*proc;
+	char		*path;
+	int		ret;
 
-	(void)mode; (void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
+	 (void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
 
-	path = copy_user_string((const char *)path_u, 256);
+	path = posix_copy_user_string((const char *)path_u, VFS_PATH_MAX);
 	if (!path) {
 		return (-POSIX_EFAULT);
 	}
 
-	ret = vfs_mkdir(path);
+	proc = process_current();
+	memset(&attr, 0, sizeof(attr));
+	attr.mask = VFS_ATTR_MODE | VFS_ATTR_UID | VFS_ATTR_GID;
+	attr.mode = (u32)mode & 07777U;
+	attr.uid = proc->euid;
+	attr.gid = proc->egid;
+	ret = vfs_create(path, VDIR, &attr, 1);
 	kmem_free(path);
 
 	if (ret != 0) {
@@ -327,7 +414,7 @@ posix_rmdir(u64 path_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 
 	(void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
 
-	path = copy_user_string((const char *)path_u, 256);
+	path = posix_copy_user_string((const char *)path_u, VFS_PATH_MAX);
 	if (!path) {
 		return (-POSIX_EFAULT);
 	}
@@ -351,7 +438,7 @@ posix_unlink(u64 path_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 
 	(void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
 
-	path = copy_user_string((const char *)path_u, 256);
+	path = posix_copy_user_string((const char *)path_u, VFS_PATH_MAX);
 	if (!path) {
 		return (-POSIX_EFAULT);
 	}
@@ -375,12 +462,12 @@ posix_rename(u64 oldpath_u, u64 newpath_u, u64 a3, u64 a4, u64 a5,
 
 	(void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
 
-	oldpath = copy_user_string((const char *)oldpath_u, 256);
+	oldpath = posix_copy_user_string((const char *)oldpath_u, VFS_PATH_MAX);
 	if (!oldpath) {
 		return (-POSIX_EFAULT);
 	}
 
-	newpath = copy_user_string((const char *)newpath_u, 256);
+	newpath = posix_copy_user_string((const char *)newpath_u, VFS_PATH_MAX);
 	if (!newpath) {
 		kmem_free(oldpath);
 		return (-POSIX_EFAULT);
@@ -405,7 +492,7 @@ posix_readlink(u64 path_u, u64 buf_u, u64 bufsize, u64 a4, u64 a5,
 	char	*kbuf;
 	int	ret;
 	(void)a4; (void)a5; (void)a6; (void)regs;
-	path = copy_user_string((const char *)path_u, 256);
+	path = posix_copy_user_string((const char *)path_u, VFS_PATH_MAX);
 	if (!path) {
 		return (-POSIX_EFAULT);
 	}
@@ -447,12 +534,13 @@ posix_symlink(u64 target_u, u64 linkpath_u, u64 a3, u64 a4, u64 a5,
 
 	(void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
 
-	target = copy_user_string((const char *)target_u, 256);
+	target = posix_copy_user_string((const char *)target_u, VFS_PATH_MAX);
 	if (!target) {
 		return (-POSIX_EFAULT);
 	}
 
-	linkpath = copy_user_string((const char *)linkpath_u, 256);
+	linkpath = posix_copy_user_string((const char *)linkpath_u,
+	    VFS_PATH_MAX);
 	if (!linkpath) {
 		kmem_free(target);
 		return (-POSIX_EFAULT);
@@ -479,7 +567,7 @@ posix_chmod(u64 path_u, u64 mode, u64 a3, u64 a4, u64 a5, u64 a6,
 	int		ret;
 
 	(void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
-	path = copy_user_string((const char *)path_u, API_FS_PATH_MAX);
+	path = posix_copy_user_string((const char *)path_u, API_FS_PATH_MAX);
 	if (path == NULL) {
 		return (-POSIX_EFAULT);
 	}
@@ -500,24 +588,20 @@ s64
 posix_fchmod(u64 fd_u, u64 mode, u64 a3, u64 a4, u64 a5, u64 a6,
     registers_t *regs)
 {
-	struct process	*proc;
-	posix_fd_t	*pfd;
+	posix_fd_t	pfd;
 	vfs_attr_t	attr;
 	int		ret;
 
 	(void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
-	proc = process_current();
-	if (proc == NULL) {
-		return (-POSIX_EFAULT);
-	}
-	pfd = posix_get_fd(proc, (int)fd_u);
-	if (pfd == NULL || pfd->vnode == NULL) {
-		return (-POSIX_EBADF);
+	ret = posix_fd_pin(process_current(), (int)fd_u, &pfd);
+	if (ret != 0) {
+		return (ret);
 	}
 	memset(&attr, 0, sizeof(attr));
 	attr.mask = VFS_ATTR_MODE;
 	attr.mode = (u32)mode & 07777U;
-	ret = vnode_setattr(pfd->vnode, &attr);
+	ret = vnode_setattr(pfd.vnode, &attr);
+	posix_fd_unpin(&pfd);
 	return (ret == 0 ? 0 : posix_api_ret(ret));
 }
 
@@ -531,12 +615,12 @@ posix_link(u64 oldpath_u, u64 newpath_u, u64 a3, u64 a4, u64 a5,
 
 	(void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
 
-	oldpath = copy_user_string((const char *)oldpath_u, 256);
+	oldpath = posix_copy_user_string((const char *)oldpath_u, VFS_PATH_MAX);
 	if (!oldpath) {
 		return (-POSIX_EFAULT);
 	}
 
-	newpath = copy_user_string((const char *)newpath_u, 256);
+	newpath = posix_copy_user_string((const char *)newpath_u, VFS_PATH_MAX);
 	if (!newpath) {
 		kmem_free(oldpath);
 		return (-POSIX_EFAULT);

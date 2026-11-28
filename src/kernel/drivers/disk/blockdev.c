@@ -27,7 +27,11 @@
 #include <kernel/drivers/disk/bio.h>
 #include <kernel/drivers/disk/gpt.h>
 #include <kernel/api/errno.h>
-#include <kernel/drivers/fs/chainFS/chainfs.h>
+#include <kernel/drivers/fs/nsfs/nsfs.h>
+#include <kernel/drivers/fs/posix/devfs.h>
+#include <kernel/drivers/fs/vfs/vfs.h>
+#include <kernel/entity/entity.h>
+#include <kernel/smp/smp.h>
 #include <kernel/drivers/fs/fat32/fat32.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/process.h>
@@ -47,8 +51,6 @@ typedef struct blockdev_slot {
 } blockdev_slot_t;
 
 static blockdev_slot_t	blockdev_slots[BLOCKDEV_MAX];
-static u8		*blockdev_bounce;
-static u32		blockdev_bounce_bytes;
 
 static int
 blockdev_privileged(void)
@@ -73,28 +75,6 @@ blockdev_lookup(device_t dev)
 		}
 	}
 	return (NULL);
-}
-
-static u8 *
-blockdev_get_bounce(u32 sector_size)
-{
-	u32	want;
-
-	want = sector_size * BLOCKDEV_BOUNCE_SECTORS;
-	if (blockdev_bounce != NULL && blockdev_bounce_bytes >= want) {
-		return (blockdev_bounce);
-	}
-	if (blockdev_bounce != NULL) {
-		kmem_free(blockdev_bounce);
-		blockdev_bounce = NULL;
-		blockdev_bounce_bytes = 0;
-	}
-	blockdev_bounce = kmem_alloc(want);
-	if (blockdev_bounce == NULL) {
-		return (NULL);
-	}
-	blockdev_bounce_bytes = want;
-	return (blockdev_bounce);
 }
 
 static int
@@ -143,17 +123,24 @@ blockdev_read(device_t dev, void *buf, u64 count, u64 offset)
 	if (blockdev_range_ok(disk, offset, count, &lba, &nsectors) != 0) {
 		return (-1);
 	}
-	bounce = blockdev_get_bounce(disk->sector_size);
+	error = disk_pin(disk);
+	if (error != 0) {
+		return (error);
+	}
+	bounce = kmem_alloc(count);
 	if (bounce == NULL) {
-		return (-1);
+		disk_unpin(disk);
+		return (-API_ERR_NO_MEMORY);
 	}
 	error = bio_read(disk, lba, nsectors, bounce);
 	if (error != BIO_STATUS_OK) {
-		memset(buf, 0, (unsigned long)count);
-		return (-1);
+		memset(buf, 0, count);
+	} else {
+		memcpy(buf, bounce, count);
 	}
-	memcpy(buf, bounce, (unsigned long)count);
-	return ((int)count);
+	kmem_free(bounce);
+	disk_unpin(disk);
+	return (error == BIO_STATUS_OK ? (int)count : -API_ERR_IO);
 }
 
 static int
@@ -178,16 +165,20 @@ blockdev_write(device_t dev, const void *buf, u64 count, u64 offset)
 	if (blockdev_range_ok(disk, offset, count, &lba, &nsectors) != 0) {
 		return (-1);
 	}
-	bounce = blockdev_get_bounce(disk->sector_size);
+	error = disk_claim(disk, DISK_CLAIM_WRITE);
+	if (error != 0) {
+		return (error);
+	}
+	bounce = kmem_alloc(count);
 	if (bounce == NULL) {
-		return (-1);
+		disk_unclaim(disk);
+		return (-API_ERR_NO_MEMORY);
 	}
-	memcpy(bounce, buf, (unsigned long)count);
+	memcpy(bounce, buf, count);
 	error = bio_write(disk, lba, nsectors, bounce);
-	if (error != BIO_STATUS_OK) {
-		return (-1);
-	}
-	return ((int)count);
+	kmem_free(bounce);
+	disk_unclaim(disk);
+	return (error == BIO_STATUS_OK ? (int)count : -API_ERR_IO);
 }
 
 
@@ -219,7 +210,7 @@ blockdev_fill_info(const disk_t *disk, dioc_info_t *info)
 		info->flags |= DIOC_INFO_F_SLICE;
 	}
 
-	root = chainfs_root_disk();
+	root = vfs_root_disk();
 	if (root != NULL && (disk == root ||
 	    (root->parent != NULL && disk == root->parent))) {
 		info->flags |= DIOC_INFO_F_ROOT;
@@ -239,10 +230,10 @@ blockdev_probe_fs(const disk_t *disk, dioc_info_t *info)
 	if (probe == NULL) {
 		return (0);
 	}
+	if (nsfs_probe_disk((disk_t *)disk) == 0) {
+		info->flags |= DIOC_INFO_F_NSFS;
+	}
 	if (bio_read((disk_t *)disk, 0, 1, probe) == BIO_STATUS_OK) {
-		if (chainfs_probe_sector(probe) == 0) {
-			info->flags |= DIOC_INFO_F_CHAINFS;
-		}
 		if (fat32_probe_sector(probe) == 0) {
 			info->flags |= DIOC_INFO_F_FAT;
 		}
@@ -316,166 +307,6 @@ blockdev_file_payload(const dioc_file_t *req)
 		return (NULL);
 	}
 	return (buf);
-}
-
-static int
-blockdev_cfs_write(disk_t *disk, void *arg)
-{
-	chainfs_t	*ctx;
-	dioc_file_t	req;
-	u8		*buf;
-	u64		end;
-	int		ret;
-
-	if (blockdev_file_arg(arg, &req) != 0) {
-		return (-1);
-	}
-	if (req.size > DIOC_FILE_MAX || req.total > 0xFFFFFFFFULL) {
-		return (-1);
-	}
-	end = req.offset + req.size;
-	if (end < req.offset || end > req.total) {
-		return (-1);
-	}
-	if (req.size == 0) {
-		buf = NULL;
-	} else {
-		buf = blockdev_file_payload(&req);
-		if (buf == NULL) {
-			return (-1);
-		}
-	}
-	ctx = kmem_alloc(sizeof(*ctx));
-	if (ctx == NULL) {
-		if (buf != NULL) {
-			kmem_free(buf);
-		}
-		return (-1);
-	}
-	if (chainfs_ctx_enter(ctx, disk) != 0) {
-		kmem_free(ctx);
-		if (buf != NULL) {
-			kmem_free(buf);
-		}
-		return (-1);
-	}
-
-	if (req.offset == 0) {
-		ret = chainfs_write_file(req.path, buf, (u32)req.size,
-		    (u32)req.total);
-	} else {
-		ret = chainfs_write_file_range(req.path, buf, (u32)req.size,
-		    (u32)req.offset);
-	}
-	chainfs_ctx_leave(ctx);
-	kmem_free(ctx);
-	if (buf != NULL) {
-		kmem_free(buf);
-	}
-	return (ret);
-}
-
-static int
-blockdev_cfs_trunc(disk_t *disk, void *arg)
-{
-	chainfs_t	*ctx;
-	dioc_file_t	req;
-	int		ret;
-
-	if (blockdev_file_arg(arg, &req) != 0) {
-		return (-1);
-	}
-	if (req.total > 0xFFFFFFFFULL) {
-		return (-1);
-	}
-	ctx = kmem_alloc(sizeof(*ctx));
-	if (ctx == NULL) {
-		return (-1);
-	}
-	if (chainfs_ctx_enter(ctx, disk) != 0) {
-		kmem_free(ctx);
-		return (-1);
-	}
-	ret = chainfs_truncate(req.path, (u32)req.total);
-	chainfs_ctx_leave(ctx);
-	kmem_free(ctx);
-	return (ret == 0 ? 0 : -1);
-}
-
-static int
-blockdev_cfs_read(disk_t *disk, void *arg)
-{
-	chainfs_t	*ctx;
-	dioc_file_t	req;
-	u8		*buf;
-	u32		got;
-	int		ret;
-
-	if (blockdev_file_arg(arg, &req) != 0) {
-		return (-1);
-	}
-	if (req.size == 0 || req.size > DIOC_FILE_MAX) {
-		return (-1);
-	}
-	buf = kmem_alloc((u32)req.size);
-	if (buf == NULL) {
-		return (-1);
-	}
-	ctx = kmem_alloc(sizeof(*ctx));
-	if (ctx == NULL) {
-		kmem_free(buf);
-		return (-1);
-	}
-	if (chainfs_ctx_enter(ctx, disk) != 0) {
-		kmem_free(ctx);
-		kmem_free(buf);
-		return (-1);
-	}
-	got = 0;
-	ret = chainfs_read_file(req.path, buf, (u32)req.size, &got);
-	chainfs_ctx_leave(ctx);
-	kmem_free(ctx);
-	if (ret != 0) {
-		kmem_free(buf);
-		return (-1);
-	}
-	if (blockdev_copyout((void *)req.data, buf, got) != 0) {
-		kmem_free(buf);
-		return (-1);
-	}
-	kmem_free(buf);
-	req.done = got;
-	if (blockdev_copyout(arg, &req, sizeof(req)) != 0) {
-		return (-1);
-	}
-	return ((int)got);
-}
-
-static int
-blockdev_cfs_mkdir(disk_t *disk, void *arg)
-{
-	chainfs_t	*ctx;
-	dioc_file_t	req;
-	int		ret;
-
-	if (blockdev_file_arg(arg, &req) != 0) {
-		return (-1);
-	}
-	ctx = kmem_alloc(sizeof(*ctx));
-	if (ctx == NULL) {
-		return (-1);
-	}
-	if (chainfs_ctx_enter(ctx, disk) != 0) {
-		kmem_free(ctx);
-		return (-1);
-	}
-	ret = chainfs_mkdir(req.path);
-	chainfs_ctx_leave(ctx);
-	kmem_free(ctx);
-	if (ret == 0 || ret == -API_ERR_EXISTS) {
-		return (0);
-	}
-	return (-1);
 }
 
 static int
@@ -705,8 +536,8 @@ blockdev_bootinst(disk_t *disk, void *arg)
 	if (ret != 0) {
 		return (-1);
 	}
-	if ((disk->flags & DISK_F_NO_FLUSH) == 0) {
-		(void)bio_flush(disk);
+	if (bio_flush(disk) != BIO_STATUS_OK) {
+		return (-API_ERR_IO);
 	}
 	printk("[BLOCKDEV] %s: boot block installed, stage2 at %lu\n",
 	    disk->name, (unsigned long)req.stage2_lba);
@@ -714,21 +545,12 @@ blockdev_bootinst(disk_t *disk, void *arg)
 }
 
 static int
-blockdev_ioctl(device_t dev, u64 cmd, void *arg)
+blockdev_control(disk_t *disk, u64 cmd, void *arg)
 {
-	dioc_mkfs_chainfs_t	mkfs;
-	dioc_mkfs_fat32_t	fat;
-	dioc_gpt_add_t		add;
 	dioc_info_t		info;
-	disk_t			*disk;
-
-	if (!blockdev_privileged()) {
-		return (-1);
-	}
-	disk = blockdev_lookup(dev);
-	if (disk == NULL) {
-		return (-1);
-	}
+	dioc_gpt_add_t		add;
+	dioc_mkfs_fat32_t	fat;
+	dioc_mkfs_nsfs_t	mkfs;
 
 	switch (cmd) {
 	case DIOC_GETINFO:
@@ -750,17 +572,14 @@ blockdev_ioctl(device_t dev, u64 cmd, void *arg)
 			return (0);
 		}
 		return (bio_flush(disk) == BIO_STATUS_OK ? 0 : -1);
-	case DIOC_RESCAN:
-		return (gpt_rescan(disk));
-	case DIOC_MKFS_CHAINFS:
+	case DIOC_MKFS_NSFS:
 		if (arg == NULL) {
 			return (-1);
 		}
 		if (blockdev_copyin(&mkfs, arg, sizeof(mkfs)) != 0) {
 			return (-1);
 		}
-		return (chainfs_format_disk(disk, mkfs.total_blocks,
-		    mkfs.max_files));
+		return (nsfs_format_disk(disk, mkfs.total_blocks));
 	case DIOC_MKFS_FAT32:
 		if (arg == NULL) {
 			return (-1);
@@ -784,16 +603,6 @@ blockdev_ioctl(device_t dev, u64 cmd, void *arg)
 			return (-1);
 		}
 		return (blockdev_copyout(arg, &add, sizeof(add)));
-	case DIOC_GPT_COMMIT:
-		return (gpt_layout_commit(disk));
-	case DIOC_CFS_WRITE:
-		return (blockdev_cfs_write(disk, arg));
-	case DIOC_CFS_READ:
-		return (blockdev_cfs_read(disk, arg));
-	case DIOC_CFS_MKDIR:
-		return (blockdev_cfs_mkdir(disk, arg));
-	case DIOC_CFS_TRUNC:
-		return (blockdev_cfs_trunc(disk, arg));
 	case DIOC_FAT_WRITE:
 		return (blockdev_fat_write(disk, arg));
 	case DIOC_FAT_MKDIR:
@@ -803,6 +612,42 @@ blockdev_ioctl(device_t dev, u64 cmd, void *arg)
 	default:
 		return (-1);
 	}
+}
+
+static int
+blockdev_ioctl(device_t dev, u64 cmd, void *arg)
+{
+	disk_t	*disk;
+	int	read, error;
+
+	if (!blockdev_privileged()) {
+		return (-API_ERR_PERM);
+	}
+	disk = blockdev_lookup(dev);
+	if (disk == NULL) {
+		return (-API_ERR_NODEV);
+	}
+
+	/* GPT owns the media reservation through its partition refresh. */
+	if (cmd == DIOC_RESCAN) {
+		return (gpt_rescan(disk));
+	}
+	if (cmd == DIOC_GPT_COMMIT) {
+		return (gpt_layout_commit(disk));
+	}
+	read = cmd == DIOC_GETINFO || cmd == DIOC_PROBEFS ||
+	    cmd == DIOC_FLUSH;
+	error = read ? disk_pin(disk) : disk_claim(disk, DISK_CLAIM_WRITE);
+	if (error != 0) {
+		return (error);
+	}
+	error = blockdev_control(disk, cmd, arg);
+	if (read) {
+		disk_unpin(disk);
+	} else {
+		disk_unclaim(disk);
+	}
+	return (error);
 }
 
 static int
@@ -830,6 +675,119 @@ static const newbus_interface_t blockdev_interface = {
 	.ioctl	= blockdev_ioctl,
 	.stat	= blockdev_stat,
 };
+
+static disk_t *
+blockdev_device_by_id(u64 id)
+{
+	disk_t	*disk;
+	int	i;
+
+	for (i = 0; i < disk_count(); i++) {
+		disk = disk_get(i);
+		if (disk != NULL && disk->id == id) {
+			return (disk);
+		}
+	}
+	return (NULL);
+}
+
+static int
+blockdev_node_stat(vnode_t *vn, posix_stat_t *st)
+{
+	disk_t	*disk;
+	int	error;
+
+	smp_lock();
+	disk = blockdev_device_by_id((u64)vn->data);
+	error = disk != NULL ? blockdev_stat(disk->dev, st) : -API_ERR_NODEV;
+	smp_unlock();
+	return (error);
+}
+
+static int
+blockdev_node_read(vnode_t *vn, void *buffer, u64 length, u64 offset)
+{
+	disk_t	*disk;
+	int	error;
+
+	smp_lock();
+	disk = blockdev_device_by_id((u64)vn->data);
+	error = disk != NULL ? blockdev_read(disk->dev, buffer, length,
+	    offset) : -API_ERR_NODEV;
+	smp_unlock();
+	return (error);
+}
+
+static int
+blockdev_node_write(vnode_t *vn, const void *buffer, u64 length, u64 offset)
+{
+	disk_t	*disk;
+	int	error;
+
+	smp_lock();
+	disk = blockdev_device_by_id((u64)vn->data);
+	error = disk != NULL ? blockdev_write(disk->dev, buffer, length,
+	    offset) : -API_ERR_NODEV;
+	smp_unlock();
+	return (error);
+}
+
+static vnode_t *
+blockdev_open_node(void *data)
+{
+	disk_t	*disk;
+	vnode_t	*vn;
+
+	smp_lock();
+	disk = blockdev_device_by_id((u64)data);
+	vn = disk != NULL ? vnode_alloc(VBLK, disk->name) : NULL;
+	if (vn != NULL) {
+		vn->data = data;
+		vn->mode = POSIX_S_IFBLK | 0600;
+		vn->stat_fn = blockdev_node_stat;
+		vn->read_fn = blockdev_node_read;
+		vn->write_fn = blockdev_node_write;
+	}
+	smp_unlock();
+	return (vn);
+}
+
+int
+blockdev_mount_source(const char *source, int posix, disk_t **out)
+{
+	vnode_t		*vn;
+	disk_t		*disk;
+	device_t	dev;
+	entity_id_t	id;
+	int		error;
+
+	*out = NULL;
+	vn = NULL;
+	smp_lock();
+	if (posix) {
+		error = vfs_resolve(source, &vn);
+		if (error != 0) {
+			goto done;
+		}
+		disk = vn->type == VBLK && vn->stat_fn == blockdev_node_stat ?
+		    blockdev_device_by_id((u64)vn->data) : NULL;
+	} else {
+		error = entity_ns_lookup(source, &id);
+		if (error != 0) {
+			goto done;
+		}
+		dev = newbus_interface_device(id, &blockdev_interface);
+		disk = dev != NULL ? blockdev_lookup(dev) : NULL;
+	}
+	error = disk_pin(disk);
+	if (error == 0) {
+		*out = disk;
+	}
+done:
+	vnode_release(vn);
+	smp_unlock();
+	return (error);
+}
 
 void
 blockdev_publish(disk_t *disk)
@@ -868,30 +826,40 @@ blockdev_publish(disk_t *disk)
 		    disk->name);
 		return;
 	}
+	if (devfs_register_open_type(disk->name, 0, VBLK,
+	    blockdev_open_node, (void *)disk->id) != 0) {
+		drivers_log("[BLOCK] unable to publish /dev/%s\n", disk->name);
+	}
 	drivers_log("[BLOCK] %s exposed at /Entity/Interface/Driver/%s/block\n",
 	    disk->name, device_get_nameunit(disk->dev));
 }
 
-void
+int
+blockdev_can_revoke(const disk_t *disk)
+{
+	return (newbus_interface_can_unregister(disk->dev,
+	    &blockdev_interface));
+}
+
+int
 blockdev_revoke(disk_t *disk)
 {
 	int	i;
 
 	if (disk == NULL) {
-		return;
+		return (-API_ERR_BAD_VALUE);
 	}
 	for (i = 0; i < BLOCKDEV_MAX; i++) {
-		if (!blockdev_slots[i].used ||
-		    blockdev_slots[i].disk != disk) {
+		if (!blockdev_slots[i].used || blockdev_slots[i].disk != disk) {
 			continue;
 		}
-		if (blockdev_slots[i].dev != NULL) {
-			(void)newbus_interface_unregister(
-			    blockdev_slots[i].dev, &blockdev_interface);
+		if (newbus_interface_unregister(blockdev_slots[i].dev,
+		    &blockdev_interface) != 0) {
+			return (-API_ERR_BUSY);
 		}
-		blockdev_slots[i].used = 0;
-		blockdev_slots[i].disk = NULL;
-		blockdev_slots[i].dev = NULL;
-		return;
+		(void)devfs_unregister(disk->name);
+		memset(&blockdev_slots[i], 0, sizeof(blockdev_slots[i]));
+		break;
 	}
+	return (0);
 }

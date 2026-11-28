@@ -200,7 +200,8 @@ gpt_slice_register(disk_t *parent, const gpt_entry_t *entry, u32 index)
 	slice->disk.total_sectors = sectors;
 	slice->disk.base_lba = entry->first_lba;
 	slice->disk.max_io_sectors = parent->max_io_sectors;
-	slice->disk.flags = (parent->flags & DISK_F_NO_FLUSH) | DISK_F_SLICE;
+	slice->disk.flags = DISK_F_SLICE |
+	    (parent->flags & (DISK_F_NO_FLUSH | DISK_F_READONLY));
 	slice->disk.ops = &gpt_slice_ops;
 	slice->disk.private_data = slice;
 	slice->disk.parent = parent;
@@ -228,22 +229,31 @@ gpt_slice_register(disk_t *parent, const gpt_entry_t *entry, u32 index)
 	return (0);
 }
 
-void
+int
 gpt_detach(disk_t *disk)
 {
 	int	i;
 
 	for (i = 0; i < GPT_MAX_SLICES; i++) {
+		if (gpt_slices[i].used && gpt_slices[i].parent == disk &&
+		    disk_is_busy(&gpt_slices[i].disk)) {
+			return (-1);
+		}
+	}
+	for (i = 0; i < GPT_MAX_SLICES; i++) {
 		if (!gpt_slices[i].used || gpt_slices[i].parent != disk) {
 			continue;
 		}
-		(void)disk_unregister(&gpt_slices[i].disk);
+		if (disk_unregister(&gpt_slices[i].disk) != 0) {
+			return (-1);
+		}
 		if (gpt_slices[i].dev != NULL && disk->dev != NULL) {
 			(void)device_delete_child(disk->dev,
 			    gpt_slices[i].dev);
 		}
 		gpt_slices[i].used = 0;
 	}
+	return (0);
 }
 
 static int
@@ -370,22 +380,29 @@ gpt_probe(disk_t *disk)
 	return (gpt_read_header(disk, &hdr));
 }
 
-int
-gpt_rescan(disk_t *disk)
+static int
+gpt_rescan_claimed(disk_t *disk)
 {
 	gpt_header_t	hdr;
-	gpt_entry_t	entries[GPT_ENTRY_COUNT];
+	gpt_entry_t	*entries;
 	u32		i, published;
 
 	if (disk == NULL || (disk->flags & DISK_F_SLICE) != 0) {
 		return (-1);
 	}
-	gpt_detach(disk);
 	if (gpt_read_header(disk, &hdr) != 0) {
 		return (-1);
 	}
-	memset(entries, 0, sizeof(entries));
+	entries = kmem_calloc(GPT_ENTRY_COUNT, sizeof(*entries));
+	if (entries == NULL) {
+		return (-1);
+	}
 	if (gpt_read_entries(disk, &hdr, entries) != 0) {
+		kmem_free(entries);
+		return (-1);
+	}
+	if (gpt_detach(disk) != 0) {
+		kmem_free(entries);
 		return (-1);
 	}
 	published = 0;
@@ -397,8 +414,22 @@ gpt_rescan(disk_t *disk)
 			published++;
 		}
 	}
+	kmem_free(entries);
 	drivers_log("[GPT] %s: %u partition(s)\n", disk->name, published);
 	return (0);
+}
+
+int
+gpt_rescan(disk_t *disk)
+{
+	int	error;
+
+	error = disk_claim(disk, DISK_CLAIM_WRITE);
+	if (error == 0) {
+		error = gpt_rescan_claimed(disk);
+		disk_unclaim(disk);
+	}
+	return (error);
 }
 
 int
@@ -550,8 +581,8 @@ gpt_write_header(disk_t *disk, gpt_header_t *hdr, u64 lba)
 	return (error == BIO_STATUS_OK ? 0 : -1);
 }
 
-int
-gpt_layout_commit(disk_t *disk)
+static int
+gpt_layout_write(disk_t *disk)
 {
 	gpt_header_t	hdr;
 	gpt_header_t	alt;
@@ -597,6 +628,11 @@ gpt_layout_commit(disk_t *disk)
 	hdr.entry_count = GPT_ENTRY_COUNT;
 	hdr.entry_size = GPT_ENTRY_SIZE;
 	hdr.entry_crc32 = gpt_crc32(buf, bytes);
+	if (gpt_detach(disk) != 0) {
+		kmem_free(buf);
+		return (-1);
+	}
+	gpt_pending.active = 0;
 
 	if (gpt_write_protective_mbr(disk) != 0) {
 		kmem_free(buf);
@@ -628,6 +664,18 @@ gpt_layout_commit(disk_t *disk)
 	    (disk->flags & DISK_F_NO_FLUSH) == 0) {
 		return (-1);
 	}
-	gpt_pending.active = 0;
-	return (gpt_rescan(disk));
+	return (gpt_rescan_claimed(disk));
+}
+
+int
+gpt_layout_commit(disk_t *disk)
+{
+	int	error;
+
+	error = disk_claim(disk, DISK_CLAIM_WRITE);
+	if (error == 0) {
+		error = gpt_layout_write(disk);
+		disk_unclaim(disk);
+	}
+	return (error);
 }

@@ -60,6 +60,7 @@ $space %export inst_path_join, inst_walk
 
 typedef struct inst_level {
 	struct api_dirent	page[INST_WALK_PAGE];
+	struct api_fs_stat	metadata;
 	char			path[INST_PATH_MAX];
 	uint32_t		offset;
 	int			count;
@@ -106,7 +107,7 @@ inst_level_fill(inst_ctx_t *ctx, inst_level_t *lvl)
 
 static int
 inst_walk_push(inst_ctx_t *ctx, inst_level_t **stack, int *cap, int *depth,
-    const char *path)
+    const char *path, const struct api_fs_stat *metadata)
 {
 	inst_level_t	*grown;
 	inst_level_t	*lvl;
@@ -131,6 +132,7 @@ inst_walk_push(inst_ctx_t *ctx, inst_level_t **stack, int *cap, int *depth,
 		return (-1);
 	}
 	memcpy(lvl->path, path, strlen(path) + 1);
+	lvl->metadata = *metadata;
 	if (inst_level_fill(ctx, lvl) < 0) {
 		return (-1);
 	}
@@ -139,7 +141,8 @@ inst_walk_push(inst_ctx_t *ctx, inst_level_t **stack, int *cap, int *depth,
 }
 
 int
-inst_walk(inst_ctx_t *ctx, const char *root, inst_walk_fn fn, void *arg)
+inst_walk(inst_ctx_t *ctx, const char *root, inst_walk_fn enter,
+    inst_walk_fn leave, void *arg)
 {
 	struct api_fs_stat	st;
 	inst_level_t		*stack;
@@ -150,16 +153,16 @@ inst_walk(inst_ctx_t *ctx, const char *root, inst_walk_fn fn, void *arg)
 	int			depth;
 	int			ret;
 
-	if (ctx == NULL || root == NULL || fn == NULL) {
+	if (ctx == NULL || root == NULL || enter == NULL) {
 		return (-1);
 	}
 
 	memset(&st, 0, sizeof(st));
-	if (fsStat(root, &st, 0) != 0) {
+	if (fsStat(root, &st, API_FS_STAT_NOFOLLOW) != 0) {
 		inst_fail(ctx, "cannot stat %s: %s", root, strerror(errno));
 		return (-1);
 	}
-	ret = fn(ctx, root, &st, arg);
+	ret = enter(ctx, root, &st, arg);
 	if (ret != 0) {
 		return (ret);
 	}
@@ -170,7 +173,7 @@ inst_walk(inst_ctx_t *ctx, const char *root, inst_walk_fn fn, void *arg)
 	stack = NULL;
 	cap = 0;
 	depth = 0;
-	if (inst_walk_push(ctx, &stack, &cap, &depth, root) != 0) {
+	if (inst_walk_push(ctx, &stack, &cap, &depth, root, &st) != 0) {
 		free(stack);
 		return (-1);
 	}
@@ -187,6 +190,14 @@ inst_walk(inst_ctx_t *ctx, const char *root, inst_walk_fn fn, void *arg)
 				}
 				if (lvl->count > 0) {
 					continue;
+				}
+			}
+			if (leave != NULL) {
+				ret = leave(ctx, lvl->path, &lvl->metadata,
+				    arg);
+				if (ret != 0) {
+					free(stack);
+					return (ret);
 				}
 			}
 			depth--;
@@ -206,13 +217,13 @@ inst_walk(inst_ctx_t *ctx, const char *root, inst_walk_fn fn, void *arg)
 		}
 
 		memset(&st, 0, sizeof(st));
-		if (fsStat(path, &st, 0) != 0) {
+		if (fsStat(path, &st, API_FS_STAT_NOFOLLOW) != 0) {
 			inst_fail(ctx, "cannot stat %s: %s", path,
 			    strerror(errno));
 			free(stack);
 			return (-1);
 		}
-		ret = fn(ctx, path, &st, arg);
+		ret = enter(ctx, path, &st, arg);
 		if (ret != 0) {
 			free(stack);
 			return (ret);
@@ -222,7 +233,7 @@ inst_walk(inst_ctx_t *ctx, const char *root, inst_walk_fn fn, void *arg)
 		}
 
 
-		if (inst_walk_push(ctx, &stack, &cap, &depth, path) != 0) {
+		if (inst_walk_push(ctx, &stack, &cap, &depth, path, &st) != 0) {
 			free(stack);
 			return (-1);
 		}

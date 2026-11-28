@@ -81,7 +81,6 @@ $space %export scheduler_time_snapshot
 
 */
 
-#include <kernel/drivers/fs/chainFS/chainfs.h>
 #include <mm/vm/pmap.h>
 #include <kernel/apc.h>
 #include <kernel/api/signal.h>
@@ -721,26 +720,6 @@ scheduler_switch(registers_t *regs, int voluntary)
 void
 scheduler_tick(registers_t *regs)
 {
-	static u32	last_magic = 0;
-	process_t	*proc;
-
-	if (last_magic == 0) {
-		last_magic = g_chainfs.superblock.magic;
-	} else if (g_chainfs.superblock.magic != last_magic) {
-		proc = process_current();
-		printk("[CHAINFS] magic changed in tick "
-		    "(pid=%d) old=0x%x new=0x%x "
-		    "rip=%p cs=0x%x cr3=%p phys=%p init_phys=%p\n",
-		    proc ? proc->pid : -1, last_magic,
-		    g_chainfs.superblock.magic,
-		    (void *)(regs ? regs->rip : 0),
-		    regs ? regs->cs : 0,
-		    (void *)pmap_get_cr3(),
-		    (void *)pmap_extract((u64)&g_chainfs),
-		    (void *)g_chainfs_phys);
-		last_magic = g_chainfs.superblock.magic;
-	}
-
 	if (!regs) {
 		return;
 	}

@@ -314,6 +314,7 @@ test_config(const char *root, struct pm_config *config,
 	repository->enabled = 1;
 	config->repositories = repository;
 	config->repository_count = 1;
+	config->root_path = (char *)root;
 	config->lists_path = lists;
 	config->timeout_seconds = 30;
 	config->check_valid_until = 1;
@@ -525,6 +526,7 @@ fsStat(const char *path, struct api_fs_stat *status, uint32_t flags)
 	status->type = S_ISDIR(host.st_mode) ? API_FS_TYPE_DIR :
 	    API_FS_TYPE_REG;
 	status->size = (uint64_t)host.st_size;
+	status->mount_id = (uint32_t)host.st_dev;
 	return (0);
 }
 
@@ -553,6 +555,9 @@ sysTimeInfo(struct api_timeinfo *information)
 	return (0);
 }
 
+void	host_transaction_paths(const char *, const char *);
+void	host_transaction_reject_commit(void);
+
 int
 main(void)
 {
@@ -567,8 +572,12 @@ main(void)
 	test_check(root != NULL, "create temporary directory");
 	test_release_text = test_release(test_packages,
 	    sizeof(test_packages) - 1);
+	host_transaction_paths(root, NULL);
 	test_config(root, &config, &repository);
 	test_mock = UPDATE_REDIRECT;
+	host_transaction_reject_commit();
+	ret = pm_update_run(&config);
+	test_check(ret == PKG_EIO, "publish reports commit failure");
 	ret = pm_update_run(&config);
 	test_check(ret == PKG_OK, "redirect/by-hash update");
 	test_lists(root, test_release_text, test_packages);

@@ -52,9 +52,9 @@ All ops return 0 on success or a negative error code on failure.
 
 ## Data Model
 
-`term*` calls are separate from file/data handles. ChainFS files and pipes use
+`term*` calls are separate from file/data handles. NSFS files and pipes use
 small integer handles backed by shared kernel objects. `procSpawn` creates a new
-process from a ChainFS ELF image and returns its PID.
+process from an ELF image on the root volume and returns its PID.
 
 The old device namespace is not created by the kernel and data handles reject
 device paths. Console I/O goes through `termRead` and `termWrite`.

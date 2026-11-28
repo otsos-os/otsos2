@@ -614,10 +614,17 @@ fail:
 	kmem_free(st);
 	return (-1);
 }
-static void ohci_pci_remove(pci_device_t *pdev)
+static int
+ohci_pci_remove(pci_device_t *pdev)
 {
-	ohci_state_t *st=pdev->driver_data; int i;
-	if (st==NULL) return; *(volatile u32 *)(st->regs+OHCI_INT_DISABLE)=0xFFFFFFFF;
+	ohci_state_t	*st;
+	int		i;
+
+	st = pdev->driver_data;
+	if (st == NULL) {
+		return (0);
+	}
+	*(volatile u32 *)(st->regs + OHCI_INT_DISABLE) = 0xFFFFFFFF;
 	if (st->irq_cookie) bus_teardown_intr(st->nb_dev,st->irq_intr_res,
 	    st->irq_cookie);
 	if (st->irq_res) bus_release_resource(st->nb_dev,SYS_RES_IRQ,
@@ -626,8 +633,10 @@ static void ohci_pci_remove(pci_device_t *pdev)
 	for(i=0;i<OHCI_MAX;i++) if(ohci_states[i]==st) ohci_states[i]=NULL;
 	dma_mem_free(&st->list_dma); dma_mem_free(&st->hcca_dma);
 	ohci_tags_destroy(st);
-	pdev->driver_data=NULL; kmem_free(st);
+	kmem_free(st);
+	return (0);
 }
+
 static const pci_match_t ohci_matches[]={{PCI_ANY_ID,PCI_ANY_ID,0x0c,0x03,0x10}};
 static pci_driver_t ohci_driver={.name="ohci",.matches=ohci_matches,.match_count=1,
 	.probe=ohci_pci_probe,.remove=ohci_pci_remove};

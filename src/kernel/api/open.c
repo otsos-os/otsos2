@@ -61,35 +61,28 @@ $space %export api_data_open
 static char *
 copy_user_path(const char *path)
 {
-	char	*buf;
-	int	len;
+	char *buf;
+	size_t length;
 
-	if (!path) {
+	if (path == NULL) {
 		return (NULL);
 	}
-	if (!is_user_address(path, 1)) {
+	buf = kmem_alloc(API_FS_PATH_MAX);
+	if (buf == NULL) {
 		return (NULL);
 	}
-	len = 0;
-	while (len < 255) {
-		if (!is_user_address(path + len, 1)) {
-			return (NULL);
-		}
-		if (path[len] == '\0') {
+	for (length = 0; length < API_FS_PATH_MAX; length++) {
+		if ((length == 0 || ((u64)(path + length) & 4095) == 0) &&
+		    !user_range_fault_in(path + length, 1, 0)) {
 			break;
 		}
-		len++;
+		buf[length] = path[length];
+		if (buf[length] == '\0') {
+			return (buf);
+		}
 	}
-	if (len == 255) {
-		return (NULL);
-	}
-	buf = (char *)kmem_calloc(len + 1, 1);
-	if (!buf) {
-		return (NULL);
-	}
-	memcpy(buf, path, len);
-	buf[len] = '\0';
-	return (buf);
+	kmem_free(buf);
+	return (NULL);
 }
 
 static int
@@ -128,7 +121,8 @@ api_data_open(const char *path, int flags)
 	vnode_t		*vn;
 	entity_id_t	id;
 	posix_stat_t	st;
-	int		handle, ret, path_len;
+	size_t		path_len;
+	int		handle, ret;
 
 	kpath = copy_user_path(path);
 	if (!kpath || kpath[0] == 0) {
@@ -147,12 +141,12 @@ api_data_open(const char *path, int flags)
 	}
 	ret = vfs_resolve(kpath, &vn);
 	if (ret != 0 || vn == NULL) {
-		if (!(flags & API_OPEN_CREATE)) {
+		if (!(flags & API_OPEN_CREATE) || ret != -API_ERR_NOT_FOUND) {
 			kmem_free(kpath);
 			return (ret != 0 ? ret : -API_ERR_NOT_FOUND);
 		}
 		ret = vfs_create_file(kpath);
-		if (ret != 0) {
+		if (ret != 0 && ret != -API_ERR_EXISTS) {
 			kmem_free(kpath);
 			return (ret);
 		}
@@ -193,7 +187,7 @@ api_data_open(const char *path, int flags)
 		return (-API_ERR_PERM);
 	}
 	if ((flags & API_OPEN_TRUNC) && vn->type != VCHR) {
-		ret = vfs_truncate(kpath, 0);
+		ret = vnode_resize(vn, 0);
 		if (ret != 0) {
 			vnode_release(vn);
 			kmem_free(kpath);
@@ -209,16 +203,13 @@ api_data_open(const char *path, int flags)
 		kmem_free(kpath);
 		return (-API_ERR_NO_MEMORY);
 	}
-	kpath_copy = (char *)kmem_calloc(255, 1);
+	path_len = strlen(kpath) + 1;
+	kpath_copy = kmem_alloc(path_len);
 	if (!kpath_copy) {
 		entity_destroy(id);
 		vnode_release(vn);
 		kmem_free(kpath);
 		return (-API_ERR_NO_MEMORY);
-	}
-	path_len = (int)strlen(kpath);
-	if (path_len > 254) {
-		path_len = 254;
 	}
 	memcpy(kpath_copy, kpath, path_len);
 	entity_io_set_ptr(id, ENTITY_IO_PTR_BACKING, vn);

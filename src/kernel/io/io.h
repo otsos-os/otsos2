@@ -63,6 +63,8 @@ $define %func io_process_active as function with args const struct process *proc
 $define %func io_thread_defer_retirement as function with args struct thread
 	*thread, int code
 $define %func io_thread_finish_retirement as procedure with args void
+$define %func io_execution_enter as function with args struct io_execution *
+$define %func io_execution_leave as procedure with args struct io_execution *
 
 */
 
@@ -103,6 +105,7 @@ $space %export io_request_clone
 $space %export io_process_active
 $space %export io_thread_defer_retirement
 $space %export io_thread_finish_retirement
+$space %export io_execution_enter, io_execution_leave
 
 */
 
@@ -163,6 +166,11 @@ typedef struct io_request {
 	entity_id_t owner_entity;
 	u32 active_depth;
 } io_request_t;
+
+struct io_execution {
+	io_request_t	request;
+	u32		lock_depth;
+};
 
 #define IO_CONTROL_IN 0x01U
 #define IO_CONTROL_OUT 0x02U
@@ -281,5 +289,9 @@ int
 io_thread_defer_retirement(struct thread *thread, int code);
 void
 io_thread_finish_retirement(void);
+int
+io_execution_enter(struct io_execution *execution);
+void
+io_execution_leave(struct io_execution *execution);
 
 #endif

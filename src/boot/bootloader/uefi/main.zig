@@ -22,17 +22,15 @@ const MMAP_BUF_SIZE: usize = 0x00010000;
 const MB2_MMAP_ENTRY_MAX: usize = 512;
 const LOW_MAX_ADDR: usize = 0xeffff000;
 
-const CFSR_CLUSTER_SIZE: u32 = 4096;
-const CFSR_SECTORS_PER_CLUSTER: u32 = 8;
-const CFSR_TYPE_FILE: u8 = 0;
-const CFS_MAX_RUN: u32 = 64;
-const CFS_KERNEL_PATH = "/system/init/kernel.bin";
+const NSFSR_UNIT: usize = 4096;
+const NSFSR_TYPE_FILE: u8 = 1;
+const NSFS_KERNEL_PATH = "/system/init/kernel.bin";
 
-const CFS_CMSEED_PATH = "/system/init/cmseed";
-const CFS_CMSEED_NAME = "cmseed";
+const NSFS_CMSEED_PATH = "/system/init/cmseed";
+const NSFS_CMSEED_NAME = "cmseed";
 const BOOTPACK_KERNEL_NAME = "kernel";
 
-const CFS_STAGE_MIN_ADDR: usize = 0x01000000;
+const NSFS_STAGE_MIN_ADDR: usize = 0x01000000;
 
 const MB2_BOOTLOADER_MAGIC: u32 = 0x36d76289;
 const COM1: u16 = 0x3f8;
@@ -100,42 +98,25 @@ const ModuleCtx = struct {
 	failed: bool,
 };
 
-const CfsrEntry = extern struct {
-	status: u8,
+const NsfsrEntry = extern struct {
+	inode: u64,
+	size: u64,
 	type: u8,
-	flags: u16 align(1),
-	name: [256]u8,
-	size: u64 align(1),
-	start_block: u32 align(1),
-	parent_block: u32 align(1),
-	inode: u64 align(1),
-	nlink: u32 align(1),
-	mode: u32 align(1),
-	uid: u32 align(1),
-	gid: u32 align(1),
-	atime: i64 align(1),
-	mtime: i64 align(1),
-	ctime: i64 align(1),
-	atime_nsec: u32 align(1),
-	mtime_nsec: u32 align(1),
-	ctime_nsec: u32 align(1),
-	reserved: [48]u8,
 };
 
-const CfsrVolume = extern struct {
+const NsfsrVolume = extern struct {
 	read: ?*const fn (?*anyopaque, u64, u32, ?*anyopaque) callconv(.c) c_int,
 	ctx: ?*anyopaque,
 	base_lba: u64,
-	block_count: u32,
-	file_table_blocks: u32,
-	block_map_blocks: u32,
-	root_dir_block: u32,
-	data_area_start: u32,
-	map_cached: u32,
-	max_run: u32,
-	sectors_per_cluster: u32,
-	sector: [CFSR_CLUSTER_SIZE]u8,
-	map: [CFSR_CLUSTER_SIZE]u8,
+	blocks: u64,
+	first: u64,
+	generation: u64,
+	root: u64,
+	cached: u64,
+	root_crc: u32,
+	cached_crc: u32,
+	uuid: [16]u8,
+	page: [NSFSR_UNIT]u8,
 };
 
 const GptrPart = extern struct {
@@ -150,7 +131,7 @@ const BlockCtx = struct {
 	base_lba: u64,
 };
 
-const CfsBoot = struct {
+const NsfsBoot = struct {
 	stage: usize,
 	size: u32,
 };
@@ -192,11 +173,12 @@ extern fn mb2_add_module(b: *Mb2Builder, start: u32, end: u32, name: [*:0]const 
 extern fn mb2_add_acpi(b: *Mb2Builder, rsdp: ?*const anyopaque, size: u32, is_new: c_int) callconv(.c) c_int;
 extern fn mb2_add_efi64(b: *Mb2Builder, system_table: u64) callconv(.c) c_int;
 extern fn mb2_add_smbios(b: *Mb2Builder, entry: ?*const anyopaque, size: u32, major: u8, minor: u8) callconv(.c) c_int;
+extern fn mb2_add_root_volume(b: *Mb2Builder, uuid: *const [16]u8, generation: u64) callconv(.c) c_int;
 extern fn mb2_builder_finish(b: *Mb2Builder) callconv(.c) u32;
 
-extern fn cfsr_mount(vol: *CfsrVolume, read: *const fn (?*anyopaque, u64, u32, ?*anyopaque) callconv(.c) c_int, ctx: ?*anyopaque, base_lba: u64, max_run: u32) callconv(.c) c_int;
-extern fn cfsr_lookup(vol: *CfsrVolume, path: [*:0]const u8, out: *CfsrEntry) callconv(.c) c_int;
-extern fn cfsr_read(vol: *CfsrVolume, entry: *const CfsrEntry, dst: ?*anyopaque, limit: u32, out_size: ?*u32) callconv(.c) c_int;
+extern fn nsfsr_mount(vol: *NsfsrVolume, read: *const fn (?*anyopaque, u64, u32, ?*anyopaque) callconv(.c) c_int, ctx: ?*anyopaque, base_lba: u64, sectors: u64) callconv(.c) c_int;
+extern fn nsfsr_lookup(vol: *NsfsrVolume, path: [*:0]const u8, out: *NsfsrEntry) callconv(.c) c_int;
+extern fn nsfsr_read(vol: *NsfsrVolume, entry: *const NsfsrEntry, dst: ?*anyopaque, limit: u32, out_size: ?*u32) callconv(.c) c_int;
 extern fn gptr_find(read: *const fn (?*anyopaque, u64, u32, ?*anyopaque) callconv(.c) c_int, ctx: ?*anyopaque, type_guid: [*]const u8, out: *GptrPart) callconv(.c) c_int;
 extern const gptr_type_otsos: [16]u8;
 
@@ -223,7 +205,7 @@ fn boot() !void {
 	mb2_builder_init(&mb, @ptrFromInt(mb2_addr), MB2_INFO_CAP);
 
 	
-	var kernel: CfsBoot = undefined;
+	var kernel: NsfsBoot = undefined;
 	var pack: Bootpack = undefined;
 
 	const own_disk = ownDiskHandle(bs);
@@ -235,8 +217,8 @@ fn boot() !void {
 		}
 	}
 	if (installed) {
-		kernel = try loadCfsKernel(bs);
-		try loadCfsCmseed(bs, &mb);
+		kernel = try loadNsfsKernel(bs);
+		try loadNsfsCmseed(bs, &mb);
 	} else if (loadLive(bs, &mb, &pack)) |live| {
 		kernel = live;
 	} else |live_err| {
@@ -254,10 +236,13 @@ fn boot() !void {
 			return BootError.KernelNotFound;
 		}
 		installed = true;
-		kernel = try loadCfsKernel(bs);
-		try loadCfsCmseed(bs, &mb);
+		kernel = try loadNsfsKernel(bs);
+		try loadNsfsCmseed(bs, &mb);
 	}
 
+	if (installed and mb2_add_root_volume(&mb, &nsfs_vol.uuid, nsfs_vol.generation) != 0) {
+		return BootError.OutOfMemory;
+	}
 	const mmap = try getMemoryMap(bs, mmap_buf);
 	const mem = memoryInfo(mmap);
 	const rsdp = try findAcpiRsdp();
@@ -319,27 +304,30 @@ fn boot() !void {
 }
 
 
-var cfs_vol: CfsrVolume = undefined;
-var cfs_ctx: BlockCtx = undefined;
+var nsfs_vol: NsfsrVolume = undefined;
+var nsfs_ctx: BlockCtx = undefined;
 var scan_ctx: BlockCtx = undefined;
 
 var own_path_buf: [1024]u8 align(8) = @splat(0);
+var block_bounce: [NSFSR_UNIT]u8 align(NSFSR_UNIT) = undefined;
 
 fn blockRead(ctx: ?*anyopaque, lba: u64, count: u32, dst: ?*anyopaque) callconv(.c) c_int {
 	const c: *BlockCtx = @ptrCast(@alignCast(ctx orelse return -1));
 	const out: [*]u8 = @ptrCast(dst orelse return -1);
 
-	if (count == 0) {
-		return -1;
-	}
-
-	if (c.io.media.block_size != 512) {
+	const media = c.io.media;
+	if (count == 0 or count > NSFSR_UNIT / 512 or
+		media.block_size != 512 or media.io_align > NSFSR_UNIT or
+		lba > media.last_block or count - 1 > media.last_block - lba or
+		c.base_lba > media.last_block - lba - (count - 1))
+	{
 		return -1;
 	}
 	const bytes: usize = @as(usize, count) * 512;
-	c.io.readBlocks(c.media_id, c.base_lba + lba, out[0..bytes]) catch {
+	c.io.readBlocks(c.media_id, c.base_lba + lba, block_bounce[0..bytes]) catch {
 		return -1;
 	};
+	@memcpy(out[0..bytes], block_bounce[0..bytes]);
 	return 0;
 }
 
@@ -393,17 +381,18 @@ fn mountRootOnDisk(bs: *BootServices, handle: Handle) bool {
 	if (gptr_find(blockRead, &scan_ctx, &gptr_type_otsos, &part) != 0) {
 		return false;
 	}
-	cfs_ctx = .{
+	nsfs_ctx = .{
 		.io = io,
 		.media_id = media.media_id,
 		.base_lba = 0,
 	};
-	if (cfsr_mount(&cfs_vol, blockRead, &cfs_ctx, part.first_lba,
-		CFS_MAX_RUN) != 0)
+	if (part.last_lba < part.first_lba or part.last_lba > media.last_block or
+		nsfsr_mount(&nsfs_vol, blockRead, &nsfs_ctx, part.first_lba,
+			part.last_lba - part.first_lba + 1) != 0)
 	{
 		return false;
 	}
-	puts("[UEFI] chainfs root at lba ");
+	puts("[UEFI] nsfs root at lba ");
 	puthex(@truncate(part.first_lba));
 	puts("\n");
 	return true;
@@ -434,20 +423,22 @@ fn mountInstalledRoot(bs: *BootServices, skip: ?Handle) bool {
 			continue;
 		}
 
-		cfs_ctx = .{
+		nsfs_ctx = .{
 			.io = io,
 			.media_id = media.media_id,
 			.base_lba = 0,
 		};
-		if (cfsr_mount(&cfs_vol, blockRead, &cfs_ctx, 0, CFS_MAX_RUN) == 0) {
-			puts("[UEFI] chainfs root on partition handle\n");
+		if (media.last_block < std.math.maxInt(u64) and
+			nsfsr_mount(&nsfs_vol, blockRead, &nsfs_ctx, 0, media.last_block + 1) == 0)
+		{
+			puts("[UEFI] nsfs root on partition handle\n");
 			return true;
 		}
 	}
 	return false;
 }
 
-fn loadLive(bs: *BootServices, mb: *Mb2Builder, pack: *Bootpack) !CfsBoot {
+fn loadLive(bs: *BootServices, mb: *Mb2Builder, pack: *Bootpack) !NsfsBoot {
 	const root = try openRoot(bs);
 	const bootpack = try readBootpack(bs, root);
 	bootpack_init(pack, @ptrFromInt(bootpack.addr), @intCast(bootpack.size));
@@ -479,19 +470,19 @@ fn stagePages(bs: *BootServices, size: u32) !usize {
 	};
 	const addr = @intFromPtr(mem.ptr);
 
-	if (addr < CFS_STAGE_MIN_ADDR) {
+	if (addr < NSFS_STAGE_MIN_ADDR) {
 		return BootError.OutOfMemory;
 	}
 	return addr;
 }
 
-fn loadCfsKernel(bs: *BootServices) !CfsBoot {
-	var file: CfsrEntry = undefined;
+fn loadNsfsKernel(bs: *BootServices) !NsfsBoot {
+	var file: NsfsrEntry = undefined;
 
-	if (cfsr_lookup(&cfs_vol, CFS_KERNEL_PATH, &file) != 0) {
+	if (nsfsr_lookup(&nsfs_vol, NSFS_KERNEL_PATH, &file) != 0) {
 		return BootError.KernelNotFound;
 	}
-	if (file.type != CFSR_TYPE_FILE or file.size == 0 or
+	if (file.type != NSFSR_TYPE_FILE or file.size == 0 or
 		file.size > std.math.maxInt(u32))
 	{
 		return BootError.KernelNotFound;
@@ -499,12 +490,12 @@ fn loadCfsKernel(bs: *BootServices) !CfsBoot {
 	const size: u32 = @intCast(file.size);
 	const addr = try stagePages(bs, size);
 	var got: u32 = 0;
-	if (cfsr_read(&cfs_vol, &file, @ptrFromInt(addr), size, &got) != 0 or
+	if (nsfsr_read(&nsfs_vol, &file, @ptrFromInt(addr), size, &got) != 0 or
 		got != size)
 	{
 		return BootError.FileReadFailed;
 	}
-	puts("[UEFI] chainfs kernel ");
+	puts("[UEFI] nsfs kernel ");
 	puthex(size);
 	puts(" bytes\n");
 	return .{
@@ -514,13 +505,13 @@ fn loadCfsKernel(bs: *BootServices) !CfsBoot {
 }
 
 
-fn loadCfsCmseed(bs: *BootServices, mb: *Mb2Builder) !void {
-	var file: CfsrEntry = undefined;
+fn loadNsfsCmseed(bs: *BootServices, mb: *Mb2Builder) !void {
+	var file: NsfsrEntry = undefined;
 
-	if (cfsr_lookup(&cfs_vol, CFS_CMSEED_PATH, &file) != 0) {
+	if (nsfsr_lookup(&nsfs_vol, NSFS_CMSEED_PATH, &file) != 0) {
 		return BootError.ModuleLoadFailed;
 	}
-	if (file.type != CFSR_TYPE_FILE or file.size == 0 or
+	if (file.type != NSFSR_TYPE_FILE or file.size == 0 or
 		file.size > std.math.maxInt(u32))
 	{
 		return BootError.ModuleLoadFailed;
@@ -529,7 +520,7 @@ fn loadCfsCmseed(bs: *BootServices, mb: *Mb2Builder) !void {
 	const size: u32 = @intCast(file.size);
 	const addr = try stagePages(bs, size);
 	var got: u32 = 0;
-	if (cfsr_read(&cfs_vol, &file, @ptrFromInt(addr), size,
+	if (nsfsr_read(&nsfs_vol, &file, @ptrFromInt(addr), size,
 		&got) != 0 or got != size)
 	{
 		return BootError.FileReadFailed;
@@ -538,7 +529,7 @@ fn loadCfsCmseed(bs: *BootServices, mb: *Mb2Builder) !void {
 		return BootError.ModuleLoadFailed;
 	}
 	if (mb2_add_module(mb, @intCast(addr), @intCast(addr + size),
-		CFS_CMSEED_NAME) != 0)
+		NSFS_CMSEED_NAME) != 0)
 	{
 		return BootError.ModuleLoadFailed;
 	}

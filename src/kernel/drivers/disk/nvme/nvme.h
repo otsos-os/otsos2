@@ -264,7 +264,7 @@ int		nvme_ctrl_enable(nvme_ctrl_t *ctrl);
 int		nvme_ctrl_reset(nvme_ctrl_t *ctrl);
 int		nvme_identify(nvme_ctrl_t *ctrl);
 int		nvme_ns_attach(nvme_ctrl_t *ctrl);
-void		nvme_ns_detach(nvme_ctrl_t *ctrl);
+int		nvme_ns_detach(nvme_ctrl_t *ctrl);
 int		nvme_ioq_create(nvme_ctrl_t *ctrl);
 int		nvme_ioq_delete(nvme_ctrl_t *ctrl);
 nvme_queue_t	*nvme_queue_for_bio(nvme_ctrl_t *ctrl);

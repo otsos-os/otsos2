@@ -354,6 +354,8 @@ $space %export posix_errno_from_api
 #define POSIX_POLLWRNORM	0x0100
 #define POSIX_POLLWRBAND	0x0200
 #define POSIX_POLLRDHUP		0x2000
+char *posix_copy_user_string(const char *user, int capacity);
+int posix_check_perm(vnode_t *vn, int access);
 
 #define POSIX_DT_UNKNOWN	0
 #define POSIX_DT_FIFO		1
@@ -485,6 +487,10 @@ _Static_assert(sizeof(posix_termios_t) == 36,
 #define SYS_times		100
 #define SYS_fcntl		72
 #define SYS_flock		73
+#define SYS_fsync		74
+#define SYS_fdatasync		75
+#define SYS_truncate		76
+#define SYS_ftruncate		77
 #define SYS_getcwd		79
 #define SYS_chdir		80
 #define SYS_rename		82

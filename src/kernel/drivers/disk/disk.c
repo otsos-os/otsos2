@@ -37,7 +37,15 @@ $define %func disk_type_name as function with args disk_type_t
 $define %func disk_manager_init as procedure with args void
 $define %func disk_manager_is_initialized as function with args void
 $define %func disk_register as function with args disk_t *
+$define %func disk_register_locked as function with args disk_t *
 $define %func disk_unregister as function with args disk_t *
+$define %func disk_overlaps as function with args const disk_t *,
+	const disk_t *
+$define %func disk_claim as function with args disk_t *, disk_claim_t
+$define %func disk_unclaim as procedure with args disk_t *
+$define %func disk_pin as function with args disk_t *
+$define %func disk_unpin as procedure with args disk_t *
+$define %func disk_is_busy as function with args const disk_t *
 $define %func disk_get as function with args int
 $define %func disk_find as function with args const char *
 $define %func disk_count as function with args void
@@ -51,12 +59,17 @@ $define %func disk_dump as procedure with args void
 $space %internal disk_type_name
 $space %export disk_manager_init, disk_manager_is_initialized
 $space %export disk_register, disk_unregister
+$space %internal disk_register_locked
+$space %internal disk_overlaps
+$space %export disk_claim, disk_unclaim, disk_pin, disk_unpin, disk_is_busy
 $space %export disk_get, disk_find, disk_count
 $space %export disk_capacity_bytes, disk_dump
 
 */
 
 #include "disk.h"
+#include <kernel/api/errno.h>
+#include <kernel/smp/smp.h>
 #include <kernel/drivers/disk/bio.h>
 #include <kernel/drivers/disk/blockdev.h>
 #include <kernel/drivers/disk/gpt.h>
@@ -104,8 +117,8 @@ disk_manager_is_initialized(void)
 	return (disk_manager_initialized_val);
 }
 
-int
-disk_register(disk_t *disk)
+static int
+disk_register_locked(disk_t *disk)
 {
 	static u64 next_identity = 1;
 	int	i;
@@ -153,42 +166,173 @@ disk_register(disk_t *disk)
 	    disk->sector_size,
 	    (u32)(disk_capacity_bytes(disk) >> 20), disk->max_io_sectors,
 	    (disk->flags & DISK_F_READONLY) != 0 ? ", read-only" : "");
+	disk->claim = DISK_CLAIM_NONE;
+	disk->pins = 0;
 	disk_count_val++;
 	blockdev_publish(disk);
-	if ((disk->flags & DISK_F_SLICE) == 0 && gpt_probe(disk) == 0) {
+	if ((disk->flags & DISK_F_SLICE) == 0) {
 		(void)gpt_rescan(disk);
 	}
 	return (disk->index);
 }
 
 int
+disk_register(disk_t *disk)
+{
+	int	result;
+
+	smp_lock();
+	result = disk_register_locked(disk);
+	smp_unlock();
+	return (result);
+}
+
+int
 disk_unregister(disk_t *disk)
 {
-	int	i, j;
+	int	i, j, error;
 
 	if (disk == NULL) {
-		return (-1);
+		return (-API_ERR_BAD_VALUE);
 	}
-	if ((disk->flags & DISK_F_SLICE) == 0) {
-		gpt_detach(disk);
+	smp_lock();
+	error = -API_ERR_BUSY;
+	if (disk_is_busy(disk)) {
+		goto out;
 	}
+	if ((disk->flags & DISK_F_SLICE) == 0 && gpt_detach(disk) != 0) {
+		goto out;
+	}
+	error = -API_ERR_NODEV;
 	for (i = 0; i < disk_count_val; i++) {
 		if (disks[i] != disk) {
 			continue;
 		}
-		blockdev_revoke(disk);
-
+		error = blockdev_revoke(disk);
+		if (error != 0) {
+			break;
+		}
 		for (j = i; j < disk_count_val - 1; j++) {
 			disks[j] = disks[j + 1];
 			disks[j]->index = j;
 		}
-		disks[disk_count_val - 1] = NULL;
-		disk_count_val--;
+		disks[--disk_count_val] = NULL;
 		disk->index = -1;
 		drivers_log("[DISK] Unregistered %s\n", disk->name);
+		break;
+	}
+out:
+	smp_unlock();
+	return (error);
+}
+
+static int
+disk_overlaps(const disk_t *disk, const disk_t *other)
+{
+	const disk_t	*root;
+
+	root = disk->parent != NULL ? disk->parent : disk;
+	if (other != root && other->parent != root) {
 		return (0);
 	}
-	return (-1);
+	if (disk == root || other == root) {
+		return (1);
+	}
+	return (other->base_lba < disk->base_lba + disk->total_sectors &&
+	    disk->base_lba < other->base_lba + other->total_sectors);
+}
+
+int
+disk_is_busy(const disk_t *disk)
+{
+	const disk_t	*other;
+	int		i, busy;
+
+	if (disk == NULL) {
+		return (0);
+	}
+	busy = 0;
+	smp_lock();
+	for (i = 0; i < disk_count_val; i++) {
+		other = disks[i];
+		if ((other == disk || other->parent == disk) &&
+		    (other->claim != DISK_CLAIM_NONE || other->pins != 0 ||
+		    !blockdev_can_revoke(other))) {
+			busy = 1;
+			break;
+		}
+	}
+	smp_unlock();
+	return (busy);
+}
+
+int
+disk_claim(disk_t *disk, disk_claim_t claim)
+{
+	const disk_t	*other;
+	int		i, error;
+
+	smp_lock();
+	error = 0;
+	if (disk == NULL || disk_get(disk->index) != disk) {
+		error = -API_ERR_NODEV;
+		goto out;
+	}
+	for (i = 0; i < disk_count_val; i++) {
+		other = disks[i];
+		if ((other->claim != DISK_CLAIM_NONE ||
+		    (claim == DISK_CLAIM_WRITE && other->pins != 0)) &&
+		    disk_overlaps(disk, other)) {
+			error = -API_ERR_BUSY;
+			goto out;
+		}
+	}
+	disk->claim = claim;
+out:
+	smp_unlock();
+	return (error);
+}
+
+void
+disk_unclaim(disk_t *disk)
+{
+	smp_lock();
+	disk->claim = DISK_CLAIM_NONE;
+	smp_unlock();
+}
+
+int
+disk_pin(disk_t *disk)
+{
+	const disk_t	*other;
+	int		i, error;
+
+	smp_lock();
+	error = 0;
+	if (disk == NULL || disk_get(disk->index) != disk) {
+		error = -API_ERR_NODEV;
+		goto out;
+	}
+	for (i = 0; i < disk_count_val; i++) {
+		other = disks[i];
+		if (other->claim == DISK_CLAIM_WRITE &&
+		    disk_overlaps(disk, other)) {
+			error = -API_ERR_BUSY;
+			goto out;
+		}
+	}
+	disk->pins++;
+out:
+	smp_unlock();
+	return (error);
+}
+
+void
+disk_unpin(disk_t *disk)
+{
+	smp_lock();
+	disk->pins--;
+	smp_unlock();
 }
 
 disk_t *

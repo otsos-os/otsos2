@@ -53,6 +53,14 @@
 #define MULTIBOOT2_TAG_TYPE_EFI32_IH 19
 #define MULTIBOOT2_TAG_TYPE_EFI64_IH 20
 #define MULTIBOOT2_TAG_TYPE_LOAD_BASE_ADDR 21
+#define MULTIBOOT2_TAG_TYPE_ROOT_VOLUME 0x4f545301U
+
+typedef struct multiboot2_root_volume {
+	u32	type;
+	u32	size;
+	u8	uuid[16];
+	u64	generation;
+} multiboot2_root_volume_t;
 
 #define MULTIBOOT2_MEMORY_AVAILABLE 1
 #define MULTIBOOT2_MEMORY_RESERVED 2

@@ -377,11 +377,15 @@ int		newbus_interface_register(device_t dev,
 		    const newbus_interface_t *iface);
 int		newbus_interface_unregister(device_t dev,
 		    const newbus_interface_t *iface);
+int		newbus_interface_can_unregister(device_t dev,
+		    const newbus_interface_t *iface);
 int		newbus_interface_count(device_t dev);
 const newbus_interface_t	*newbus_interface_get(device_t dev,
 		    int index);
 const newbus_interface_t	*newbus_interface_find(device_t dev,
 		    const char *name);
+device_t	newbus_interface_device(u64 id,
+		    const newbus_interface_t *iface);
 int		newbus_interface_open(device_t dev, const char *name);
 void		newbus_interface_close(int handle);
 

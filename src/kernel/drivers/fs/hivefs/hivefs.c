@@ -33,7 +33,11 @@ $define %type hivefs_state_t as struct hivefs_state
 $define %type struct hivefs_vnode_data as fields kind, hive, node, value
 $define %type hivefs_vnode_data_t as struct hivefs_vnode_data
 $define %func hivefs_back_init as function with args void
-$define %func hivefs_back_lookup as function with args const char *
+$define %func hivefs_lookup_node as function with args const char *, vnode_t **
+$define %func hivefs_back_lookup as function with args void *, void *,
+	const char *, vnode_t **
+$define %func hivefs_back_change as function with args void *, void *,
+	const struct vfs_change *
 $define %func hivefs_back_create_file as function with args const char *
 $define %func hivefs_back_mkdir as function with args const char *
 $define %func hivefs_back_rmdir as function with args const char *
@@ -204,7 +208,8 @@ $define %func hivefs_sync as function with args u32
 /* !SPACE!
 
 $space %internal hivefs_back_init
-$space %internal hivefs_back_lookup
+$space %internal hivefs_back_lookup, hivefs_back_change
+$space %export hivefs_lookup_node
 $space %internal hivefs_back_create_file
 $space %internal hivefs_back_mkdir
 $space %internal hivefs_back_rmdir
@@ -491,8 +496,10 @@ static const u8 hivefs_hive_magic[8] = {'O', 'T', 'S', 'H',
 
 static int
 hivefs_back_init(void);
-static vnode_t *
-hivefs_back_lookup(const char *path);
+static int
+hivefs_back_lookup(void *, void *, const char *, vnode_t **);
+static int
+hivefs_back_change(void *, void *, const struct vfs_change *);
 static int
 hivefs_back_create_file(const char *path);
 static int
@@ -525,16 +532,7 @@ static const vfs_back_ops_t hivefs_ops = {
     .name = "hivefs",
     .init = hivefs_back_init,
     .lookup = hivefs_back_lookup,
-    .create_file = hivefs_back_create_file,
-    .mkdir = hivefs_back_mkdir,
-    .rmdir = hivefs_back_rmdir,
-    .unlink = hivefs_back_unlink,
-    .rename = NULL,
-    .truncate = hivefs_back_truncate,
-    .symlink = NULL,
-    .link = NULL,
-    .write_file = hivefs_back_write_file,
-    .umount = NULL,
+    .change = hivefs_back_change,
 };
 
 static int
@@ -3675,15 +3673,45 @@ hivefs_vnode_listdir(vnode_t *vn, u32 start, vfs_dirent_t *entries,
 	return (result);
 }
 
-static vnode_t *
-hivefs_back_lookup(const char *path)
+static int
+hivefs_back_lookup(void *context, void *view, const char *path, vnode_t **out)
 {
-	vnode_t *result;
+	(void)context;
+	(void)view;
+	return (hivefs_lookup_node(path, out));
+}
 
+int
+hivefs_lookup_node(const char *path, vnode_t **out)
+{
 	rw_rlock(&g_hivefs_lock);
-	result = hivefs_back_lookup_locked(path);
+	*out = hivefs_back_lookup_locked(path);
 	rw_runlock(&g_hivefs_lock);
-	return (result);
+	return (*out != NULL ? 0 : -API_ERR_NOT_FOUND);
+}
+
+static int
+hivefs_back_change(void *context, void *view, const struct vfs_change *change)
+{
+	(void)context;
+	(void)view;
+	switch (change->kind) {
+	case VFS_CREATE:
+		return (hivefs_back_create_file(change->path));
+	case VFS_MKDIR:
+		return (hivefs_back_mkdir(change->path));
+	case VFS_RMDIR:
+		return (hivefs_back_rmdir(change->path));
+	case VFS_UNLINK:
+		return (hivefs_back_unlink(change->path));
+	case VFS_TRUNCATE:
+		return (hivefs_back_truncate(change->path, change->length));
+	case VFS_REPLACE:
+		return (hivefs_back_write_file(change->path, change->data,
+		    change->length));
+	default:
+		return (-API_ERR_NOT_SUPPORTED);
+	}
 }
 
 static int

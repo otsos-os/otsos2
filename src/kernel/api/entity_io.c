@@ -51,6 +51,8 @@ $define %func entity_io_vnode_read as function with args entity_id_t id, void
 	*buf, u64 count, u64 offset
 $define %func entity_io_vnode_write as function with args entity_id_t id, const
 	void *buf, u64 count, u64 offset
+$define %func entity_io_vnode_append as function with args entity_id_t,
+	const void *, u64, u64 *
 $define %func entity_io_vnode_seek as function with args entity_id_t id, s64
 	offset, int whence, s64 *result
 $define %func entity_io_vnode_ioctl as function with args entity_id_t id, u64
@@ -104,7 +106,7 @@ $space %internal entity_io_release_ipc
 $space %internal entity_io_release_reg
 $space %internal entity_io_vnode_read
 $space %internal entity_io_vnode_write
-$space %internal entity_io_vnode_seek
+$space %internal entity_io_vnode_append, entity_io_vnode_seek
 $space %internal entity_io_vnode_ioctl
 $space %internal entity_io_vnode_stat
 $space %internal entity_io_pipe_read
@@ -230,6 +232,18 @@ entity_io_vnode_write(entity_id_t id, const void *buf, u64 count, u64 offset)
 }
 
 static int
+entity_io_vnode_append(entity_id_t id, const void *buf, u64 count, u64 *offset)
+{
+	vnode_t	*vn;
+
+	vn = entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
+	if (vn == NULL) {
+		return (-API_ERR_BAD_HANDLE);
+	}
+	return (vnode_append(vn, buf, count, offset));
+}
+
+static int
 entity_io_vnode_seek(entity_id_t id, s64 offset, int whence, s64 *result)
 {
 	posix_stat_t	st;
@@ -243,7 +257,7 @@ entity_io_vnode_seek(entity_id_t id, s64 offset, int whence, s64 *result)
 		return (-API_ERR_BAD_HANDLE);
 	}
 	if (entity_arch(id) == ENTITY_ARCH_VNODE &&
-		(vn->name[0] == '\0' || strcmp(vn->name, "fb0") != 0)) {
+	    vn->type != VBLK && strcmp(vn->name, "fb0") != 0) {
 		return (-API_ERR_NOT_SEEKABLE);
 	}
 	ret = entity_get_data(id, ENTITY_IO_DATA_OFFSET, &cur);
@@ -386,6 +400,7 @@ entity_io_nb_stat(entity_id_t id, u64 *size)
 static const entity_io_ops_t entity_io_file_ops = {
 	.read	= entity_io_vnode_read,
 	.write	= entity_io_vnode_write,
+	.append	= entity_io_vnode_append,
 	.seek	= entity_io_vnode_seek,
 	.ioctl	= entity_io_vnode_ioctl,
 	.stat	= entity_io_vnode_stat,
@@ -394,6 +409,7 @@ static const entity_io_ops_t entity_io_file_ops = {
 static const entity_io_ops_t entity_io_vnode_ops = {
 	.read	= entity_io_vnode_read,
 	.write	= entity_io_vnode_write,
+	.append	= entity_io_vnode_append,
 	.seek	= entity_io_vnode_seek,
 	.ioctl	= entity_io_vnode_ioctl,
 	.stat	= entity_io_vnode_stat,
@@ -418,6 +434,8 @@ static const entity_io_ops_t entity_io_nb_ops = {
 void
 entity_io_init(void)
 {
+	entity_arch_release_register(ENTITY_ARCH_FS_TRANSACTION,
+	    api_fs_transaction_release);
 	entity_arch_release_register(ENTITY_ARCH_FILE, entity_io_release_file);
 	entity_arch_release_register(ENTITY_ARCH_VNODE, entity_io_release_file);
 	entity_arch_release_register(ENTITY_ARCH_PIPE, entity_io_release_pipe);

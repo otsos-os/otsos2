@@ -9,6 +9,8 @@ $define %func io_closed_notify as procedure with args const volatile u32 *closed
 $define %func io_thread_defer_retirement as function with args thread_t *thread,
 	int code
 $define %func io_thread_finish_retirement as procedure with args void
+$define %func io_execution_enter as function with args struct io_execution *
+$define %func io_execution_leave as procedure with args struct io_execution *
 
 */
 
@@ -21,6 +23,7 @@ $space %export io_request_clone
 $space %export io_closed_notify
 $space %export io_thread_defer_retirement
 $space %export io_thread_finish_retirement
+$space %export io_execution_enter, io_execution_leave
 
 */
 
@@ -56,6 +59,7 @@ $space %export io_thread_finish_retirement
 #include <kernel/event/event.h>
 #include <kernel/io/io.h>
 #include <kernel/process.h>
+#include <kernel/smp/smp.h>
 #include <kernel/thread.h>
 
 int
@@ -271,4 +275,38 @@ io_thread_finish_retirement(void)
 	if (retire) {
 		thread_exit(code);
 	}
+}
+
+int
+io_execution_enter(struct io_execution *execution)
+{
+	io_request_t	*request;
+	int		error;
+
+	if (critical_nest() != 0) {
+		return (-API_ERR_BUSY);
+	}
+	memset(execution, 0, sizeof(*execution));
+	request = &execution->request;
+	request->thread = thread_current();
+	request->owner = process_current();
+	error = io_request_begin(request);
+	if (error != 0) {
+		return (error);
+	}
+	if (request->cancelled) {
+		io_request_end(request);
+		return (-API_ERR_INTR);
+	}
+	if (request->thread != NULL) {
+		execution->lock_depth = smp_lock_release_all();
+	}
+	return (0);
+}
+
+void
+io_execution_leave(struct io_execution *execution)
+{
+	smp_lock_acquire_depth(execution->lock_depth);
+	io_request_end(&execution->request);
 }

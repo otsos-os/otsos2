@@ -168,7 +168,7 @@ typedef struct pci_driver {
   const pci_match_t *matches;
   u32 match_count;
   int (*probe)(pci_device_t *dev, const pci_match_t *match);
-  void (*remove)(pci_device_t *dev);
+  int (*remove)(pci_device_t *dev);
 } pci_driver_t;
 
 typedef struct pci_bar {

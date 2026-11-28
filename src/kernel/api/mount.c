@@ -45,11 +45,13 @@ $space %export api_fs_mnt, api_fs_umnt
 */
 
 #include <kernel/api/api.h>
+#include <kernel/drivers/disk/blockdev.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <kernel/other/restrict.h>
 #include <kernel/process.h>
 #include <kernel/useraddr.h>
 #include <mlibc/mlibc.h>
+#include <mm/kmem.h>
 
 static int
 copy_user_string(const char *user, char *out, int size, int nullable)
@@ -71,12 +73,12 @@ copy_user_string(const char *user, char *out, int size, int nullable)
 	}
 
 	len = 0;
-	while (len < size - 1) {
-		if (!is_user_address(user + len, 1)) {
+	while (len < size) {
+		if (!user_range_fault_in(user + len, 1, 0)) {
 			return (-API_ERR_BAD_ADDR);
 		}
 		out[len] = user[len];
-		if (user[len] == '\0') {
+		if (out[len] == '\0') {
 			return (0);
 		}
 		len++;
@@ -91,10 +93,10 @@ api_fs_mnt(const char *source, const char *target, const char *fstype,
     u64 flags, const void *data)
 {
 	process_t	*proc;
-	char		ksource[API_FS_PATH_MAX];
-	char		ktarget[API_FS_PATH_MAX];
+	disk_t		*disk;
+	char		*ksource, *ktarget;
 	char		kfstype[32];
-	int		ret;
+	int		ret, needs_disk;
 
 	(void)data;
 
@@ -102,34 +104,45 @@ api_fs_mnt(const char *source, const char *target, const char *fstype,
 	if (!proc_has_privilege(proc)) {
 		return (-API_ERR_PERM);
 	}
-	if ((flags & ~VFS_MNT_SUPPORTED) != 0) {
+	if ((flags & ~VFS_MNT_SUPPORTED) != 0 ||
+	    (proc->personality == PERSONALITY_POSIX &&
+	    (flags & VFS_MNT_PROCESS) != 0)) {
 		return (-API_ERR_NOT_SUPPORTED);
 	}
 
-	ret = copy_user_string(source, ksource, sizeof(ksource), 1);
-	if (ret != 0) {
-		return (ret);
+	ksource = kmem_alloc(2 * API_FS_PATH_MAX);
+	if (ksource == NULL) {
+		return (-API_ERR_NO_MEMORY);
 	}
-	ret = copy_user_string(target, ktarget, sizeof(ktarget), 0);
-	if (ret != 0) {
-		return (ret);
+	ktarget = ksource + API_FS_PATH_MAX;
+	ret = copy_user_string(source, ksource, API_FS_PATH_MAX, 1);
+	if (ret == 0) {
+		ret = copy_user_string(target, ktarget, API_FS_PATH_MAX, 0);
 	}
-	ret = copy_user_string(fstype, kfstype, sizeof(kfstype), 0);
-	if (ret != 0) {
-		return (ret);
+	if (ret == 0) {
+		ret = copy_user_string(fstype, kfstype, sizeof(kfstype), 0);
 	}
-	if (ktarget[0] == '\0' || kfstype[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
+	if (ret == 0 && restrict_kusr_check(ktarget)) {
+		ret = -API_ERR_PERM;
 	}
-	if (restrict_kusr_check(ktarget)) {
-		return (-API_ERR_PERM);
+	disk = NULL;
+	if (ret == 0) {
+		needs_disk = vfs_mount_requires_device(kfstype);
+		if (needs_disk < 0) {
+			ret = needs_disk;
+		} else if (needs_disk != 0) {
+			ret = blockdev_mount_source(ksource,
+			    proc->personality == PERSONALITY_POSIX, &disk);
+		}
 	}
-
-	ret = vfs_mount_named(ktarget, kfstype, flags);
-	if (ret != 0) {
-		return (ret);
+	if (ret == 0) {
+		ret = vfs_mount_source(disk, ktarget, kfstype, flags);
 	}
-	return (0);
+	if (disk != NULL) {
+		disk_unpin(disk);
+	}
+	kmem_free(ksource);
+	return (ret);
 }
 
 int

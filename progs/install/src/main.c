@@ -63,7 +63,6 @@ main(int argc, char **argv)
 	}
 	ctx->selected = -1;
 	ctx->esp_bytes = INST_ESP_BYTES;
-	ctx->root_max_files = INST_ROOT_MAX_FILES;
 
 	if (inst_plan_load(ctx) != 0) {
 		printf("install: %s\n", inst_error(ctx));

@@ -33,7 +33,7 @@ $define %type uint64_t as 64 bit unsigned
 $define %type ldisk_dev_t as an opened block device
 
 $define %func ldisk_writable as function with args const ldisk_dev_t *
-$define %func ldisk_mkfs_chainfs as function with args ldisk_dev_t *, uint64_t, uint32_t
+$define %func ldisk_mkfs_nsfs as function with args ldisk_dev_t *, uint64_t
 $define %func ldisk_mkfs_fat32 as function with args ldisk_dev_t *, const char *
 
 */
@@ -41,7 +41,7 @@ $define %func ldisk_mkfs_fat32 as function with args ldisk_dev_t *, const char *
 /* !SPACE!
 
 $space %internal ldisk_writable
-$space %export ldisk_mkfs_chainfs, ldisk_mkfs_fat32
+$space %export ldisk_mkfs_nsfs, ldisk_mkfs_fat32
 
 */
 
@@ -72,36 +72,18 @@ ldisk_writable(const ldisk_dev_t *dev)
 
 
 int
-ldisk_mkfs_chainfs(ldisk_dev_t *dev, uint64_t total_blocks, uint32_t max_files)
+ldisk_mkfs_nsfs(ldisk_dev_t *dev, uint64_t total_blocks)
 {
-	dioc_mkfs_chainfs_t	req;
+	dioc_mkfs_nsfs_t	req;
 
 	if (!ldisk_dev_ok(dev) || !ldisk_writable(dev)) {
 		return (-1);
 	}
-	if (max_files == 0) {
-		errno = EINVAL;
-		return (-1);
-	}
-	if (total_blocks == 0) {
-		total_blocks = dev->info.total_sectors;
-	}
-	if (total_blocks > dev->info.total_sectors) {
-		errno = ENOSPC;
-		return (-1);
-	}
-
-	memset(&req, 0, sizeof(req));
 	req.total_blocks = total_blocks;
-	req.max_files = max_files;
 
-	if (entityIoctl(dev->handle, DIOC_MKFS_CHAINFS, &req) != 0) {
+	if (entityIoctl(dev->handle, DIOC_MKFS_NSFS, &req) != 0) {
 		return (-1);
 	}
-	if ((dev->info.flags & LDISK_F_NOFLUSH) == 0) {
-		(void)ldisk_flush(dev);
-	}
-
 	(void)ldisk_probe_fs(dev);
 	return (0);
 }

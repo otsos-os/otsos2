@@ -61,10 +61,8 @@ $space %export syscall_handler
 #include <kernel/thread.h>
 #include <kernel/syscall.h>
 #include <kernel/trace/trace.h>
-#include <kernel/drivers/fs/chainFS/chainfs.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <mlibc/stdio.h>
-#include <mm/vm/pmap.h>
 
 #define MSR_EFER 0xC0000080
 #define MSR_STAR 0xC0000081
@@ -132,26 +130,7 @@ syscall_handler(registers_t *regs)
 {
 	process_t *cur_proc;
 	u64 syscall_number, arg1, arg2, arg3, arg4, arg5, arg6, trace_start;
-	static u32 last_magic = 0;
 	int apc_context;
-
-	if (last_magic == 0) {
-		last_magic = g_chainfs.superblock.magic;
-	} else if (g_chainfs.superblock.magic != last_magic) {
-		process_t *proc;
-
-		proc = process_current();
-		printk("[CHAINFS] magic changed in syscall (pid=%d) old=0x%x "
-		       "new=0x%x "
-		       "rip=%p cs=0x%x cr3=%p phys=%p init_phys=%p\n",
-			proc ? proc->pid : -1, last_magic,
-			g_chainfs.superblock.magic,
-			(void *)(regs ? regs->rip : 0), regs ? regs->cs : 0,
-			(void *)pmap_get_cr3(),
-			(void *)pmap_extract((u64)&g_chainfs),
-			(void *)g_chainfs_phys);
-		last_magic = g_chainfs.superblock.magic;
-	}
 
 	syscall_number = regs->rax;
 	arg1 = regs->rdi;
@@ -260,6 +239,10 @@ syscall_handler(registers_t *regs)
 	case CALL_FS_LISTDIR_AT:
 		regs->rax = (u64)api_fs_listdir_at((const char *)arg1,
 			(u32)arg2, (struct api_dirent *)arg3, (u32)arg4);
+		break;
+	case CALL_FS_TRANSACTION:
+		regs->rax = (u64)api_fs_transaction((u32)arg1,
+		    (const char *)arg2);
 		break;
 	case CALL_FS_STAT:
 		regs->rax = (u64)api_fs_stat((const char *)arg1,

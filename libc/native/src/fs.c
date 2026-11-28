@@ -12,6 +12,9 @@ $define %func fsListdirAt as function with args
 $define %func fsMnt as function with args
 	const char *, const char *, const char *, uint64_t, const void *
 $define %func fsUmnt as function with args const char *, uint64_t
+$define %func fsTransactionBegin as function with args const char *
+$define %func fsTransactionCommit as function with args void
+$define %func fsTransactionRollback as function with args void
 
 */
 
@@ -20,6 +23,7 @@ $define %func fsUmnt as function with args const char *, uint64_t
 $space %export fsChdir, fsGetcwd, fsListdir, fsListdirAt
 $space %export fsStat, fsSetAttr, fsRename, fsUnlink
 $space %export fsLinkNew, fsLinkGo, fsMnt, fsUmnt
+$space %export fsTransactionBegin, fsTransactionCommit, fsTransactionRollback
 
 */
 
@@ -111,4 +115,25 @@ fsUmnt(const char *target, uint64_t flags)
 {
 	return (__sysret_int(__syscall2(CALL_FS_UMNT, (long)target,
 	    (long)flags)));
+}
+
+int
+fsTransactionBegin(const char *volume_path)
+{
+	return (__sysret_int(__syscall2(CALL_FS_TRANSACTION, API_FS_TX_BEGIN,
+	    (long)volume_path)));
+}
+
+int
+fsTransactionCommit(void)
+{
+	return (__sysret_int(__syscall2(CALL_FS_TRANSACTION, API_FS_TX_COMMIT,
+	    0)));
+}
+
+int
+fsTransactionRollback(void)
+{
+	return (__sysret_int(__syscall2(CALL_FS_TRANSACTION, API_FS_TX_ROLLBACK,
+	    0)));
 }

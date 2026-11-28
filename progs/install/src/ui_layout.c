@@ -46,12 +46,9 @@ $space %export inst_sec_layout
 #include "ui.h"
 
 #define INST_LAY_ESP		0
-#define INST_LAY_FILES		1
-#define INST_LAY_ROWS		2
+#define INST_LAY_ROWS		1
 #define INST_ESP_MIN_MIB	16ULL
 #define INST_ESP_MAX_MIB	1024ULL
-#define INST_FILES_MIN		256UL
-#define INST_FILES_MAX		1048576UL
 
 #define INST_MIB		(1024ULL * 1024ULL)
 
@@ -66,10 +63,6 @@ inst_lay_value(inst_ctx_t *ctx, int row, char *out, size_t size)
 		snprintf(out, size, "%llu MiB",
 		    (unsigned long long)(ctx->esp_bytes / INST_MIB));
 		break;
-	case INST_LAY_FILES:
-		snprintf(out, size, "%lu entries",
-		    (unsigned long)ctx->root_max_files);
-		break;
 	default:
 		snprintf(out, size, "%s", "");
 		break;
@@ -82,8 +75,6 @@ inst_lay_name(int row)
 	switch (row) {
 	case INST_LAY_ESP:
 		return ("EFI system partition");
-	case INST_LAY_FILES:
-		return ("Root filesystem file ceiling");
 	default:
 		return ("");
 	}
@@ -179,7 +170,7 @@ inst_lay_draw(inst_ctx_t *ctx, const tui_rect_t *rect, int focused)
 	tui_move(row + 5, rect->col);
 	inst_size_label(line, sizeof(line), root, ss);
 	tui_putf(" %-13s %-10s %s", INST_NAME_ROOT, line,
-	    "ChainFS, the system");
+	    "NSFS, the system");
 	tui_attr_reset();
 }
 
@@ -207,23 +198,6 @@ inst_lay_edit(inst_ctx_t *ctx, int row)
 			return;
 		}
 		ctx->esp_bytes = (uint64_t)val * INST_MIB;
-		break;
-	case INST_LAY_FILES:
-		snprintf(buf, sizeof(buf), "%lu",
-		    (unsigned long)ctx->root_max_files);
-		if (tui_inputbox("Root filesystem",
-		    "Maximum number of files:", buf, sizeof(buf)) != 0)
-			return;
-		val = strtoul(buf, &end, 10);
-		if (end == buf || (*end != '\0' && *end != ' ') ||
-		    val < INST_FILES_MIN || val > INST_FILES_MAX) {
-			tui_msgbox("Root filesystem",
-			    "Enter a count between 256 and 1048576. "
-			    "ChainFS reserves its file table up front, so this "
-			    "cannot be raised after the filesystem is made.");
-			return;
-		}
-		ctx->root_max_files = (uint32_t)val;
 		break;
 	default:
 		break;

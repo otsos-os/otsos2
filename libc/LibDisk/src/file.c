@@ -35,15 +35,13 @@ $define %type ldisk_fs_t as which filesystem writer to address on a target
 $define %func ldisk_fs_cmd as function with args ldisk_fs_t, int, uint64_t *
 $define %func ldisk_mkdir as function with args ldisk_dev_t *, ldisk_fs_t, const char *
 $define %func ldisk_write as function with args ldisk_dev_t *, ldisk_fs_t, const char *, const void *, uint64_t, uint64_t, uint64_t
-$define %func ldisk_truncate as function with args ldisk_dev_t *, const char *, uint64_t
-$define %func ldisk_read as function with args ldisk_dev_t *, const char *, void *, uint64_t, uint64_t *
 
 */
 
 /* !SPACE!
 
 $space %internal ldisk_fs_cmd
-$space %export ldisk_mkdir, ldisk_write, ldisk_truncate, ldisk_read
+$space %export ldisk_mkdir, ldisk_write
 
 */
 
@@ -58,9 +56,6 @@ static int
 ldisk_fs_cmd(ldisk_fs_t fs, int want_dir, uint64_t *cmd)
 {
 	switch (fs) {
-	case LDISK_FS_CHAINFS:
-		*cmd = want_dir ? DIOC_CFS_MKDIR : DIOC_CFS_WRITE;
-		return (0);
 	case LDISK_FS_FAT32:
 		*cmd = want_dir ? DIOC_FAT_MKDIR : DIOC_FAT_WRITE;
 		return (0);
@@ -129,63 +124,4 @@ ldisk_write(ldisk_dev_t *dev, ldisk_fs_t fs, const char *path,
 	req.total = total;
 
 	return (entityIoctl(dev->handle, cmd, &req));
-}
-
-
-int
-ldisk_truncate(ldisk_dev_t *dev, const char *path, uint64_t size)
-{
-	dioc_file_t	req;
-
-	if (!ldisk_dev_ok(dev) || !ldisk_fs_path_ok(path)) {
-		return (-1);
-	}
-	if (size > 0xFFFFFFFFULL) {
-		errno = EFBIG;
-		return (-1);
-	}
-
-	memset(&req, 0, sizeof(req));
-	if (ldisk_str_copy(req.path, sizeof(req.path), path) != 0) {
-		return (-1);
-	}
-	req.total = size;
-	return (entityIoctl(dev->handle, DIOC_CFS_TRUNC, &req));
-}
-
-int
-ldisk_read(ldisk_dev_t *dev, const char *path, void *buf, uint64_t size,
-    uint64_t *got)
-{
-	dioc_file_t	req;
-	int		ret;
-
-	if (!ldisk_dev_ok(dev) || !ldisk_fs_path_ok(path)) {
-		return (-1);
-	}
-	if (buf == NULL || size == 0 || size > DIOC_FILE_MAX) {
-		errno = EINVAL;
-		return (-1);
-	}
-	if (got != NULL) {
-		*got = 0;
-	}
-
-	memset(&req, 0, sizeof(req));
-	if (ldisk_str_copy(req.path, sizeof(req.path), path) != 0) {
-		return (-1);
-	}
-	req.data = (uint64_t)(uintptr_t)buf;
-	req.size = size;
-
-	ret = entityIoctl(dev->handle, DIOC_CFS_READ, &req);
-	if (ret < 0) {
-
-		memset(buf, 0, (size_t)size);
-		return (-1);
-	}
-	if (got != NULL) {
-		*got = req.done;
-	}
-	return (0);
 }

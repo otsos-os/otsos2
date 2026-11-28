@@ -284,6 +284,7 @@ typedef struct entity_meta_block {
 #define	ENTITY_ARCH_AUDIO_STREAM	21
 #define ENTITY_ARCH_CON 22
 #define ENTITY_ARCH_FUTEX_OBSERVER 23
+#define ENTITY_ARCH_FS_TRANSACTION	24
 #define	ENTITY_ARCH_MAX			63
 
 #define	ENTITY_STATE_ACTIVE		1
@@ -337,7 +338,10 @@ typedef struct entity_snapshot {
 
 typedef struct entity_io_ops {
 	int	(*read)(entity_id_t id, void *buf, u64 count, u64 offset);
-	int (*write)(entity_id_t id, const void *buf, u64 count, u64 offset);
+	int	(*write)(entity_id_t id, const void *buf, u64 count,
+		    u64 offset);
+	int	(*append)(entity_id_t id, const void *buf, u64 count,
+		    u64 *offset);
 	int (*seek)(entity_id_t id, s64 offset, int whence, s64 *result);
 	int	(*ioctl)(entity_id_t id, u64 cmd, void *arg);
 	int	(*stat)(entity_id_t id, u64 *size);

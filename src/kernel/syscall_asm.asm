@@ -45,6 +45,7 @@ syscall_entry:
     push r14
     push r15
 
+    sti
     call smp_lock
     mov rdi, rsp
     call syscall_handler

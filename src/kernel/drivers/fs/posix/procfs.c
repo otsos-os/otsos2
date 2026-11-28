@@ -44,7 +44,7 @@ $define %func procfs_parent_inode as function with args vnode, output
 $define %func procfs_directory_add as function with args directory, name, key
 $define %func procfs_directory_sort as procedure with args directory, start
 $define %func procfs_directory_build as function with args vnode, process
-$define %func procfs_lookup as function with args relative path, vnode output
+$define %func procfs_lookup as function with args context, view, path, output
 $define %func procfs_read as function with args vnode, buffer, count, offset
 $define %func procfs_stat as function with args vnode, stat
 $define %func procfs_listdir as function with args vnode, start, entries,
@@ -52,11 +52,7 @@ $define %func procfs_listdir as function with args vnode, start, entries,
 $define %func procfs_readlink as function with args vnode, buffer, size
 $define %func procfs_poll as function with args vnode, watch
 $define %func procfs_release as procedure with args vnode
-$define %func procfs_fsinfo as function with args filesystem metadata
-$define %func procfs_deny_path as function with args path
-$define %func procfs_deny_pair as function with args first path, second path
-$define %func procfs_deny_truncate as function with args path, length
-$define %func procfs_deny_write as function with args path, bytes, length
+$define %func procfs_fsinfo as function with args context, filesystem metadata
 $define %func procfs_identify as procedure with args driver, parent
 $define %func procfs_attach as function with args device
 
@@ -78,8 +74,7 @@ $space %internal procfs_parent_key, procfs_parent_inode
 $space %internal procfs_directory_add, procfs_directory_sort
 $space %internal procfs_directory_build, procfs_lookup, procfs_read
 $space %internal procfs_stat, procfs_listdir, procfs_readlink, procfs_poll
-$space %internal procfs_release, procfs_fsinfo, procfs_deny_path
-$space %internal procfs_deny_pair, procfs_deny_truncate, procfs_deny_write
+$space %internal procfs_release, procfs_fsinfo
 $space %internal procfs_identify, procfs_attach
 
 */
@@ -1288,7 +1283,8 @@ out:
 }
 
 static int
-procfs_lookup(const char *path, vnode_t **out)
+procfs_lookup(void *context __attribute__((unused)),
+    void *view __attribute__((unused)), const char *path, vnode_t **out)
 {
 	char				name[VFS_NAME_MAX];
 	process_snapshot_t		process;
@@ -1648,8 +1644,9 @@ procfs_release(vnode_t *vn)
 }
 
 static int
-procfs_fsinfo(vfs_fsinfo_t *info)
+procfs_fsinfo(void *context, vfs_fsinfo_t *info)
 {
+	(void)context;
 	memset(info, 0, sizeof(*info));
 	info->type = PROCFS_MAGIC;
 	info->block_size = PROCFS_PAGE_SIZE;
@@ -1657,48 +1654,11 @@ procfs_fsinfo(vfs_fsinfo_t *info)
 	return (0);
 }
 
-static int
-procfs_deny_path(const char *path)
-{
-	(void)path;
-	return (-API_ERR_READ_ONLY);
-}
-
-static int
-procfs_deny_pair(const char *first, const char *second)
-{
-	(void)second;
-	return (procfs_deny_path(first));
-}
-
-static int
-procfs_deny_truncate(const char *path, u64 length)
-{
-	(void)length;
-	return (procfs_deny_path(path));
-}
-
-static int
-procfs_deny_write(const char *path, const u8 *data, u32 length)
-{
-	(void)data;
-	(void)length;
-	return (procfs_deny_path(path));
-}
-
 static const vfs_back_ops_t procfs_ops = {
 	.name = "procfs",
-	.lookup_relative_checked = procfs_lookup,
-	.fsinfo = procfs_fsinfo,
-	.create_file = procfs_deny_path,
-	.mkdir = procfs_deny_path,
-	.rmdir = procfs_deny_path,
-	.unlink = procfs_deny_path,
-	.rename = procfs_deny_pair,
-	.truncate = procfs_deny_truncate,
-	.symlink = procfs_deny_pair,
-	.link = procfs_deny_pair,
-	.write_file = procfs_deny_write,
+	.lookup = procfs_lookup,
+	.info = procfs_fsinfo,
+	.flags = VFS_BACK_RELATIVE,
 	.required_flags = VFS_MNT_RDONLY | VFS_MNT_NODEV | VFS_MNT_NOEXEC |
 	    VFS_MNT_NOSUID
 };

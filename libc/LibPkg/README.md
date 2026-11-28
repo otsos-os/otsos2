@@ -6,8 +6,8 @@ they are not dependencies of the native implementation.
 Current library interfaces cover Debian version ordering, control paragraphs,
 binary dependency relations, catalogue imports, dependency selection, registry
 configuration and streaming reads of Debian binary packages. The dependency
-solver selects packages; installation sequencing and transactions are separate
-work still to be implemented.
+solver selects packages. The native frontend controls installation sequencing
+and the filesystem transaction.
 
 `pkg_deb_open` validates the ar container and identifies its control/data
 members. `pkg_deb_stream` decompresses a member into a caller's output callback.
@@ -29,16 +29,14 @@ under `packages.paths`. There are no configurable resource limits or fixed
 memory/control-size caps. Allocations grow with the input and report allocation
 or integer-overflow errors. No trusted public keys are currently bundled.
 
-The `progs/packages` frontend now downloads archives through the verified
-repository transport, stages and validates every `.deb`, applies regular files,
-directories and links with in-process rollback, records per-package manifests,
-updates installed state, and supports install, upgrade and remove plans.
-The `apt --force-overwrite` change option permits replacing existing files that
-are not owned by the package database.
-Maintainer scripts, conffile merging and crash recovery remain unfinished.
-ChainFS directory-entry rename is not a crash-atomic transaction, so the
-installer deliberately keeps a visible `.apt-transaction` guard after an
-unclean interruption instead of claiming durable transaction recovery.
+The `progs/packages` frontend plans changes against installed state and
+prepares verified archives before opening a filesystem transaction. It
+rechecks installed state and loads the ownership manifests inside the
+transaction, then publishes the files, status and manifests together.
+`apt update` stages verified indexes before opening a publication
+transaction on the lists volume. The `--force-overwrite` option permits
+replacing files owned outside the package database. Maintainer scripts and
+conffile merging remain unfinished.
 
 Native library builds:
 

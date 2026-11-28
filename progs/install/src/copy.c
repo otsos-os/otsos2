@@ -35,7 +35,12 @@ $define %type inst_ctx_t as installer run state
 
 $define %func inst_measure_cb as function with args inst_ctx_t *, const char *, const struct api_fs_stat *, void *
 $define %func inst_copy_cb as function with args inst_ctx_t *, const char *, const struct api_fs_stat *, void *
-$define %func inst_copy_file as function with args inst_ctx_t *, struct inst_copy_state *, const char *, uint64_t
+$define %func inst_copy_file as function with args inst_ctx_t *,
+	struct inst_copy_state *, const char *, const char *, uint64_t
+$define %func inst_mount_target as function with args inst_ctx_t *, uint64_t
+$define %func inst_copy_attributes as function with args inst_ctx_t *,
+	const char *, const struct api_fs_stat *, void *
+$define %func inst_unmount_target as function with args inst_ctx_t *, int
 $define %func inst_copy_total as function with args inst_ctx_t *, uint64_t *
 $define %func inst_copy as function with args inst_ctx_t *, inst_progress_fn, void *
 
@@ -44,7 +49,9 @@ $define %func inst_copy as function with args inst_ctx_t *, inst_progress_fn, vo
 /* !SPACE!
 
 $space %internal inst_measure_cb, inst_copy_cb, inst_copy_file
-$space %export inst_copy_total, inst_copy
+$space %internal inst_copy_attributes
+$space %export inst_copy_total, inst_copy, inst_mount_target
+$space %export inst_unmount_target
 
 */
 
@@ -61,7 +68,6 @@ $space %export inst_copy_total, inst_copy
 #include "walk.h"
 
 struct inst_copy_state {
-	ldisk_dev_t		*dev;
 	inst_progress_fn	progress;
 	void			*pctx;
 	unsigned char		*buf;
@@ -88,46 +94,43 @@ inst_measure_cb(inst_ctx_t *ctx, const char *path,
 
 static int
 inst_copy_file(inst_ctx_t *ctx, struct inst_copy_state *cs, const char *path,
-    uint64_t size)
+    const char *destination, uint64_t size)
 {
-	uint64_t	offset;
-	ssize_t		got;
-	size_t		want;
-	int		fd;
+	uint64_t offset;
+	ssize_t got;
+	size_t want;
+	int source, target, error;
 
-	fd = dataOpen(path, API_OPEN_READ);
-	if (fd < 0) {
+	source = dataOpen(path, API_OPEN_READ);
+	if (source < 0) {
 		inst_fail(ctx, "cannot open %s: %s", path, strerror(errno));
 		return (-1);
 	}
-
+	target = dataOpen(destination, API_OPEN_WRITE | API_OPEN_CREATE |
+	    API_OPEN_TRUNC);
+	if (target < 0) {
+		inst_fail(ctx, "cannot create %s: %s", destination,
+		    strerror(errno));
+		(void)dataClose(source);
+		return (-1);
+	}
 	offset = 0;
+	error = 0;
 	while (offset < size) {
-		want = (size_t)cs->chunk;
-		if (size - offset < cs->chunk) {
-			want = (size_t)(size - offset);
+		want = size - offset < cs->chunk ? size - offset : cs->chunk;
+		got = dataRead(source, cs->buf, want);
+		if (got <= 0) {
+			inst_fail(ctx, "cannot read %s at %llu: %s", path,
+			    (unsigned long long)offset,
+			    got < 0 ? strerror(errno) : "unexpected EOF");
+			error = -1;
+			break;
 		}
-		got = dataRead(fd, cs->buf, want);
-		if (got < 0) {
-			inst_fail(ctx, "cannot read %s: %s", path,
+		if (dataWriteFull(target, cs->buf, (size_t)got) != 0) {
+			inst_fail(ctx, "cannot write %s: %s", destination,
 			    strerror(errno));
-			(void)dataClose(fd);
-			return (-1);
-		}
-		if (got == 0) {
-
-			inst_fail(ctx, "%s ended early at %llu of %llu bytes",
-			    path, (unsigned long long)offset,
-			    (unsigned long long)size);
-			(void)dataClose(fd);
-			return (-1);
-		}
-		if (ldisk_write(cs->dev, LDISK_FS_CHAINFS, path, cs->buf,
-		    (uint64_t)got, offset, size) != 0) {
-			inst_fail(ctx, "cannot write %s to the target: %s",
-			    path, strerror(errno));
-			(void)dataClose(fd);
-			return (-1);
+			error = -1;
+			break;
 		}
 		offset += (uint64_t)got;
 		cs->done += (uint64_t)got;
@@ -135,12 +138,42 @@ inst_copy_file(inst_ctx_t *ctx, struct inst_copy_state *cs, const char *path,
 			cs->progress(path, cs->done, cs->total, cs->pctx);
 		}
 	}
-	(void)dataClose(fd);
+	(void)dataClose(source);
+	if (dataClose(target) != 0 && error == 0) {
+		inst_fail(ctx, "cannot close %s: %s", destination,
+		    strerror(errno));
+		error = -1;
+	}
+	return (error);
+}
 
+static int
+inst_copy_attributes(inst_ctx_t *ctx, const char *path,
+    const struct api_fs_stat *st, void *argument)
+{
+	struct api_fs_attr	attr;
+	int			size;
+	char			destination[INST_PATH_MAX];
 
-	if (size == 0 && ldisk_write(cs->dev, LDISK_FS_CHAINFS, path, cs->buf,
-	    0, 0, 0) != 0) {
-		inst_fail(ctx, "cannot create %s on the target: %s", path,
+	(void)argument;
+	size = snprintf(destination, sizeof(destination), "%s%s",
+	    ctx->mount_path, path);
+	if (size < 0 || (size_t)size >= sizeof(destination)) {
+		inst_fail(ctx, "path cannot be copied to the target: %s", path);
+		return (-1);
+	}
+	memset(&attr, 0, sizeof(attr));
+	attr.mask = API_FS_ATTR_MODE | API_FS_ATTR_UID | API_FS_ATTR_GID |
+	    API_FS_ATTR_ATIME | API_FS_ATTR_MTIME;
+	attr.mode = st->mode;
+	attr.uid = st->uid;
+	attr.gid = st->gid;
+	attr.atime = st->atime;
+	attr.mtime = st->mtime;
+	attr.atime_nsec = st->atime_nsec;
+	attr.mtime_nsec = st->mtime_nsec;
+	if (fsSetAttr(destination, &attr) != 0) {
+		inst_fail(ctx, "cannot set attributes for %s: %s", destination,
 		    strerror(errno));
 		return (-1);
 	}
@@ -152,12 +185,22 @@ inst_copy_cb(inst_ctx_t *ctx, const char *path, const struct api_fs_stat *st,
     void *arg)
 {
 	struct inst_copy_state	*cs;
+	int			size, error;
+	char			destination[INST_PATH_MAX];
+	char			link[API_FS_PATH_MAX];
 
 	cs = arg;
+	size = snprintf(destination, sizeof(destination), "%s%s",
+	    ctx->mount_path, path);
+	if (size < 0 || (size_t)size >= sizeof(destination)) {
+		inst_fail(ctx, "path cannot be copied to the target: %s", path);
+		return (-1);
+	}
 	if (st->type == API_FS_TYPE_DIR) {
-		if (ldisk_mkdir(cs->dev, LDISK_FS_CHAINFS, path) != 0) {
-			inst_fail(ctx, "cannot create directory %s on the "
-			    "target: %s", path, strerror(errno));
+		error = dataDir(API_DATA_DIR_MKDIR, destination, NULL);
+		if (error != 0 && errno != EEXIST) {
+			inst_fail(ctx, "cannot create %s: %s", destination,
+			    strerror(errno));
 			return (-1);
 		}
 		if (cs->progress != NULL) {
@@ -165,11 +208,83 @@ inst_copy_cb(inst_ctx_t *ctx, const char *path, const struct api_fs_stat *st,
 		}
 		return (0);
 	}
-	if (st->type != API_FS_TYPE_REG) {
-
+	if (st->type == API_FS_TYPE_LNK) {
+		size = fsLinkGo(path, link, sizeof(link) - 1);
+		if (size < 0 || (size_t)size >= sizeof(link) - 1) {
+			inst_fail(ctx, "cannot read link %s: %s", path,
+			    strerror(errno));
+			return (-1);
+		}
+		link[size] = '\0';
+		if (fsLinkNew(link, destination, API_LINK_SYMLINK) != 0) {
+			inst_fail(ctx, "cannot copy link %s: %s", path,
+			    strerror(errno));
+			return (-1);
+		}
+	} else if (st->type == API_FS_TYPE_REG) {
+		if (inst_copy_file(ctx, cs, path, destination, st->size) != 0) {
+			return (-1);
+		}
+	} else {
 		return (0);
 	}
-	return (inst_copy_file(ctx, cs, path, st->size));
+	return (inst_copy_attributes(ctx, path, st, arg));
+}
+
+int
+inst_mount_target(inst_ctx_t *ctx, uint64_t flags)
+{
+	uint64_t	nonce;
+	int		attempt, created;
+
+	created = 0;
+	for (attempt = 0; attempt < 16; attempt++) {
+		if (sysRandom(&nonce, sizeof(nonce)) != (int)sizeof(nonce)) {
+			inst_fail(ctx, "cannot select a target mount name");
+			return (-1);
+		}
+		snprintf(ctx->mount_path, sizeof(ctx->mount_path),
+		    "/.install-%016llx", (unsigned long long)nonce);
+		if (dataDir(API_DATA_DIR_MKDIR, ctx->mount_path, NULL) == 0) {
+			created = 1;
+			break;
+		}
+		if (errno != EEXIST) {
+			break;
+		}
+	}
+	if (!created) {
+		inst_fail(ctx, "cannot create the target mount point: %s",
+		    strerror(errno));
+		ctx->mount_path[0] = '\0';
+		return (-1);
+	}
+	if (fsMnt(ctx->target.root.slice.path, ctx->mount_path,
+	    "nsfs", flags | API_MS_PROCESS, NULL) != 0) {
+		inst_fail(ctx, "cannot mount the target as NSFS: %s",
+		    strerror(errno));
+		(void)dataDir(API_DATA_DIR_RMDIR, ctx->mount_path, NULL);
+		ctx->mount_path[0] = '\0';
+		return (-1);
+	}
+	return (0);
+}
+
+int
+inst_unmount_target(inst_ctx_t *ctx, int previous)
+{
+	int	error;
+
+	error = fsUmnt(ctx->mount_path, 0);
+	if (error == 0) {
+		error = dataDir(API_DATA_DIR_RMDIR, ctx->mount_path, NULL);
+		ctx->mount_path[0] = '\0';
+	}
+	if (error != 0 && previous == 0) {
+		inst_fail(ctx, "cannot release the target mount: %s",
+		    strerror(errno));
+	}
+	return (previous != 0 ? previous : error);
 }
 
 int
@@ -185,7 +300,7 @@ inst_copy_total(inst_ctx_t *ctx, uint64_t *out)
 	total = 0;
 	for (i = 0; i < ctx->plan.tree_count; i++) {
 		if (inst_walk(ctx, ctx->plan.trees[i], inst_measure_cb,
-		    &total) != 0) {
+		    NULL, &total) != 0) {
 			return (-1);
 		}
 	}
@@ -197,8 +312,7 @@ int
 inst_copy(inst_ctx_t *ctx, inst_progress_fn progress, void *pctx)
 {
 	struct inst_copy_state	cs;
-	ldisk_dev_t		dev;
-	int			i;
+	int			i, error;
 
 	if (ctx == NULL) {
 		return (-1);
@@ -234,32 +348,36 @@ inst_copy(inst_ctx_t *ctx, inst_progress_fn progress, void *pctx)
 		return (-1);
 	}
 
-	if (ldisk_open(ctx->target.root.slice.path, &dev) != 0) {
-		inst_fail(ctx, "cannot open the root partition: %s",
-		    strerror(errno));
+	error = inst_mount_target(ctx, 0);
+	if (error != 0) {
 		free(cs.buf);
-		return (-1);
+		return (error);
 	}
-	cs.dev = &dev;
 	cs.progress = progress;
 	cs.pctx = pctx;
 
-	for (i = 0; i < ctx->plan.tree_count; i++) {
-		if (inst_walk(ctx, ctx->plan.trees[i], inst_copy_cb,
-		    &cs) != 0) {
-			ldisk_close(&dev);
-			free(cs.buf);
-			return (-1);
+	if (fsTransactionBegin(ctx->mount_path) != 0) {
+		inst_fail(ctx, "cannot begin copying to the target: %s",
+		    strerror(errno));
+		error = -1;
+	} else {
+		for (i = 0; error == 0 && i < ctx->plan.tree_count; i++) {
+			error = inst_walk(ctx, ctx->plan.trees[i], inst_copy_cb,
+			    inst_copy_attributes, &cs);
+		}
+		if (error != 0) {
+			(void)fsTransactionRollback();
+		} else if (fsTransactionCommit() != 0) {
+			inst_fail(ctx, "target filesystem commit failed: %s",
+			    strerror(errno));
+			error = -1;
 		}
 	}
-	if (ldisk_flush(&dev) != 0) {
-		inst_fail(ctx, "cannot flush the target: %s", strerror(errno));
-		ldisk_close(&dev);
-		free(cs.buf);
-		return (-1);
-	}
-	ldisk_close(&dev);
+	error = inst_unmount_target(ctx, error);
 	free(cs.buf);
+	if (error != 0) {
+		return (error);
+	}
 
 	ctx->copied = 1;
 	return (0);

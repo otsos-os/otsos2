@@ -40,7 +40,7 @@ $define %func nvme_irq_alloc as function with args nvme_ctrl_t *
 $define %func nvme_irq_free as procedure with args nvme_ctrl_t *
 $define %func nvme_ioq_count_pick as function with args nvme_ctrl_t *
 $define %func nvme_ns_attach as function with args nvme_ctrl_t *
-$define %func nvme_ns_detach as procedure with args nvme_ctrl_t *
+$define %func nvme_ns_detach as function with args nvme_ctrl_t *
 $define %func nvme_get_info as function with args const disk_t *, nvme_info_t *
 
 $const NVME_IOQ_ID_BASE as queue identifier of the first I/O queue pair
@@ -66,6 +66,7 @@ $space %export nvme_get_info
 
 */
 
+#include <kernel/api/errno.h>
 #include <kernel/drivers/disk/nvme/nvme.h>
 #include <kernel/mm/kmem.h>
 #include <kernel/mm/vm/pmap.h>
@@ -101,7 +102,7 @@ static u32	nvme_ioq_count_pick(nvme_ctrl_t *ctrl);
 static int	nvme_ns_setup(nvme_ctrl_t *ctrl, nvme_ns_t *ns, u32 nsid);
 static void	nvme_ctrl_free(nvme_ctrl_t *ctrl);
 static int	nvme_pci_probe(pci_device_t *pdev, const pci_match_t *match);
-static void	nvme_pci_remove(pci_device_t *pdev);
+static int	nvme_pci_remove(pci_device_t *pdev);
 
 
 static u64
@@ -684,18 +685,29 @@ nvme_ns_attach(nvme_ctrl_t *ctrl)
 	return (0);
 }
 
-void
+int
 nvme_ns_detach(nvme_ctrl_t *ctrl)
 {
 	u32	i;
+	int	error;
 
+	for (i = 0; i < NVME_MAX_NAMESPACES; i++) {
+		if (ctrl->ns[i].registered &&
+		    disk_is_busy(&ctrl->ns[i].disk)) {
+			return (-API_ERR_BUSY);
+		}
+	}
 	for (i = 0; i < NVME_MAX_NAMESPACES; i++) {
 		if (ctrl->ns[i].registered == 0) {
 			continue;
 		}
-		(void)disk_unregister(&ctrl->ns[i].disk);
+		error = disk_unregister(&ctrl->ns[i].disk);
+		if (error != 0) {
+			return (error);
+		}
 		ctrl->ns[i].registered = 0;
 	}
+	return (0);
 }
 
 static void
@@ -932,7 +944,7 @@ nvme_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 	if (nvme_ctrl_disable(ctrl) != 0 || nvme_ctrl_enable(ctrl) != 0 ||
 	    nvme_identify(ctrl) != 0 || nvme_ioq_create(ctrl) != 0 ||
 	    nvme_ns_attach(ctrl) != 0) {
-		nvme_ns_detach(ctrl);
+		(void)nvme_ns_detach(ctrl);
 		(void)nvme_ioq_delete(ctrl);
 		(void)nvme_ctrl_disable(ctrl);
 		nvme_irq_free(ctrl);
@@ -949,19 +961,21 @@ nvme_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 	return (0);
 }
 
-static void
+static int
 nvme_pci_remove(pci_device_t *pdev)
 {
 	nvme_ctrl_t	*ctrl;
 	u32		qi;
-	int		index;
+	int		index, error;
 
 	ctrl = pdev->driver_data;
 	if (ctrl == NULL) {
-		return;
+		return (0);
 	}
-
-	nvme_ns_detach(ctrl);
+	error = nvme_ns_detach(ctrl);
+	if (error != 0) {
+		return (error);
+	}
 	(void)nvme_ioq_delete(ctrl);
 	(void)nvme_ctrl_disable(ctrl);
 	nvme_irq_free(ctrl);
@@ -974,8 +988,8 @@ nvme_pci_remove(pci_device_t *pdev)
 			nvme_ctrls[index] = NULL;
 		}
 	}
-	pdev->driver_data = NULL;
 	nvme_ctrl_free(ctrl);
+	return (0);
 }
 
 static const pci_match_t nvme_matches[] = {

@@ -52,8 +52,8 @@ $space %export inst_walk_fn, inst_walk, inst_path_join
 
 typedef int	(*inst_walk_fn)(inst_ctx_t *ctx, const char *path,
 		    const struct api_fs_stat *st, void *arg);
-int	inst_walk(inst_ctx_t *ctx, const char *root, inst_walk_fn fn,
-	    void *arg);
+int	inst_walk(inst_ctx_t *ctx, const char *root, inst_walk_fn enter,
+	    inst_walk_fn leave, void *arg);
 
 int	inst_path_join(inst_ctx_t *ctx, char *out, size_t size,
 	    const char *dir, const char *name);

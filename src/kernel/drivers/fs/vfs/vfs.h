@@ -47,6 +47,13 @@ $define %type vfs_type_info_t as copied backend name and device requirement
 $define %func vfs_init as procedure with args void
 $define %func vfs_mount as function with args
 	const char *, const struct vfs_back_ops *
+$define %func vfs_mount_source as function with args const char *,
+	const char *, const char *, u64
+$define %func vfs_create_socket as function with args const char *
+$define %func vnode_append as function with args vnode_t *, const void *,
+	u64, u64 *
+$define %func vnode_resize as function with args vnode_t *, u64
+$define %func vnode_sync as function with args vnode_t *
 $define %func vfs_mount_named as function with args
 	const char *, const char *, u64
 $define %func vfs_umount as function with args const char *
@@ -75,6 +82,9 @@ $define %func vfs_mount_list as function with args
 	u32, vfs_mount_info_t *, u32, u32 *
 $define %func vfs_type_list as function with args
 	u32, vfs_type_info_t *, u32, u32 *
+$define %type vnode_request as the operation and operands of a vnode I/O
+$define %func vnode_read_committed as function with args vnode_t *, void *,
+	u64, u64
 $define %func vnode_read as function with args vnode_t *, void *, u64, u64
 $define %func vnode_write as function with args
 	vnode_t *, const void *, u64, u64
@@ -127,6 +137,7 @@ $space %export vfs_is_initialized
 #define VPIPE	4
 #define VLNK	5
 #define VSOCK	6
+#define VBLK	7
 
 #define VFS_NAME_MAX	256
 #define VFS_PATH_MAX	4096
@@ -134,6 +145,7 @@ $space %export vfs_is_initialized
 
 #define VNODE_F_DYNAMIC	0x00000001U
 #define VNODE_F_NOMMAP	0x00000002U
+#define VNODE_F_ATOMIC_WRITE	0x0004U
 
 #define	VFS_MNT_RDONLY		0x00000001ULL
 #define	VFS_MNT_NOSUID		0x00000002ULL
@@ -146,6 +158,7 @@ $space %export vfs_is_initialized
 #define	VFS_MNT_NODIRATIME	0x00000800ULL
 #define	VFS_MNT_RELATIME	0x00200000ULL
 #define	VFS_MNT_KUSR_ONLY	0x100000000ULL
+#define	VFS_MNT_PROCESS		0x200000000ULL
 
 #define	VFS_MNT_SUPPORTED	(VFS_MNT_RDONLY | VFS_MNT_NOSUID | \
 				    VFS_MNT_NODEV | VFS_MNT_NOEXEC | \
@@ -154,7 +167,7 @@ $space %export vfs_is_initialized
 				    VFS_MNT_NOATIME | \
 				    VFS_MNT_NODIRATIME | \
 				    VFS_MNT_RELATIME | \
-				    VFS_MNT_KUSR_ONLY)
+				    VFS_MNT_KUSR_ONLY | VFS_MNT_PROCESS)
 
 #define POSIX_S_IFMT	0xF000
 #define POSIX_S_IFREG	0x8000
@@ -234,6 +247,23 @@ typedef struct vfs_fsinfo {
 	u32	name_max, mount_id;
 } vfs_fsinfo_t;
 
+struct vfs_mount;
+struct disk;
+
+enum vnode_operation {
+	VNODE_READ, VNODE_WRITE, VNODE_APPEND, VNODE_RESIZE, VNODE_SYNC,
+	VNODE_STAT, VNODE_SETATTR, VNODE_LISTDIR, VNODE_READLINK,
+	VNODE_DIRECTORY_PATH
+};
+
+struct vnode_request {
+	void			*output;
+	const void		*input;
+	u32			*entries;
+	u64			offset, length;
+	enum vnode_operation	operation;
+};
+
 typedef struct vnode {
 	int		type;
 	int		refcount;
@@ -244,10 +274,11 @@ typedef struct vnode {
 	u32		gid;
 	u32		mount_id;
 	u32		flags;
+	struct vfs_mount *mount;
 	char		name[VFS_NAME_MAX];
 	void		*data;
-	u32		fs_entry_block;
-	u32		fs_entry_offset;
+	int		(*submit)(struct vnode *, void *,
+			    struct vnode_request *);
 	int		(*read_fn)(struct vnode *, void *, u64, u64);
 	int		(*write_fn)(struct vnode *, const void *, u64, u64);
 	int		(*stat_fn)(struct vnode *, posix_stat_t *);
@@ -264,6 +295,19 @@ typedef struct vnode {
 } vnode_t;
 
 struct vfs_back_ops;
+struct vfs_transaction;
+struct process;
+
+int		vfs_cleanup_process_mounts(const struct process *process);
+
+int		vfs_transaction_open(const char *path,
+		    struct vfs_transaction **out);
+int		vfs_transaction_complete(struct vfs_transaction *tx,
+		    int commit);
+void		vfs_transaction_destroy(struct vfs_transaction *tx);
+struct disk *vfs_root_disk(void);
+int		vfs_root_volatile(void);
+int		vfs_mount_requires_device(const char *fstype);
 
 void		vfs_init(void);
 int		vfs_is_initialized(void);
@@ -271,6 +315,8 @@ int		vfs_mount(const char *path,
 		    const struct vfs_back_ops *ops);
 int		vfs_mount_named(const char *path, const char *fstype,
 		    u64 flags);
+int		vfs_mount_source(struct disk *disk, const char *path,
+		    const char *fstype, u64 flags);
 int		vfs_umount(const char *path);
 int		vfs_unmount(const char *path);
 int		vfs_mount_can_exec(const char *path);
@@ -281,9 +327,16 @@ int
 vfs_type_list(u32 start, vfs_type_info_t *entries,
 	u32 maximum, u32 *count);
 int		vfs_resolve(const char *path, vnode_t **out);
+int		vfs_resolve_at(vnode_t *directory, const char *path,
+		    vnode_t **out, int follow);
 int		vfs_resolve_nofollow(const char *path, vnode_t **out);
 int		vfs_create_file(const char *path);
 int		vfs_mkdir(const char *path);
+int		vfs_create_socket(const char *path, u64 *inode, u32 *mount_id);
+int		vfs_create(const char *path, int type, const vfs_attr_t *attr,
+		    int nofollow);
+int		vfs_create_at(vnode_t *directory, const char *path, int type,
+		    const vfs_attr_t *attr, int nofollow);
 int		vfs_rmdir(const char *path);
 int		vfs_unlink(const char *path);
 int		vfs_rename(const char *oldpath, const char *newpath);
@@ -308,8 +361,14 @@ vnode_check_write(vnode_t *vn);
 int
 vnode_can_mmap(vnode_t *vn);
 int		vnode_read(vnode_t *vn, void *buf, u64 count, u64 offset);
+int		vnode_read_committed(vnode_t *vn, void *buf, u64 count,
+		    u64 offset);
 int		vnode_write(vnode_t *vn, const void *buf, u64 count,
 		    u64 offset);
+int		vnode_append(vnode_t *vn, const void *buf, u64 count,
+		    u64 *offset);
+int		vnode_resize(vnode_t *vn, u64 size);
+int		vnode_sync(vnode_t *vn);
 int		vnode_stat(vnode_t *vn, posix_stat_t *st);
 int		vnode_setattr(vnode_t *vn, const vfs_attr_t *attr);
 int		vnode_readdir(vnode_t *vn, u32 index, char *name,
