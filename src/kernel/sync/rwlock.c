@@ -41,6 +41,7 @@ $define %func rw_try_upgrade as function with args rw_t *
 $define %func rw_try_wlock as function with args rw_t *
 $define %func rw_downgrade as procedure with args rw_t *
 $define %func rw_wowned as function with args rw_t *
+$const LO_SLEEPQ_INTERLOCK as lock order level for rwlock sleep queue interlock
 
 */
 
@@ -73,7 +74,7 @@ rw_init(rw_t *rp, const char *name, u32 level)
 	rp->contested = 0;
 	rp->rchan = 0;
 	rp->wchan = 0;
-	spin_init(&rp->interlock, name, LO_INTERLOCK);
+	spin_init(&rp->interlock, name, LO_SLEEPQ_INTERLOCK);
 }
 
 void

@@ -93,6 +93,7 @@ $const LO_SCHED as lock order level of the scheduler lock
 $const LO_PROC as lock order level of the process table lock
 $const LO_EVENT as lock order level of the kqueue lock
 $const LO_BIO as lock order level of the block-layer wait interlock
+$const LO_SLEEPQ_INTERLOCK as sleep queue handoff level before thread lock
 $const LO_THREAD as lock order level of the thread table and thread state lock
 $const LO_HANDLE as lock order level of the entity handle table lock
 $const LO_ENTITY as lock order level of the entity store lock
@@ -107,7 +108,7 @@ $const LO_UMA_ZONE as lock order level of a single UMA zone lock
 $const LO_KMEM as lock order level of the kernel heap lock
 $const LO_VM_PAGE as lock order level of the physical page allocator lock
 $const LO_BOOTMEM as lock order level of the boot memory lock
-$const LO_INTERLOCK as lock order level of a sleep queue interlock
+$const LO_TIMEKEEPING as lock order level of the timekeeping lock
 $const SPIN_UNOWNED as owner value stored in an unheld spin mutex
 $const SPIN_INITIALIZER as static initializer for a spin mutex with name and level
 $const MTX_SPIN_TRIES as adaptive mutex spin budget before sleeping
@@ -154,6 +155,7 @@ $space %export sync_init, sync_configure
 #define	LO_PROC		40
 #define	LO_EVENT	48
 #define	LO_BIO		52
+#define	LO_SLEEPQ_INTERLOCK	54
 #define	LO_THREAD	56
 #define	LO_HANDLE	60
 #define	LO_ENTITY	64
@@ -169,7 +171,7 @@ $space %export sync_init, sync_configure
 #define	LO_UMA_ZONE	88
 #define	LO_VM_PAGE	96
 #define	LO_BOOTMEM	104
-#define	LO_INTERLOCK	4088
+#define	LO_TIMEKEEPING	4088
 #define	SPIN_UNOWNED	0xFFFFFFFFU
 #define	MTX_SPIN_TRIES	2048
 #define	SPIN_INITIALIZER(nm, lvl)	\

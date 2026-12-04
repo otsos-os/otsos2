@@ -46,7 +46,7 @@ volatile u64		time_uptime;
 static int		time_initialized;
 static s64		time_zone_offset;
 
-static spin_t		time_spin = SPIN_INITIALIZER("time", LO_INTERLOCK);
+static spin_t		time_spin = SPIN_INITIALIZER("time", LO_TIMEKEEPING);
 static u32		time_generation;
 
 #define	BINTIME_NS_SCALE	((~0ULL / NSEC_PER_SEC) + 1)

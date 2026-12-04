@@ -40,6 +40,7 @@ $define %func mtx_owned as function with args mtx_t *
 $define %func mtx_assert_owned as procedure with args mtx_t *, const char *
 $define %func mtx_owner_running as function with args mtx_t *
 
+$const LO_SLEEPQ_INTERLOCK as lock order level for mutex sleep queue interlock
 $const MTX_SPIN_TRIES as adaptive mutex spin budget before sleeping
 
 */
@@ -89,7 +90,7 @@ mtx_init(mtx_t *mp, const char *name, u32 level)
 	mp->name = name;
 	mp->contested = 0;
 	mp->slept = 0;
-	spin_init(&mp->interlock, name, LO_INTERLOCK);
+	spin_init(&mp->interlock, name, LO_SLEEPQ_INTERLOCK);
 }
 
 int
