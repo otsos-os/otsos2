@@ -26,63 +26,45 @@
 
 /* !DEFINES!
 
-$define %type int as 32 bit signed
-$define %type char as 8 bit signed
-$define %type size_t as native object size
-$define %type tui_rect_t as a rectangle of the terminal
-$define %type tui_key_t as one decoded key press
-$define %type inst_ctx_t as installer run state
-$define %type inst_section_t as one pane of the installer, its own module
-$define %type inst_ui_t as navigation state of the installer window
+$define %type enum inst_run_stage as ordered installation stages
+$define %type struct inst_job as progress and result shared with the worker
 
-$define %func inst_welcome as function with args void
-$define %func inst_sections as function with args int *
 $define %func inst_ui_run as function with args inst_ctx_t *
-$define %func inst_finish as function with args inst_ctx_t *
-$define %func inst_ui_error as procedure with args inst_ctx_t *, const char *
-$define %func inst_ui_wrap as function with args const char *, int, int, char *, size_t
+$define %func inst_run_start as function with args inst_ctx_t *,
+	struct inst_job **
+$define %func inst_stage_name as function with args int
 
 */
 
 /* !SPACE!
 
-$space %export inst_section_t, inst_ui_t
-$space %export inst_welcome, inst_sections, inst_ui_run, inst_finish
-$space %export inst_ui_error, inst_ui_wrap
+$space %export inst_ui_run, inst_run_start, inst_stage_name
+$space %export enum inst_run_stage, struct inst_job
 
 */
 
 #ifndef INSTALL_UI_H
 #define INSTALL_UI_H
 
-#include <tui.h>
-
 #include "inst.h"
 
-#define INST_ACT_NONE		0
-#define INST_ACT_LEAVE		1
-#define INST_ACT_NEXT		2
-#define INST_ACT_QUIT		3
-#define INST_ACT_FINISH		4
+enum inst_run_stage {
+	INST_RUN_PREPARE,
+	INST_RUN_PARTITION,
+	INST_RUN_FORMAT,
+	INST_RUN_COPY,
+	INST_RUN_BOOT,
+	INST_RUN_VERIFY,
+	INST_RUN_COUNT
+};
 
-typedef struct inst_section {
-	const char	*title;
-	void		(*summary)(inst_ctx_t *ctx, char *out, size_t size);
-	int		(*enter)(inst_ctx_t *ctx);
-	void		(*draw)(inst_ctx_t *ctx, const tui_rect_t *rect,
-			    int focused);
-	int		(*key)(inst_ctx_t *ctx, const tui_key_t *key);
-	int		(*ready)(inst_ctx_t *ctx);
-	const char	*(*blocked)(inst_ctx_t *ctx);
-} inst_section_t;
+struct inst_job {
+	char	error[INST_ERR_MAX];
+	int	stage, percent, finished;
+};
 
-
-int	inst_welcome(void);
-const inst_section_t	*inst_sections(int *count);
-int	inst_ui_run(inst_ctx_t *ctx);
-int	inst_finish(inst_ctx_t *ctx);
-void	inst_ui_error(inst_ctx_t *ctx, const char *what);
-int	inst_ui_wrap(const char *text, int width, int line, char *out,
-	    size_t size);
+int		inst_ui_run(inst_ctx_t *ctx);
+int		inst_run_start(inst_ctx_t *ctx, struct inst_job **out);
+const char	*inst_stage_name(int stage);
 
 #endif

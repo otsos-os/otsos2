@@ -78,13 +78,8 @@ inst_cand_describe(inst_cand_t *cand)
 	inst_size_label(size, sizeof(size), info->total_sectors,
 	    info->sector_size);
 
-	if (cand->usable != 0) {
-		(void)snprintf(cand->label, sizeof(cand->label), "%-12s %s",
-		    info->name, size);
-	} else {
-		(void)snprintf(cand->label, sizeof(cand->label),
-		    "%-12s %s  (%s)", info->name, size, cand->reason);
-	}
+	(void)snprintf(cand->label, sizeof(cand->label), "%s (%s)",
+	    info->name, size);
 }
 
 int

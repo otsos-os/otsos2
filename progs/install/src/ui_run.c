@@ -26,292 +26,146 @@
 
 /* !DEFINES!
 
-$define %type inst_step_t as one destructive stage with a name for the log
+$define %type struct inst_step as a stage label and its implementation
 
-$define %func inst_run as function with args inst_ctx_t *
-$define %func inst_sections as function with args int *
+$define %func inst_stage_name as function with args int
+$define %func inst_run_progress as procedure with args const char *, uint64_t,
+	uint64_t, void *
+$define %func inst_run as function with args inst_ctx_t *, struct inst_job *
+$define %func inst_run_start as function with args inst_ctx_t *,
+	struct inst_job **
 
 */
 
 /* !SPACE!
 
-$space %internal inst_step_t, inst_run_progress, inst_run_log
-$space %export inst_run, inst_sections
+$space %internal struct inst_step, inst_steps, inst_run_progress, inst_run
+$space %export inst_stage_name, inst_run_start
 
 */
 
-#include <stdarg.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
-#include <tui.h>
 
-#include "inst.h"
 #include "stage.h"
 #include "ui.h"
 
-#define INST_LOG_ROWS		16
+#define INST_SERVICE		"system.install"
+#define INST_STEP_PERCENT	(100 / (INST_RUN_COUNT - 1))
 
-typedef struct inst_step {
+struct inst_step {
 	const char	*name;
-	int		(*fn)(inst_ctx_t *ctx);
-	int		progress;
-} inst_step_t;
+	int		(*run)(inst_ctx_t *);
+};
 
-static tui_gauge_t	inst_run_bar;
-static int		inst_run_bar_open;
+static const struct inst_step inst_steps[INST_RUN_COUNT] = {
+	[INST_RUN_PREPARE] = { "Preparing the installation", NULL },
+	[INST_RUN_PARTITION] = { "Partitioning the disk", inst_partition },
+	[INST_RUN_FORMAT] = { "Creating filesystems", inst_format },
+	[INST_RUN_COPY] = { "Copying system files", NULL },
+	[INST_RUN_BOOT] = { "Installing boot code", inst_boot },
+	[INST_RUN_VERIFY] = { "Verifying the installed system", inst_verify },
+};
 
-static char		inst_log[INST_LOG_ROWS][TUI_LABEL_MAX];
-static int		inst_log_used;
-
-static void
-inst_run_log(const char *fmt, ...)
+const char *
+inst_stage_name(int stage)
 {
-	va_list	ap;
-	int	i;
-
-	if (inst_log_used == INST_LOG_ROWS) {
-		for (i = 1; i < INST_LOG_ROWS; i++)
-			memcpy(inst_log[i - 1], inst_log[i],
-			    sizeof(inst_log[0]));
-		inst_log_used--;
-	}
-	va_start(ap, fmt);
-	vsnprintf(inst_log[inst_log_used], sizeof(inst_log[0]), fmt, ap);
-	va_end(ap);
-	inst_log_used++;
+	return (inst_steps[stage].name);
 }
-
-static void
-inst_run_paint(inst_ctx_t *ctx, const char *stage)
-{
-	const tui_theme_t	*theme;
-	tui_rect_t		body;
-	tui_win_t		win;
-	char			line[TUI_LABEL_MAX];
-	int			i;
-
-	theme = tui_theme();
-	tui_screen_begin("otsos installer", stage);
-	tui_screen_body(&body);
-
-
-	tui_win_at(&win, "Installing", &body);
-	tui_win_draw(&win);
-
-	tui_move(win.body.row, win.body.col);
-	snprintf(line, sizeof(line), " Installing onto %s",
-	    ctx->target.disk.info.name);
-	tui_attr_bold(theme->title_fg, theme->win_bg);
-	tui_field(line, win.body.width);
-	tui_attr(theme->text_fg, theme->win_bg);
-
-	for (i = 0; i < inst_log_used && i + 2 < win.body.height; i++) {
-		tui_move(win.body.row + 2 + i, win.body.col);
-		snprintf(line, sizeof(line), " %s", inst_log[i]);
-		tui_field(line, win.body.width);
-	}
-	tui_attr_reset();
-	tui_cursor(0);
-	tui_flush();
-}
-
 
 static void
 inst_run_progress(const char *label, uint64_t done, uint64_t total, void *arg)
 {
-	(void)arg;
+	struct inst_job	*job;
+	int		percent;
 
-	if (!inst_run_bar_open) {
-		tui_gauge_open(&inst_run_bar, "Copying the system",
-		    (unsigned long)total);
-		inst_run_bar_open = 1;
-	}
-	tui_gauge_step(&inst_run_bar, (unsigned long)done, label);
-}
-
-
-static int
-inst_run(inst_ctx_t *ctx)
-{
-	static const inst_step_t	steps[] = {
-		{ "Partitioning",	inst_partition,	0 },
-		{ "Creating filesystems", inst_format,	0 },
-		{ "Copying files",	NULL,		1 },
-		{ "Installing boot code", inst_boot,	0 },
-		{ "Verifying",		inst_verify,	0 },
-	};
-	const inst_step_t		*step;
-	int				count;
-	int				ret;
-	int				i;
-
-	inst_log_used = 0;
-	count = (int)(sizeof(steps) / sizeof(steps[0]));
-
-	for (i = 0; i < count; i++) {
-		step = &steps[i];
-		inst_run_log("%-24s ...", step->name);
-		inst_run_paint(ctx, step->name);
-
-		if (step->progress) {
-			inst_run_bar_open = 0;
-			ret = inst_copy(ctx, inst_run_progress, ctx);
-			if (inst_run_bar_open) {
-				tui_gauge_close(&inst_run_bar);
-				inst_run_bar_open = 0;
-			}
+	(void)label;
+	job = arg;
+	percent = INST_STEP_PERCENT * (INST_RUN_COPY - 1);
+	if (total != 0) {
+		if (done >= total) {
+			percent += INST_STEP_PERCENT;
 		} else {
-			ret = step->fn(ctx);
+			percent += (int)((double)done * INST_STEP_PERCENT /
+			    (double)total);
 		}
-
-		inst_log_used--;
-		if (ret != 0) {
-			inst_run_log("%-24s failed", step->name);
-			inst_run_paint(ctx, "failed");
-			inst_ui_error(ctx, step->name);
-			return (-1);
-		}
-		if (step->progress)
-			inst_run_log("%-24s %d files", step->name,
-			    ctx->copied);
-		else
-			inst_run_log("%-24s done", step->name);
-		inst_run_paint(ctx, step->name);
 	}
-	return (0);
-}
-
-
-static void
-inst_install_draw(inst_ctx_t *ctx, const tui_rect_t *rect, int focused)
-{
-	static const char	idle[] = "Nothing has been written yet. "
-	    "Press Enter to start the installation; it asks once more, naming "
-	    "the disk, before anything is written.";
-	const tui_theme_t	*theme;
-	char			line[TUI_TEXT_MAX];
-	tui_rect_t		text;
-	int			i;
-
-	(void)ctx;
-	(void)focused;
-	theme = tui_theme();
-
-	tui_move(rect->row, rect->col);
-	tui_attr_bold(theme->title_fg, theme->win_bg);
-	tui_field(" Install", rect->width);
-	tui_attr(theme->text_fg, theme->win_bg);
-
-	if (inst_log_used == 0) {
-		text = *rect;
-		text.row = rect->row + 2;
-		text.col = rect->col + 1;
-		text.width = rect->width - 2;
-		text.height = rect->height - 2;
-		if (text.width > 0 && text.height > 0) {
-			(void)tui_text_draw(&text, idle, 0);
-		}
-		tui_attr_reset();
-		return;
-	}
-
-	for (i = 0; i < inst_log_used && i + 2 < rect->height; i++) {
-		tui_move(rect->row + 2 + i, rect->col);
-		snprintf(line, sizeof(line), " %s", inst_log[i]);
-		tui_field(line, rect->width);
-	}
-	tui_attr_reset();
+	__atomic_store_n(&job->percent, percent, __ATOMIC_RELAXED);
 }
 
 static int
-inst_install_key(inst_ctx_t *ctx, const tui_key_t *key)
+inst_run(inst_ctx_t *ctx, struct inst_job *job)
 {
-	char	text[TUI_TEXT_MAX];
+	int	lock, stage, ret;
 
-	switch (key->code) {
-	case TUI_KEY_ENTER:
-	case TUI_KEY_KP_ENTER:
-		if (ctx->boot_done) {
-			return (INST_ACT_FINISH);
+	inst_error_clear(ctx);
+	/* The worker owns the reservation until its process exits. */
+	lock = ipcCreate(INST_SERVICE, IPC_OPEN_EXCLUSIVE, 0600);
+	ret = 0;
+	if (lock < 0) {
+		if (errno == EEXIST) {
+			inst_fail(ctx, "Another installation is in progress.");
+		} else {
+			inst_fail(ctx, "Cannot reserve the installer: %s",
+			    strerror(errno));
 		}
-		snprintf(text, sizeof(text),
-		    "Erase %s and install otsos onto it?\n"
-		    "\n"
-		    "Every partition and every file on that disk is lost.",
-		    ctx->target.disk.info.name);
-		if (tui_yesno("Install", text, 0) != TUI_OK)
-			return (INST_ACT_NONE);
-		if (inst_run(ctx) != 0)
-			return (INST_ACT_NONE);
-		return (INST_ACT_FINISH);
-	default:
-		break;
+		ret = -1;
 	}
-	return (INST_ACT_NONE);
-}
 
-
-static int
-inst_install_ready(inst_ctx_t *ctx)
-{
-	return (ctx->boot_done);
-}
-
-static const char *
-inst_install_blocked(inst_ctx_t *ctx)
-{
-	(void)ctx;
-	return ("press Enter to start the installation");
-}
-
-static void
-inst_install_summary(inst_ctx_t *ctx, char *out, size_t size)
-{
-	if (ctx->boot_done)
-		snprintf(out, size, "%s", "installed");
-	else
-		out[0] = '\0';
-}
-
-static const inst_section_t	inst_sec_install = {
-	.title		= "Install",
-	.summary	= inst_install_summary,
-	.enter		= NULL,
-	.draw		= inst_install_draw,
-	.key		= inst_install_key,
-	.ready		= inst_install_ready,
-	.blocked	= inst_install_blocked,
-};
-
-extern const inst_section_t	inst_sec_disk;
-extern const inst_section_t	inst_sec_layout;
-extern const inst_section_t	inst_sec_boot;
-extern const inst_section_t	inst_sec_confirm;
-
-
-const inst_section_t *
-inst_sections(int *count)
-{
-	static const inst_section_t	*const table[] = {
-		&inst_sec_disk,
-		&inst_sec_layout,
-		&inst_sec_boot,
-		&inst_sec_confirm,
-		&inst_sec_install,
-	};
-	static inst_section_t		flat[sizeof(table) / sizeof(table[0])];
-	static int			built;
-	int				n;
-	int				i;
-
-	n = (int)(sizeof(table) / sizeof(table[0]));
-
-	if (!built) {
-		for (i = 0; i < n; i++)
-			flat[i] = *table[i];
-		built = 1;
+	for (stage = INST_RUN_PARTITION; ret == 0 && stage < INST_RUN_COUNT;
+	    stage++) {
+		__atomic_store_n(&job->stage, stage, __ATOMIC_RELAXED);
+		if (stage == INST_RUN_COPY) {
+			ret = inst_copy(ctx, inst_run_progress, job);
+		} else {
+			ret = inst_steps[stage].run(ctx);
+		}
+		if (ret == 0) {
+			__atomic_store_n(&job->percent,
+			    stage * INST_STEP_PERCENT,
+			    __ATOMIC_RELAXED);
+		}
 	}
-	if (count != NULL)
-		*count = n;
-	return (flat);
+
+	if (ret != 0) {
+		snprintf(job->error, sizeof(job->error), "%s", inst_error(ctx));
+	}
+	__atomic_store_n(&job->finished, 1, __ATOMIC_RELEASE);
+	return (ret);
+}
+
+int
+inst_run_start(inst_ctx_t *ctx, struct inst_job **out)
+{
+	struct mem_map_args	args;
+	struct inst_job		*job;
+	int			pid;
+
+	*out = NULL;
+	memset(&args, 0, sizeof(args));
+	args.length = sizeof(*job);
+	args.prot = API_MAP_READ | API_MAP_WRITE;
+	args.flags = API_MAP_ANON | API_MAP_SHARED;
+	job = memMap(&args);
+	if (job == NULL) {
+		inst_fail(ctx, "Cannot allocate installation progress: %s",
+		    strerror(errno));
+		return (-1);
+	}
+	memset(job, 0, sizeof(*job));
+
+	/* Give the worker its own native libc heap and errno. */
+	pid = procCopy();
+	if (pid == 0) {
+		procExit(inst_run(ctx, job) == 0 ? 0 : 1);
+	}
+	if (pid < 0) {
+		inst_fail(ctx, "Cannot start the installer: %s",
+		    strerror(errno));
+		(void)memUnmap(job, sizeof(*job));
+		return (-1);
+	}
+	*out = job;
+	return (pid);
 }

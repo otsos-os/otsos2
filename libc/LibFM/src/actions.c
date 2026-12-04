@@ -116,8 +116,8 @@ fm_action_open(fm_app_t *app, int index)
 	}
 	/*
 	 * A regular file goes to whatever the registry associates with its
-	 * extension: the file manager itself has no list of formats, its
-	 * formats and their programs both live in the hive.
+	 * extension; when no association matches, try launching the file
+	 * itself as a program before reporting that no association exists.
 	 */
 	if (fm_assoc_launch(app, full, entry->name) == 0) {
 		fm_status_set(app, "Opening %s", entry->name);

@@ -82,4 +82,14 @@ hive desktop @access(read=user, add=user, edit=user) {
 		u32 Order = 6
 		u32 Abi = 1
 	}
+
+	key programs.install {
+		string Name = "Install otsos"
+		string Path = "/usr/bin/install"
+		string Ico = "/usr/icons/programs/install.svg"
+		string Arguments = ""
+		bool Enabled = true
+		u32 Order = 7
+		u32 Abi = 1
+	}
 }

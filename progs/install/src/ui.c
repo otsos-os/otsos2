@@ -26,485 +26,540 @@
 
 /* !DEFINES!
 
-$define %type int as console read status and installer action
-$define %type inst_win_t as the window's own navigation state
+$define %type enum inst_page as the wizard's current page
+$define %type struct inst_ui as window, job and XML binding data
 
-$define %func inst_ui_wrap as function with args const char *text, int width,
-	int line, char *out, size_t size
-$define %func inst_ui_error as procedure with args inst_ctx_t *ctx, const char
-	*what
-$define %func inst_welcome as function with args void
-$define %func inst_nav_width as function with args void
-$define %func inst_win_layout as procedure with args tui_win_t *nav, tui_win_t
-	*pane
-$define %func inst_nav_row as procedure with args int index, int width, int
-	selected, void *arg
-$define %func inst_button_draw as procedure with args inst_win_t *win, const
-	tui_win_t *pane
-$define %func inst_win_draw as procedure with args inst_win_t *win
-$define %func inst_win_enter as function with args inst_win_t *win, int index
-$define %func inst_win_next as function with args inst_win_t *win
-$define %func inst_ui_run as function with args inst_ctx_t *ctx
-$define %func inst_finish as function with args inst_ctx_t *ctx
+$define %func inst_status as procedure with args struct inst_ui *, const char *
+$define %func inst_show as procedure with args struct inst_ui *, enum inst_page
+$define %func inst_disk_changed as procedure with args libg_elem_t *, void *
+$define %func inst_rescan as procedure with args libg_elem_t *, void *
+$define %func inst_options as procedure with args libg_elem_t *, void *
+$define %func inst_review as procedure with args struct inst_ui *
+$define %func inst_install as procedure with args libg_elem_t *, void *
+$define %func inst_next as procedure with args libg_elem_t *, void *
+$define %func inst_back as procedure with args libg_elem_t *, void *
+$define %func inst_close as procedure with args libg_elem_t *, void *
+$define %func inst_tick as procedure with args libg_window_t *, uint64_t, void *
+$define %func inst_bind as function with args struct inst_ui *, libg_binding_t *
+$define %func inst_ui_run as function with args inst_ctx_t *
 
 */
 
 /* !SPACE!
 
-$space %export inst_ui_wrap
-$space %export inst_ui_error
-$space %export inst_welcome
-$space %internal inst_nav_width
-$space %internal inst_win_layout
-$space %internal inst_nav_row
-$space %internal inst_button_draw
-$space %internal inst_win_draw
-$space %internal inst_win_enter
-$space %internal inst_win_next
+$space %internal enum inst_page, struct inst_ui
+$space %internal inst_status, inst_show, inst_disk_changed, inst_rescan
+$space %internal inst_options, inst_review, inst_install, inst_next
+$space %internal inst_back, inst_close
+$space %internal inst_tick, inst_fields, inst_bind
 $space %export inst_ui_run
-$space %export inst_finish
-$space %internal inst_win_t
 
 */
 
-#include <native.h>
+#include <libg.h>
+#include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-#include <tui.h>
 
-#include "inst.h"
+#include "stage.h"
 #include "ui.h"
 
-#define INST_NAV_NUM		30
-#define INST_NAV_DEN		100
-#define INST_NAV_MIN		24
-#define INST_NAV_MAX		36
-#define INST_NAV_SUMMARY	30
+#define INST_XML		"/usr/share/install/install.xml"
+#define INST_MIB		(1024ULL * 1024ULL)
+/* The FAT32 formatter needs room for its tables and 65525 data clusters. */
+#define INST_ESP_MIN_MIB	33
+#define INST_ESP_MAX_MIB	1024
+#define INST_STATUS_COLUMNS	48
 
-#define INST_TITLE		"otsos installer"
+enum inst_page {
+	INST_PAGE_DISK,
+	INST_PAGE_OPTIONS,
+	INST_PAGE_REVIEW,
+	INST_PAGE_PROGRESS,
+	INST_PAGE_DONE,
+	INST_PAGE_FAILED,
+	INST_PAGE_UNAVAILABLE,
+};
 
-#define INST_FOCUS_NAV		0
-#define INST_FOCUS_PANE		1
-
-typedef struct inst_win {
-	tui_win_t		nav_win;
-	tui_win_t		pane_win;
-	tui_list_t		nav;
-	const inst_section_t	*sec;
+struct inst_ui {
+	libg_list_row_t		disk_rows[INST_CANDS_MAX];
+	libg_list_row_t		tree_rows[INST_TREES_MAX];
+	libg_list_model_t	disks, trees;
+	char			disk_info[LDISK_PATH_MAX + INST_LABEL_MAX];
+	char			status[INST_ERR_MAX];
+	char			disk_label[INST_LABEL_MAX];
+	char			root_size[INST_LABEL_MAX];
+	char			layout[INST_LABEL_MAX];
+	char			boot[INST_LABEL_MAX];
+	char			payload[INST_LABEL_MAX];
+	char			result[INST_LABEL_MAX];
+	char			heading[48], next_text[32], close_text[16];
+	char			stage[48], esp_size[5];
 	inst_ctx_t		*ctx;
-	int			count;
-	int			focus;
-	int			cur;
-} inst_win_t;
+	libg_window_t		*window;
+	struct inst_job		*job;
+	uint64_t		root_bytes;
+	enum inst_page		page;
+	int			worker, result_code;
+	int32_t			disk_index, percent;
+	int32_t			have_bios, have_uefi, want_bios, want_uefi;
+	int32_t			disk_page, options_page, review_page;
+	int32_t			progress_page, result_page, show_status;
+	int32_t			show_buttons, show_back, show_next, can_next;
+	int32_t			can_install;
+};
 
-int
-inst_ui_wrap(const char *text, int width, int line, char *out, size_t size)
+static void
+inst_status(struct inst_ui *ui, const char *message)
 {
-	size_t		start;
-	size_t		len;
-	size_t		take;
-	size_t		brk;
-	size_t		i;
-	int		at;
+	size_t	i, line, space;
 
-	if (out == NULL || size == 0) {
-		return (0);
+	snprintf(ui->status, sizeof(ui->status), "%s", message);
+	line = space = 0;
+	for (i = 0; ui->status[i] != '\0'; i++) {
+		if (ui->status[i] == '\n') {
+			line = i + 1;
+		} else if (ui->status[i] == ' ') {
+			space = i;
+		}
+		if (i >= line + INST_STATUS_COLUMNS && space > line) {
+			ui->status[space] = '\n';
+			line = space + 1;
+		}
 	}
-	out[0] = '\0';
-	if (text == NULL || width <= 0 || line < 0) {
-		return (0);
-	}
-
-	len = strlen(text);
-	start = 0;
-	at = 0;
-	while (start <= len) {
-		while (start < len && text[start] == ' ') {
-			start++;
-		}
-		if (start >= len) {
-			return (0);
-		}
-
-		take = len - start;
-		if (take > (size_t)width) {
-
-			brk = 0;
-			for (i = 0; i <= (size_t)width; i++) {
-				if (text[start + i] == ' ') {
-					brk = i;
-				}
-			}
-
-			take = (brk > 0) ? brk : (size_t)width;
-		}
-
-		if (at == line) {
-			if (take >= size) {
-				take = size - 1;
-			}
-			memcpy(out, text + start, take);
-			out[take] = '\0';
-			return (1);
-		}
-		at++;
-		start += take;
-	}
-	return (0);
+	ui->show_status = ui->status[0] != '\0';
 }
 
-void
-inst_ui_error(inst_ctx_t *ctx, const char *what)
+static void
+inst_show(struct inst_ui *ui, enum inst_page page)
 {
-	const char	*msg;
+	static const struct {
+		const char	*heading, *next;
+	} pages[] = {
+		[INST_PAGE_DISK] = { "Choose a disk", "Continue" },
+		[INST_PAGE_OPTIONS] = { "Installation options", "Review" },
+		[INST_PAGE_REVIEW] = { "Review installation", "" },
+		[INST_PAGE_PROGRESS] = { "Installing otsos", "" },
+		[INST_PAGE_DONE] = { "Installation complete", "Reboot" },
+		[INST_PAGE_FAILED] = { "Installation failed", "Start over" },
+		[INST_PAGE_UNAVAILABLE] = { "Installer unavailable", "" },
+	};
 
-	msg = inst_error(ctx);
-	if (msg == NULL || msg[0] == '\0') {
-		msg = "the operation failed without reporting a reason";
+	ui->page = page;
+	ui->disk_page = page == INST_PAGE_DISK;
+	ui->options_page = page == INST_PAGE_OPTIONS;
+	ui->review_page = page == INST_PAGE_REVIEW;
+	ui->progress_page = page == INST_PAGE_PROGRESS;
+	ui->result_page = page >= INST_PAGE_DONE;
+	ui->show_buttons = !ui->progress_page;
+	ui->show_back = ui->options_page || ui->review_page;
+	ui->show_next = pages[page].next[0] != '\0';
+	ui->can_next = ui->show_next;
+	ui->can_install = 0;
+	snprintf(ui->heading, sizeof(ui->heading), "%s", pages[page].heading);
+	snprintf(ui->next_text, sizeof(ui->next_text), "%s", pages[page].next);
+	snprintf(ui->close_text, sizeof(ui->close_text), "%s",
+	    ui->result_page ? "Close" : "Cancel");
+	inst_status(ui, "");
+}
+
+static void
+inst_disk_changed(libg_elem_t *elem, void *userdata)
+{
+	struct inst_ui		*ui;
+	inst_ctx_t		*ctx;
+	const inst_cand_t	*cand;
+
+	(void)elem;
+	ui = userdata;
+	ctx = ui->ctx;
+	ctx->selected = -1;
+	ui->can_next = 0;
+	ui->disk_info[0] = '\0';
+	if (ui->disk_index < 0 || ui->disk_index >= ctx->cand_count) {
+		return;
 	}
-	tui_msgbox(what, msg);
+	cand = &ctx->cands[ui->disk_index];
+	snprintf(ui->disk_info, sizeof(ui->disk_info),
+	    "%s\n%llu sectors of %u bytes", cand->entry.path,
+	    (unsigned long long)cand->entry.info.total_sectors,
+	    cand->entry.info.sector_size);
+	inst_status(ui, cand->usable ? "" : cand->reason);
+	if (cand->usable) {
+		ctx->selected = ui->disk_index;
+		ui->can_next = 1;
+		snprintf(ui->disk_label, sizeof(ui->disk_label), "%s",
+		    cand->label);
+	}
+}
 
+static void
+inst_rescan(libg_elem_t *elem, void *userdata)
+{
+	struct inst_ui		*ui;
+	inst_ctx_t		*ctx;
+	const inst_cand_t	*cand;
+	int			ret, i;
+
+	(void)elem;
+	ui = userdata;
+	ctx = ui->ctx;
+	inst_show(ui, INST_PAGE_DISK);
 	inst_error_clear(ctx);
-}
-
-int
-inst_welcome(void)
-{
-	static const char *const	labels[] = {"Return", "Continue"};
-	int				pick;
-
-	tui_backdrop(INST_TITLE);
-	pick = tui_buttonbox("Welcome to installer",
-		"This will install otsos onto a disk of this machine. "
-		"The disk you choose is erased in full.\n"
-		"\n"
-		"please choose",
-		labels, 2, 1);
-	return (pick == 1);
-}
-
-static int
-inst_nav_width(void)
-{
-	int	w;
-
-	w = (tui_cols() * INST_NAV_NUM) / INST_NAV_DEN;
-	if (w < INST_NAV_MIN) {
-		w = INST_NAV_MIN;
+	ret = inst_scan(ctx);
+	for (i = 0; i < ctx->cand_count; i++) {
+		cand = &ctx->cands[i];
+		ui->disk_rows[i].text = cand->label;
+		ui->disk_rows[i].detail =
+		    cand->usable ? cand->entry.info.model : cand->reason;
 	}
-	if (w > INST_NAV_MAX) {
-		w = INST_NAV_MAX;
+	ui->disks.count = (size_t)ctx->cand_count;
+	ui->disks.revision++;
+	ui->disk_index = -1;
+	inst_disk_changed(NULL, ui);
+	if (ret != 0) {
+		inst_status(ui, inst_error(ctx));
 	}
-	return (w);
 }
 
 static void
-inst_win_layout(tui_win_t *nav, tui_win_t *pane)
+inst_options(libg_elem_t *elem, void *userdata)
 {
-	tui_rect_t	body;
-	tui_rect_t	frame;
-	int		w;
+	char			size[48];
+	struct inst_ui		*ui;
+	inst_ctx_t		*ctx;
+	const ldisk_info_t	*disk;
+	char			*end;
+	uint64_t		used, root;
+	unsigned long		mib;
 
-	tui_screen_body(&body);
-	w = inst_nav_width();
-	if (w > body.width - 4) {
-		w = body.width - 4;
+	(void)elem;
+	ui = userdata;
+	ctx = ui->ctx;
+	disk = &ctx->cands[ctx->selected].entry.info;
+	mib = strtoul(ui->esp_size, &end, 10);
+	ui->can_next = 0;
+	ui->root_size[0] = '\0';
+	if (end == ui->esp_size || *end != '\0' || mib < INST_ESP_MIN_MIB ||
+	    mib > INST_ESP_MAX_MIB) {
+		inst_status(ui, "Enter a whole number from 33 to 1024 MiB.");
+		return;
 	}
-	if (w < 3) {
-		w = 3;
+	ctx->esp_bytes = mib * INST_MIB;
+	used = inst_sectors(INST_BIOS_BYTES, disk->sector_size) +
+	    inst_sectors(ctx->esp_bytes, disk->sector_size);
+	if (disk->total_sectors <= used) {
+		inst_status(ui, "The disk is too small for this layout.");
+		return;
 	}
+	root = disk->total_sectors - used;
+	ui->root_bytes = inst_bytes(root, disk->sector_size);
+	inst_size_label(size, sizeof(size), root, disk->sector_size);
+	snprintf(ui->root_size, sizeof(ui->root_size),
+	    "About %s for the system partition (NSFS)", size);
 
-	frame.row = body.row;
-	frame.col = body.col;
-	frame.width = w;
-	frame.height = body.height;
-	tui_win_at(nav, "Sections", &frame);
-
-	frame.col = body.col + w - 1;
-	frame.width = body.width - w + 1;
-	if (frame.width < 3) {
-		frame.width = 3;
+	ctx->want_bios = ui->have_bios && ui->want_bios;
+	ctx->want_uefi = ui->have_uefi && ui->want_uefi;
+	if (!ui->have_bios && !ui->have_uefi) {
+		inst_status(ui, "This build has no boot components.");
+	} else if (!ctx->want_bios && !ctx->want_uefi) {
+		inst_status(ui, "Select at least one boot method.");
+	} else {
+		ui->can_next = 1;
+		inst_status(ui, "");
 	}
-	tui_win_at(pane, "", &frame);
 }
 
 static void
-inst_nav_row(int index, int width, int selected, void *arg)
+inst_review(struct inst_ui *ui)
 {
-	inst_win_t	*win = arg;
-	char		line[TUI_LABEL_MAX];
-	char		sum[TUI_LABEL_MAX];
-	const char	*mark;
+	char		size[48];
+	inst_ctx_t	*ctx;
+	const char	*boot;
+	uint64_t	total;
 
-	(void)selected;
-	if (index < 0 || index >= win->count) {
-		tui_pad(' ', width);
+	ctx = ui->ctx;
+	inst_show(ui, INST_PAGE_REVIEW);
+	snprintf(ui->layout, sizeof(ui->layout),
+	    "%llu MiB for the EFI partition",
+	    (unsigned long long)(ctx->esp_bytes / INST_MIB));
+	boot = "Legacy BIOS";
+	if (ctx->want_uefi) {
+		boot = ctx->want_bios ? "UEFI and legacy BIOS" : "UEFI";
+	}
+	snprintf(ui->boot, sizeof(ui->boot), "Boot with %s", boot);
+	ui->payload[0] = '\0';
+	inst_error_clear(ctx);
+	if (inst_copy_total(ctx, &total) != 0) {
+		inst_status(ui, inst_error(ctx));
+		return;
+	}
+	inst_size_label(size, sizeof(size), total, 1);
+	snprintf(ui->payload, sizeof(ui->payload), "%s of system files to copy",
+	    size);
+	if (total >= ui->root_bytes) {
+		inst_status(ui, "The system files will not fit on this disk.");
+		return;
+	}
+	ui->can_install = 1;
+}
+
+static void
+inst_install(libg_elem_t *elem, void *userdata)
+{
+	struct inst_ui	*ui;
+
+	(void)elem;
+	ui = userdata;
+	if (ui->page != INST_PAGE_REVIEW || !ui->can_install) {
+		return;
+	}
+	ui->worker = inst_run_start(ui->ctx, &ui->job);
+	if (ui->worker < 0) {
+		inst_status(ui, inst_error(ui->ctx));
+		return;
+	}
+	ui->percent = 0;
+	snprintf(ui->stage, sizeof(ui->stage), "%s",
+	    inst_stage_name(INST_RUN_PREPARE));
+	inst_show(ui, INST_PAGE_PROGRESS);
+}
+
+static void
+inst_next(libg_elem_t *elem, void *userdata)
+{
+	struct inst_ui	*ui;
+
+	(void)elem;
+	ui = userdata;
+	if (!ui->can_next) {
+		return;
+	}
+	switch (ui->page) {
+	case INST_PAGE_DISK:
+		inst_show(ui, INST_PAGE_OPTIONS);
+		inst_options(NULL, ui);
+		break;
+	case INST_PAGE_OPTIONS:
+		inst_review(ui);
+		break;
+	case INST_PAGE_DONE:
+		if (powerState(API_POWER_STATE_REBOOT) != 0) {
+			inst_status(ui, "Could not reboot. Restart manually.");
+		}
+		break;
+	case INST_PAGE_FAILED:
+		inst_rescan(NULL, ui);
+		break;
+	default:
+		break;
+	}
+}
+
+static void
+inst_back(libg_elem_t *elem, void *userdata)
+{
+	struct inst_ui	*ui;
+
+	(void)elem;
+	ui = userdata;
+	if (ui->page == INST_PAGE_REVIEW) {
+		inst_show(ui, INST_PAGE_OPTIONS);
+		inst_options(NULL, ui);
+	} else if (ui->page == INST_PAGE_OPTIONS) {
+		inst_show(ui, INST_PAGE_DISK);
+		inst_disk_changed(NULL, ui);
+	}
+}
+
+static void
+inst_close(libg_elem_t *elem, void *userdata)
+{
+	struct inst_ui	*ui;
+
+	(void)elem;
+	ui = userdata;
+	libgWindowStop(ui->window);
+}
+
+static void
+inst_tick(libg_window_t *window, uint64_t now, void *userdata)
+{
+	struct inst_ui	*ui;
+	struct inst_job	*job;
+	int		status, stage, finished;
+
+	(void)window;
+	(void)now;
+	ui = userdata;
+	job = ui->job;
+	if (job == NULL) {
+		return;
+	}
+	stage = __atomic_load_n(&job->stage, __ATOMIC_RELAXED);
+	if (procTryWait(&status) <= 0) {
+		ui->percent = __atomic_load_n(&job->percent, __ATOMIC_RELAXED);
+		snprintf(ui->stage, sizeof(ui->stage), "%s",
+		    inst_stage_name(stage));
 		return;
 	}
 
-	mark = " ";
-	if (win->sec[index].ready != NULL &&
-		win->sec[index].ready(win->ctx) != 0) {
-		mark = "*";
-	}
-
-	sum[0] = '\0';
-	if (win->sec[index].summary != NULL) {
-		win->sec[index].summary(win->ctx, sum, sizeof(sum));
-	}
-
-	if (sum[0] != '\0' && width >= INST_NAV_SUMMARY) {
-		snprintf(line, sizeof(line), " %s %s: %s", mark,
-			win->sec[index].title, sum);
+	finished = __atomic_load_n(&job->finished, __ATOMIC_ACQUIRE);
+	ui->result_code = status != 0 || !finished;
+	if (ui->result_code == 0) {
+		inst_show(ui, INST_PAGE_DONE);
+		snprintf(ui->result, sizeof(ui->result),
+		    "otsos is ready to boot from %s.",
+		    ui->ctx->cands[ui->ctx->selected].entry.info.name);
 	} else {
-		snprintf(line, sizeof(line), " %s %s", mark,
-			win->sec[index].title);
+		inst_show(ui, INST_PAGE_FAILED);
+		stage = __atomic_load_n(&job->stage, __ATOMIC_RELAXED);
+		snprintf(ui->result, sizeof(ui->result), "%s",
+		    stage >= INST_RUN_PARTITION ?
+		    "The disk may contain an incomplete installation." : "");
+		inst_status(ui, finished && job->error[0] != '\0' ? job->error :
+		    "The installation worker stopped unexpectedly.");
 	}
-	tui_field(line, width);
+	(void)memUnmap(job, sizeof(*job));
+	ui->job = NULL;
+	ui->worker = 0;
 }
 
-static void
-inst_button_draw(inst_win_t *win, const tui_win_t *pane)
-{
-	const inst_section_t	*sec;
-	const tui_theme_t	*theme;
-	char			label[TUI_LABEL_MAX];
-	const char		*why;
-	int			ready;
-	int			row;
-	int			len;
-	int			left;
+#define INST_BIND(name, field, kind) \
+	{ name, offsetof(struct inst_ui, field), \
+	    sizeof(((struct inst_ui *)0)->field), kind }
 
-	sec = &win->sec[win->cur];
-	theme = tui_theme();
-	ready = (sec->ready == NULL) || (sec->ready(win->ctx) != 0);
-
-	row = pane->frame.row + pane->frame.height - 1;
-	len = snprintf(label, sizeof(label), "  %s  ",
-		(win->cur + 1 < win->count) ? "Continue" : "Install");
-	if (len < 0 || len + 4 > pane->frame.width) {
-		return;
-	}
-
-	tui_move(row, pane->frame.col + 2);
-	if (!ready) {
-		tui_attr(theme->dim_fg, theme->win_bg);
-	} else if (win->focus == INST_FOCUS_PANE) {
-		tui_attr_bold(theme->button_focus_fg, theme->button_focus_bg);
-	} else {
-		tui_attr(theme->button_fg, theme->button_bg);
-	}
-	tui_put(label);
-	tui_attr(theme->border_fg, theme->win_bg);
-
-	if (!ready && sec->blocked != NULL) {
-		why = sec->blocked(win->ctx);
-		left = pane->frame.width - len - 6;
-		if (why != NULL && why[0] != '\0' && left > 0) {
-			tui_attr(theme->dim_fg, theme->win_bg);
-			tui_put(" ");
-			tui_field(why, left);
-		}
-	}
-	tui_attr_reset();
-}
-
-static void
-inst_win_draw(inst_win_t *win)
-{
-	tui_rect_t	inner;
-
-	inst_win_layout(&win->nav_win, &win->pane_win);
-	(void)snprintf(win->pane_win.title, sizeof(win->pane_win.title), "%s",
-		win->sec[win->cur].title);
-
-	tui_screen_begin(INST_TITLE,
-		(win->focus == INST_FOCUS_NAV)
-			? "Up/Down select   Right/Enter open   Esc abort"
-			: "Left back to sections   Tab continue   Esc abort");
-
-	tui_win_draw(&win->pane_win);
-	tui_win_draw(&win->nav_win);
-
-	win->nav.rect = win->nav_win.body;
-	tui_list_draw(&win->nav, inst_nav_row, win,
-		win->focus == INST_FOCUS_NAV);
-
-	inner = win->pane_win.body;
-	if (win->sec[win->cur].draw != NULL) {
-		win->sec[win->cur].draw(win->ctx, &inner,
-			win->focus == INST_FOCUS_PANE);
-	}
-
-	inst_button_draw(win, &win->pane_win);
-	tui_attr_reset();
-	tui_cursor(0);
-	tui_flush();
-}
+static const struct {
+	const char	*name;
+	size_t		offset, capacity;
+	int		kind;
+} inst_fields[] = {
+	INST_BIND("Heading", heading, LIBG_BIND_STRING),
+	INST_BIND("CloseText", close_text, LIBG_BIND_STRING),
+	INST_BIND("NextText", next_text, LIBG_BIND_STRING),
+	INST_BIND("ShowButtons", show_buttons, LIBG_BIND_BOOL),
+	INST_BIND("ShowBack", show_back, LIBG_BIND_BOOL),
+	INST_BIND("ShowNext", show_next, LIBG_BIND_BOOL),
+	INST_BIND("CanNext", can_next, LIBG_BIND_BOOL),
+	INST_BIND("DiskPage", disk_page, LIBG_BIND_BOOL),
+	INST_BIND("Disks", disks, LIBG_BIND_LIST),
+	INST_BIND("DiskIndex", disk_index, LIBG_BIND_INT),
+	INST_BIND("DiskInfo", disk_info, LIBG_BIND_STRING),
+	INST_BIND("OptionsPage", options_page, LIBG_BIND_BOOL),
+	INST_BIND("EspSize", esp_size, LIBG_BIND_STRING),
+	INST_BIND("RootSize", root_size, LIBG_BIND_STRING),
+	INST_BIND("HaveBios", have_bios, LIBG_BIND_BOOL),
+	INST_BIND("HaveUefi", have_uefi, LIBG_BIND_BOOL),
+	INST_BIND("WantBios", want_bios, LIBG_BIND_BOOL),
+	INST_BIND("WantUefi", want_uefi, LIBG_BIND_BOOL),
+	INST_BIND("ReviewPage", review_page, LIBG_BIND_BOOL),
+	INST_BIND("CanInstall", can_install, LIBG_BIND_BOOL),
+	INST_BIND("DiskLabel", disk_label, LIBG_BIND_STRING),
+	INST_BIND("LayoutSummary", layout, LIBG_BIND_STRING),
+	INST_BIND("BootSummary", boot, LIBG_BIND_STRING),
+	INST_BIND("Payload", payload, LIBG_BIND_STRING),
+	INST_BIND("Trees", trees, LIBG_BIND_LIST),
+	INST_BIND("ProgressPage", progress_page, LIBG_BIND_BOOL),
+	INST_BIND("Stage", stage, LIBG_BIND_STRING),
+	INST_BIND("Percent", percent, LIBG_BIND_INT),
+	INST_BIND("ResultPage", result_page, LIBG_BIND_BOOL),
+	INST_BIND("Result", result, LIBG_BIND_STRING),
+	INST_BIND("Status", status, LIBG_BIND_STRING),
+	INST_BIND("ShowStatus", show_status, LIBG_BIND_BOOL),
+};
 
 static int
-inst_win_enter(inst_win_t *win, int index)
+inst_bind(struct inst_ui *ui, libg_binding_t *bindings)
 {
-	if (index < 0 || index >= win->count) {
-		return (-1);
-	}
-	if (win->sec[index].enter != NULL &&
-		win->sec[index].enter(win->ctx) != 0) {
-		inst_ui_error(win->ctx, win->sec[index].title);
-		return (-1);
-	}
-	win->cur = index;
-	tui_list_select(&win->nav, index);
-	win->focus = INST_FOCUS_PANE;
-	return (0);
-}
+	static const libg_action_t actions[] = {
+		{ "Close", inst_close },
+		{ "Back", inst_back },
+		{ "Next", inst_next },
+		{ "Install", inst_install },
+		{ "Rescan", inst_rescan },
+		{ "SelectDisk", inst_disk_changed },
+		{ "Options", inst_options },
+	};
+	size_t	i;
 
-static int
-inst_win_next(inst_win_t *win)
-{
-	const inst_section_t	*sec;
-	const char		*why;
-	int			i;
-
-	sec = &win->sec[win->cur];
-	if (sec->ready != NULL && sec->ready(win->ctx) == 0) {
-		why = (sec->blocked != NULL) ? sec->blocked(win->ctx) : NULL;
-		tui_msgbox(sec->title,
-			(why != NULL && why[0] != '\0')
-				? why
-				: "this section is not finished yet");
-		return (INST_ACT_NONE);
+	for (i = 0; i < sizeof(inst_fields) / sizeof(inst_fields[0]); i++) {
+		bindings[i].name = inst_fields[i].name;
+		bindings[i].data = (char *)ui + inst_fields[i].offset;
+		bindings[i].capacity = inst_fields[i].capacity;
+		bindings[i].kind = inst_fields[i].kind;
 	}
-
-	for (i = win->cur + 1; i < win->count; i++) {
-		if (inst_win_enter(win, i) == 0) {
-			return (INST_ACT_NONE);
-		}
-	}
-	return (INST_ACT_FINISH);
+	return (libgXmlBind(libgWindowRoot(ui->window), bindings,
+	    sizeof(inst_fields) / sizeof(inst_fields[0]), actions,
+	    sizeof(actions) / sizeof(actions[0]), ui));
 }
 
 int
 inst_ui_run(inst_ctx_t *ctx)
 {
-	inst_win_t	win;
-	tui_key_t	key;
-	int		act;
+	libg_binding_t	bindings[sizeof(inst_fields) / sizeof(inst_fields[0])];
+	struct inst_ui	*ui;
+	int		ret, i;
 
-	memset(&win, 0, sizeof(win));
-	win.ctx = ctx;
-	win.sec = inst_sections(&win.count);
-	if (win.sec == NULL || win.count <= 0) {
-		tui_msgbox(INST_TITLE, "the installer has no sections to show");
-		return (-1);
+	ui = calloc(1, sizeof(*ui));
+	if (ui == NULL) {
+		fprintf(stderr, "install: out of memory\n");
+		return (1);
+	}
+	ret = libgWindowOpen("Install otsos", INST_XML, 640, 484, &ui->window);
+	if (ret != LIBG_OK) {
+		fprintf(stderr, "install: cannot open the window (%d)\n", ret);
+		free(ui);
+		return (1);
 	}
 
-	inst_win_layout(&win.nav_win, &win.pane_win);
-	tui_list_init(&win.nav, &win.nav_win.body, win.count);
-	win.focus = INST_FOCUS_NAV;
-	win.cur = 0;
-
-	if (win.sec[0].enter != NULL && win.sec[0].enter(ctx) != 0) {
-		inst_ui_error(ctx, win.sec[0].title);
+	ui->ctx = ctx;
+	ui->disks.rows = ui->disk_rows;
+	ui->trees.rows = ui->tree_rows;
+	if (procPerm(0) != API_PROC_PERM_KUSR) {
+		inst_fail(ctx, "System privileges are required to install.");
+		ret = -1;
+	} else {
+		ret = inst_plan_load(ctx);
+	}
+	if (ret == 0) {
+		ui->have_bios =
+		    inst_module_by_role(&ctx->plan, INST_ROLE_STAGE1) != NULL &&
+		    inst_module_by_role(&ctx->plan, INST_ROLE_STAGE2) != NULL;
+		ui->have_uefi = inst_module_by_role(&ctx->plan, INST_ROLE_UEFI)
+		    != NULL;
+		ui->want_bios = ctx->want_bios;
+		ui->want_uefi = ctx->want_uefi;
+		for (i = 0; i < ctx->plan.tree_count; i++) {
+			ui->tree_rows[i].text = ctx->plan.trees[i];
+		}
+		ui->trees.count = (size_t)ctx->plan.tree_count;
+		snprintf(ui->esp_size, sizeof(ui->esp_size), "%llu",
+		    (unsigned long long)(ctx->esp_bytes / INST_MIB));
+		inst_rescan(NULL, ui);
+	} else {
+		inst_show(ui, INST_PAGE_UNAVAILABLE);
+		inst_status(ui, inst_error(ctx));
+		ui->result_code = 1;
 	}
 
-	for (;;) {
-		inst_win_draw(&win);
-		if (tui_key_read(&key) <= 0) {
-			return (-1);
-		}
-
-		if (key.code == TUI_KEY_ESC) {
-			if (win.focus == INST_FOCUS_PANE) {
-				win.focus = INST_FOCUS_NAV;
-				continue;
-			}
-			if (tui_yesno(INST_TITLE,
-				    "Abandon the installation and leave the "
-				    "disk "
-				    "untouched?",
-				    0) == TUI_OK) {
-				return (-1);
-			}
-			continue;
-		}
-
-		if (win.focus == INST_FOCUS_NAV) {
-			if (tui_list_key(&win.nav, &key)) {
-
-				win.cur = win.nav.sel;
-				continue;
-			}
-			if (key.code == TUI_KEY_RIGHT ||
-				key.code == TUI_KEY_ENTER ||
-				key.code == TUI_KEY_KP_ENTER) {
-				(void)inst_win_enter(&win, win.nav.sel);
-			}
-			continue;
-		}
-
-		if (key.code == TUI_KEY_LEFT) {
-			win.focus = INST_FOCUS_NAV;
-			continue;
-		}
-
-		if (key.code == TUI_KEY_TAB) {
-			if (inst_win_next(&win) == INST_ACT_FINISH) {
-				return (0);
-			}
-			continue;
-		}
-
-		act = INST_ACT_NONE;
-		if (win.sec[win.cur].key != NULL) {
-			act = win.sec[win.cur].key(ctx, &key);
-		}
-
-		switch (act) {
-		case INST_ACT_LEAVE:
-			win.focus = INST_FOCUS_NAV;
-			break;
-		case INST_ACT_NEXT:
-			if (inst_win_next(&win) == INST_ACT_FINISH) {
-				return (0);
-			}
-			break;
-		case INST_ACT_QUIT:
-			return (-1);
-		case INST_ACT_FINISH:
-			return (0);
-		default:
-			break;
-		}
+	ret = inst_bind(ui, bindings);
+	if (ret == LIBG_OK) {
+		ret = libgWindowRun(ui->window, inst_tick, ui);
 	}
-}
-
-int
-inst_finish(inst_ctx_t *ctx)
-{
-	static const char *const	labels[] = {"Live system", "Reboot"};
-	char				text[TUI_TEXT_MAX];
-	int				pick;
-
-	snprintf(text, sizeof(text),
-		"otsos is installed on %s: %d files written%s.\n"
-		"\n"
-		"Stay in the live system, or reboot into the installed one?",
-		ctx->target.disk.info.name, ctx->copied,
-		ctx->boot_done ? " and the boot code is in place" : "");
-
-	tui_backdrop(INST_TITLE);
-	pick = tui_buttonbox("Installation complete", text, labels, 2, 1);
-	if (pick != 1) {
-		return (0);
+	libgWindowClose(ui->window);
+	if (ui->job != NULL) {
+		/* Wait for disk operations after the window closes. */
+		if (procWait(&ui->result_code) != ui->worker) {
+			ui->result_code = 1;
+		}
+		(void)memUnmap(ui->job, sizeof(*ui->job));
 	}
-
-	tui_fini();
-	if (powerState(API_POWER_STATE_REBOOT) != 0) {
-
-		printf("install: reboot was refused, "
-		       "power-cycle the machine manually\n");
-		return (-1);
+	if (ret != LIBG_OK) {
+		fprintf(stderr, "install: window error %d\n", ret);
+		ui->result_code = 1;
 	}
-	return (0);
+	ret = ui->result_code;
+	free(ui);
+	return (ret);
 }

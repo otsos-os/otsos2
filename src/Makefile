@@ -47,6 +47,7 @@ SHELL_BIN = $(PROGS_DIR)/sh
 OVEN_BIN = $(PROGS_DIR)/oven
 REGEDIT_BIN = $(PROGS_DIR)/regedit/regedit
 INSTALL_BIN = $(PROGS_DIR)/install/install
+INSTALL_XML = $(PROGS_DIR)/install/install.xml
 DPKG_DEB_BIN = $(PROGS_DIR)/packages/dpkg-deb
 APT_CACHE_BIN = $(PROGS_DIR)/packages/apt-cache
 APT_BIN = $(PROGS_DIR)/packages/apt
@@ -993,6 +994,7 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 			oven) src=$(OVEN_BIN);; \
 			regedit) src=$(REGEDIT_BIN);; \
 			install) src=$(INSTALL_BIN);; \
+			install-ui) src=$(INSTALL_XML);; \
 			dpkg-deb) src=$(DPKG_DEB_BIN);; \
 			apt-cache) src=$(APT_CACHE_BIN);; \
 			apt) src=$(APT_BIN);; \
@@ -1049,6 +1051,7 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 			icon-notepad-svg) src=../user/icons/programs/notepad.svg;; \
 			icon-settings-svg) src=../user/icons/programs/settings.svg;; \
 			icon-about-svg) src=../user/icons/programs/about.svg;; \
+			icon-install-svg) src=../user/icons/programs/install.svg;; \
 			icon-tclient-png) src=../user/icons/programs/tclient.png;; \
 			ld-musl) src=$(LDSO_BIN);; \
 			drld) src=$(DLD_BIN);; \
@@ -1063,6 +1066,7 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 	@tar -cf $(BIOS_BOOTPACK) -C $(BIOS_PAYLOAD_DIR) .
 
 $(BIOS_BOOTPACK): $(TERM_BIN)
+$(BIOS_BOOTPACK): $(INSTALL_XML)
 $(BIOS_BOOTPACK): $(X4SPROTD_BIN) $(X4SPROT_POSIX_SO)
 
 .PHONY: $(X4SPROT_TRANSPORT)
@@ -1452,7 +1456,8 @@ $(DMA_SYNC_O): kernel/mm/dma/dma_sync.c $(DMA_HEADERS)
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(PMAP_O): kernel/mm/vm/pmap.c kernel/mm/vm/pmap.h kernel/mm/vm/vm_page.h kernel/mm/kmem.h
+$(PMAP_O): kernel/mm/vm/pmap.c kernel/mm/vm/pmap.h kernel/mm/vm/vm_page.h \
+	kernel/mm/kmem.h kernel/sync/sync.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 

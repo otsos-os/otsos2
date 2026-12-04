@@ -880,6 +880,8 @@ nvme_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 	pci_enable_bus_mastering(pdev);
 	ctrl->regs = pmap_map_mmio(bar.base, bar.size);
 	if (ctrl->regs == NULL) {
+		drivers_log("[NVME] cannot map BAR0 at 0x%llx, size 0x%llx\n",
+		    (unsigned long long)bar.base, (unsigned long long)bar.size);
 		kmem_free(ctrl);
 		return (-1);
 	}

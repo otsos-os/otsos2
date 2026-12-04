@@ -90,7 +90,6 @@ LIBTLS_DIR = ../libc/LibTLS
 LIBDNS_DIR = ../libc/LibDNS
 LIBOPENPGP_DIR = ../libc/LibOpenPGP
 LIBMTPROTO_DIR = ../libc/LibMTProto
-LIBTUI_DIR = ../libc/LibTui
 LIBDISK_DIR = ../libc/LibDisk
 SPROT_DIR = GUI/sprot
 SWM_DIR = GUI/swm
@@ -134,8 +133,6 @@ LIBDNS = $(LIBDNS_DIR)/lib/libdns.a
 LIBOPENPGP = $(LIBOPENPGP_DIR)/lib/libopenpgp.a
 LIBMTPROTO = $(LIBMTPROTO_DIR)/lib/libmtproto.a
 LIBSPROT = $(SPROT_DIR)/lib/libsprot.a
-LIBTUI = $(LIBTUI_DIR)/lib/libtui.a
-LIBDISK = $(LIBDISK_DIR)/lib/libdisk.a
 SWM_BIN = $(SWM_DIR)/swm
 DE_BIN = $(SWM_DIR)/de
 TERM_BIN = GUI/term
@@ -385,17 +382,8 @@ $(REGEDIT_BIN): $(NATIVE_CRT0) $(NATIVE_SO) $(LIBG) $(LIBSVG) $(LIBSPROT) \
 	@echo "  MAKE    progs/regedit"
 	@$(MAKE) -C $(REGEDIT_DIR)
 
-$(LIBTUI): FORCE
-	@echo "  MAKE    LibTui"
-	@$(MAKE) -C $(LIBTUI_DIR)
-
-$(LIBDISK): FORCE
-	@echo "  MAKE    LibDisk"
-	@$(MAKE) -C $(LIBDISK_DIR)
-
-
 .PHONY: $(INSTALL_BIN)
-$(INSTALL_BIN): $(NATIVE_CRT0) $(NATIVE_SO) $(LIBTUI) $(LIBDISK)
+$(INSTALL_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
 	@echo "  MAKE    progs/install"
 	@$(MAKE) -C $(INSTALL_DIR)
 
@@ -557,7 +545,6 @@ clean:
 	$(MAKE) -C $(YABOX_DIR) clean
 	$(MAKE) -C $(REGEDIT_DIR) clean
 	$(MAKE) -C $(INSTALL_DIR) clean
-	$(MAKE) -C $(LIBTUI_DIR) clean
 	$(MAKE) -C $(LIBDISK_DIR) clean
 	$(MAKE) -C $(TOOLCHAIN_AS_DIR) clean
 	$(MAKE) -C $(TOOLCHAIN_LD_DIR) clean

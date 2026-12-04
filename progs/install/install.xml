@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window Padding="20" MinWidth="450" MinHeight="320">
+  <DockPanel>
+    <Grid Dock="Top" ColumnDefinitions="Auto,*" Height="56" Spacing="12"
+      Margin="0,0,0,12">
+      <Image Source="/usr/icons/programs/install.svg" Width="48" Height="48" />
+      <TextBlock Grid.Column="1" Text="{Binding Heading}" Style="Title"
+        VerticalAlignment="Center" />
+    </Grid>
+    <Grid Dock="Bottom" ColumnDefinitions="*,Auto" Margin="0,16,0,0"
+      IsVisible="{Binding ShowButtons}">
+      <Button Text="{Binding CloseText}" Click="Close" Style="Subtle"
+        HorizontalAlignment="Left" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <Button Text="Back" Click="Back" IsVisible="{Binding ShowBack}" />
+        <Button Text="{Binding NextText}" Click="Next" Style="Accent"
+          IsVisible="{Binding ShowNext}" IsEnabled="{Binding CanNext}" />
+      </StackPanel>
+    </Grid>
+    <ScrollViewer Dock="Fill">
+      <StackPanel Spacing="12">
+        <StackPanel Spacing="8" IsVisible="{Binding DiskPage}">
+          <DockPanel Height="36">
+            <Button Dock="Right" Text="Refresh" Click="Rescan" />
+            <TextBlock Text="Select the disk for otsos."
+              VerticalAlignment="Center" />
+          </DockPanel>
+          <ListView Height="172" ItemsSource="{Binding Disks}"
+            SelectedIndex="{Binding DiskIndex}" Changed="SelectDisk"
+            PlaceholderText="No disks found" />
+          <TextBlock Text="{Binding DiskInfo}" Tone="Secondary"
+            Style="Caption" />
+        </StackPanel>
+        <StackPanel Spacing="12" IsVisible="{Binding OptionsPage}">
+          <Border Padding="12">
+            <StackPanel Spacing="8">
+              <TextBlock Text="Partition layout (GPT)" Style="Subtitle" />
+              <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto"
+                Spacing="8">
+                <TextBlock Text="EFI system partition (FAT32)"
+                  VerticalAlignment="Center" />
+                <TextBox Grid.Column="1" Width="72"
+                  Text="{Binding EspSize}" Changed="Options" MaxLength="4" />
+                <TextBlock Grid.Column="2" Text="MiB"
+                  VerticalAlignment="Center" />
+              </Grid>
+              <TextBlock Text="1 MiB for the BIOS boot partition"
+                Tone="Secondary" />
+              <TextBlock Text="{Binding RootSize}" Tone="Secondary" />
+            </StackPanel>
+          </Border>
+          <Border Padding="12">
+            <StackPanel Spacing="4">
+              <TextBlock Text="Boot methods" Style="Subtitle" />
+              <CheckBox Text="UEFI" IsChecked="{Binding WantUefi}"
+                IsEnabled="{Binding HaveUefi}" Changed="Options" />
+              <CheckBox Text="Legacy BIOS" IsChecked="{Binding WantBios}"
+                IsEnabled="{Binding HaveBios}" Changed="Options" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <StackPanel Spacing="10" IsVisible="{Binding ReviewPage}">
+          <Border Padding="12">
+            <StackPanel Spacing="4">
+              <TextBlock Text="{Binding DiskLabel}" Style="Subtitle" />
+              <TextBlock Text="{Binding LayoutSummary}" />
+              <TextBlock Text="{Binding RootSize}" />
+              <TextBlock Text="{Binding BootSummary}" />
+              <TextBlock Text="{Binding Payload}" />
+            </StackPanel>
+          </Border>
+          <TextBlock Text="Directories to copy" Tone="Secondary" />
+          <ListView Height="96" ItemsSource="{Binding Trees}" />
+          <TextBlock Text="All data on this disk will be erased."
+            Tone="Danger" />
+          <Button Text="Erase and install" Click="Install" Style="Accent"
+            IsEnabled="{Binding CanInstall}" HorizontalAlignment="Right" />
+        </StackPanel>
+        <Border Padding="16" IsVisible="{Binding ProgressPage}">
+          <StackPanel Spacing="12">
+            <TextBlock Text="{Binding DiskLabel}" Style="Subtitle" />
+            <TextBlock Text="{Binding Stage}" />
+            <ProgressBar Value="{Binding Percent}" Minimum="0" Maximum="100"
+              Height="8" />
+            <TextBlock Text="Installation continues if you close this window."
+              Tone="Secondary" Style="Caption" />
+          </StackPanel>
+        </Border>
+        <TextBlock Text="{Binding Result}" IsVisible="{Binding ResultPage}" />
+        <TextBlock Text="{Binding Status}" Tone="Danger" Style="Caption"
+          IsVisible="{Binding ShowStatus}" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

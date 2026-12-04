@@ -132,6 +132,14 @@ hive BOOT @access(read=user, add=kusr, edit=kusr) {
 		string Dest = "/usr/bin/install"
 	}
 
+	key Modules.install-ui {
+		string Dest = "/usr/share/install/install.xml"
+	}
+
+	key Modules.icon-install-svg {
+		string Dest = "/usr/icons/programs/install.svg"
+	}
+
 	key Modules.cursord {
 		string Dest = "/usr/bin/cursord"
 	}

@@ -12,6 +12,9 @@ section .smp_trampoline alloc exec
 %define OFF_GDTR32	0x130
 %define OFF_GDT32	0x140
 %define OFF_GDT64	0x180
+%define MSR_EFER	0xC0000080
+%define EFER_LME	(1 << 8)
+%define EFER_NXE	(1 << 11)
 
 global ap_trampoline_start
 global ap_trampoline_end
@@ -49,9 +52,9 @@ ap_trampoline_prot32:
 	mov eax, [TRAMPOLINE_BASE + OFF_CR3]
 	mov cr3, eax
 
-	mov ecx, 0xC0000080
+	mov ecx, MSR_EFER
 	rdmsr
-	or eax, 1 << 8
+	or eax, EFER_LME | EFER_NXE
 	wrmsr
 
 	mov eax, cr0

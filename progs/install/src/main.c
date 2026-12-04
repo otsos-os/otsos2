@@ -26,7 +26,7 @@
 
 /* !DEFINES!
 
-$define %func main as function with args int, char **
+$define %func main as start with args int, char **
 
 */
 
@@ -38,12 +38,8 @@ $space %export main
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <tui.h>
 
 #include "inst.h"
-#include "plan.h"
-#include "stage.h"
 #include "ui.h"
 
 int
@@ -54,50 +50,16 @@ main(int argc, char **argv)
 
 	(void)argc;
 	(void)argv;
-
+	(void)personality(API_PERSONALITY_NATIVE);
 
 	ctx = calloc(1, sizeof(*ctx));
 	if (ctx == NULL) {
-		printf("install: out of memory\n");
+		fputs("install: out of memory\n", stderr);
 		return (1);
 	}
 	ctx->selected = -1;
 	ctx->esp_bytes = INST_ESP_BYTES;
-
-	if (inst_plan_load(ctx) != 0) {
-		printf("install: %s\n", inst_error(ctx));
-		free(ctx);
-		return (1);
-	}
-
-	if (tui_init() != 0) {
-		printf("install: cannot initialise the terminal\n");
-		free(ctx);
-		return (1);
-	}
-
-	if (!inst_welcome()) {
-		tui_fini();
-		free(ctx);
-		return (0);
-	}
-
 	ret = inst_ui_run(ctx);
-	if (ret != 0) {
-
-		if (ctx->target.partitioned)
-			tui_msgbox("Installation abandoned",
-			    "The target disk was already repartitioned, so it "
-			    "carries an incomplete system. Run the installer "
-			    "again to finish it.");
-		tui_fini();
-		free(ctx);
-		return (1);
-	}
-
-	ret = inst_finish(ctx);
-	if (ret == 0)
-		tui_fini();
 	free(ctx);
-	return (0);
+	return (ret);
 }

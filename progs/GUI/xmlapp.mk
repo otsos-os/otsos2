@@ -3,7 +3,7 @@ TARGET ?= x86_64-elf
 CC = clang
 LD = ld.lld
 SIZE = llvm-size
-ROOT = ../../..
+ROOT ?= ../../..
 NATIVE_DIR = $(ROOT)/libc/native
 LIBG_DIR = $(ROOT)/libc/LibG
 LIBSVG_DIR = $(ROOT)/libc/LibSVG
@@ -11,7 +11,7 @@ LIBTTF_DIR = $(ROOT)/libc/LibTTF
 LIBIMAGE_DIR = $(ROOT)/libc/LibImage
 LIBARCHIVE_DIR = $(ROOT)/libc/LibArchive
 LIBDESKTOP_DIR = $(ROOT)/libc/LibDesktop
-SPROT_DIR = ../sprot
+SPROT_DIR = $(ROOT)/progs/GUI/sprot
 LIBSRAPI_DIR = $(ROOT)/libc/LibSRAPI
 LIBAS_DIR = $(ROOT)/progs/toolchain/as
 LIBELF_DIR = $(ROOT)/libc/LibELF
@@ -47,9 +47,9 @@ $(BIN): libraries $(OBJ)
 	@$(LD) $(LDFLAGS) $(CRT) $(OBJ) $(LIBS) $(NATIVE) -o $@
 	@$(SIZE) $@
 
-build/%.o: src/%.c $(HDR) Makefile ../xmlapp.mk
+build/%.o: src/%.c $(HDR) Makefile $(ROOT)/progs/GUI/xmlapp.mk
 	@mkdir -p build
-	@$(CC) $(CFLAGS) -c $< -o $@
+	@$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 -include $(OBJ:.o=.d)
 

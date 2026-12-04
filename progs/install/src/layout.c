@@ -94,10 +94,9 @@ inst_bind_slice(inst_ctx_t *ctx, const char *parent, inst_slice_t *slice)
 int
 inst_partition(inst_ctx_t *ctx)
 {
-	inst_target_t	*target;
 	ldisk_dev_t	dev;
-	uint64_t	bios;
-	uint64_t	esp;
+	inst_target_t	*target;
+	uint64_t	bios, esp;
 	int		ret;
 
 	if (ctx == NULL || ctx->selected < 0 ||
@@ -113,6 +112,16 @@ inst_partition(inst_ctx_t *ctx)
 	if (ldisk_open(target->disk.path, &dev) != 0) {
 		inst_fail(ctx, "cannot open %s: %s", target->disk.info.name,
 		    strerror(errno));
+		return (-1);
+	}
+	if ((dev.info.flags & (LDISK_F_ROOT | LDISK_F_READONLY |
+	    LDISK_F_SLICE)) != 0 || dev.info.index != target->disk.info.index ||
+	    dev.info.total_sectors != target->disk.info.total_sectors ||
+	    dev.info.sector_size != target->disk.info.sector_size ||
+	    strcmp(dev.info.model, target->disk.info.model) != 0) {
+		inst_fail(ctx, "the selected disk changed. "
+		    "Refresh the disk list.");
+		ldisk_close(&dev);
 		return (-1);
 	}
 
