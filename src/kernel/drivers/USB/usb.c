@@ -50,7 +50,7 @@ $define %func usb_log_flush as procedure with args void
 $define %func usb_logflush_identify as procedure with args driver_t *, device_t
 $define %func usb_logflush_attach as function with args device_t
 $define %func usb_defer_reprobe as procedure with args void
-$define %func usb_reprobe_work as procedure with args void *
+$define %func usb_reprobe_task as procedure with args void *
 $define %func usb_reprobe_init as function with args device_t
 $define %func usb_log_flush_now as procedure with args void
 
@@ -67,7 +67,7 @@ $space %export usb_interface_get
 $space %export usb_controller_count, usb_controller_get, usb_device_string
 $space %export usb_log_printf, usb_log_flush
 $space %internal usb_logflush_identify, usb_logflush_attach
-$space %internal usb_defer_reprobe, usb_reprobe_work, usb_reprobe_init
+$space %internal usb_defer_reprobe, usb_reprobe_task, usb_reprobe_init
 $space %internal usb_log_flush_now
 */
 
@@ -181,7 +181,7 @@ usb_device_string(usb_device_t *dev, u8 index, char *buf, u32 size)
 }
 
 static void	usb_defer_reprobe(void);
-static void	usb_reprobe_work(void *arg);
+static void	usb_reprobe_task(void *arg);
 static int	usb_reprobe_init(device_t dev);
 static void	usb_log_flush_now(void);
 
@@ -849,7 +849,7 @@ usb_defer_reprobe(void)
 }
 
 static void
-usb_reprobe_work(void *arg)
+usb_reprobe_task(void *arg)
 {
 	(void)arg;
 	if (__atomic_exchange_n(&usb_log_dirty, 0,
@@ -868,7 +868,7 @@ usb_reprobe_init(device_t dev)
 	if (usb_reprobe_cookie != NULL) {
 		return (0);
 	}
-	if (bus_setup_poll(dev, NB_POLL_TIMER, usb_reprobe_work,
+	if (bus_setup_poll(dev, NB_POLL_TIMER, usb_reprobe_task,
 	    NULL, &usb_reprobe_cookie) != 0) {
 		return (-1);
 	}

@@ -316,7 +316,7 @@ i8042_attach(device_t dev)
 	bus_set_resource(dev, SYS_RES_IOPORT, 1, I8042_CMD_PORT, 1, 0);
 
 	poll_cookie = NULL;
-	(void)bus_setup_poll(dev, NB_POLL_TIMER, i8042_poll, NULL,
+	(void)bus_setup_poll_irq(dev, NB_POLL_TIMER, i8042_poll, NULL,
 	    &poll_cookie);
 	child = device_find_child(dev, "atkbd", 0);
 	if (child == NULL) {

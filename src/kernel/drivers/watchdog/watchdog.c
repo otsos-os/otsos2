@@ -334,7 +334,7 @@ static int
 watchdog_core_attach(device_t dev)
 {
 	watchdog_init();
-	(void)bus_setup_poll(dev, NB_POLL_TIMER, watchdog_core_poll,
+	(void)bus_setup_poll_irq(dev, NB_POLL_TIMER, watchdog_core_poll,
 	    NULL, NULL);
 	return (0);
 }

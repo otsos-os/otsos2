@@ -132,6 +132,7 @@ vt_attach(device_t dev)
 {
 	struct vt_state *st;
 	pci_device_t *pdev;
+	void *poll_cookie;
 	u64 flags;
 	int result;
 
@@ -162,10 +163,19 @@ vt_attach(device_t dev)
 		    st->info.interrupt_mode == 1 ? "INTx" : "poll");
 		return (0);
 	}
-	if (st->poll_cookie != NULL) {
-		bus_teardown_poll(dev, st->poll_cookie);
-		st->poll_cookie = NULL;
+	st->suspended = 1;
+	poll_cookie = st->poll_cookie;
+	st->poll_cookie = NULL;
+	smp_unlock();
+	vt_irq_restore(flags);
+	if (poll_cookie != NULL && bus_teardown_poll(dev, poll_cookie) != 0) {
+		st->poll_cookie = poll_cookie;
+		drivers_log("[VIRTIO_TABLET] poll teardown failed; "
+		    "device state retained\n");
+		return (0);
 	}
+	flags = vt_irq_save();
+	smp_lock();
 	result = vt_transport_stop(st);
 	smp_unlock();
 	vt_irq_restore(flags);
@@ -186,6 +196,7 @@ vt_detach(device_t dev)
 {
 	struct vt_state *st;
 	pci_device_t *pdev;
+	void *poll_cookie;
 	u64 flags;
 
 	st = device_get_softc(dev);
@@ -202,10 +213,20 @@ vt_detach(device_t dev)
 	}
 	st->iface_registered = 0;
 	st->suspended = 1;
-	if (st->poll_cookie != NULL) {
-		bus_teardown_poll(dev, st->poll_cookie);
-		st->poll_cookie = NULL;
+	poll_cookie = st->poll_cookie;
+	st->poll_cookie = NULL;
+	smp_unlock();
+	vt_irq_restore(flags);
+	if (poll_cookie != NULL && bus_teardown_poll(dev, poll_cookie) != 0) {
+		flags = vt_irq_save();
+		smp_lock();
+		st->poll_cookie = poll_cookie;
+		smp_unlock();
+		vt_irq_restore(flags);
+		return (-1);
 	}
+	flags = vt_irq_save();
+	smp_lock();
 	if (vt_transport_stop(st) != 0) {
 		smp_unlock();
 		vt_irq_restore(flags);

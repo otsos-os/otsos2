@@ -63,6 +63,8 @@ $space %export userspace_jump
 
 #include <kernel/console/console.h>
 #include <kernel/gdt.h>
+#include <kernel/panic.h>
+#include <kernel/workers/taskqueue.h>
 #include <mm/vm/pmap.h>
 #include <mm/vm/vm_map.h>
 #include <mm/vm/vm_object.h>
@@ -320,6 +322,9 @@ userspace_jump(process_t *proc, void (*after_claim)(void))
 	printk("[USERSPACE]   Stack: %p\n", (void *)proc->user_stack);
 	printk("[USERSPACE]   CS: 0x%x, SS: 0x%x\n", (u32)td->context.cs,
 		(u32)td->context.ss);
+	if (kernel_taskqueue_init() != 0) {
+		panic("[TASKQUEUE] worker creation failed\n");
+	}
 	if (after_claim != NULL) {
 		after_claim();
 	}

@@ -76,7 +76,11 @@ $define %type newbus_msi_ops_t as bus MSI program/teardown callbacks
 $define %func bus_get_dma_tag as function with args device_t
 $define %func device_set_dma_tag as procedure with args device_t, dma_tag_t
 $define %const NEWBUS_DMA_TAG_DEPTH as ceiling on the parent walk for a DMA tag
-$define %func bus_setup_poll as function with args device_t, u32, newbus_poll_handler_t, void *, void **
+$define %func bus_setup_poll as function with args
+	device_t, u32, newbus_poll_handler_t, void *, void **
+$define %func bus_setup_poll_irq as function with args
+	device_t, u32, newbus_poll_handler_t, void *, void **
+$define %func bus_teardown_poll as function with args device_t, void *
 $define %func newbus_poll_dispatch as procedure with args u32
 $define %func newbus_entity_init as procedure with args void
 $define %func newbus_entity_device_sync as procedure with args device_t
@@ -112,7 +116,8 @@ $space %export newbus_config_driver_get_string
 $space %export bus_alloc_resource, bus_setup_intr, bus_intr_resource
 $space %export bus_msi_ops_register
 $space %export bus_get_dma_tag, device_set_dma_tag
-$space %export bus_setup_poll, newbus_poll_dispatch
+$space %export bus_setup_poll, bus_setup_poll_irq, bus_teardown_poll
+$space %export newbus_poll_dispatch
 $space %export newbus_entity_init, newbus_entity_device_sync
 $space %export newbus_interface_read_entity, newbus_interface_write_entity
 $space %export newbus_interface_ioctl_entity, newbus_interface_stat_entity
@@ -414,6 +419,9 @@ void		bus_msi_ops_register(const newbus_msi_ops_t *ops);
 int		bus_setup_poll(device_t dev, u32 event,
 		    newbus_poll_handler_t *handler, void *arg,
 		    void **cookiep);
+int		bus_setup_poll_irq(device_t dev, u32 event,
+			newbus_poll_handler_t *handler, void *arg,
+			void **cookiep);
 int		bus_teardown_poll(device_t dev, void *cookie);
 void		newbus_poll_dispatch(u32 event);
 

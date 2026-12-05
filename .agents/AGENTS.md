@@ -117,8 +117,15 @@ Monolithic kernel with the following rough layers:
   `entityRead`/`entityWrite`/`entitySeek`/`entityIoctl`.
   Nexus creates only generic buses (`firmware`, `platform`, `isa`, `pseudo`);
   PCI creates generic function children; drivers claim devices via probe.
-  Resources, IRQs, and timer polling must flow through `bus_set_resource`,
-  `bus_alloc_resource*`, `bus_setup_intr`, and `bus_setup_poll`.
+  Resources and IRQs must flow through `bus_set_resource`,
+  `bus_alloc_resource*`, and `bus_setup_intr`. `bus_setup_poll()` schedules
+  callbacks on the kernel taskqueue worker. Use `bus_setup_poll_irq()` only
+  for bounded, non-blocking handlers that are safe in timer interrupt
+  context. `bus_teardown_poll()` synchronously drains active callbacks and
+  must run outside its callback without a spin mutex or critical section held.
+  `kernel/workers/taskqueue.c` starts its worker after `userspace_jump()`
+  claims the init thread. Earlier submissions stay queued, and embedded task
+  objects keep IRQ-side scheduling allocation-free.
   Registry keys under `SYSTEM.Newbus` are a policy/config overlay only:
   they may enable/disable drivers, buses, or devices and provide driver
   tunables, but must not become a concrete driver startup list or device
@@ -218,8 +225,8 @@ Monolithic kernel with the following rough layers:
   direct-map views with `pmap_direct_map()` before reading those structures.
 - `net/` — polling Ethernet/ARP/IPv4/ICMP/UDP stack with a native TCP stream
   MVP; virtio-net supports modern PCI and legacy/transitional PCI I/O
-  transports. RX is polled from timer IRQs after the network subsystem has
-  initialized.
+  transports. The timer IRQ schedules network RX polling on the kernel
+  taskqueue worker after the network subsystem has initialized.
 - `console/` — Con Entity stream sessions, PTYs, and retained termios line
   discipline. These streams do not render. Con sessions use archetype 22
   and the native `/Entity/Interface/Con` namespace, with Factory, Log, and
@@ -709,9 +716,11 @@ changes and dirty Lua/CPython submodules.
 - The system tick is owned, not per-CPU.  Every CPU's local timer accounts
   its own tick in `pcpu_t.ticks`, but only the CPU whose count raises the
   shared `timer_ticks` (see `timer_tick()`) runs the system-wide tick duties:
-  timekeeping, kqueue/IPC timers, RNG, and newbus poll. Never let
-  every CPU increment the shared tick, or uptime and every deadline scale
-  with the CPU count.
+  timekeeping, kqueue/IPC timers, RNG, and newbus poll dispatch. Deferred poll
+  callbacks run on the kernel taskqueue worker. Only callbacks explicitly
+  registered through `bus_setup_poll_irq()` execute from the timer interrupt.
+  Never let every CPU increment the shared tick, or uptime and every deadline
+  scale with the CPU count.
 - **Display mode policy lives under `SYSTEM.Drm.Screen`:** `AutoResize`
   (bool) picks the connector's preferred mode -- the monitor's native timing
   from EDID, or the largest mode inside the system default bound when the
