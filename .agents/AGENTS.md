@@ -119,10 +119,11 @@ Monolithic kernel with the following rough layers:
   PCI creates generic function children; drivers claim devices via probe.
   Resources and IRQs must flow through `bus_set_resource`,
   `bus_alloc_resource*`, and `bus_setup_intr`. `bus_setup_poll()` schedules
-  callbacks on the kernel taskqueue worker. Use `bus_setup_poll_irq()` only
-  for bounded, non-blocking handlers that are safe in timer interrupt
-  context. `bus_teardown_poll()` synchronously drains active callbacks and
-  must run outside its callback without a spin mutex or critical section held.
+  callbacks on the kernel taskqueue worker in BKL-serialized batches. Pending
+  event bits coalesce. Use `bus_setup_poll_irq()` only for bounded,
+  non-blocking handlers that are safe in timer interrupt context.
+  `bus_teardown_poll()` synchronously drains active callbacks and must run
+  outside its callback without a spin mutex or critical section held.
   `kernel/workers/taskqueue.c` starts its worker after `userspace_jump()`
   claims the init thread. Earlier submissions stay queued, and embedded task
   objects keep IRQ-side scheduling allocation-free.

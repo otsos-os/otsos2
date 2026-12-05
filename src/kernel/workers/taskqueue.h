@@ -62,12 +62,12 @@ typedef struct kernel_taskqueue_task {
 	int				running;
 	int				reschedule;
 	int				cancelled;
+	int				waiters;
 } kernel_taskqueue_task_t;
 
 void	kernel_taskqueue_task_init(kernel_taskqueue_task_t *,
 				void (*)(void *), void *);
 int	kernel_taskqueue_enqueue(kernel_taskqueue_task_t *);
-/* Cancel waits for a running task. Call from a different task. */
 int	kernel_taskqueue_cancel(kernel_taskqueue_task_t *);
 int	kernel_taskqueue_init(void);
 

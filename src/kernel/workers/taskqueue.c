@@ -69,6 +69,7 @@ static kernel_taskqueue_task_t	*kernel_taskqueue_head;
 static kernel_taskqueue_task_t	*kernel_taskqueue_tail;
 static int			kernel_taskqueue_started;
 static int			kernel_taskqueue_ready;
+static int			kernel_taskqueue_sleeping;
 
 static void
 kernel_taskqueue_append_locked(kernel_taskqueue_task_t *task)
@@ -114,13 +115,16 @@ kernel_taskqueue_worker(void)
 	kernel_taskqueue_task_t *task;
 	void (*function)(void *);
 	void *argument;
+	int wake;
 
 	for (;;) {
 		spin_lock(&kernel_taskqueue_lock);
 		while (kernel_taskqueue_head == NULL) {
+			kernel_taskqueue_sleeping = 1;
 			proc_sleep_interlock(&kernel_taskqueue_head,
 			    &kernel_taskqueue_lock);
 			spin_lock(&kernel_taskqueue_lock);
+			kernel_taskqueue_sleeping = 0;
 		}
 		task = kernel_taskqueue_head;
 		kernel_taskqueue_head = task->next;
@@ -141,12 +145,15 @@ kernel_taskqueue_worker(void)
 
 		spin_lock(&kernel_taskqueue_lock);
 		task->running = 0;
+		wake = task->waiters;
 		if (task->reschedule && !task->cancelled) {
 			task->reschedule = 0;
 			kernel_taskqueue_append_locked(task);
 		}
 		spin_unlock(&kernel_taskqueue_lock);
-		proc_wakeup(task);
+		if (wake) {
+			proc_wakeup(task);
+		}
 	}
 }
 
@@ -164,6 +171,7 @@ kernel_taskqueue_task_init(kernel_taskqueue_task_t *task,
 	task->running = 0;
 	task->reschedule = 0;
 	task->cancelled = 0;
+	task->waiters = 0;
 }
 
 int
@@ -189,7 +197,10 @@ kernel_taskqueue_enqueue(kernel_taskqueue_task_t *task)
 		return (0);
 	}
 	kernel_taskqueue_append_locked(task);
-	wake = kernel_taskqueue_ready;
+	wake = kernel_taskqueue_ready && kernel_taskqueue_sleeping;
+	if (wake) {
+		kernel_taskqueue_sleeping = 0;
+	}
 	spin_unlock(&kernel_taskqueue_lock);
 	if (wake) {
 		proc_wakeup(&kernel_taskqueue_head);
@@ -210,9 +221,11 @@ kernel_taskqueue_cancel(kernel_taskqueue_task_t *task)
 		kernel_taskqueue_remove_locked(task);
 	}
 	while (task->running) {
+		task->waiters = 1;
 		proc_sleep_interlock(task, &kernel_taskqueue_lock);
 		spin_lock(&kernel_taskqueue_lock);
 	}
+	task->waiters = 0;
 	spin_unlock(&kernel_taskqueue_lock);
 	return (0);
 }
@@ -221,6 +234,7 @@ int
 kernel_taskqueue_init(void)
 {
 	process_t *process;
+	int wake;
 
 	if (__atomic_exchange_n(&kernel_taskqueue_started, 1,
 	    __ATOMIC_ACQ_REL) != 0) {
@@ -234,7 +248,13 @@ kernel_taskqueue_init(void)
 	}
 	spin_lock(&kernel_taskqueue_lock);
 	kernel_taskqueue_ready = 1;
+	wake = kernel_taskqueue_sleeping;
+	if (wake) {
+		kernel_taskqueue_sleeping = 0;
+	}
 	spin_unlock(&kernel_taskqueue_lock);
-	proc_wakeup(&kernel_taskqueue_head);
+	if (wake) {
+		proc_wakeup(&kernel_taskqueue_head);
+	}
 	return (0);
 }
