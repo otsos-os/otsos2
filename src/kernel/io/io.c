@@ -22,6 +22,8 @@ $define %func io_entity_request_body as function with args entity_id_t id,
 	io_request_t *request
 $define %func io_handle_request_body as function with args struct process *proc,
 	int handle, io_request_t *request
+$define %func io_position_transaction as function with args entity_id_t,
+	io_request_t *, io_position_fn, void *
 $define %func io_entity_request as function with args entity_id_t id,
 	io_request_t *request
 $define %func io_handle_request as function with args struct process *proc, int
@@ -49,7 +51,7 @@ $space %internal io_position_acquire
 $space %internal io_position_release
 $space %internal io_entity_request_body
 $space %internal io_handle_request_body
-$space %export io_entity_request
+$space %export io_position_transaction, io_entity_request
 $space %export io_handle_request
 $space %export io_poll
 $space %export io_handle_opened
@@ -362,6 +364,58 @@ io_position_release(io_object_t *object, io_request_t *request)
 	}
 	spin_unlock(&object->position);
 	proc_wakeup(object);
+}
+
+/* Serialize compound operations that consume one open-description position. */
+s64
+io_position_transaction(entity_id_t id, io_request_t *request,
+    io_position_fn operation, void *context)
+{
+	const volatile u32 *previous;
+	io_object_t *object;
+	u64 position;
+	s64 result;
+	int error;
+
+	if (request == NULL || operation == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	error = io_request_begin(request);
+	if (error != 0) {
+		return (error);
+	}
+	error = entity_pin(id);
+	if (error != 0) {
+		io_request_end(request);
+		return (error);
+	}
+	object = io_object_get(id);
+	if (object == NULL) {
+		entity_release(id);
+		io_request_end(request);
+		return (-API_ERR_NO_MEMORY);
+	}
+	previous = request->provider_closed;
+	__atomic_store_n(&request->provider_closed, &object->closed,
+	    __ATOMIC_RELEASE);
+	error = io_position_acquire(object, request);
+	result = error;
+	if (error == 0) {
+		error = io_request_check(request);
+		if (error == 0) {
+			error = entity_get_data(id, ENTITY_IO_DATA_OFFSET, &position);
+		}
+		result = error == 0 ? operation(context, &position, request) :
+		    error;
+		if (result >= 0) {
+			(void)entity_set_data(id, ENTITY_IO_DATA_OFFSET, position);
+		}
+		io_position_release(object, request);
+	}
+	__atomic_store_n(&request->provider_closed, previous, __ATOMIC_RELEASE);
+	entity_release(id);
+	io_request_end(request);
+	return (result);
 }
 
 static s64

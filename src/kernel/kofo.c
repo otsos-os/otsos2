@@ -109,32 +109,14 @@ static u32		kofo_next_id = 1;
 static char *
 kofo_copy_user_path(const char *path)
 {
-	char	*buf;
-	int	len;
+	char *buffer;
 
-	if (path == NULL || !is_user_address(path, 1)) {
+	buffer = kmem_alloc(256);
+	if (buffer != NULL && copyinstr(path, buffer, 256) != 0) {
+		kmem_free(buffer);
 		return (NULL);
 	}
-	len = 0;
-	while (len < 255) {
-		if (!is_user_address(path + len, 1)) {
-			return (NULL);
-		}
-		if (path[len] == '\0') {
-			break;
-		}
-		len++;
-	}
-	if (len == 255 || path[len] != '\0') {
-		return (NULL);
-	}
-	buf = (char *)kmem_calloc((size_t)len + 1, 1);
-	if (buf == NULL) {
-		return (NULL);
-	}
-	memcpy(buf, path, (unsigned long)len);
-	buf[len] = '\0';
-	return (buf);
+	return (buffer);
 }
 
 static int
@@ -820,7 +802,9 @@ api_kofo_info(u32 id, struct api_kofo_info *info)
 	kofo_name_copy(out.name, sizeof(out.name), mod->name);
 	kofo_name_copy(out.version, sizeof(out.version), mod->version);
 	kofo_name_copy(out.path, sizeof(out.path), mod->path);
-	memcpy(info, &out, sizeof(out));
+	if (copyout(&out, info, sizeof(out)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }
 

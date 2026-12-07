@@ -7,6 +7,10 @@ $define %func vfs_path_starts_with as function with args const char *,
 $define %func vfs_mount_path_copy as function with args const char *,
 	char *, int
 $define %func vfs_collapse_slashes as procedure with args char *
+$define %func vfs_stat_view as function with args vnode_t *, posix_stat_t *,
+	const struct vfs_transaction *
+$define %func vfs_access_view as function with args vnode_t *, u32,
+	const struct vfs_transaction *
 $define %func vfs_readlink_view as function with args vnode_t *, char *,
 	size_t, const struct vfs_transaction *
 $define %func vfs_path_from_dir as function with args vnode_t *, const char *,
@@ -87,6 +91,12 @@ $define %func vfs_back_vnode_unpin as procedure with args vnode_t *
 $define %func vfs_back_mount_unref as function with args u32
 $define %func vfs_back_resolve as function with args const char *,
 	vnode_t **, int
+$define %func vfs_parent_access as function with args char *, int,
+	const struct vfs_transaction *
+$define %func vfs_change_access as function with args const struct vfs_change *,
+	char *, char *, const struct vfs_transaction *
+$define %func vfs_creation_attributes as function with args struct vfs_change *,
+	vfs_attr_t *, const struct vfs_transaction *
 $define %func vfs_back_change as function with args const vfs_change *
 $define %func vfs_back_create_file as function with args const char *
 $define %func vfs_back_mkdir as function with args const char *
@@ -117,6 +127,7 @@ $space %internal vfs_back_find_mount_id, vfs_back_mount_access_ok
 $space %internal vfs_mount_relative, vfs_back_lookup, vfs_mount_root_name
 $space %internal devfs_back_init, devfs_back_lookup, vfs_publish_mount
 $space %internal vfs_backend_lookup, vfs_backend_change, vfs_tx_begin
+$space %internal vfs_stat_view, vfs_access_view
 $space %internal vfs_tx_finish, vfs_collapse_slashes, vfs_readlink_view
 $space %internal vfs_path_from_dir, vfs_change_paths, vfs_path_has_mount
 $space %internal vfs_mount_visible, vfs_detach_mount
@@ -131,6 +142,8 @@ $space %export vfs_back_mount_list, vfs_back_type_list
 $space %export vfs_back_mount_can_exec_id
 $space %export vfs_back_mount_ref, vfs_back_mount_unref
 $space %export vfs_back_vnode_unpin
+$space %internal vfs_parent_access, vfs_change_access
+$space %internal vfs_creation_attributes
 $space %export vfs_back_resolve, vfs_back_change
 $space %export vfs_back_create_file, vfs_back_mkdir, vfs_back_rmdir
 $space %export vfs_back_unlink, vfs_back_rename, vfs_back_truncate
@@ -182,6 +195,7 @@ $space %export vfs_transaction_destroy
 #include <mlibc/stdio.h>
 #include <mm/kmem.h>
 #include <kernel/io/io.h>
+#include <kernel/other/restrict.h>
 
 #define	VFS_BACK_MAX_MOUNTS	8
 #define	VFS_BACK_MAX_OPS	16
@@ -219,6 +233,32 @@ static int	vfs_tx_begin(vfs_mount_t *, struct vfs_transaction *, int);
 static int	vfs_tx_finish(struct vfs_transaction *, int);
 static int	devfs_back_init(void);
 static int	devfs_back_lookup(void *, void *, const char *, vnode_t **);
+
+static int
+vfs_stat_view(vnode_t *vn, posix_stat_t *stat,
+    const struct vfs_transaction *view)
+{
+	struct vnode_request request;
+
+	if (vn->submit == NULL) {
+		return (vnode_stat(vn, stat));
+	}
+	request = (struct vnode_request){ .output = stat,
+	    .operation = VNODE_STAT };
+	return (vnode_submit_view(vn, &request,
+	    vfs_back_tx_view(view, vn->mount_id)));
+}
+
+static int
+vfs_access_view(vnode_t *vn, u32 access,
+    const struct vfs_transaction *view)
+{
+	posix_stat_t stat;
+	int error;
+
+	error = vfs_stat_view(vn, &stat, view);
+	return (error != 0 ? error : vfs_stat_access(&stat, access));
+}
 
 static int
 vfs_readlink_view(vnode_t *vn, char *buf, size_t length,
@@ -392,6 +432,15 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 			break;
 		}
 
+		result = vfs_back_lookup("/", &vn, view);
+		if (result != 0) {
+			break;
+		}
+		result = vfs_access_view(vn, 1, view);
+		vnode_release(vn);
+		if (result != 0) {
+			break;
+		}
 		restart = 0;
 		while (current[pos] != '\0') {
 			start = pos;
@@ -452,7 +501,7 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 			}
 
 			if (vn->type == VLNK &&
-			    (!last || follow_final || trailing)) {
+			    (!last || follow_final)) {
 				if (link_count >= 40) {
 					vnode_release(vn);
 					result = -API_ERR_TOO_BIG;
@@ -480,6 +529,14 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 				link_count++;
 				restart = 1;
 				break;
+			}
+			if ((!last || trailing) && vn->type == VDIR) {
+				ret = vfs_access_view(vn, 1, view);
+				if (ret != 0) {
+					vnode_release(vn);
+					result = ret;
+					goto done;
+				}
 			}
 			if (!last && vn->type != VDIR) {
 				vnode_release(vn);
@@ -707,6 +764,9 @@ vfs_back_lookup(const char *path, vnode_t **out,
 	int ret;
 
 	*out = NULL;
+	if (restrict_kusr_check(path)) {
+		return (-API_ERR_ACCESS);
+	}
 	smp_lock();
 	mnt = vfs_back_find_mount(path);
 	if (mnt == NULL || mnt->ops == NULL) {
@@ -1532,10 +1592,148 @@ vfs_path_has_mount(const char *path)
 	return (0);
 }
 
+/* Checks use the same transaction snapshot as the namespace mutation. */
+static int
+vfs_parent_access(char *path, int remove,
+    const struct vfs_transaction *view)
+{
+	posix_stat_t parent, target;
+	process_t *proc;
+	vnode_t *vn;
+	char *slash;
+	char saved;
+	int error;
+
+	slash = path + strlen(path);
+	while (slash > path && *slash != '/') {
+		slash--;
+	}
+	if (*slash != '/' || slash[1] == '\0') {
+		return (-API_ERR_BUSY);
+	}
+	/* Retain the leading slash for the root parent. */
+	if (slash == path) {
+		slash++;
+	}
+	saved = *slash;
+	*slash = '\0';
+	error = vfs_back_lookup(path, &vn, view);
+	*slash = saved;
+	if (error != 0) {
+		return (error);
+	}
+	error = vfs_stat_view(vn, &parent, view);
+	vnode_release(vn);
+	if (error == 0) {
+		error = vfs_stat_access(&parent, 3);
+	}
+	proc = process_current();
+	if (error != 0 || !remove || (parent.st_mode & POSIX_S_ISVTX) == 0 ||
+	    proc == NULL || proc_has_privilege(proc) ||
+	    proc->euid == parent.st_uid) {
+		return (error);
+	}
+	error = vfs_back_lookup(path, &vn, view);
+	if (error == -API_ERR_NOT_FOUND) {
+		return (0);
+	}
+	if (error != 0) {
+		return (error);
+	}
+	error = vfs_stat_view(vn, &target, view);
+	vnode_release(vn);
+	if (error != 0) {
+		return (error);
+	}
+	return (proc->euid == target.st_uid ? 0 : -API_ERR_PERM);
+}
+
+static int
+vfs_change_access(const struct vfs_change *change, char *path, char *peer,
+    const struct vfs_transaction *view)
+{
+	vnode_t *vn;
+	int error;
+
+	if (change->kind == VFS_CREATE || change->kind == VFS_REPLACE ||
+	    change->kind == VFS_TRUNCATE) {
+		error = vfs_back_lookup(path, &vn, view);
+		if (error == 0) {
+			error = change->kind == VFS_CREATE ? 0 :
+			    vfs_access_view(vn, 2, view);
+			vnode_release(vn);
+			return (error);
+		}
+		if (error != -API_ERR_NOT_FOUND ||
+		    change->kind == VFS_TRUNCATE) {
+			return (error);
+		}
+	}
+	if (change->kind != VFS_LINK) {
+		error = vfs_parent_access(path, change->kind == VFS_UNLINK ||
+		    change->kind == VFS_RMDIR || change->kind == VFS_RENAME, view);
+		if (error != 0) {
+			return (error);
+		}
+	}
+	return (peer != NULL ? vfs_parent_access(peer,
+	    change->kind == VFS_RENAME, view) : 0);
+}
+
+/* VFS supplies creation credentials once, for every backend and ABI. */
+static int
+vfs_creation_attributes(struct vfs_change *change, vfs_attr_t *attributes,
+    const struct vfs_transaction *view)
+{
+	process_t *proc;
+	vnode_t *vnode;
+	int error;
+
+	if (change->kind != VFS_CREATE && change->kind != VFS_MKDIR &&
+	    change->kind != VFS_MKSOCK && change->kind != VFS_SYMLINK &&
+	    change->kind != VFS_REPLACE) {
+		return (0);
+	}
+	if (change->kind == VFS_REPLACE) {
+		error = vfs_back_lookup(change->path, &vnode, view);
+		if (error == 0) {
+			vnode_release(vnode);
+		}
+		if (error != -API_ERR_NOT_FOUND) {
+			return (error);
+		}
+	}
+	memset(attributes, 0, sizeof(*attributes));
+	if (change->attributes != NULL) {
+		*attributes = *change->attributes;
+	}
+	if ((attributes->mask & ~VFS_ATTR_ALL) != 0) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	proc = process_current();
+	if (proc != NULL && !proc_has_privilege(proc) &&
+	    (((attributes->mask & VFS_ATTR_UID) != 0 &&
+	    attributes->uid != proc->euid) ||
+	    ((attributes->mask & VFS_ATTR_GID) != 0 &&
+	    attributes->gid != proc->egid))) {
+		return (-API_ERR_PERM);
+	}
+	if ((attributes->mask & VFS_ATTR_UID) == 0) {
+		attributes->uid = proc != NULL ? proc->euid : 0;
+	}
+	if ((attributes->mask & VFS_ATTR_GID) == 0) {
+		attributes->gid = proc != NULL ? proc->egid : 0;
+	}
+	attributes->mask |= VFS_ATTR_UID | VFS_ATTR_GID;
+	change->attributes = attributes;
+	return (0);
+}
+
 int
 vfs_back_change(const struct vfs_change *request)
 {
 	struct vfs_change	change;
+	vfs_attr_t attributes;
 	struct vfs_transaction	local, *bound, *view;
 	vfs_mount_t		*mount;
 	char			*path, *peer;
@@ -1608,10 +1806,18 @@ vfs_back_change(const struct vfs_change *request)
 		if (error != 0) {
 			goto done;
 		}
+		error = vfs_change_access(request, path, peer, view);
+		if (error != 0) {
+			goto done;
+		}
 		change = *request;
 		change.path = path;
 		if (peer != NULL) {
 			change.other = peer;
+		}
+		error = vfs_creation_attributes(&change, &attributes, view);
+		if (error != 0) {
+			goto done;
 		}
 		if ((mount->ops->flags & VFS_BACK_RELATIVE) != 0) {
 			change.path = vfs_mount_relative(mount, path);

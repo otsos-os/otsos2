@@ -22,9 +22,9 @@ $define %func free_string_array as procedure with args char **arr
 $define %func read_file_into_buffer as function with args const char *, u8 **,
 	u32 *, char *const *, u32, process_image_t **
 $define %func allocate_user_stack as function with args process_t *proc
-$define %func build_user_stack as function with args char **argv, int argc, char
-	**envp, int envc, const auxv_desc_t *aux, u64 *out_rsp, u64 *out_argv,
-	u64 *out_envp
+$define %func build_user_stack as function with args process_t *, char **argv,
+	int argc, char **envp, int envc, const auxv_desc_t *aux, u64 *out_rsp,
+	u64 *out_argv, u64 *out_envp
 $define %func copy_process_name as procedure with args char *dst, const char
 	*path
 $define %func free_spawn_cr3 as procedure with args u64 cr3
@@ -101,97 +101,54 @@ $space %export api_proc_spawn
 static char *
 copy_user_string(const char *user, size_t max_len)
 {
-	char	*out;
-	size_t	len;
+	char *out;
 
-	if (!user) {
-		return (NULL);
+	out = kmem_alloc(max_len);
+	if (out != NULL && copyinstr(user, out, max_len) != 0) {
+		kmem_free(out);
+		out = NULL;
 	}
-	if (!user_range_fault_in(user, 1, 0)) {
-		return (NULL);
-	}
-
-	len = 0;
-	while (len < max_len) {
-		if (!user_range_fault_in(user + len, 1, 0)) {
-			return (NULL);
-		}
-		if (user[len] == '\0') {
-			break;
-		}
-		len++;
-	}
-
-	if (len == max_len) {
-		return (NULL);
-	}
-
-	out = (char *)kmem_calloc(len + 1, 1);
-	if (!out) {
-		return (NULL);
-	}
-	memcpy(out, user, len);
-	out[len] = '\0';
 	return (out);
 }
 
 static int
 copy_user_string_array(const char *const *user, char ***out, int max_count)
 {
-	char	**arr;
-	int	count, i;
+	const char *ptr;
+	char **arr;
+	int count, i, error;
 
-	if (!user) {
-		*out = NULL;
+	*out = NULL;
+	if (user == NULL) {
 		return (0);
 	}
-
-	if (!is_user_address(user, sizeof(char *))) {
-		return (-API_ERR_BAD_ADDR);
-	}
-
-	arr = (char **)kmem_calloc(max_count + 1, sizeof(char *));
-	if (!arr) {
+	arr = kmem_calloc(max_count + 1, sizeof(*arr));
+	if (arr == NULL) {
 		return (-API_ERR_NO_MEMORY);
 	}
-
-	count = 0;
-	while (count < max_count) {
-		const char	*ptr;
-		char		*copy;
-
-		if (!is_user_address(&user[count], sizeof(char *))) {
+	error = -API_ERR_BAD_ADDR;
+	for (count = 0; count <= max_count; count++) {
+		if (copyin(&user[count], &ptr, sizeof(ptr)) != 0) {
 			break;
 		}
-		ptr = user[count];
-		if (!ptr) {
+		if (ptr == NULL) {
+			*out = arr;
+			return (count);
+		}
+		if (count == max_count) {
+			error = -API_ERR_TOO_BIG;
 			break;
 		}
-		copy = copy_user_string(ptr, SPAWN_MAX_STR);
-		if (!copy) {
-			for (i = 0; i < count; i++) {
-				kmem_free(arr[i]);
-			}
-			kmem_free(arr);
-			return (-API_ERR_BAD_ADDR);
-		}
-		arr[count++] = copy;
-	}
-
-	if (count == max_count) {
-		if (is_user_address(&user[count], sizeof(char *)) &&
-		    user[count] != NULL) {
-			for (i = 0; i < count; i++) {
-				kmem_free(arr[i]);
-			}
-			kmem_free(arr);
-			return (-API_ERR_TOO_BIG);
+		arr[count] = copy_user_string(ptr, SPAWN_MAX_STR);
+		if (arr[count] == NULL) {
+			break;
 		}
 	}
-
-	arr[count] = NULL;
-	*out = arr;
-	return (count);
+	for (i = 0; i < count; i++) {
+		kmem_free(arr[i]);
+	}
+	kmem_free(arr);
+	return (error);
 }
 
 static void
@@ -302,37 +259,41 @@ allocate_user_stack(process_t *proc)
 #define SPAWN_AUXV_COUNT 14
 
 static int
-build_user_stack(char **argv, int argc, char **envp, int envc,
+build_user_stack(process_t *proc, char **argv, int argc, char **envp, int envc,
     const auxv_desc_t *aux, u64 *out_rsp, u64 *out_argv, u64 *out_envp)
 {
-	u64	aux_pairs[SPAWN_AUXV_COUNT - 1][2];
-	u64	*argv_ptrs, *envp_ptrs;
-	u64	sp, stack_min, execfn_addr, at_random_addr;
-	u64	words, total, envp_addr, argv_addr;
-	size_t	execfn_len;
-	int	i;
+	u8 random[16];
+	u64 *stack, *argv_ptrs, *envp_ptrs, *auxv;
+	u64 sp, stack_min, execfn_addr, at_random_addr;
+	u64 words, total;
+	size_t execfn_len;
+	int i;
 
 	sp = USER_STACK_BASE & ~0xFULL;
 	stack_min = USER_STACK_TOP;
-	argv_ptrs = (u64 *)kmem_calloc(argc ? argc : 1, sizeof(u64));
-	envp_ptrs = (u64 *)kmem_calloc(envc ? envc : 1, sizeof(u64));
-	if (!argv_ptrs || !envp_ptrs) {
-		kmem_free(argv_ptrs);
-		kmem_free(envp_ptrs);
+	words = 1 + (u64)argc + 1 + (u64)envc + 1 + 2 * SPAWN_AUXV_COUNT;
+	total = words * sizeof(*stack);
+	stack = kmem_calloc(words, sizeof(*stack));
+	if (stack == NULL) {
 		return (-API_ERR_NO_MEMORY);
 	}
+	stack[0] = (u64)argc;
+	argv_ptrs = stack + 1;
+	envp_ptrs = argv_ptrs + argc + 1;
+	auxv = envp_ptrs + envc + 1;
 
 	for (i = envc - 1; i >= 0; i--) {
 		size_t	len;
 
 		len = strlen(envp[i]) + 1;
 		if (sp < stack_min + len) {
-			kmem_free(argv_ptrs);
-			kmem_free(envp_ptrs);
+			kmem_free(stack);
 			return (-API_ERR_TOO_BIG);
 		}
 		sp -= len;
-		memcpy((void *)sp, envp[i], len);
+		if (copyout_process(proc, envp[i], (void *)sp, len) != 0) {
+			goto fault;
+		}
 		envp_ptrs[i] = sp;
 	}
 
@@ -341,48 +302,45 @@ build_user_stack(char **argv, int argc, char **envp, int envc,
 
 		len = strlen(argv[i]) + 1;
 		if (sp < stack_min + len) {
-			kmem_free(argv_ptrs);
-			kmem_free(envp_ptrs);
+			kmem_free(stack);
 			return (-API_ERR_TOO_BIG);
 		}
 		sp -= len;
-		memcpy((void *)sp, argv[i], len);
+		if (copyout_process(proc, argv[i], (void *)sp, len) != 0) {
+			goto fault;
+		}
 		argv_ptrs[i] = sp;
 	}
 
 	execfn_len = strlen(aux->execfn) + 1;
 	if (sp < stack_min + execfn_len) {
-		kmem_free(argv_ptrs);
-		kmem_free(envp_ptrs);
+		kmem_free(stack);
 		return (-API_ERR_TOO_BIG);
 	}
 	sp -= execfn_len;
-	memcpy((void *)sp, aux->execfn, execfn_len);
+	if (copyout_process(proc, aux->execfn, (void *)sp, execfn_len) != 0) {
+		goto fault;
+	}
 	execfn_addr = sp;
 
 	sp &= ~0xFULL;
 	if (sp < stack_min + 16) {
-		kmem_free(argv_ptrs);
-		kmem_free(envp_ptrs);
+		kmem_free(stack);
 		return (-API_ERR_TOO_BIG);
 	}
 	sp -= 16;
 	at_random_addr = sp;
-	if (crypto_rng_bytes((u8 *)sp, 16) != 0) {
-		memset((void *)sp, 0, 16);
+	if (crypto_rng_bytes(random, sizeof(random)) != 0) {
+		memset(random, 0, sizeof(random));
+	}
+	if (copyout_process(proc, random, (void *)sp, sizeof(random)) != 0) {
+		goto fault;
 	}
 
 	sp &= ~0xFULL;
 
-	words = 1			/* argc */
-	    + (u64)argc + 1		/* argv[] + NULL */
-	    + (u64)envc + 1		/* envp[] + NULL */
-	    + 2 * SPAWN_AUXV_COUNT;	/* auxv pairs incl AT_NULL */
-
-	total = words * 8;
 	if (sp < stack_min + total + 8) {
-		kmem_free(argv_ptrs);
-		kmem_free(envp_ptrs);
+		kmem_free(stack);
 		return (-API_ERR_TOO_BIG);
 	}
 	/* ELF process entry requires RSP % 16 == 0, rather than a call frame. */
@@ -390,72 +348,47 @@ build_user_stack(char **argv, int argc, char **envp, int envc,
 		sp -= 8;
 	}
 
-	sp -= 8;
-	*(u64 *)sp = 0; // AT_NULL.a_val
-	sp -= 8;
-	*(u64 *)sp = AT_NULL; // AT_NULL.a_type
+	auxv[0] = AT_PHDR;
+	auxv[1] = aux->at_phdr;
+	auxv[2] = AT_PHENT;
+	auxv[3] = aux->at_phent;
+	auxv[4] = AT_PHNUM;
+	auxv[5] = aux->at_phnum;
+	auxv[6] = AT_ENTRY;
+	auxv[7] = aux->at_entry;
+	auxv[8] = AT_BASE;
+	auxv[9] = aux->at_base;
+	auxv[10] = AT_PAGESZ;
+	auxv[11] = aux->at_pagesz;
+	auxv[12] = AT_RANDOM;
+	auxv[13] = at_random_addr;
+	auxv[14] = AT_UID;
+	auxv[15] = aux->at_uid;
+	auxv[16] = AT_EUID;
+	auxv[17] = aux->at_euid;
+	auxv[18] = AT_GID;
+	auxv[19] = aux->at_gid;
+	auxv[20] = AT_EGID;
+	auxv[21] = aux->at_egid;
+	auxv[22] = AT_SECURE;
+	auxv[23] = aux->at_secure;
+	auxv[24] = AT_EXECFN;
+	auxv[25] = execfn_addr;
+	auxv[26] = AT_NULL;
+	auxv[27] = 0;
 
-	aux_pairs[0][0] = AT_PHDR;
-	aux_pairs[0][1] = aux->at_phdr;
-	aux_pairs[1][0] = AT_PHENT;
-	aux_pairs[1][1] = aux->at_phent;
-	aux_pairs[2][0] = AT_PHNUM;
-	aux_pairs[2][1] = aux->at_phnum;
-	aux_pairs[3][0] = AT_ENTRY;
-	aux_pairs[3][1] = aux->at_entry;
-	aux_pairs[4][0] = AT_BASE;
-	aux_pairs[4][1] = aux->at_base;
-	aux_pairs[5][0] = AT_PAGESZ;
-	aux_pairs[5][1] = aux->at_pagesz;
-	aux_pairs[6][0] = AT_RANDOM;
-	aux_pairs[6][1] = at_random_addr;
-	aux_pairs[7][0] = AT_UID;
-	aux_pairs[7][1] = aux->at_uid;
-	aux_pairs[8][0] = AT_EUID;
-	aux_pairs[8][1] = aux->at_euid;
-	aux_pairs[9][0] = AT_GID;
-	aux_pairs[9][1] = aux->at_gid;
-	aux_pairs[10][0] = AT_EGID;
-	aux_pairs[10][1] = aux->at_egid;
-	aux_pairs[11][0] = AT_SECURE;
-	aux_pairs[11][1] = aux->at_secure;
-	aux_pairs[12][0] = AT_EXECFN;
-	aux_pairs[12][1] = execfn_addr;
-	for (i = SPAWN_AUXV_COUNT - 2; i >= 0; i--) {
-		sp -= 8;
-		*(u64 *)sp = aux_pairs[i][1];
-		sp -= 8;
-		*(u64 *)sp = aux_pairs[i][0];
+	sp -= total;
+	if (copyout_process(proc, stack, (void *)sp, (size_t)total) != 0) {
+		goto fault;
 	}
-
-	sp -= 8;
-	*(u64 *)sp = 0;
-	for (i = envc - 1; i >= 0; i--) {
-		sp -= 8;
-		*(u64 *)sp = envp_ptrs[i];
-	}
-
-	envp_addr = sp;
-
-	sp -= 8;
-	*(u64 *)sp = 0;
-	for (i = argc - 1; i >= 0; i--) {
-		sp -= 8;
-		*(u64 *)sp = argv_ptrs[i];
-	}
-
-	argv_addr = sp;
-
-	sp -= 8;
-	*(u64 *)sp = (u64)argc;
-
 	*out_rsp = sp;
-	*out_argv = argv_addr;
-	*out_envp = envp_addr;
-
-	kmem_free(argv_ptrs);
-	kmem_free(envp_ptrs);
+	*out_argv = sp + sizeof(*stack);
+	*out_envp = *out_argv + ((u64)argc + 1) * sizeof(*stack);
+	kmem_free(stack);
 	return (0);
+fault:
+	kmem_free(stack);
+	return (-API_ERR_BAD_ADDR);
 }
 
 static void
@@ -517,7 +450,9 @@ api_proc_spawn(const struct api_proc_spawn_args *uargs)
 
 	current_cr3 = pmap_get_cr3();
 	args_phys = pmap_extract((u64)uargs);
-	memcpy(&args, uargs, sizeof(args));
+	if (copyin(uargs, &args, sizeof(args)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (args.size < sizeof(args) ||
 	    (args.flags & ~API_PROC_SPAWN_SET_STDIO) != 0 ||
 	    args.reserved != 0 || args.reserved2 != 0) {
@@ -743,7 +678,7 @@ api_proc_spawn(const struct api_proc_spawn_args *uargs)
 	new_rsp = 0;
 	argv_addr = 0;
 	envp_addr = 0;
-	err = build_user_stack(kargv, argc, kenvp, envc, &aux, &new_rsp,
+	err = build_user_stack(child, kargv, argc, kenvp, envc, &aux, &new_rsp,
 	    &argv_addr, &envp_addr);
 	if (err < 0) {
 		printk("[SPAWN] Error: build_user_stack failed\n");

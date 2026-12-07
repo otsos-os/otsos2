@@ -77,6 +77,7 @@ $space %export api_trace_cleanup_process
 #include <kernel/trace/trace.h>
 #include <kernel/useraddr.h>
 #include <mlibc/mlibc.h>
+#include <mm/kmem.h>
 
 #define	API_TRACE_MAX_HANDLES	32
 #define	API_TRACE_OPEN_KNOWN \
@@ -288,7 +289,9 @@ api_trace_info_stats(struct api_trace_stats *uarg)
 		return (-API_ERR_BAD_ADDR);
 	}
 	api_trace_fill_stats(&out);
-	*uarg = out;
+	if (copyout(&out, uarg, sizeof(out)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }
 
@@ -296,6 +299,7 @@ static int
 api_trace_info_providers(struct api_trace_providers *uarg)
 {
 	struct api_trace_providers	local;
+	struct api_trace_provider output;
 	trace_provider_info_t		info;
 	size_t				bytes;
 	u32				i, max, total;
@@ -303,7 +307,9 @@ api_trace_info_providers(struct api_trace_providers *uarg)
 	if (!api_trace_user_range(uarg, sizeof(*uarg), 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	local = *uarg;
+	if (copyin(uarg, &local, sizeof(local)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	total = trace_provider_count();
 	max = local.max_providers;
 	if (max > total) {
@@ -322,9 +328,16 @@ api_trace_info_providers(struct api_trace_providers *uarg)
 		if (trace_provider_info(i, &info) != 0) {
 			return (-API_ERR_BAD_VALUE);
 		}
-		api_trace_fill_provider(&local.providers[i], &info);
+		api_trace_fill_provider(&output, &info);
+		if (copyout(&output, &local.providers[i],
+		    sizeof(output)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 	}
-	uarg->count = total;
+	local.count = total;
+	if (copyout(&local, uarg, sizeof(local)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }
 
@@ -332,6 +345,7 @@ static int
 api_trace_info_probes(struct api_trace_probes *uarg)
 {
 	struct api_trace_probes	local;
+	struct api_trace_probe output;
 	trace_probe_info_t	info;
 	size_t			bytes;
 	u32			i, max, total;
@@ -339,7 +353,9 @@ api_trace_info_probes(struct api_trace_probes *uarg)
 	if (!api_trace_user_range(uarg, sizeof(*uarg), 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	local = *uarg;
+	if (copyin(uarg, &local, sizeof(local)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	total = trace_probe_count();
 	max = local.max_probes;
 	if (max > total) {
@@ -358,9 +374,16 @@ api_trace_info_probes(struct api_trace_probes *uarg)
 		if (trace_probe_info(i, &info) != 0) {
 			return (-API_ERR_BAD_VALUE);
 		}
-		api_trace_fill_probe(&local.probes[i], &info);
+		api_trace_fill_probe(&output, &info);
+		if (copyout(&output, &local.probes[i],
+		    sizeof(output)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 	}
-	uarg->count = total;
+	local.count = total;
+	if (copyout(&local, uarg, sizeof(local)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }
 
@@ -368,13 +391,16 @@ static int
 api_trace_info_pmu(struct api_trace_pmu *uarg)
 {
 	struct api_trace_pmu	local;
+	struct api_trace_pmu_counter counter;
 	size_t			bytes;
 	u32			i, max, total;
 
 	if (!api_trace_user_range(uarg, sizeof(*uarg), 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	local = *uarg;
+	if (copyin(uarg, &local, sizeof(local)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	total = trace_pmu_counter_count();
 	max = local.max_counters;
 	if (max > total) {
@@ -390,33 +416,36 @@ api_trace_info_pmu(struct api_trace_pmu *uarg)
 		}
 	}
 	for (i = 0; i < max; i++) {
-		memset(&local.counters[i], 0,
-		    sizeof(struct api_trace_pmu_counter));
-		local.counters[i].id = i;
-		local.counters[i].enabled =
-		    trace_pmu_counter_active(i) ? 1 : 0;
-		api_trace_copy_name(local.counters[i].name,
-		    API_TRACE_NAME_LEN, trace_pmu_counter_name(i));
+		memset(&counter, 0, sizeof(counter));
+		counter.id = i;
+		counter.enabled = trace_pmu_counter_active(i) ? 1 : 0;
+		api_trace_copy_name(counter.name, API_TRACE_NAME_LEN,
+		    trace_pmu_counter_name(i));
+		if (copyout(&counter, &local.counters[i],
+		    sizeof(counter)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 	}
-	uarg->count = total;
-	uarg->events_enabled =
-	    (trace_probe_enabled(TRACE_PROBE_PROFILE_TICK) ||
-	    trace_probe_enabled(TRACE_PROBE_PMU_COUNTERS)) ? 1 : 0;
+	local.count = total;
+	local.events_enabled = trace_probe_enabled(TRACE_PROBE_PROFILE_TICK) ||
+	    trace_probe_enabled(TRACE_PROBE_PMU_COUNTERS);
+	if (copyout(&local, uarg, sizeof(local)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }
 
 static int
 api_trace_info_aggs(struct api_trace_aggs *uarg)
 {
-	api_trace_handle_t	*handle;
-	struct api_trace_aggs	local;
-	size_t			bytes;
-	int			ret;
+	struct api_trace_aggs local;
+	api_trace_handle_t *handle;
+	trace_aggregation_t *buffer;
+	int result;
 
-	if (!api_trace_user_range(uarg, sizeof(*uarg), 1)) {
+	if (copyin(uarg, &local, sizeof(local)) != 0) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	local = *uarg;
 	handle = api_trace_get_handle(local.trace);
 	if (handle == NULL) {
 		return (-API_ERR_BAD_HANDLE);
@@ -424,23 +453,26 @@ api_trace_info_aggs(struct api_trace_aggs *uarg)
 	if (local.max_aggs > API_TRACE_MAX_AGGREGATIONS) {
 		return (-API_ERR_TOO_BIG);
 	}
-	if (local.max_aggs > 0) {
-		bytes = (size_t)local.max_aggs * sizeof(struct api_trace_agg);
-		if (!api_trace_user_range(local.aggs, bytes, 1)) {
-			return (-API_ERR_BAD_ADDR);
-		}
+	buffer = kmem_calloc(local.max_aggs != 0 ? local.max_aggs : 1,
+	    sizeof(*buffer));
+	if (buffer == NULL) {
+		return (-API_ERR_NO_MEMORY);
 	}
-	ret = 0;
-	if (local.max_aggs > 0) {
-		ret = trace_session_read_aggs(handle->session_id,
-		    (trace_aggregation_t *)local.aggs, local.max_aggs,
-		    local.clear != 0);
-		if (ret < 0) {
-			return (-API_ERR_BAD_HANDLE);
+	result = local.max_aggs != 0 ?
+	    trace_session_read_aggs(handle->session_id, buffer,
+	    local.max_aggs, local.clear != 0) : 0;
+	if (result >= 0) {
+		local.count = (u32)result;
+		if (copyout(buffer, local.aggs,
+		    (size_t)result * sizeof(*buffer)) != 0 ||
+		    copyout(&local, uarg, sizeof(local)) != 0) {
+			result = -API_ERR_BAD_ADDR;
 		}
+	} else {
+		result = -API_ERR_BAD_HANDLE;
 	}
-	uarg->count = (u32)ret;
-	return (ret);
+	kmem_free(buffer);
+	return (result);
 }
 
 int
@@ -488,8 +520,7 @@ api_trace_close(int trace)
 	if (handle == NULL) {
 		return (-API_ERR_BAD_HANDLE);
 	}
-	trace_session_close(handle->session_id);
-	memset(handle, 0, sizeof(*handle));
+	/* Duplicates share the session; final entity release closes it. */
 	entity_handle_free(process_current(), trace);
 	return (0);
 }
@@ -497,44 +528,45 @@ api_trace_close(int trace)
 int
 api_trace_read(int trace, struct api_trace_read *uarg)
 {
-	api_trace_handle_t	*handle;
-	struct api_trace_read	local;
-	trace_session_stats_t	stats;
-	size_t			bytes;
-	int			ret;
+	struct api_trace_read local;
+	trace_session_stats_t stats;
+	api_trace_handle_t *handle;
+	trace_record_t *buffer;
+	int result;
 
+	if (copyin(uarg, &local, sizeof(local)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	handle = api_trace_get_handle(trace);
 	if (handle == NULL) {
 		return (-API_ERR_BAD_HANDLE);
 	}
-	if (!api_trace_user_range(uarg, sizeof(*uarg), 1)) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	local = *uarg;
 	if (local.max_records > API_TRACE_READ_MAX_RECORDS) {
 		return (-API_ERR_TOO_BIG);
 	}
-	if (local.max_records > 0) {
-		bytes = (size_t)local.max_records *
-		    sizeof(struct api_trace_record);
-		if (!api_trace_user_range(local.records, bytes, 1)) {
-			return (-API_ERR_BAD_ADDR);
-		}
+	buffer = kmem_calloc(local.max_records != 0 ? local.max_records : 1,
+	    sizeof(*buffer));
+	if (buffer == NULL) {
+		return (-API_ERR_NO_MEMORY);
 	}
-	ret = 0;
-	if (local.max_records > 0) {
-		ret = trace_session_read(handle->session_id,
-		    (trace_record_t *)local.records, local.max_records);
-		if (ret < 0) {
-			return (-API_ERR_BAD_HANDLE);
+	result = local.max_records != 0 ?
+	    trace_session_read(handle->session_id, buffer, local.max_records) : 0;
+	if (result >= 0) {
+		memset(&stats, 0, sizeof(stats));
+		trace_session_stats(handle->session_id, &stats);
+		local.records_read = (u32)result;
+		local.records_total = stats.records_read;
+		local.records_lost = stats.records_lost;
+		if (copyout(buffer, local.records,
+		    (size_t)result * sizeof(*buffer)) != 0 ||
+		    copyout(&local, uarg, sizeof(local)) != 0) {
+			result = -API_ERR_BAD_ADDR;
 		}
+	} else {
+		result = -API_ERR_BAD_HANDLE;
 	}
-	memset(&stats, 0, sizeof(stats));
-	trace_session_stats(handle->session_id, &stats);
-	uarg->records_read = (u32)ret;
-	uarg->records_total = stats.records_read;
-	uarg->records_lost = stats.records_lost;
-	return (ret);
+	kmem_free(buffer);
+	return (result);
 }
 
 int
@@ -566,7 +598,9 @@ api_trace_ctl(int trace, u32 op, void *arg)
 			if (!api_trace_user_range(arg, sizeof(clear_flags), 0)) {
 				return (-API_ERR_BAD_ADDR);
 			}
-			clear_flags = *(u32 *)arg;
+			if (copyin(arg, &clear_flags, sizeof(clear_flags)) != 0) {
+				return (-API_ERR_BAD_ADDR);
+			}
 		}
 		ret = trace_session_clear(handle->session_id, clear_flags);
 		break;
@@ -574,7 +608,9 @@ api_trace_ctl(int trace, u32 op, void *arg)
 		if (!api_trace_user_range(arg, sizeof(load), 0)) {
 			return (-API_ERR_BAD_ADDR);
 		}
-		load = *(struct api_trace_load *)arg;
+		if (copyin(arg, &load, sizeof(load)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 		if (load.program_count > API_TRACE_MAX_PROGRAMS) {
 			return (-API_ERR_TOO_BIG);
 		}
@@ -587,7 +623,10 @@ api_trace_ctl(int trace, u32 op, void *arg)
 			return (-API_ERR_BAD_ADDR);
 		}
 		for (i = 0; i < load.program_count; i++) {
-			user_program = load.programs[i];
+			if (copyin(&load.programs[i], &user_program,
+			    sizeof(user_program)) != 0) {
+				return (-API_ERR_BAD_ADDR);
+			}
 			api_trace_program_from_user(&spec, &user_program);
 			ret = trace_session_load(handle->session_id, &spec);
 			if (ret != 0) {
@@ -658,7 +697,8 @@ api_trace_cleanup_process(struct process *proc)
 			continue;
 		}
 		trace_session_close(handle->session_id);
-		memset(handle, 0, sizeof(*handle));
+		/* Keep this slot reserved until every duplicate/pin is released. */
+		handle->session_id = -1;
 	}
 }
 
@@ -669,9 +709,10 @@ api_trace_entity_release(entity_id_t entity)
 
 	handle = (api_trace_handle_t *)entity_io_ptr(entity,
 	    ENTITY_IO_PTR_BACKING);
-	if (!handle || !handle->used) {
+	if (!handle || !handle->used || handle->entity != entity) {
 		return;
 	}
+	entity_io_set_ptr(entity, ENTITY_IO_PTR_BACKING, NULL);
 	trace_session_close(handle->session_id);
 	memset(handle, 0, sizeof(*handle));
 }

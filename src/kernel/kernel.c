@@ -158,12 +158,12 @@ debug_multiboot_info(multiboot_info_t *mb_info)
 	}
 
 	if (mb_info->flags & MULTIBOOT_FLAG_CMDLINE) {
-		printk("cmdline: %s\n", (const char *)(u64)mb_info->cmdline);
+		printk("cmdline: %s\n", multiboot_boot_string(mb_info->cmdline));
 	}
 
 	if (mb_info->flags & MULTIBOOT_FLAG_BOOTLOADER_NAME) {
 		printk("bootloader: %s\n",
-			(const char *)(u64)mb_info->boot_loader_name);
+			multiboot_boot_string(mb_info->boot_loader_name));
 	}
 
 	if (mb_info->flags & MULTIBOOT_FLAG_FRAMEBUFFER) {
@@ -344,7 +344,9 @@ static void
 kernel_install_module_cb(const char *name, const char *dest, void *ctx)
 {
 	module_copy_ctx_t	*c;
+	vfs_attr_t		attr;
 	vnode_t			*existing;
+	const u8		*data;
 	void			*mod;
 	u32			sz;
 	int			res;
@@ -388,7 +390,19 @@ kernel_install_module_cb(const char *name, const char *dest, void *ctx)
 		return;
 	}
 
-	res = vfs_write_file(dest, (const u8 *)mod, sz);
+	data = pmap_direct_map((u64)mod, sz);
+	if (data == NULL) {
+		return;
+	}
+	res = vfs_write_file(dest, data, sz);
+	if (res == 0) {
+		memset(&attr, 0, sizeof(attr));
+		attr.mask = VFS_ATTR_MODE;
+		attr.mode = sz >= 4 && data[0] == 0x7f &&
+		    data[1] == 'E' && data[2] == 'L' && data[3] == 'F' ?
+		    0755 : 0644;
+		res = vfs_setattr(dest, &attr);
+	}
 	if (res == 0) {
 		printk("[KERNEL] Installed %s from module '%s' "
 		       "(%u bytes)\n",
@@ -750,7 +764,7 @@ kmain(u64 magic, u64 addr, u64 boot_option, u64 boot_flags)
 		is_multiboot2 = 1;
 		printk("boot from mb2 (magic: 0x%x)\n", boot_magic);
 
-		mboot2_ptr = (multiboot2_info_t *)addr;
+		mboot2_ptr = pmap_direct_map(addr, sizeof(*mboot2_ptr));
 		debug_multiboot2_tags(mboot2_ptr);
 
 		newbus_configure_pass(NEWBUS_PASS_DISPLAY);
@@ -773,7 +787,7 @@ kmain(u64 magic, u64 addr, u64 boot_option, u64 boot_flags)
 		is_multiboot2 = 0;
 		printk("boot from mb1 (magic: 0x%x)\n", boot_magic);
 
-		mboot1_ptr = (multiboot_info_t *)addr;
+		mboot1_ptr = pmap_direct_map(addr, sizeof(*mboot1_ptr));
 		debug_multiboot_info(mboot1_ptr);
 		newbus_configure_pass(NEWBUS_PASS_DISPLAY);
 		(void)kernel_gui_status("Starting OTSOS",

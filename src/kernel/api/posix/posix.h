@@ -100,6 +100,8 @@ $define %func posix_getsockopt as function with args u64 sockfd, u64 level, u64
 	optname, u64 optval, u64 optlen, u64 a6, registers_t *regs
 $define %func posix_file_install as function with args vnode_t *vn, int flags
 $define %func posix_fd_retain as function with args posix_fd_t *fd
+$define %func posix_fd_pin_locked as function with args struct process *, int,
+	posix_fd_t *
 $define %func posix_fd_pin as function with args struct process *proc, int fd,
 	posix_fd_t *snapshot
 $define %func posix_fd_unpin as procedure with args posix_fd_t *snapshot
@@ -163,7 +165,7 @@ $space %export posix_setsockopt
 $space %export posix_getsockopt
 $space %export posix_file_install
 $space %export posix_fd_retain
-$space %export posix_fd_pin
+$space %export posix_fd_pin, posix_fd_pin_locked
 $space %export posix_fd_unpin
 $space %export posix_fd_list, posix_fd_snapshot
 $space %export posix_fd_publish
@@ -885,6 +887,9 @@ u64
 posix_file_install(vnode_t *vn, int flags);
 int
 posix_fd_retain(posix_fd_t *fd);
+/* Caller owns event_lock. */
+int
+posix_fd_pin_locked(struct process *proc, int fd, posix_fd_t *snapshot);
 int
 posix_fd_pin(struct process *proc, int fd, posix_fd_t *snapshot);
 void

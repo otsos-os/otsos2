@@ -108,7 +108,8 @@ aml_region_mem_read(aml_object_t *region, u64 offset, u32 width, u64 *value)
 	if (aml_region_map(region) != AML_OK) {
 		return (AML_ERR);
 	}
-	if (offset + (width / 8) > region->u.region.mapped_length) {
+	if (offset > region->u.region.mapped_length ||
+	    width / 8 > region->u.region.mapped_length - offset) {
 		return (AML_ERR_BOUNDS);
 	}
 	base = (volatile u8 *)region->u.region.mapped + offset;
@@ -139,7 +140,8 @@ aml_region_mem_write(aml_object_t *region, u64 offset, u32 width, u64 value)
 	if (aml_region_map(region) != AML_OK) {
 		return (AML_ERR);
 	}
-	if (offset + (width / 8) > region->u.region.mapped_length) {
+	if (offset > region->u.region.mapped_length ||
+	    width / 8 > region->u.region.mapped_length - offset) {
 		return (AML_ERR_BOUNDS);
 	}
 	base = (volatile u8 *)region->u.region.mapped + offset;
@@ -167,10 +169,13 @@ aml_region_io_read(aml_object_t *region, u64 offset, u32 width, u64 *value)
 {
 	u16	port;
 
-	if (offset + (width / 8) > region->u.region.length) {
+	if (offset > region->u.region.length ||
+	    width / 8 > region->u.region.length - offset) {
 		return (AML_ERR_BOUNDS);
 	}
-	if (region->u.region.offset + offset > 0xFFFFU) {
+	if (region->u.region.offset > 0x10000ULL ||
+	    offset > 0x10000ULL - region->u.region.offset ||
+	    width / 8 > 0x10000ULL - region->u.region.offset - offset) {
 		return (AML_ERR_BOUNDS);
 	}
 	port = (u16)(region->u.region.offset + offset);
@@ -195,10 +200,13 @@ aml_region_io_write(aml_object_t *region, u64 offset, u32 width, u64 value)
 {
 	u16	port;
 
-	if (offset + (width / 8) > region->u.region.length) {
+	if (offset > region->u.region.length ||
+	    width / 8 > region->u.region.length - offset) {
 		return (AML_ERR_BOUNDS);
 	}
-	if (region->u.region.offset + offset > 0xFFFFU) {
+	if (region->u.region.offset > 0x10000ULL ||
+	    offset > 0x10000ULL - region->u.region.offset ||
+	    width / 8 > 0x10000ULL - region->u.region.offset - offset) {
 		return (AML_ERR_BOUNDS);
 	}
 	port = (u16)(region->u.region.offset + offset);
@@ -226,8 +234,17 @@ aml_region_pci_read(aml_object_t *region, u64 offset, u32 width, u64 *value)
 	if (!region->u.region.pci_resolved) {
 		return (AML_ERR_NOT_FOUND);
 	}
+	/* The current PCI mechanism exposes 256 bytes, without ECAM. */
+	if (offset > region->u.region.length ||
+	    width / 8 > region->u.region.length - offset ||
+	    region->u.region.offset > 0x100ULL ||
+	    offset > 0x100ULL - region->u.region.offset ||
+	    width / 8 > 0x100ULL - region->u.region.offset - offset) {
+		return (AML_ERR_BOUNDS);
+	}
 	target = region->u.region.offset + offset;
-	if (target + (width / 8) > 0x1000U) {
+	if ((width != 8 && width != 16 && width != 32) ||
+	    (target & (width / 8 - 1)) != 0) {
 		return (AML_ERR_BOUNDS);
 	}
 	switch (width) {
@@ -260,8 +277,17 @@ aml_region_pci_write(aml_object_t *region, u64 offset, u32 width, u64 value)
 	if (!region->u.region.pci_resolved) {
 		return (AML_ERR_NOT_FOUND);
 	}
+	/* The current PCI mechanism exposes 256 bytes, without ECAM. */
+	if (offset > region->u.region.length ||
+	    width / 8 > region->u.region.length - offset ||
+	    region->u.region.offset > 0x100ULL ||
+	    offset > 0x100ULL - region->u.region.offset ||
+	    width / 8 > 0x100ULL - region->u.region.offset - offset) {
+		return (AML_ERR_BOUNDS);
+	}
 	target = region->u.region.offset + offset;
-	if (target + (width / 8) > 0x1000U) {
+	if ((width != 8 && width != 16 && width != 32) ||
+	    (target & (width / 8 - 1)) != 0) {
 		return (AML_ERR_BOUNDS);
 	}
 	switch (width) {

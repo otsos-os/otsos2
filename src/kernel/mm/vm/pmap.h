@@ -84,6 +84,7 @@ $space %export pmap_map_mmio, pmap_map_framebuffer, pmap_wc_fence
 #include <mm/vm/tlb.h>
 
 #define PAGE_SIZE		4096
+#define PMAP_DMAP_SIZE		(64ULL << 30)
 
 #define PTE_PRESENT		0x1
 #define PTE_RW			0x2

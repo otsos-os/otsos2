@@ -125,8 +125,10 @@ Monolithic kernel with the following rough layers:
   `bus_teardown_poll()` synchronously drains active callbacks and must run
   outside its callback without a spin mutex or critical section held.
   `kernel/workers/taskqueue.c` starts its worker after `userspace_jump()`
-  claims the init thread. Earlier submissions stay queued, and embedded task
-  objects keep IRQ-side scheduling allocation-free.
+  claims the init thread. Before that, the boot GUI calls the bounded
+  kernel_taskqueue_bootstrap service with no current thread and IRQs enabled,
+  so deferred input works on the first-boot setup screen. Embedded task objects
+  keep IRQ-side scheduling allocation-free.
   Registry keys under `SYSTEM.Newbus` are a policy/config overlay only:
   they may enable/disable drivers, buses, or devices and provide driver
   tunables, but must not become a concrete driver startup list or device
@@ -666,6 +668,31 @@ changes and dirty Lua/CPython submodules.
 
 ### Critical invariants
 
+- Syscall adapters copyin/copyout/copyinstr into trusted kernel buffers;
+  user range checks only prove canonical bounds. copyout_process needs the
+  target CR3 active; page copies take the map lock only for bounded
+  resident-page access, faults run outside it; futexes prefault atomic
+  user_load32 under the wait interlock.
+- VFS owns all DAC (search, open, exec, namespace, metadata); backends apply
+  creation credentials inside the inode-creation transaction. User signals
+  go through process_signal_user (process_send_signal = kernel-generated);
+  observation handles grant no parent wait rights.
+- Teardown waits until no CPU runs its threads; in-flight I/O defers
+  retirement until cancellation unwinds. Death clears wait/deadline
+  memberships; wakeups never revive dead threads. User APC targets carry
+  thread + owner Entity generations.
+- getdents uses the common I/O position transaction: dup, fork and lseek
+  share the open-description position.
+- USB cancel means the transfers can never touch DMA buffers or callbacks
+  again; detach blocks submissions first. HCI IRQs only ack and dispatch
+  NB_POLL_IRQ; callbacks run via newbus deferred poll hooks drained
+  synchronously before teardown.
+- DMA backing frees only after acked reset/stop or a successful PCI DMA
+  fence. BIO deadlines ask for cancellation — never fake completion.
+  Sync BIO callers keep stack and buffers until the driver finishes.
+- Synchronous IPC correlation IDs are kernel-assigned, distinct from message
+  IDs, valid only while a call awaits its first reply; late/duplicate
+  replies drop before taking queue capacity.
 - Virtio PCI common configuration 64-bit queue addresses are written as two
   32-bit accesses. VirtualBox rejects or mishandles a single 64-bit MMIO store
   even though QEMU accepts it.

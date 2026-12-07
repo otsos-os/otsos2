@@ -122,7 +122,6 @@ $space %export pmap_map_mmio, pmap_map_framebuffer
 #define CPUID_EXT_MAX		0x80000000U
 #define CPUID_ADDR_WIDTH	0x80000008U
 #define PMAP_PHYS_BITS_MAX	52
-#define PMAP_DMAP_SIZE		(64ULL << 30)
 #define PMAP_DEVICE_BASE	(DMAP_BASE + PMAP_DMAP_SIZE)
 #define PMAP_DEVICE_END		(DMAP_BASE + (1ULL << 39))
 
@@ -793,7 +792,6 @@ pmap_create(void)
 	u64	*src_pml4v;
 	u64	*new_pml4;
 	u64	*new_pml4v;
-	u64	*user_pdpt;
 	int	i;
 
 	src_pml4 = (u64 *)(pmap_kernel_cr3() & PTE_ADDR_MASK);
@@ -816,12 +814,7 @@ pmap_create(void)
 		new_pml4v[i] = src_pml4v[i];
 	}
 
-	user_pdpt = pmap_alloc_table();
-	if (user_pdpt == NULL) {
-		pmap_free_phys_page((u64)new_pml4);
-		return (0);
-	}
-	new_pml4v[0] = (u64)user_pdpt | PTE_PRESENT | PTE_RW | PTE_USER;
+	/* User paging structures are allocated lazily by pmap_enter(). */
 
 	return ((u64)new_pml4);
 }

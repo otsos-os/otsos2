@@ -36,8 +36,8 @@ $define %type registers_t as struct with CPU register snapshot from interrupt
 $define %func apc_init as procedure with args void
 $define %func apc_queue_kernel as function with args struct thread *td,
 	apc_kernel_fn fn, u64 arg1, u64 arg2, u64 arg3
-$define %func apc_queue_user as function with args struct thread *td, u64
-	handler, int special, u64 arg1, u64 arg2, u64 arg3
+$define %func apc_queue_user as function with args u64 target, u64 owner,
+	u64 handler, int special, u64 arg1, u64 arg2, u64 arg3
 $define %func apc_pending as function with args struct thread *td, int context
 $define %func apc_interrupt_pending as function with args struct thread *td
 $define %func apc_deliver as function with args struct thread *td, registers_t
@@ -96,8 +96,8 @@ int
 apc_queue_kernel(struct thread *td, apc_kernel_fn fn, u64 arg1, u64 arg2,
 	u64 arg3);
 int
-apc_queue_user(struct thread *td, u64 handler, int special, u64 arg1, u64 arg2,
-	u64 arg3);
+apc_queue_user(u64 target, u64 owner, u64 handler, int special,
+    u64 arg1, u64 arg2, u64 arg3);
 int
 apc_pending(struct thread *td, int context);
 int

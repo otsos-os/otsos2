@@ -34,9 +34,10 @@ $define %type usb_controller_ops_t as host-controller transport callbacks
 
 $define %func usb_controller_init as function with args usb_controller_t *, ops, void *, device_t, u8
 $define %func usb_controller_scan as procedure with args usb_controller_t *
-$define %func usb_controller_fini as procedure with args usb_controller_t *
+$define %func usb_controller_fini as function with args usb_controller_t *
 $define %func usb_control_transfer as function with args usb_device_t *, setup, void *, u16, u32
 $define %func usb_bulk_transfer as function with args usb_device_t *, endpoint, void *, u32 *, u32
+$define %func usb_cancel as function with args usb_device_t *, usb_endpoint_t *
 $define %func usb_bulk_submit as function with args usb_device_t *, endpoint, void *, u32, callback, void *
 $define %func usb_interrupt_submit as function with args usb_device_t *, endpoint, void *, u32, callback, void *
 $define %func usb_set_interface as function with args usb_device_t *, u8, u8
@@ -54,7 +55,7 @@ $define %func usb_log_flush as procedure with args void
 
 $space %export usb_controller_init, usb_controller_scan, usb_controller_fini
 $space %export usb_control_transfer, usb_bulk_transfer, usb_interrupt_submit
-$space %export usb_bulk_submit
+$space %export usb_cancel, usb_bulk_submit
 $space %export usb_set_interface
 $space %export usb_interface_get
 $space %export usb_controller_count, usb_controller_get, usb_device_string
@@ -144,6 +145,10 @@ typedef struct usb_controller_ops {
 	int	(*configure_device)(void *priv, struct usb_device *dev);
 	int	(*configure_interface)(void *priv, struct usb_device *dev,
 		    u8 interface_number, u8 alternate);
+	/* cancel returns ownership synchronously, without callbacks.
+	 * A NULL endpoint cancels every transfer belonging to this device. */
+	int	(*cancel)(void *priv, struct usb_device *dev,
+		    usb_endpoint_t *ep);
 	int	(*remove_device)(void *priv, struct usb_device *dev);
 	int	(*control)(void *priv, struct usb_device *dev,
 		    const usb_setup_t *setup, void *data, u16 length, u32 timeout);
@@ -167,6 +172,7 @@ typedef struct usb_device {
 	u8			port;
 	u16			max_packet_size0;
 	u8			configuration;
+	u8			disconnecting;
 	u16			vendor_id;
 	u16			product_id;
 	u8			device_class;
@@ -197,7 +203,8 @@ int	usb_controller_init(usb_controller_t *controller,
     const usb_controller_ops_t *ops, void *priv, device_t bus_device,
     u8 port_count);
 void	usb_controller_scan(usb_controller_t *controller);
-void	usb_controller_fini(usb_controller_t *controller);
+int	usb_controller_fini(usb_controller_t *controller);
+int	usb_cancel(usb_device_t *dev, usb_endpoint_t *ep);
 void	usb_controller_port_retry(usb_controller_t *controller, u8 port);
 int	usb_control_transfer(usb_device_t *dev, const usb_setup_t *setup,
 	    void *data, u16 length, u32 timeout);

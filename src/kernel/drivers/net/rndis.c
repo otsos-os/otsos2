@@ -756,6 +756,10 @@ rndis_detach(device_t dev)
 	    state->ndev.name);
 	usb_log_flush();
 	state->running = 0;
+	if (usb_cancel(state->control->device, state->bulk_in) != 0 ||
+	    usb_cancel(state->control->device, state->bulk_out) != 0) {
+		return (-1);
+	}
 	net_iface_unregister(&state->iface);
 	netdev_unregister(&state->ndev);
 	rndis_buffers_free(state);

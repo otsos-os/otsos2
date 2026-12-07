@@ -56,8 +56,6 @@ $space %export api_fs_mnt, api_fs_umnt
 static int
 copy_user_string(const char *user, char *out, int size, int nullable)
 {
-	int	len;
-
 	if (!out || size <= 1) {
 		return (-API_ERR_BAD_VALUE);
 	}
@@ -68,24 +66,8 @@ copy_user_string(const char *user, char *out, int size, int nullable)
 		}
 		return (-API_ERR_BAD_ADDR);
 	}
-	if (!is_user_address(user, 1)) {
-		return (-API_ERR_BAD_ADDR);
-	}
-
-	len = 0;
-	while (len < size) {
-		if (!user_range_fault_in(user + len, 1, 0)) {
-			return (-API_ERR_BAD_ADDR);
-		}
-		out[len] = user[len];
-		if (out[len] == '\0') {
-			return (0);
-		}
-		len++;
-	}
-
-	out[0] = '\0';
-	return (-API_ERR_TOO_BIG);
+	return (copyinstr(user, out, (size_t)size) == 0 ?
+	    0 : -API_ERR_BAD_ADDR);
 }
 
 int

@@ -730,7 +730,7 @@ static const vfs_back_ops_t sysfs_ops = {
 	.lookup = sysfs_vfs_lookup,
 	.info = sysfs_fsinfo,
 	.flags = VFS_BACK_RELATIVE,
-	.required_flags = VFS_MNT_RDONLY,
+	.required_flags = VFS_MNT_NODEV | VFS_MNT_NOEXEC | VFS_MNT_NOSUID,
 };
 
 static void

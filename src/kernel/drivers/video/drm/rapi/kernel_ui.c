@@ -128,6 +128,7 @@ $space %export kernel_gui_runtime_start
 #include <kernel/crypto/crypto.h>
 #include <kernel/drivers/input/input.h>
 #include <kernel/drivers/keyboard/keyboard.h>
+#include <kernel/workers/taskqueue.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/drivers/timer.h>
 #include <kernel/event/event.h>
@@ -726,6 +727,7 @@ gui_events(rapi_action_t *action)
 	int available;
 
 	memset(action, 0, sizeof(*action));
+	(void)kernel_taskqueue_bootstrap();
 	keyboard_poll();
 	for (count = 0; count < INPUT_EVENT_RING_SIZE; count++) {
 		available = gui.capture ? input_event_capture_get_after(

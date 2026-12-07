@@ -165,11 +165,17 @@ apply_change(struct nsfs_tx *tx, const struct vfs_change *change)
 		}
 		return (error);
 	case VFS_MKSOCK:
-		return (nsfs_create(tx, change->path, NSFS_SOCKET, NULL,
-		    change->inode));
 	case VFS_SYMLINK:
-		return (nsfs_create(tx, change->path, NSFS_SYMLINK,
-		    change->other, NULL));
+		error = nsfs_create(tx, change->path,
+		    change->kind == VFS_MKSOCK ? NSFS_SOCKET : NSFS_SYMLINK,
+		    change->kind == VFS_SYMLINK ? change->other : NULL, &id);
+		if (error == 0 && change->attributes != NULL) {
+			error = nsfs_setattr(tx, id, change->attributes);
+		}
+		if (error == 0 && change->inode != NULL) {
+			*change->inode = id;
+		}
+		return (error);
 	case VFS_RMDIR:
 		return (nsfs_remove(tx, change->path, 1));
 	case VFS_UNLINK:
@@ -189,6 +195,9 @@ apply_change(struct nsfs_tx *tx, const struct vfs_change *change)
 		if (error == -API_ERR_NOT_FOUND) {
 			error = nsfs_create(tx, change->path, NSFS_REGULAR,
 			    NULL, &id);
+			if (error == 0 && change->attributes != NULL) {
+				error = nsfs_setattr(tx, id, change->attributes);
+			}
 		} else if (error == 0) {
 			error = nsfs_resize(tx, id, 0);
 		}

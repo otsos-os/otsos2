@@ -14,7 +14,7 @@ $define %func process_teardown_resources as procedure with args process_t *proc
 $define %func process_release_hook as procedure with args entity_id_t id
 $define %func process_notify_parent as procedure with args process_t *proc, int
 	code
-$define %func process_records_release_children as procedure with args
+$define %func process_reparent_children as procedure with args
 	entity_id_t parent
 $define %func process_init as procedure with args void
 $define %func alloc_process as function with args void
@@ -68,6 +68,7 @@ $define %func process_create as function with args const char *name, void
 	*elf_data, u64 elf_size
 $define %func process_kill as function with args u32 pid
 $define %func process_send_signal as function with args u32 pid, int sig
+$define %func process_signal_user as function with args u32 pid, int sig
 
 */
 
@@ -76,7 +77,7 @@ $define %func process_send_signal as function with args u32 pid, int sig
 $space %internal process_teardown_resources
 $space %internal process_release_hook
 $space %internal process_notify_parent
-$space %internal process_records_release_children
+$space %internal process_reparent_children
 $space %export process_init
 $space %export alloc_process
 $space %export process_entity_attach
@@ -110,7 +111,7 @@ $space %export process_dump
 $space %export process_save_context
 $space %export process_create
 $space %export process_kill
-$space %export process_send_signal
+$space %export process_send_signal, process_signal_user
 
 */
 
@@ -175,7 +176,7 @@ process_release_hook(entity_id_t id);
 static void
 process_notify_parent(process_t *proc, int code);
 static void
-process_records_release_children(entity_id_t parent);
+process_reparent_children(entity_id_t parent);
 
 void
 process_init(void)
@@ -869,35 +870,45 @@ process_record_consume(entity_id_t id)
 }
 
 static void
-process_records_release_children(entity_id_t parent)
+process_reparent_children(entity_id_t parent)
 {
-	entity_id_t	id;
-	u64		parent_id;
-	s32		flags;
-	int		i;
+	entity_id_t id, init;
+	u64 parent_id;
+	process_t *adopter;
+	s32 flags;
+	int i;
 
 	if (parent == 0 || !entity_is_initialized()) {
 		return;
 	}
-
+	init = process_entity_of_pid(1);
 	for (i = 0; i < MAX_PROCESSES; i++) {
 		id = entity_id_at(ENTITY_ARCH_PROCESS, (u32)i);
-		if (id == 0 || id == parent) {
-			continue;
-		}
 		parent_id = 0;
-		if (entity_get_data(id, PROC_REC_PARENT_ID, &parent_id) != 0) {
+		if (id == 0 || id == parent ||
+		    entity_get_data(id, PROC_REC_PARENT_ID, &parent_id) != 0 ||
+		    parent_id != parent) {
 			continue;
 		}
-		if ((entity_id_t)parent_id != parent) {
-			continue;
+		if (init != 0) {
+			entity_set_data(id, PROC_REC_PARENT_ID, init);
+			entity_set_i32(id, PROC_REC_PPID, 1);
+			entity_set_i32(id, PROC_REC_NOTIFY, PROC_NOTIFY_NONE);
+			if (process_table[i].entity == id) {
+				process_table[i].ppid = 1;
+			}
+		} else {
+			flags = 0;
+			entity_get_i32(id, PROC_REC_FLAGS, &flags);
+			if ((flags & PROC_EXIT_EXITED) != 0) {
+				(void)process_record_consume(id);
+			}
 		}
-		flags = 0;
-		entity_get_i32(id, PROC_REC_FLAGS, &flags);
-		if ((flags & PROC_EXIT_EXITED) == 0) {
-			continue;
-		}
-		(void)process_record_consume(id);
+	}
+	adopter = init != 0 ? process_ref(1) : NULL;
+	if (adopter != NULL) {
+		proc_wakeup(adopter);
+		process_unref(adopter);
 	}
 }
 
@@ -1055,6 +1066,7 @@ process_notify_parent(process_t *proc, int code)
 {
 	process_t	*parent;
 	thread_t	*td;
+	u64 target, parent_id;
 	int		mode;
 
 	if (!proc || proc->ppid == 0) {
@@ -1064,6 +1076,12 @@ process_notify_parent(process_t *proc, int code)
 	if (!parent) {
 		return;
 	}
+	parent_id = 0;
+	if (entity_get_data(proc->entity, PROC_REC_PARENT_ID, &parent_id) != 0 ||
+	    parent->entity != parent_id) {
+		process_unref(parent);
+		return;
+	}
 	proc_wakeup((void *)parent);
 
 	mode = process_record_notify_mode(proc->entity);
@@ -1071,12 +1089,11 @@ process_notify_parent(process_t *proc, int code)
 		process_unref(parent);
 		return;
 	}
+	thread_lock();
 	td = parent->main_thread;
-	if (!td || td->state == PROC_STATE_TERMINATED) {
-		process_unref(parent);
-		return;
-	}
-	(void)apc_queue_user(td, parent->exit_upcall,
+	target = td != NULL && td->proc == parent ? td->entity : 0;
+	thread_unlock();
+	(void)apc_queue_user(target, parent->entity, parent->exit_upcall,
 		parent->exit_upcall_special, (u64)proc->entity, (u64)proc->pid,
 		(u64)(s64)code);
 	process_unref(parent);
@@ -1145,25 +1162,13 @@ process_exit(int code)
 	process_reapable_pending++;
 	proc_wakeup((void *)proc);
 
-	process_teardown_resources(proc);
-
+	/* Reaping closes resources after all CPUs leave the dead threads. */
 	event_notify_proc_exit(proc->pid, code);
 	event_notify_proc_reap(proc->ppid);
 	process_notify_parent(proc, code);
 
-	for (i = 0; i < MAX_PROCESSES; i++) {
-		if (process_table[i].pid == 0 ||
-			process_table[i].ppid != proc->pid) {
-			continue;
-		}
-		process_table[i].ppid = 1;
-		if (process_table[i].entity != 0) {
-			entity_set_i32(process_table[i].entity, PROC_REC_PPID,
-				1);
-		}
-	}
 	if (proc->entity != 0) {
-		process_records_release_children(proc->entity);
+		process_reparent_children(proc->entity);
 		entity_destroy(proc->entity);
 	}
 	while (1) {
@@ -1418,30 +1423,45 @@ process_kill(u32 pid)
 	proc->reapable = 1;
 	process_reapable_pending++;
 
-	process_teardown_resources(proc);
-
+	/* Reaping closes resources after all CPUs leave the dead threads. */
 	event_notify_proc_exit(proc->pid, code);
 	event_notify_proc_reap(proc->ppid);
 	process_notify_parent(proc, code);
 
-	for (i = 0; i < MAX_PROCESSES; i++) {
-		if (process_table[i].pid == 0 ||
-			process_table[i].ppid != proc->pid) {
-			continue;
-		}
-		process_table[i].ppid = 1;
-		if (process_table[i].entity != 0) {
-			entity_set_i32(process_table[i].entity, PROC_REC_PPID,
-				1);
-		}
-	}
 
 	if (proc->entity != 0) {
-		process_records_release_children(proc->entity);
+		process_reparent_children(proc->entity);
 		entity_destroy(proc->entity);
 	}
 
 	return (0);
+}
+
+/* User authorization belongs at this shared ABI boundary. Kernel-generated
+ * signals continue to use process_send_signal(). */
+int
+process_signal_user(u32 pid, int sig)
+{
+	process_t *caller, *target;
+	int result;
+
+	if (sig < 0 || sig > MAX_POSIX_SIGS) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	caller = process_current();
+	target = process_ref(pid);
+	if (target == NULL) {
+		return (-API_ERR_NO_PROC);
+	}
+	if (caller == NULL || (!proc_has_privilege(caller) &&
+	    caller->uid != target->uid && caller->uid != target->suid &&
+	    caller->euid != target->uid && caller->euid != target->suid)) {
+		result = -API_ERR_PERM;
+	} else {
+		result = sig == 0 ? 0 : process_send_signal(target->pid, sig);
+	}
+	process_unref(target);
+	return (result);
 }
 
 int

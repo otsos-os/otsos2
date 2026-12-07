@@ -77,6 +77,7 @@ input_copy_event(struct api_key_event *dst, struct kbd_event *src)
 int
 api_input_read(struct api_key_event *buf, u32 count, u32 flags)
 {
+	struct api_key_event event;
 	struct kbd_event	ev;
 	size_t bytes;
 	u32			n;
@@ -97,7 +98,11 @@ api_input_read(struct api_key_event *buf, u32 count, u32 flags)
 			return (n > 0 ? (int)n : -API_ERR_BAD_ADDR);
 		}
 		if (kbd_event_get(&ev) == 1) {
-			input_copy_event(&buf[n], &ev);
+			memset(&event, 0, sizeof(event));
+			input_copy_event(&event, &ev);
+			if (copyout(&event, &buf[n], sizeof(event)) != 0) {
+				return (n > 0 ? (int)n : -API_ERR_BAD_ADDR);
+			}
 			n++;
 			continue;
 		}

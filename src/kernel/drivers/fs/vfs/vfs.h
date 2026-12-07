@@ -75,6 +75,10 @@ $define %func vfs_setattr as function with args
 	const char *, const vfs_attr_t *
 $define %func vnode_acquire as function with args vnode_t *
 $define %func vnode_release as procedure with args vnode_t *
+$define %func vfs_stat_access as function with args const posix_stat_t *, u32
+$define %func vnode_access as function with args vnode_t *, u32
+$define %func vfs_stat_setattr as function with args const posix_stat_t *,
+	const vfs_attr_t *
 $define %func vnode_can_exec as function with args vnode_t *
 $define %func vnode_check_write as function with args vnode_t *
 $define %func vnode_can_mmap as function with args vnode_t *
@@ -111,6 +115,7 @@ $space %export vfs_resolve, vfs_resolve_nofollow, vfs_create_file
 $space %export vfs_mkdir, vfs_rmdir, vfs_unlink, vfs_rename
 $space %export vfs_truncate, vfs_symlink, vfs_link, vfs_readlink
 $space %export vfs_setattr
+$space %export vfs_stat_access, vnode_access, vfs_stat_setattr
 $space %export vnode_acquire, vnode_release, vnode_can_exec
 $space %export vnode_check_write, vnode_can_mmap
 $space %export vfs_mount_list, vfs_type_list
@@ -355,6 +360,9 @@ int		vfs_write_file(const char *path, const u8 *data, u32 size);
 vnode_t		*vnode_alloc(int type, const char *name);
 vnode_t		*vnode_acquire(vnode_t *vn);
 void		vnode_release(vnode_t *vn);
+int		vfs_stat_access(const posix_stat_t *stat, u32 access);
+int		vnode_access(vnode_t *vn, u32 access);
+int		vfs_stat_setattr(const posix_stat_t *stat, const vfs_attr_t *attr);
 int		vnode_can_exec(vnode_t *vn);
 int
 vnode_check_write(vnode_t *vn);

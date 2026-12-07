@@ -199,6 +199,7 @@ futex_wait_timeout(u64 uaddr, u32 expected_val, int private, s64 timeout_ms)
 	thread_t *thread;
 	u64 start, ticks, frequency, milliseconds;
 	u32 *ptr;
+	u32 value;
 	int error;
 
 	ptr = (u32 *)uaddr;
@@ -230,7 +231,12 @@ futex_wait_timeout(u64 uaddr, u32 expected_val, int private, s64 timeout_ms)
 		}
 	}
 	event_lock();
-	if (__atomic_load_n(ptr, __ATOMIC_ACQUIRE) != expected_val) {
+	if (user_load32(ptr, &value) != 0) {
+		event_unlock();
+		vm_object_unref(key.object);
+		return (-14);
+	}
+	if (value != expected_val) {
 		event_unlock();
 		vm_object_unref(key.object);
 		return (-11);

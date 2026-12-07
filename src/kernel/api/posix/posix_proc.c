@@ -244,116 +244,96 @@ pmap_destroy_page_tables_only(u64 cr3);
 
 static int
 copy_user_string(const char *user, char **out, size_t max_len,
-	int too_long_errno)
+    int too_long_errno)
 {
-	char	*kbuf;
-	size_t	 len;
-	int	 terminated;
+	char *buffer;
+	int error;
 
-	if (!out) {
-		return (-POSIX_EINVAL);
-	}
 	*out = NULL;
-	if (!user || !is_user_address(user, 1)) {
-		return (-POSIX_EFAULT);
-	}
-
-	len = 0;
-	terminated = 0;
-	while (len < max_len) {
-		if (!user_range_fault_in(user + len, 1, 0)) {
-			return (-POSIX_EFAULT);
-		}
-		if (user[len] == '\0') {
-			len++;
-			terminated = 1;
-			break;
-		}
-		len++;
-	}
-
-	if (!terminated) {
-		return (-too_long_errno);
-	}
-
-	kbuf = (char *)kmem_alloc(len);
-	if (!kbuf) {
+	buffer = kmem_alloc(max_len);
+	if (buffer == NULL) {
 		return (-POSIX_ENOMEM);
 	}
-
-	memcpy(kbuf, user, len);
-	*out = kbuf;
-	return ((int)len);
+	error = copyinstr(user, buffer, max_len);
+	if (error != 0) {
+		kmem_free(buffer);
+		return (error == -2 ? -too_long_errno : -POSIX_EFAULT);
+	}
+	*out = buffer;
+	return ((int)strlen(buffer) + 1);
 }
 
 static int
 copy_user_string_array(const char *const *user, char ***out, int max_count,
-	size_t *bytes)
+    size_t *bytes)
 {
-	const char	*ptr;
-	char	**arr;
-	char	 *copy;
-	size_t	 total;
-	int	 count, i, ret;
+	const char *ptr;
+	char **arr, *scratch;
+	size_t total, length;
+	int count, i, ret;
 
-	if (!out || !bytes) {
+	if (out == NULL || bytes == NULL) {
 		return (-POSIX_EINVAL);
 	}
 	*out = NULL;
-
-	if (!user) {
+	if (user == NULL) {
 		return (0);
 	}
-
-	if (!is_user_address(user, sizeof(char *)) ||
-		!user_range_fault_in(user, sizeof(char *), 0)) {
+	if (!is_user_address(user, sizeof(ptr))) {
 		return (-POSIX_EFAULT);
 	}
-
-	arr = (char **)kmem_calloc(max_count + 1, sizeof(char *));
-	if (!arr) {
+	arr = kmem_calloc(max_count + 1, sizeof(*arr));
+	if (arr == NULL) {
 		return (-POSIX_ENOMEM);
 	}
-
+	scratch = NULL;
 	total = *bytes;
 	for (count = 0; count <= max_count; count++) {
-		if (!is_user_address(&user[count], sizeof(ptr)) ||
-			!user_range_fault_in(&user[count], sizeof(ptr), 0)) {
+		if (copyin(&user[count], &ptr, sizeof(ptr)) != 0) {
 			ret = -POSIX_EFAULT;
 			goto fail;
 		}
-		memcpy(&ptr, &user[count], sizeof(ptr));
 		if (ptr == NULL) {
-			arr[count] = NULL;
 			*out = arr;
 			*bytes = total;
+			kmem_free(scratch);
 			return (count);
 		}
 		if (count == max_count) {
 			ret = -POSIX_E2BIG;
 			goto fail;
 		}
-
-		copy = NULL;
-		ret = copy_user_string(ptr, &copy, EXECVE_MAX_STR, POSIX_E2BIG);
-		if (ret < 0) {
+		if (scratch == NULL) {
+			scratch = kmem_alloc(EXECVE_MAX_STR);
+			if (scratch == NULL) {
+				ret = -POSIX_ENOMEM;
+				goto fail;
+			}
+		}
+		ret = copyinstr(ptr, scratch, EXECVE_MAX_STR);
+		if (ret != 0) {
+			ret = ret == -2 ? -POSIX_E2BIG : -POSIX_EFAULT;
 			goto fail;
 		}
-		if (total > EXECVE_MAX_BYTES - (size_t)ret) {
-			kmem_free(copy);
+		length = strlen(scratch) + 1;
+		if (total > EXECVE_MAX_BYTES - length) {
 			ret = -POSIX_E2BIG;
 			goto fail;
 		}
-		arr[count] = copy;
-		total += (size_t)ret;
+		arr[count] = kmem_alloc(length);
+		if (arr[count] == NULL) {
+			ret = -POSIX_ENOMEM;
+			goto fail;
+		}
+		memcpy(arr[count], scratch, length);
+		total += length;
 	}
-
 	ret = -POSIX_E2BIG;
-
 fail:
 	for (i = 0; i < count; i++) {
 		kmem_free(arr[i]);
 	}
+	kmem_free(scratch);
 	kmem_free(arr);
 	return (ret);
 }
@@ -419,18 +399,15 @@ execve_stack_fault_in(process_t *proc, u64 start, size_t size)
 
 static int
 build_execve_stack(process_t *proc, char **argv, int argc, char **envp,
-	int envc, const auxv_desc_t *aux, u64 *out_rsp, u64 *out_argv,
-	u64 *out_envp)
+    int envc, const auxv_desc_t *aux, u64 *out_rsp, u64 *out_argv,
+    u64 *out_envp)
 {
-	u64	sp;
-	u64	stack_min;
-	u64	*argv_ptrs;
-	u64	*envp_ptrs;
-	u64	at_random_addr;
-	u64	execfn_addr;
-	u64	words, total;
-	size_t	execfn_len, needed, string_bytes;
-	int	err, i;
+	u8 random[16];
+	u64 *stack, *argv_ptrs, *envp_ptrs, *auxv;
+	u64 sp, stack_min, at_random_addr, execfn_addr;
+	u64 words, total;
+	size_t execfn_len, needed, string_bytes;
+	int err, i;
 
 	sp = USER_STACK_BASE & ~0xFULL;
 	stack_min = USER_STACK_LIMIT;
@@ -443,7 +420,7 @@ build_execve_stack(process_t *proc, char **argv, int argc, char **envp,
 	}
 	execfn_len = strlen(aux->execfn) + 1;
 	words = 1 + (u64)argc + 1 + (u64)envc + 1 + 2 * EXECVE_AUXV_COUNT;
-	total = words * 8;
+	total = words * sizeof(*stack);
 	needed = string_bytes + execfn_len + 16 + (size_t)total + 64;
 	if (needed > USER_STACK_MAX_SIZE) {
 		return (-POSIX_E2BIG);
@@ -453,128 +430,120 @@ build_execve_stack(process_t *proc, char **argv, int argc, char **envp,
 		return (err);
 	}
 
-	argv_ptrs = (u64 *)kmem_calloc(argc ? argc : 1, sizeof(u64));
-	envp_ptrs = (u64 *)kmem_calloc(envc ? envc : 1, sizeof(u64));
-	if (!argv_ptrs || !envp_ptrs) {
-		kmem_free(argv_ptrs);
-		kmem_free(envp_ptrs);
+	stack = kmem_calloc(words, sizeof(*stack));
+	if (stack == NULL) {
 		return (-POSIX_ENOMEM);
 	}
+	stack[0] = (u64)argc;
+	argv_ptrs = stack + 1;
+	envp_ptrs = argv_ptrs + argc + 1;
+	auxv = envp_ptrs + envc + 1;
 
 	for (i = envc - 1; i >= 0; i--) {
-		size_t	len;
+		size_t len;
+
 		len = strlen(envp[i]) + 1;
 		if (sp < stack_min + len) {
-			kmem_free(argv_ptrs);
-			kmem_free(envp_ptrs);
+			kmem_free(stack);
 			return (-POSIX_ENOMEM);
 		}
 		sp -= len;
-		memcpy((void *)sp, envp[i], len);
+		if (copyout_process(proc, envp[i], (void *)sp, len) != 0) {
+			goto fault;
+		}
 		envp_ptrs[i] = sp;
 	}
 
 	for (i = argc - 1; i >= 0; i--) {
-		size_t	len;
+		size_t len;
+
 		len = strlen(argv[i]) + 1;
 		if (sp < stack_min + len) {
-			kmem_free(argv_ptrs);
-			kmem_free(envp_ptrs);
+			kmem_free(stack);
 			return (-POSIX_ENOMEM);
 		}
 		sp -= len;
-		memcpy((void *)sp, argv[i], len);
+		if (copyout_process(proc, argv[i], (void *)sp, len) != 0) {
+			goto fault;
+		}
 		argv_ptrs[i] = sp;
 	}
 
 	if (sp < stack_min + execfn_len) {
-		kmem_free(argv_ptrs);
-		kmem_free(envp_ptrs);
+		kmem_free(stack);
 		return (-POSIX_ENOMEM);
 	}
 	sp -= execfn_len;
-	memcpy((void *)sp, aux->execfn, execfn_len);
+	if (copyout_process(proc, aux->execfn, (void *)sp, execfn_len) != 0) {
+		goto fault;
+	}
 	execfn_addr = sp;
 
 	sp &= ~0xFULL;
 	if (sp < stack_min + 16) {
-		kmem_free(argv_ptrs);
-		kmem_free(envp_ptrs);
+		kmem_free(stack);
 		return (-POSIX_ENOMEM);
 	}
 	sp -= 16;
 	at_random_addr = sp;
-	if (crypto_rng_bytes((u8 *)sp, 16) != 0) {
-		memset((void *)sp, 0, 16);
+	if (crypto_rng_bytes(random, sizeof(random)) != 0) {
+		memset(random, 0, sizeof(random));
+	}
+	if (copyout_process(proc, random, (void *)sp, sizeof(random)) != 0) {
+		goto fault;
 	}
 
 	sp &= ~0xFULL;
 
 	if (sp < stack_min + total + 8) {
-		kmem_free(argv_ptrs);
-		kmem_free(envp_ptrs);
+		kmem_free(stack);
 		return (-POSIX_ENOMEM);
 	}
 	if (((sp - total) & 0xFULL) != 0) {
 		sp -= 8;
 	}
 
-	// high adress first
-	sp -= 8;
-	*(u64 *)sp = 0; //at_null.a_val
-	sp -= 8;
-	*(u64 *)sp = AT_NULL; //at_null.a_type
+	auxv[0] = AT_PHDR;
+	auxv[1] = aux->at_phdr;
+	auxv[2] = AT_PHENT;
+	auxv[3] = aux->at_phent;
+	auxv[4] = AT_PHNUM;
+	auxv[5] = aux->at_phnum;
+	auxv[6] = AT_ENTRY;
+	auxv[7] = aux->at_entry;
+	auxv[8] = AT_BASE;
+	auxv[9] = aux->at_base;
+	auxv[10] = AT_PAGESZ;
+	auxv[11] = aux->at_pagesz;
+	auxv[12] = AT_RANDOM;
+	auxv[13] = at_random_addr;
+	auxv[14] = AT_UID;
+	auxv[15] = aux->at_uid;
+	auxv[16] = AT_EUID;
+	auxv[17] = aux->at_euid;
+	auxv[18] = AT_GID;
+	auxv[19] = aux->at_gid;
+	auxv[20] = AT_EGID;
+	auxv[21] = aux->at_egid;
+	auxv[22] = AT_SECURE;
+	auxv[23] = aux->at_secure;
+	auxv[24] = AT_EXECFN;
+	auxv[25] = execfn_addr;
+	auxv[26] = AT_NULL;
+	auxv[27] = 0;
 
-	{
-		u64	aux_pairs[EXECVE_AUXV_COUNT - 1][2] = {
-			{AT_PHDR, aux->at_phdr},
-			{AT_PHENT, aux->at_phent},
-			{AT_PHNUM, aux->at_phnum},
-			{AT_ENTRY, aux->at_entry},
-			{AT_BASE, aux->at_base},
-			{AT_PAGESZ, aux->at_pagesz},
-			{AT_RANDOM, at_random_addr},
-			{AT_UID, aux->at_uid},
-			{AT_EUID, aux->at_euid},
-			{AT_GID, aux->at_gid},
-			{AT_EGID, aux->at_egid},
-			{AT_SECURE, aux->at_secure},
-			{AT_EXECFN, execfn_addr},
-		};
-		for (i = EXECVE_AUXV_COUNT - 2; i >= 0; i--) {
-			sp -= 8;
-			*(u64 *)sp = aux_pairs[i][1];
-			sp -= 8;
-			*(u64 *)sp = aux_pairs[i][0];
-		}
+	sp -= total;
+	if (copyout_process(proc, stack, (void *)sp, (size_t)total) != 0) {
+		goto fault;
 	}
-
-	sp -= 8;
-	*(u64 *)sp = 0;
-	for (i = envc - 1; i >= 0; i--) {
-		sp -= 8;
-		*(u64 *)sp = envp_ptrs[i];
-	}
-
-	*out_envp = sp;
-
-	sp -= 8;
-	*(u64 *)sp = 0;
-	for (i = argc - 1; i >= 0; i--) {
-		sp -= 8;
-		*(u64 *)sp = argv_ptrs[i];
-	}
-
-	*out_argv = sp;
-
-	sp -= 8;
-	*(u64 *)sp = (u64)argc;
-
 	*out_rsp = sp;
-
-	kmem_free(argv_ptrs);
-	kmem_free(envp_ptrs);
+	*out_argv = sp + sizeof(*stack);
+	*out_envp = *out_argv + ((u64)argc + 1) * sizeof(*stack);
+	kmem_free(stack);
 	return (0);
+fault:
+	kmem_free(stack);
+	return (-POSIX_EFAULT);
 }
 
 static void
@@ -796,11 +765,17 @@ posix_setuid(u64 uid_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 	if (proc->euid == 0) {
 		proc->uid = uid;
 		proc->euid = uid;
+		if (uid != 0) {
+			proc->kusr_auth = 0;
+		}
 		proc->suid = uid;
 		return (0);
 	}
 	if (uid == proc->uid || uid == proc->suid) {
 		proc->euid = uid;
+		if (uid != 0) {
+			proc->kusr_auth = 0;
+		}
 		return (0);
 	}
 	return (-POSIX_EPERM);
@@ -827,7 +802,7 @@ posix_setgid(u64 gid_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 
 	gid = (u32)gid_u;
 
-	if (proc->egid == 0) {
+	if (proc->euid == 0) {
 		proc->gid = gid;
 		proc->egid = gid;
 		proc->sgid = gid;
@@ -1124,8 +1099,10 @@ posix_wait4(u64 pid_u, u64 status_u, u64 options, u64 rusage_u, u64 a5, u64 a6,
 				    &ppid) != 0) {
 				return (-POSIX_ECHILD);
 			}
-			if (status && is_user_address(status, sizeof(int))) {
-				*status = posix_wait_status(code, flags);
+			code = posix_wait_status(code, flags);
+			if (status != NULL &&
+			    copyout(&code, status, sizeof(code)) != 0) {
+				return (-POSIX_EFAULT);
 			}
 			if (process_record_consume(id) != 0) {
 				return (-POSIX_ECHILD);
@@ -1164,50 +1141,17 @@ posix_user_tid_prepare(u64 address)
 static int
 posix_child_tid_write(process_t *child, u64 address, u32 tid)
 {
-	u64	old_cr3;
-	u64	page, end;
-	u64	flags, error;
-	int	ret;
+	u64 previous;
+	int error;
 
-	if (child == NULL || child->cr3 == 0 ||
-		!is_user_address((void *)address, sizeof(tid))) {
+	if (child == NULL || child->cr3 == 0) {
 		return (-POSIX_EFAULT);
 	}
-
-	old_cr3 = pmap_get_cr3();
+	previous = pmap_get_cr3();
 	pmap_load(child->cr3);
-	ret = 0;
-	page = address & ~(PAGE_SIZE - 1);
-	end = (address + sizeof(tid) - 1) & ~(PAGE_SIZE - 1);
-	for (;;) {
-		flags = pmap_extract_flags(page);
-		if ((flags & (PTE_PRESENT | PTE_USER | PTE_RW)) !=
-			(PTE_PRESENT | PTE_USER | PTE_RW)) {
-			error = 0x2;
-			if ((flags & PTE_PRESENT) != 0) {
-				error |= 0x1;
-			}
-			if (vm_map_fault(&child->vm_map, page, error) != 0) {
-				ret = -POSIX_EFAULT;
-				break;
-			}
-			flags = pmap_extract_flags(page);
-			if ((flags & (PTE_PRESENT | PTE_USER | PTE_RW)) !=
-				(PTE_PRESENT | PTE_USER | PTE_RW)) {
-				ret = -POSIX_EFAULT;
-				break;
-			}
-		}
-		if (page == end) {
-			break;
-		}
-		page += PAGE_SIZE;
-	}
-	if (ret == 0) {
-		memcpy((void *)address, &tid, sizeof(tid));
-	}
-	pmap_load(old_cr3);
-	return (ret);
+	error = copyout_process(child, &tid, (void *)address, sizeof(tid));
+	pmap_load(previous);
+	return (error == 0 ? 0 : -POSIX_EFAULT);
 }
 
 static void
@@ -1273,7 +1217,7 @@ posix_clone_thread(u64 flags, u64 stack, u64 ptid, u64 ctid, u64 tls,
 	}
 
 	thread_save_context(parent_td, regs);
-	child_td = thread_create(parent, regs->rip, stack, USER_CS, USER_DS);
+	child_td = thread_create_suspended(parent, regs->rip, stack, USER_CS, USER_DS);
 	if (!child_td) {
 		return (-POSIX_ENOMEM);
 	}
@@ -1284,16 +1228,21 @@ posix_clone_thread(u64 flags, u64 stack, u64 ptid, u64 ctid, u64 tls,
 	child_td->fs_base =
 		(flags & POSIX_CLONE_SETTLS) != 0 ? tls : parent_td->fs_base;
 
-	if ((flags & POSIX_CLONE_PARENT_SETTID) != 0) {
-		*(u32 *)ptid = child_td->tid;
-	}
-	if ((flags & POSIX_CLONE_CHILD_SETTID) != 0) {
-		*(u32 *)ctid = child_td->tid;
+	if (((flags & POSIX_CLONE_PARENT_SETTID) != 0 &&
+	    copyout(&child_td->tid, (void *)ptid, sizeof(child_td->tid)) != 0) ||
+	    ((flags & POSIX_CLONE_CHILD_SETTID) != 0 &&
+	    copyout(&child_td->tid, (void *)ctid, sizeof(child_td->tid)) != 0)) {
+		thread_destroy(child_td);
+		return (-POSIX_EFAULT);
 	}
 	if ((flags & POSIX_CLONE_CHILD_CLEARTID) != 0) {
 		child_td->tid_address = ctid;
 	}
 
+	if (thread_publish(child_td) != 0) {
+		thread_destroy(child_td);
+		return (-POSIX_EFAULT);
+	}
 	printk("[POSIX clone] new thread tid=%d PID %d\n", child_td->tid,
 		parent->pid);
 	return ((s64)child_td->tid);
@@ -1425,7 +1374,7 @@ posix_clone_process(u64 flags, u64 stack, u64 ptid, u64 ctid, u64 tls,
 	scheduler_assign_process(child);
 
 	thread_save_context(parent_td, regs);
-	child_td = thread_create(child, regs->rip, child->user_stack, USER_CS,
+	child_td = thread_create_suspended(child, regs->rip, child->user_stack, USER_CS,
 		USER_DS);
 	if (!child_td) {
 		process_creation_abort(child);
@@ -1448,11 +1397,19 @@ posix_clone_process(u64 flags, u64 stack, u64 ptid, u64 ctid, u64 tls,
 		process_creation_abort(child);
 		return (-POSIX_EFAULT);
 	}
-	if ((flags & POSIX_CLONE_PARENT_SETTID) != 0) {
-		*(u32 *)ptid = child->pid;
+	if ((flags & POSIX_CLONE_PARENT_SETTID) != 0 &&
+	    copyout(&child->pid, (void *)ptid, sizeof(child->pid)) != 0) {
+		thread_destroy(child_td);
+		process_creation_abort(child);
+		return (-POSIX_EFAULT);
 	}
 	if ((flags & POSIX_CLONE_CHILD_CLEARTID) != 0) {
 		child_td->tid_address = ctid;
+	}
+	if (thread_publish(child_td) != 0) {
+		thread_destroy(child_td);
+		process_creation_abort(child);
+		return (-POSIX_EFAULT);
 	}
 	if ((flags & POSIX_CLONE_VFORK) != 0) {
 		while (!child->owns_address_space && !child->reapable) {
@@ -1804,8 +1761,14 @@ posix_execve(u64 path_u, u64 argv_u, u64 envp_u, u64 a4, u64 a5, u64 a6,
 	free_string_array(kargv);
 	free_string_array(kenvp);
 
-	if (data_end != 0) {
-		register_data_bss(&new_as, data_start, data_end);
+	if (data_end != 0 &&
+	    register_data_bss(&new_as, data_start, data_end) != 0) {
+		vm_map_free_all(&new_as.vm_map);
+		pmap_load(old_cr3);
+		pmap_destroy(new_cr3);
+		process_image_release(image);
+		kmem_free(kpath);
+		return (-POSIX_ENOMEM);
 	}
 
 	pmap_load(old_cr3);
@@ -1886,44 +1849,29 @@ posix_execve(u64 path_u, u64 argv_u, u64 envp_u, u64 a4, u64 a5, u64 a6,
 
 s64
 posix_kill(u64 pid_u, u64 sig_u, u64 a3, u64 a4, u64 a5, u64 a6,
-	registers_t *regs)
+    registers_t *regs)
 {
-	struct process	*target;
-	u32		pid;
-	int		sig;
+	int result;
 
-	(void)a3;
-	(void)a4;
-	(void)a5;
-	(void)a6;
-	(void)regs;
-
-	pid = (u32)pid_u;
-	sig = (int)sig_u;
-
-	if (sig == 0) {
-		if (process_get(pid) == NULL) {
-			return (-POSIX_ESRCH);
-		}
-		return (0);
-	}
-
-	if (sig < 1 || sig > MAX_POSIX_SIGS) {
+	(void)a3; (void)a4; (void)a5; (void)a6; (void)regs;
+	if (sig_u > MAX_POSIX_SIGS) {
 		return (-POSIX_EINVAL);
 	}
-
-	target = process_get(pid);
-	if (!target) {
+	result = process_signal_user((u32)pid_u, (int)sig_u);
+	if (result == -API_ERR_NO_PROC) {
 		return (-POSIX_ESRCH);
 	}
-
-	return ((s64)process_send_signal(pid, sig));
+	if (result == -API_ERR_PERM) {
+		return (-POSIX_EPERM);
+	}
+	return (result);
 }
 
 s64
 posix_uname(u64 buf_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 	registers_t *regs)
 {
+	posix_utsname_t value;
 	posix_utsname_t	*buf;
 
 	(void)a2;
@@ -1933,11 +1881,7 @@ posix_uname(u64 buf_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 	(void)a6;
 	(void)regs;
 
-	if (!is_user_address((void *)buf_u, sizeof(posix_utsname_t))) {
-		return (-POSIX_EFAULT);
-	}
-
-	buf = (posix_utsname_t *)buf_u;
+	buf = &value;
 	memset(buf, 0, sizeof(posix_utsname_t));
 
 	cm_get_string_default(0, "SYSTEM", "Os", "SysName", buf->sysname,
@@ -1953,7 +1897,8 @@ posix_uname(u64 buf_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 	cm_get_string_default(0, "SYSTEM", "Os", "DomainName", buf->domainname,
 		sizeof(buf->domainname), "localdomain");
 
-	return (0);
+	return (copyout(&value, (void *)buf_u, sizeof(value)) == 0 ?
+	    0 : -POSIX_EFAULT);
 }
 
 static volatile int	nanosleep_channel;
@@ -2003,7 +1948,9 @@ posix_clone3(u64 args_u, u64 size_u, u64 a3, u64 a4, u64 a5, u64 a6,
 		return (-POSIX_EFAULT);
 	}
 	memset(&args, 0, sizeof(args));
-	memcpy(&args, (void *)args_u, (size_t)size_u);
+	if (copyin((void *)args_u, &args, (size_t)size_u) != 0) {
+		return (-POSIX_EFAULT);
+	}
 
 	if ((args.flags & POSIX_CLONE_DETACHED) != 0) {
 		return (-POSIX_EINVAL);
@@ -2131,7 +2078,10 @@ posix_futex(u64 uaddr_u, u64 op_u, u64 val_u, u64 timeout, u64 uaddr2, u64 val3,
 			    sizeof(interval), 0)) {
 				return (-POSIX_EFAULT);
 			}
-			memcpy(&interval, (void *)timeout, sizeof(interval));
+			if (copyin((void *)timeout, &interval,
+			    sizeof(interval)) != 0) {
+				return (-POSIX_EFAULT);
+			}
 			if (interval.seconds < 0 || interval.nanoseconds < 0 ||
 			    interval.nanoseconds >= 1000000000) {
 				return (-POSIX_EINVAL);
@@ -2213,6 +2163,7 @@ posix_arch_prctl(u64 code, u64 addr, u64 a3, u64 a4, u64 a5, u64 a6,
 	registers_t *regs)
 {
 	struct thread	*td;
+	u64 value;
 
 	(void)a3;
 	(void)a4;
@@ -2227,6 +2178,9 @@ posix_arch_prctl(u64 code, u64 addr, u64 a3, u64 a4, u64 a5, u64 a6,
 
 	switch (code) {
 	case ARCH_SET_FS:
+		if (addr != 0 && !is_user_address((void *)addr, 1)) {
+			return (-POSIX_EPERM);
+		}
 		posix_wrmsr(MSR_FS_BASE, addr);
 		td->fs_base = addr;
 		return (0);
@@ -2235,10 +2189,16 @@ posix_arch_prctl(u64 code, u64 addr, u64 a3, u64 a4, u64 a5, u64 a6,
 		if (!is_user_address((void *)addr, sizeof(u64))) {
 			return (-POSIX_EFAULT);
 		}
-		*(u64 *)addr = posix_rdmsr(MSR_FS_BASE);
+		value = posix_rdmsr(MSR_FS_BASE);
+		if (copyout(&value, (void *)addr, sizeof(value)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		return (0);
 
 	case ARCH_SET_GS:
+		if (addr != 0 && !is_user_address((void *)addr, 1)) {
+			return (-POSIX_EPERM);
+		}
 		posix_wrmsr(MSR_KERNEL_GS_BASE_USER, addr);
 		return (0);
 
@@ -2246,7 +2206,10 @@ posix_arch_prctl(u64 code, u64 addr, u64 a3, u64 a4, u64 a5, u64 a6,
 		if (!is_user_address((void *)addr, sizeof(u64))) {
 			return (-POSIX_EFAULT);
 		}
-		*(u64 *)addr = posix_rdmsr(MSR_KERNEL_GS_BASE_USER);
+		value = posix_rdmsr(MSR_KERNEL_GS_BASE_USER);
+		if (copyout(&value, (void *)addr, sizeof(value)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		return (0);
 
 	default:
@@ -2297,7 +2260,7 @@ posix_gettimeofday(u64 tv_u, u64 tz_u, u64 a3, u64 a4, u64 a5, u64 a6,
 	struct {
 		long	tv_sec;
 		long	tv_usec;
-	} *tv;
+	} tv;
 
 	(void)a3;
 	(void)a4;
@@ -2308,12 +2271,11 @@ posix_gettimeofday(u64 tv_u, u64 tz_u, u64 a3, u64 a4, u64 a5, u64 a6,
 	bintime(&bt);
 
 	if (tv_u != 0) {
-		tv = (void *)tv_u;
-		if (!is_user_address(tv, sizeof(*tv))) {
+		tv.tv_sec = (long)bt.sec;
+		tv.tv_usec = (long)bintime_frac_to_usec(bt.frac);
+		if (copyout(&tv, (void *)tv_u, sizeof(tv)) != 0) {
 			return (-POSIX_EFAULT);
 		}
-		tv->tv_sec = (long)bt.sec;
-		tv->tv_usec = (long)bintime_frac_to_usec(bt.frac);
 	}
 
 	(void)tz_u;
@@ -2328,7 +2290,7 @@ posix_clock_gettime(u64 clock_id, u64 tp_u, u64 a3, u64 a4, u64 a5, u64 a6,
 	struct {
 		long	tv_sec;
 		long	tv_nsec;
-	} *tp;
+	} tp;
 
 	(void)a3;
 	(void)a4;
@@ -2347,14 +2309,10 @@ posix_clock_gettime(u64 clock_id, u64 tp_u, u64 a3, u64 a4, u64 a5, u64 a6,
 	if (tp_u == 0) {
 		return (-POSIX_EFAULT);
 	}
-	tp = (void *)tp_u;
-	if (!is_user_address(tp, sizeof(*tp))) {
-		return (-POSIX_EFAULT);
-	}
-	tp->tv_sec = (long)bt.sec;
-	tp->tv_nsec = (long)bintime_frac_to_nsec(bt.frac);
-
-	return (0);
+	tp.tv_sec = (long)bt.sec;
+	tp.tv_nsec = (long)bintime_frac_to_nsec(bt.frac);
+	return (copyout(&tp, (void *)tp_u, sizeof(tp)) == 0 ?
+	    0 : -POSIX_EFAULT);
 }
 
 s64
@@ -2364,7 +2322,7 @@ posix_clock_nanosleep(u64 clock_id, u64 flags, u64 req_u, u64 rem_u, u64 a5,
 	struct {
 		long	tv_sec;
 		long	tv_nsec;
-	} *req;
+	} req;
 	struct thread	*td;
 	u64		ns;
 	u64		ms;
@@ -2383,17 +2341,16 @@ posix_clock_nanosleep(u64 clock_id, u64 flags, u64 req_u, u64 rem_u, u64 a5,
 	if (req_u == 0) {
 		return (-POSIX_EFAULT);
 	}
-	req = (void *)req_u;
-	if (!is_user_address(req, sizeof(*req))) {
+	if (copyin((void *)req_u, &req, sizeof(req)) != 0) {
 		return (-POSIX_EFAULT);
 	}
 
-	if (req->tv_sec < 0 || req->tv_nsec < 0 ||
-		(u64)req->tv_nsec >= NSEC_PER_SEC) {
+	if (req.tv_sec < 0 || req.tv_nsec < 0 ||
+		(u64)req.tv_nsec >= NSEC_PER_SEC) {
 		return (-POSIX_EINVAL);
 	}
 
-	ns = (u64)req->tv_sec * NSEC_PER_SEC + (u64)req->tv_nsec;
+	ns = (u64)req.tv_sec * NSEC_PER_SEC + (u64)req.tv_nsec;
 	ms = ns / 1000000ULL;
 	if (ms == 0) {
 		return (0);
@@ -2408,11 +2365,11 @@ posix_clock_nanosleep(u64 clock_id, u64 flags, u64 req_u, u64 rem_u, u64 a5,
 		u64	boot_epoch;
 
 		boot_epoch = time_second - time_uptime;
-		if ((u64)req->tv_sec < boot_epoch) {
+		if ((u64)req.tv_sec < boot_epoch) {
 			return (0);
 		}
-		ns = ((u64)req->tv_sec - boot_epoch) * NSEC_PER_SEC +
-		     (u64)req->tv_nsec;
+		ns = ((u64)req.tv_sec - boot_epoch) * NSEC_PER_SEC +
+		     (u64)req.tv_nsec;
 		ms = ns / 1000000ULL;
 	}
 
@@ -2436,7 +2393,7 @@ posix_times(u64 buf_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 		long	tms_stime;
 		long	tms_cutime;
 		long	tms_cstime;
-	} *buf;
+	} buf;
 
 	(void)a2;
 	(void)a3;
@@ -2448,13 +2405,10 @@ posix_times(u64 buf_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 	if (buf_u == 0) {
 		return (0);
 	}
-	buf = (void *)buf_u;
-	if (!is_user_address(buf, sizeof(*buf))) {
-		return (-POSIX_EFAULT);
-	}
-	buf->tms_utime = 0;
-	buf->tms_stime = 0;
-	buf->tms_cutime = 0;
-	buf->tms_cstime = 0;
-	return (0);
+	buf.tms_utime = 0;
+	buf.tms_stime = 0;
+	buf.tms_cutime = 0;
+	buf.tms_cstime = 0;
+	return (copyout(&buf, (void *)buf_u, sizeof(buf)) == 0 ?
+	    0 : -POSIX_EFAULT);
 }

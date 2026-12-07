@@ -7,6 +7,8 @@ $define %func posix_file_access as function with args int flags
 $define %func posix_file_install as function with args vnode_t *vn, int flags
 $define %func posix_fd_retain_locked as function with args posix_fd_t *fd
 $define %func posix_fd_retain as function with args posix_fd_t *fd
+$define %func posix_fd_pin_locked as function with args struct process *, int,
+	posix_fd_t *
 $define %func posix_fd_pin as function with args struct process *proc, int fd,
 	posix_fd_t *snapshot
 $define %func posix_fd_list as function with args struct process *, u32,
@@ -32,7 +34,7 @@ $space %internal posix_file_access
 $space %export posix_file_install
 $space %internal posix_fd_retain_locked
 $space %export posix_fd_retain
-$space %export posix_fd_pin
+$space %export posix_fd_pin, posix_fd_pin_locked
 $space %export posix_fd_list, posix_fd_snapshot
 $space %export posix_fd_publish
 $space %export posix_fd_replace
@@ -156,13 +158,12 @@ posix_fd_retain(posix_fd_t *fd)
 }
 
 int
-posix_fd_pin(struct process *proc, int fd, posix_fd_t *snapshot)
+posix_fd_pin_locked(struct process *proc, int fd, posix_fd_t *snapshot)
 {
 	posix_fd_t	*slot;
 	int		ret;
 
 	memset(snapshot, 0, sizeof(*snapshot));
-	event_lock();
 	slot = posix_get_fd(proc, fd);
 	ret = -POSIX_EBADF;
 	if (slot && slot->vnode &&
@@ -181,11 +182,21 @@ posix_fd_pin(struct process *proc, int fd, posix_fd_t *snapshot)
 			ret = 0;
 		}
 	}
-	event_unlock();
 	if (ret) {
 		memset(snapshot, 0, sizeof(*snapshot));
 	}
 	return (ret);
+}
+
+int
+posix_fd_pin(struct process *proc, int fd, posix_fd_t *snapshot)
+{
+	int result;
+
+	event_lock();
+	result = posix_fd_pin_locked(proc, fd, snapshot);
+	event_unlock();
+	return (result);
 }
 
 int
@@ -291,7 +302,7 @@ posix_fd_snapshot(struct process *proc, int fd, u64 identity,
 	if (info != NULL) {
 		copied.mount_id = backing->mount_id;
 		position_owner = object != 0 ? object : pin.entity;
-		if (backing->type != VDIR && position_owner != 0 &&
+		if (position_owner != 0 &&
 		    (object == 0 || archetype == ENTITY_ARCH_FILE ||
 		    archetype == ENTITY_ARCH_VNODE)) {
 			(void)entity_get_data(position_owner, ENTITY_IO_DATA_OFFSET,

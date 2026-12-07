@@ -47,6 +47,7 @@ $space %export dma_mem_alloc, dma_mem_free
 
 #include <mm/dma/dma_internal.h>
 #include <mm/vm/vm_page.h>
+#include <mm/vm/pmap.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
@@ -102,6 +103,9 @@ dma_mem_alloc(dma_tag_t tag, u64 size, u32 flags, dma_mem_t *mem)
 		}
 	}
 
+	if (size > PMAP_DMAP_SIZE) {
+		return (-1);
+	}
 	bytes = (size + PAGE_SIZE - 1) & ~((u64)PAGE_SIZE - 1);
 	pages = bytes >> PAGE_SHIFT;
 	if (pages == 0 || pages > 0xFFFFFFFFULL) {
@@ -136,7 +140,11 @@ dma_mem_alloc(dma_tag_t tag, u64 size, u32 flags, dma_mem_t *mem)
 		return (-1);
 	}
 
-	mem->virt = (void *)(phys + DMAP_BASE);
+	mem->virt = pmap_direct_map(phys, bytes);
+	if (mem->virt == NULL) {
+		vm_page_free_contig(phys, (u32)pages);
+		return (-1);
+	}
 	mem->phys = phys;
 	mem->size = bytes;
 	mem->tag = tag;

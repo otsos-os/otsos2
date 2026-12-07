@@ -45,11 +45,12 @@ void api_info_fill(struct api_sysinfo *buf) {
     buf->domainname, sizeof(buf->domainname), "localdomain");
 }
 
-int api_info(struct api_sysinfo *buf) {
-  if (!is_user_address(buf, sizeof(struct api_sysinfo))) {
-    return -API_ERR_BAD_ADDR;
-  }
+int
+api_info(struct api_sysinfo *buf)
+{
+	struct api_sysinfo info;
 
-  api_info_fill(buf);
-  return 0;
+	api_info_fill(&info);
+	return (copyout(&info, buf, sizeof(info)) == 0 ?
+	    0 : -API_ERR_BAD_ADDR);
 }

@@ -253,6 +253,12 @@ pty_init(void)
 		(void)devfs_unregister("tty");
 		return (error);
 	}
+	error = devfs_register_directory("pts");
+	if (error != 0) {
+		(void)devfs_unregister("ptmx");
+		(void)devfs_unregister("tty");
+		return (error);
+	}
 	pty_initialized = 1;
 	return (0);
 }

@@ -91,6 +91,7 @@ filt_timer_attach(knote_t *kn)
 		period_ticks = 1;
 	}
 
+	kn->timer_period = period_ticks;
 	kn->fpriv = timer_get_ticks() + period_ticks;
 
 	if (kn->timer_next == NULL) {
@@ -137,7 +138,7 @@ filt_timer_event(knote_t *kn, u32 nevents)
 
 	if (timer_get_ticks() >= kn->fpriv) {
 		now = timer_get_ticks();
-		period = compute_timer_ticks(kn->data, kn->fflags);
+		period = kn->timer_period;
 		if (period == 0) {
 			period = 1;
 		}
@@ -171,6 +172,7 @@ filt_timer_touch(knote_t *kn, struct kevent *kev)
 	if (period_ticks == 0) {
 		period_ticks = 1;
 	}
+	kn->timer_period = period_ticks;
 	kn->fpriv = timer_get_ticks() + period_ticks;
 }
 
@@ -189,8 +191,7 @@ filter_timer_tick(void)
 		}
 
 		if (now >= kn->fpriv) {
-			period = compute_timer_ticks(kn->data,
-			    kn->fflags);
+			period = kn->timer_period;
 			if (period == 0) {
 				period = 1;
 			}

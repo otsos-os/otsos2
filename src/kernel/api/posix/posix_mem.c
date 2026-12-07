@@ -398,6 +398,12 @@ posix_mmap(u64 addr_u, u64 length, u64 prot, u64 flags, u64 fd_u,
 			return (-POSIX_EBADF);
 		}
 
+		if ((pfd->flags & 3) == POSIX_O_WRONLY ||
+		    ((flags & POSIX_MAP_SHARED) != 0 &&
+		    (prot & POSIX_PROT_WRITE) != 0 &&
+		    (pfd->flags & 3) != POSIX_O_RDWR)) {
+			return (-POSIX_EACCES);
+		}
 		vn = pfd->vnode;
 		if (vn->type == VCHR) {
 			if (strcmp(vn->name, "fb0") == 0) {
@@ -770,7 +776,9 @@ posix_shmctl(u64 shmid, u64 cmd, u64 buf, u64 a4, u64 a5, u64 a6,
 	ds.shm_perm.mode = info.mode;
 	ds.shm_segsz = info.size;
 	ds.shm_nattch = info.refs;
-	memcpy((void *)buf, &ds, sizeof(ds));
+	if (copyout(&ds, (void *)buf, sizeof(ds)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	return (0);
 }
 

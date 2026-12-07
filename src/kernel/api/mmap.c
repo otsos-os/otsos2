@@ -125,6 +125,9 @@ mmap_gem(process_t *proc, u32 gem_handle, u64 length, u32 prot, u32 flags,
 	vm_object_t *object;
 	u64 aligned, physical;
 
+	if (!proc_has_privilege(proc)) {
+		return ((u64)-API_ERR_PERM);
+	}
 	buffer = drm_gem_lookup_ref(gem_handle);
 	if (buffer == NULL) {
 		return ((u64)-API_ERR_NOT_FOUND);
@@ -217,6 +220,11 @@ mmap_file(process_t *proc, u64 length, u32 prot, u32 flags, u64 addr, int fd,
 	if (ret != 0) {
 		return ((u64)(-API_ERR_BAD_HANDLE));
 	}
+	if ((access & ENTITY_ACCESS_READ) == 0 ||
+	    ((flags & API_MAP_SHARED) != 0 && (prot & API_MAP_WRITE) != 0 &&
+	    (access & ENTITY_ACCESS_WRITE) == 0)) {
+		return ((u64)-API_ERR_ACCESS);
+	}
 	if (entity_arch(id) != ENTITY_ARCH_FILE) {
 		return ((u64)(-API_ERR_NO_DEVICE));
 	}
@@ -270,7 +278,9 @@ api_mem_map(const void *uargs)
 	if (!is_user_address(uargs, sizeof(args))) {
 		return ((u64)-API_ERR_BAD_ADDR);
 	}
-	memcpy(&args, uargs, sizeof(args));
+	if (copyin(uargs, &args, sizeof(args)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (args.length == 0 || args.length > ~0ULL - (PAGE_SIZE - 1) ||
 		(args.prot & ~(API_MAP_READ | API_MAP_WRITE | API_MAP_EXEC)) !=
 			0 ||

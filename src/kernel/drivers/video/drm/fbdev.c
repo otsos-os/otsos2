@@ -299,7 +299,9 @@ fbdev_get_cmap(void *arg)
 	if (!arg || !is_user_address(arg, sizeof(cmap))) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&cmap, arg, sizeof(cmap));
+	if (copyin(arg, &cmap, sizeof(cmap)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	rc = fbdev_cmap_validate(&cmap);
 	if (rc != 0 || cmap.len == 0) {
 		return (rc);
@@ -307,11 +309,15 @@ fbdev_get_cmap(void *arg)
 	for (i = 0; i < cmap.len; i++) {
 		idx = cmap.start + i;
 		val = (u16)((idx << 8) | idx);
-		cmap.red[i] = val;
-		cmap.green[i] = val;
-		cmap.blue[i] = val;
-		if (cmap.transp) {
-			cmap.transp[i] = 0xFFFF;
+		if (copyout(&val, &cmap.red[i], sizeof(val)) != 0 ||
+		    copyout(&val, &cmap.green[i], sizeof(val)) != 0 ||
+		    copyout(&val, &cmap.blue[i], sizeof(val)) != 0) {
+			return (-POSIX_EFAULT);
+		}
+		val = 0xffff;
+		if (cmap.transp != NULL &&
+		    copyout(&val, &cmap.transp[i], sizeof(val)) != 0) {
+			return (-POSIX_EFAULT);
 		}
 	}
 	return (0);
@@ -325,7 +331,9 @@ fbdev_put_cmap(void *arg)
 	if (!arg || !is_user_address(arg, sizeof(cmap))) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&cmap, arg, sizeof(cmap));
+	if (copyin(arg, &cmap, sizeof(cmap)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	return (fbdev_cmap_validate(&cmap));
 }
 
@@ -874,20 +882,26 @@ drm_fbdev_vnode_ioctl(vnode_t *vn, u64 cmd, void *arg)
 			return (-POSIX_EFAULT);
 		}
 		fbdev_fill_fix(&fix);
-		memcpy(arg, &fix, sizeof(fix));
+		if (copyout(&fix, arg, sizeof(fix)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		return (0);
 	case DRM_FBIOGET_VSCREENINFO:
 		if (!arg || !is_user_address(arg, sizeof(var))) {
 			return (-POSIX_EFAULT);
 		}
 		fbdev_fill_var(&var);
-		memcpy(arg, &var, sizeof(var));
+		if (copyout(&var, arg, sizeof(var)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		return (0);
 	case DRM_FBIOPUT_VSCREENINFO:
 		if (!arg || !is_user_address(arg, sizeof(var))) {
 			return (-POSIX_EFAULT);
 		}
-		memcpy(&var, arg, sizeof(var));
+		if (copyin(arg, &var, sizeof(var)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		rc = fbdev_check_var(&var);
 		if (rc != 0) {
 			return (rc);
@@ -898,20 +912,26 @@ drm_fbdev_vnode_ioctl(vnode_t *vn, u64 cmd, void *arg)
 			g_fb_yoffset = var.yoffset;
 		}
 		fbdev_fill_var(&var);
-		memcpy(arg, &var, sizeof(var));
+		if (copyout(&var, arg, sizeof(var)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		return (0);
 	case DRM_FBIOPAN_DISPLAY:
 		if (!arg || !is_user_address(arg, sizeof(var))) {
 			return (-POSIX_EFAULT);
 		}
-		memcpy(&var, arg, sizeof(var));
+		if (copyin(arg, &var, sizeof(var)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		if (var.xoffset != 0 || var.yoffset != 0) {
 			return (-POSIX_EINVAL);
 		}
 		g_fb_xoffset = 0;
 		g_fb_yoffset = 0;
 		fbdev_fill_var(&var);
-		memcpy(arg, &var, sizeof(var));
+		if (copyout(&var, arg, sizeof(var)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		return (0);
 	case DRM_FBIOGETCMAP:
 		return (fbdev_get_cmap(arg));
@@ -927,22 +947,30 @@ drm_fbdev_vnode_ioctl(vnode_t *vn, u64 cmd, void *arg)
 		if (!arg || !is_user_address(arg, sizeof(conmap))) {
 			return (-POSIX_EFAULT);
 		}
-		memcpy(&conmap, arg, sizeof(conmap));
+		if (copyin(arg, &conmap, sizeof(conmap)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		conmap.framebuffer = 0;
-		memcpy(arg, &conmap, sizeof(conmap));
+		if (copyout(&conmap, arg, sizeof(conmap)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		return (0);
 	case DRM_FBIOPUT_CON2FBMAP:
 		if (!arg || !is_user_address(arg, sizeof(conmap))) {
 			return (-POSIX_EFAULT);
 		}
-		memcpy(&conmap, arg, sizeof(conmap));
+		if (copyin(arg, &conmap, sizeof(conmap)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		return (conmap.framebuffer == 0) ? 0 : -POSIX_EINVAL;
 	case DRM_FBIOGET_VBLANK:
 		if (!arg || !is_user_address(arg, sizeof(vblank))) {
 			return (-POSIX_EFAULT);
 		}
 		memset(&vblank, 0, sizeof(vblank));
-		memcpy(arg, &vblank, sizeof(vblank));
+		if (copyout(&vblank, arg, sizeof(vblank)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		return (0);
 	case DRM_FBIO_WAITFORVSYNC:
 		if (arg && !is_user_address(arg, sizeof(u32))) {

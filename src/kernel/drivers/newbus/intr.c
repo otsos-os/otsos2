@@ -57,6 +57,7 @@ $space %export bus_intr_resource, bus_msi_ops_register
 typedef struct newbus_intr_entry {
 	device_t			dev;
 	resource_t		*res;
+	resource_t		*requested;
 	newbus_intr_handler_t	*handler;
 	void			*arg;
 	u8			irq;
@@ -99,7 +100,7 @@ newbus_intr_find_intx(device_t dev)
 	for (i = 0; i < count; i++) {
 		res = &dev->resources[i];
 		if (res->type != SYS_RES_IRQ ||
-		    (res->flags & RF_IRQ_MSI) != 0) {
+		    (res->flags & (RF_IRQ_MSI | RF_BUSY)) != 0) {
 			continue;
 		}
 		res->flags |= RF_ALLOCATED | RF_BUSY | RF_ACTIVE;
@@ -163,6 +164,7 @@ bus_setup_intr(device_t dev, resource_t *res,
 		}
 		newbus_intrs[i].dev = dev;
 		newbus_intrs[i].res = res;
+		newbus_intrs[i].requested = res;
 		newbus_intrs[i].handler = handler;
 		newbus_intrs[i].arg = arg;
 		newbus_intrs[i].irq = (u8)res->start;
@@ -217,6 +219,10 @@ bus_setup_intr(device_t dev, resource_t *res,
 		if (irq_request(newbus_intrs[i].source,
 		    newbus_intr_invoke, &newbus_intrs[i],
 		    device_get_nameunit(dev), &newbus_intrs[i].irq_cookie) != 0) {
+			if (res != newbus_intrs[i].requested) {
+				(void)bus_release_resource(dev, SYS_RES_IRQ,
+				    res->rid, res);
+			}
 			memset(&newbus_intrs[i], 0, sizeof(newbus_intrs[i]));
 			return (-1);
 		}
@@ -272,7 +278,8 @@ bus_teardown_intr(device_t dev, resource_t *res, void *cookie)
 		return (-1);
 	}
 	entry = (newbus_intr_entry_t *)cookie;
-	if (!entry->used || entry->dev != dev || entry->res != res) {
+	if (!entry->used || entry->dev != dev ||
+	    (entry->res != res && entry->requested != res)) {
 		return (-1);
 	}
 	if (irq_release(entry->irq_cookie) != 0) {
@@ -285,6 +292,11 @@ bus_teardown_intr(device_t dev, resource_t *res, void *cookie)
 		}
 		entry->is_msi = 0;
 	}
+	if (entry->res != entry->requested) {
+		(void)bus_release_resource(dev, SYS_RES_IRQ, entry->res->rid,
+		    entry->res);
+	}
+	entry->requested = NULL;
 	entry->msi_entry = 0;
 	entry->used = 0;
 	entry->dev = NULL;

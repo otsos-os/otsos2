@@ -187,15 +187,26 @@ cpu_features:
     .long 0                     
 
 fb_addr:
-    .long 0                     
+    .quad 0
 fb_width:
-    .long 0                     
+    .long 0
 fb_height:
-    .long 0                     
+    .long 0
 fb_pitch:
-    .long 0                     
+    .long 0
 fb_bpp:
-    .long 0                     
+    .long 0
+fb_bytes:
+    .long 0
+fb_early_ready:
+    .long 0
+fb_background:
+    .long 0
+fb_color_mask:
+    .long 0
+fb_channels:
+    .space 6
+    .balign 4
 fb_cursor_x:
     .long 0                     
 fb_cursor_y:
@@ -474,6 +485,7 @@ font_8x8:
 
 
 start:
+    cld
     mov esp, offset stack_top
     
     mov [multiboot_magic_val], eax
@@ -488,8 +500,12 @@ start:
     jmp error_no_multiboot
 
 .Lvalid_magic:
+    cmp dword ptr [multiboot_magic_val], MB2_BOOTLOADER_MAGIC
+    jne .Lboot_info_ready
     mov ebx, [multiboot_info_ptr]
     call parse_multiboot2_fb
+    jc error_no_multiboot
+.Lboot_info_ready:
     
     call clear_screen
     
@@ -509,35 +525,84 @@ start:
     
     jmp start_boot_sequence
 
-clear_screen:
+/* EDX is a packed native pixel; EDI advances by the actual pixel size. */
+fb_store_pixel:
+    cmp dword ptr [fb_bytes], 4
+    je .Lstore32
+    mov word ptr [edi], dx
+    cmp dword ptr [fb_bytes], 2
+    je .Lstore_done
     push eax
+    mov eax, edx
+    shr eax, 16
+    mov byte ptr [edi + 2], al
+    pop eax
+    jmp .Lstore_done
+.Lstore32:
+    mov dword ptr [edi], edx
+.Lstore_done:
+    add edi, [fb_bytes]
+    ret
+
+/* Convert 0xRRGGBB using the RGB bit ranges in the Multiboot tag. */
+fb_pack_color:
+    push eax
+    push ebx
     push ecx
+    push esi
     push edi
-    
-    mov edi, [fb_addr]
-    test edi, edi
-    jz .Lclear_done
-    
-    mov ecx, [fb_height]
-    imul ecx, [fb_width]
-    
-    mov eax, 0x001428           
-    
-.Lclear_loop:
-    mov [edi], eax              
-    add edi, 4
-    dec ecx
-    jnz .Lclear_loop
-    
-    mov dword ptr [fb_cursor_x], 0
-    mov dword ptr [fb_cursor_y], 0
-    
-.Lclear_done:
+    push ebp
+    mov edi, edx
+    mov esi, offset fb_channels
+    mov ebx, 16
+    xor ebp, ebp
+.Lpack_channel:
+    mov eax, edi
+    mov ecx, ebx
+    shr eax, cl
+    and eax, 255
+    movzx ecx, byte ptr [esi + 1]
+    neg ecx
+    add ecx, 8
+    shr eax, cl
+    mov cl, [esi]
+    shl eax, cl
+    or ebp, eax
+    add esi, 2
+    sub ebx, 8
+    jns .Lpack_channel
+    mov edx, ebp
+    pop ebp
     pop edi
+    pop esi
     pop ecx
+    pop ebx
     pop eax
     ret
 
+clear_screen:
+    pushad
+    cmp dword ptr [fb_early_ready], 0
+    je .Lclear_done
+    mov edi, [fb_addr]
+    mov ecx, [fb_height]
+    mov edx, [fb_background]
+.Lclear_row:
+    push edi
+    mov ebx, [fb_width]
+.Lclear_pixel:
+    call fb_store_pixel
+    dec ebx
+    jnz .Lclear_pixel
+    pop edi
+    add edi, [fb_pitch]
+    dec ecx
+    jnz .Lclear_row
+.Lclear_done:
+    mov dword ptr [fb_cursor_x], 0
+    mov dword ptr [fb_cursor_y], 0
+    popad
+    ret
 
 print_string:
     push eax
@@ -612,9 +677,9 @@ fb_put_char:
     push edi
     push ebp
     
-    mov edi, [fb_addr]
-    test edi, edi
-    jz .Lchar_done
+    cmp dword ptr [fb_early_ready], 0
+    je .Lchar_done
+    call fb_pack_color
     
     movzx eax, al
     sub eax, 32                 
@@ -635,35 +700,25 @@ fb_put_char:
     push ebx                    
     
 .Lchar_pixel_loop:
-    test al, 0x80               
-    jz .Lskip_pixel
-    
+    cmp ebx, [fb_width]
+    jae .Lpixel_done
+    cmp ecx, [fb_height]
+    jae .Lpixel_done
+    push edx
     push eax
-    
-    mov eax, ecx                
-    imul eax, [fb_pitch]        
-    push ebx
-    shl ebx, 2                  
-    add eax, ebx
-    pop ebx
-    add eax, [fb_addr]
-    
-    mov [eax], edx              
-    pop eax
-    jmp .Lpixel_done
-
-.Lskip_pixel:
-    push eax
-    mov eax, ecx                
+    mov eax, ecx
     imul eax, [fb_pitch]
-    push ebx
-    shl ebx, 2
-    add eax, ebx
-    pop ebx
-    add eax, [fb_addr]
-    
-    mov dword ptr [eax], 0x001428 
+    mov edi, ebx
+    imul edi, [fb_bytes]
+    add edi, eax
+    add edi, [fb_addr]
+    test byte ptr [esp], 0x80
+    jnz .Lpixel_color_ready
+    mov edx, [fb_background]
+.Lpixel_color_ready:
+    call fb_store_pixel
     pop eax
+    pop edx
 
 .Lpixel_done:
     shl al, 1                   
@@ -701,69 +756,150 @@ calc_vga_pos:
     ret
 
 
+/* CF reports a malformed MB2 chain. Every tag header is bounded first. */
 parse_multiboot2_fb:
-    push eax
-    push ebx
-    push ecx
-    push edx
-    push esi
-    
-    /* Multiboot2 info
-     * [0-3] = total_size
-     * [4-7] = reserved
-     * [8+]  = tags...
-     */
-    
+    pushad
+    test ebx, ebx
+    jz .Lparse_bad
+    test ebx, 7
+    jnz .Lparse_bad
+    mov eax, [ebx]
+    cmp eax, 16
+    jb .Lparse_bad
+    test eax, 7
+    jnz .Lparse_bad
+    cmp dword ptr [ebx + 4], 0
+    jne .Lparse_bad
+    mov esi, ebx
+    add esi, eax
+    jc .Lparse_bad
     add ebx, 8
-    
 .Lparse_tag_loop:
-    mov eax, [ebx]              /* tag type */
-    mov ecx, [ebx + 4]          /* tag size */
-    
+    cmp ebx, esi
+    jae .Lparse_bad
+    mov edx, esi
+    sub edx, ebx
+    cmp edx, 8
+    jb .Lparse_bad
+    mov eax, [ebx]
+    mov ecx, [ebx + 4]
+    cmp ecx, 8
+    jb .Lparse_bad
+    cmp ecx, edx
+    ja .Lparse_bad
+    mov edi, ecx
+    add edi, 7
+    jc .Lparse_bad
+    and edi, ~7
+    add edi, ebx
+    jc .Lparse_bad
+    cmp edi, esi
+    ja .Lparse_bad
     test eax, eax
-    jz .Lparse_done
-    
+    jz .Lparse_end_tag
     cmp eax, 8
-    je .Lfound_fb_tag
-    
-    add ecx, 7
-    and ecx, ~7
-    add ebx, ecx
-    jmp .Lparse_tag_loop
-    
-.Lfound_fb_tag:
-    /* 
-     * [0-3]   = type (8)
-     * [4-7]   = size
-     * [8-15]  = framebuffer_addr (64-bit)
-     * [16-19] = framebuffer_pitch
-     * [20-23] = framebuffer_width
-     * [24-27] = framebuffer_height
-     * [28]    = framebuffer_bpp
-     * [29]    = framebuffer_type
-     */
-    
+    jne .Lparse_next
+    cmp ecx, 32
+    jb .Lparse_bad
+    mov dword ptr [fb_early_ready], 0
     mov eax, [ebx + 8]
     mov [fb_addr], eax
-    
+    mov eax, [ebx + 12]
+    mov [fb_addr + 4], eax
     mov eax, [ebx + 16]
     mov [fb_pitch], eax
-    
     mov eax, [ebx + 20]
     mov [fb_width], eax
-    
     mov eax, [ebx + 24]
     mov [fb_height], eax
-    
     movzx eax, byte ptr [ebx + 28]
     mov [fb_bpp], eax
-    
-.Lparse_done:
-    pop esi
-    pop edx
-    pop ecx
-    pop ebx
-    pop eax
+    cmp byte ptr [ebx + 29], 1
+    jne .Lparse_next
+    cmp ecx, 38
+    jb .Lparse_bad
+    /* The protected-mode menu cannot address a framebuffer above 4 GiB.
+     * Preserve its full address for 64-bit consumers and omit early writes. */
+    cmp dword ptr [fb_addr + 4], 0
+    jne .Lparse_next
+    cmp dword ptr [fb_addr], 0
+    je .Lparse_next
+    cmp eax, 16
+    je .Lfb_pixel_size
+    cmp eax, 24
+    je .Lfb_pixel_size
+    cmp eax, 32
+    jne .Lparse_next
+.Lfb_pixel_size:
+    shr eax, 3
+    mov [fb_bytes], eax
+    cmp dword ptr [fb_width], 0
+    je .Lparse_next
+    cmp dword ptr [fb_height], 0
+    je .Lparse_next
+    mov eax, [fb_width]
+    mul dword ptr [fb_bytes]
+    test edx, edx
+    jnz .Lparse_next
+    cmp eax, [fb_pitch]
+    ja .Lparse_next
+    mov eax, [fb_pitch]
+    mul dword ptr [fb_height]
+    test edx, edx
+    jnz .Lparse_next
+    add eax, [fb_addr]
+    jc .Lparse_next
+    xor ebp, ebp
+    mov dword ptr [fb_color_mask], 0
+.Lfb_validate_channel:
+    movzx edx, byte ptr [ebx + ebp + 33]
+    test edx, edx
+    jz .Lparse_next
+    cmp edx, 8
+    ja .Lparse_next
+    movzx ecx, byte ptr [ebx + ebp + 32]
+    mov eax, ecx
+    add eax, edx
+    cmp eax, [fb_bpp]
+    ja .Lparse_next
+    mov eax, 1
+    mov ecx, edx
+    shl eax, cl
+    dec eax
+    mov cl, [ebx + ebp + 32]
+    shl eax, cl
+    test [fb_color_mask], eax
+    jnz .Lparse_next
+    or [fb_color_mask], eax
+    add ebp, 2
+    cmp ebp, 6
+    jne .Lfb_validate_channel
+    mov eax, [ebx + 32]
+    mov dword ptr [fb_channels], eax
+    mov ax, [ebx + 36]
+    mov word ptr [fb_channels + 4], ax
+    mov dword ptr [fb_early_ready], 1
+.Lparse_next:
+    mov ebx, edi
+    jmp .Lparse_tag_loop
+.Lparse_end_tag:
+    cmp ecx, 8
+    jne .Lparse_bad
+    cmp edi, esi
+    jne .Lparse_bad
+    cmp dword ptr [fb_early_ready], 0
+    je .Lparse_success
+    mov edx, 0x001428
+    call fb_pack_color
+    mov [fb_background], edx
+.Lparse_success:
+    popad
+    clc
+    ret
+.Lparse_bad:
+    mov dword ptr [fb_early_ready], 0
+    popad
+    stc
     ret
 
 show_boot_menu:

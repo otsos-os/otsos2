@@ -1,6 +1,20 @@
 /* !DEFINES!
 
-$define %func api_net_get_endpoint as function with args int, net_endpoint_t **
+$define %func api_net_scope_begin as function with args io_request_t *,
+	int, entity_id_t *
+$define %func api_net_bind_body as function with args int, const struct api_net_addr
+	*
+$define %func api_net_connect_body as function with args int, const struct
+	api_net_addr *
+$define %func api_net_listen_body as function with args int, int
+$define %func api_net_accept_body as function with args int, struct api_net_addr *,
+	u32
+$define %func api_net_send_body as function with args int, const struct api_net_msg *
+$define %func api_net_recv_body as function with args int, struct api_net_msg *
+$define %func api_net_ctl_body as function with args int, int, void *
+
+$define %func api_net_get_endpoint as function with args int, u32,
+	net_endpoint_t **
 $define %func api_net_install_endpoint as function with args net_endpoint_t *
 $define %func api_net_from_user_addr as function with args const struct
 	api_net_addr *, net_endpoint_addr_t *
@@ -26,6 +40,15 @@ $define %func api_net_ctl as function with args int, int, void *
 */
 
 /* !SPACE!
+
+$space %internal api_net_scope_begin
+$space %internal api_net_bind_body
+$space %internal api_net_connect_body
+$space %internal api_net_listen_body
+$space %internal api_net_accept_body
+$space %internal api_net_send_body
+$space %internal api_net_recv_body
+$space %internal api_net_ctl_body
 
 $space %internal api_net_get_endpoint
 $space %internal api_net_install_endpoint
@@ -75,13 +98,33 @@ $space %export api_net_ctl
 #include <kernel/api/api.h>
 #include <kernel/api/errno.h>
 #include <kernel/entity/entity.h>
+#include <kernel/io/io.h>
 #include <kernel/net/endpoint.h>
 #include <kernel/process.h>
 #include <kernel/useraddr.h>
 #include <mlibc/mlibc.h>
+#include <mm/kmem.h>
 
 static int
-api_net_get_endpoint(int handle, net_endpoint_t **out_ep)
+api_net_scope_begin(io_request_t *frame, int handle, entity_id_t *id)
+{
+	u32 access;
+	int error;
+
+	(void)io_request_init(frame, IO_OP_CONTROL, NULL, 0, 0, -1);
+	error = io_request_begin(frame);
+	if (error != 0) {
+		return (error);
+	}
+	error = entity_handle_pin(process_current(), handle, id, &access);
+	if (error != 0) {
+		io_request_end(frame);
+	}
+	return (error);
+}
+
+static int
+api_net_get_endpoint(int handle, u32 required, net_endpoint_t **out_ep)
 {
 	process_t *proc;
 	entity_id_t id;
@@ -97,6 +140,9 @@ api_net_get_endpoint(int handle, net_endpoint_t **out_ep)
 	ret = entity_handle_lookup(proc, handle, &id, &access);
 	if (ret != 0) {
 		return (-API_ERR_BAD_HANDLE);
+	}
+	if ((access & required) != required) {
+		return (-API_ERR_ACCESS);
 	}
 	arch = entity_arch(id);
 	if (arch != ENTITY_ARCH_NET) {
@@ -144,7 +190,9 @@ api_net_from_user_addr(const struct api_net_addr *uaddr,
 	    !user_range_fault_in(uaddr, sizeof(*uaddr), 0)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(&tmp, uaddr, sizeof(tmp));
+	if (copyin(uaddr, &tmp, sizeof(tmp)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (tmp.family != API_NET_ADDR_IP4) {
 		return (-API_ERR_NOT_SUPPORTED);
 	}
@@ -181,7 +229,9 @@ api_net_to_user_addr(struct api_net_addr *uaddr,
 	tmp.ifindex = addr->ifindex == NET_ENDPOINT_IF_AUTO
 			  ? 0
 			  : (u32)(addr->ifindex + 1);
-	memcpy(uaddr, &tmp, sizeof(tmp));
+	if (copyout(&tmp, uaddr, sizeof(tmp)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }
 
@@ -197,7 +247,9 @@ api_net_iface_to_user(struct api_net_iface *uiface)
 	    !user_range_fault_in(uiface, sizeof(*uiface), 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(&tmp, uiface, sizeof(tmp));
+	if (copyin(uiface, &tmp, sizeof(tmp)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (tmp.ifindex > 0x7FFFFFFFu) {
 		return (-API_ERR_BAD_VALUE);
 	}
@@ -246,7 +298,9 @@ api_net_iface_to_user(struct api_net_iface *uiface)
 		memcpy(tmp.device, ndev->name, sizeof(tmp.device) - 1);
 	}
 	memcpy(tmp.name, iface->name, sizeof(tmp.name) - 1);
-	memcpy(uiface, &tmp, sizeof(tmp));
+	if (copyout(&tmp, uiface, sizeof(tmp)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }
 
@@ -305,7 +359,9 @@ api_net_state_to_user(struct api_net_state *ustate, net_endpoint_t *ep)
 	tmp.error = error;
 	tmp.readable = net_endpoint_readable(ep) ? 1u : 0u;
 	tmp.writable = net_endpoint_writable(ep) ? 1u : 0u;
-	memcpy(ustate, &tmp, sizeof(tmp));
+	if (copyout(&tmp, ustate, sizeof(tmp)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }
 
@@ -350,14 +406,14 @@ api_net_open(int proto, int mode, u32 flags)
 	return (handle);
 }
 
-int
-api_net_bind(int handle, const struct api_net_addr *uaddr)
+static int
+api_net_bind_body(int handle, const struct api_net_addr *uaddr)
 {
 	net_endpoint_t *ep;
 	net_endpoint_addr_t addr;
 	int ret;
 
-	ret = api_net_get_endpoint(handle, &ep);
+	ret = api_net_get_endpoint(handle, ENTITY_ACCESS_WRITE, &ep);
 	if (ret != 0) {
 		return (ret);
 	}
@@ -368,14 +424,14 @@ api_net_bind(int handle, const struct api_net_addr *uaddr)
 	return (net_endpoint_bind(ep, &addr));
 }
 
-int
-api_net_connect(int handle, const struct api_net_addr *uaddr)
+static int
+api_net_connect_body(int handle, const struct api_net_addr *uaddr)
 {
 	net_endpoint_t *ep;
 	net_endpoint_addr_t addr;
 	int ret;
 
-	ret = api_net_get_endpoint(handle, &ep);
+	ret = api_net_get_endpoint(handle, ENTITY_ACCESS_WRITE, &ep);
 	if (ret != 0) {
 		return (ret);
 	}
@@ -386,27 +442,27 @@ api_net_connect(int handle, const struct api_net_addr *uaddr)
 	return (net_endpoint_connect(ep, &addr));
 }
 
-int
-api_net_listen(int handle, int backlog)
+static int
+api_net_listen_body(int handle, int backlog)
 {
 	net_endpoint_t *ep;
 	int ret;
 
-	ret = api_net_get_endpoint(handle, &ep);
+	ret = api_net_get_endpoint(handle, ENTITY_ACCESS_WRITE, &ep);
 	if (ret != 0) {
 		return (ret);
 	}
 	return (net_endpoint_listen(ep, backlog));
 }
 
-int
-api_net_accept(int handle, struct api_net_addr *uaddr, u32 flags)
+static int
+api_net_accept_body(int handle, struct api_net_addr *uaddr, u32 flags)
 {
 	net_endpoint_t *ep, *child;
 	net_endpoint_addr_t addr;
 	int ret, child_handle;
 
-	ret = api_net_get_endpoint(handle, &ep);
+	ret = api_net_get_endpoint(handle, ENTITY_ACCESS_READ | ENTITY_ACCESS_WRITE, &ep);
 	if (ret != 0) {
 		return (ret);
 	}
@@ -437,16 +493,17 @@ api_net_accept(int handle, struct api_net_addr *uaddr, u32 flags)
 	return (child_handle);
 }
 
-int
-api_net_send(int handle, const struct api_net_msg *umsg)
+static int
+api_net_send_body(int handle, const struct api_net_msg *umsg)
 {
 	struct api_net_msg msg;
 	net_endpoint_t *ep;
 	net_endpoint_addr_t addr;
 	const net_endpoint_addr_t *addrp;
+	u8 *buffer;
 	int ret;
 
-	ret = api_net_get_endpoint(handle, &ep);
+	ret = api_net_get_endpoint(handle, ENTITY_ACCESS_WRITE, &ep);
 	if (ret != 0) {
 		return (ret);
 	}
@@ -454,7 +511,9 @@ api_net_send(int handle, const struct api_net_msg *umsg)
 	    !user_range_fault_in(umsg, sizeof(*umsg), 0)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(&msg, umsg, sizeof(msg));
+	if (copyin(umsg, &msg, sizeof(msg)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (msg.length != 0 &&
 	    (!is_user_address(msg.data, msg.length) ||
 	     !user_range_fault_in(msg.data, msg.length, 0))) {
@@ -468,20 +527,33 @@ api_net_send(int handle, const struct api_net_msg *umsg)
 		}
 		addrp = &addr;
 	}
-	return (net_endpoint_send(ep, (const u8 *)msg.data, msg.length, addrp,
-				  msg.flags));
+	if (msg.length > 0x7fffffffU) {
+		return (-API_ERR_TOO_BIG);
+	}
+	buffer = kmem_alloc(msg.length != 0 ? msg.length : 1);
+	if (buffer == NULL) {
+		return (-API_ERR_NO_MEMORY);
+	}
+	if (copyin(msg.data, buffer, msg.length) != 0) {
+		kmem_free(buffer);
+		return (-API_ERR_BAD_ADDR);
+	}
+	ret = net_endpoint_send(ep, buffer, msg.length, addrp, msg.flags);
+	kmem_free(buffer);
+	return (ret);
 }
 
-int
-api_net_recv(int handle, struct api_net_msg *umsg)
+static int
+api_net_recv_body(int handle, struct api_net_msg *umsg)
 {
 	struct api_net_msg msg;
 	net_endpoint_t *ep;
 	net_endpoint_addr_t addr;
+	u8 *buffer;
 	u32 out_flags;
 	int ret;
 
-	ret = api_net_get_endpoint(handle, &ep);
+	ret = api_net_get_endpoint(handle, ENTITY_ACCESS_READ, &ep);
 	if (ret != 0) {
 		return (ret);
 	}
@@ -489,7 +561,9 @@ api_net_recv(int handle, struct api_net_msg *umsg)
 	    !user_range_fault_in(umsg, sizeof(*umsg), 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(&msg, umsg, sizeof(msg));
+	if (copyin(umsg, &msg, sizeof(msg)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (msg.length != 0 &&
 	    (!is_user_address(msg.data, msg.length) ||
 	     !user_range_fault_in(msg.data, msg.length, 1))) {
@@ -500,22 +574,36 @@ api_net_recv(int handle, struct api_net_msg *umsg)
 	     !user_range_fault_in(msg.addr, sizeof(*msg.addr), 1))) {
 		return (-API_ERR_BAD_ADDR);
 	}
+	if (msg.length > 0x7fffffffU) {
+		return (-API_ERR_TOO_BIG);
+	}
+	buffer = kmem_alloc(msg.length != 0 ? msg.length : 1);
+	if (buffer == NULL) {
+		return (-API_ERR_NO_MEMORY);
+	}
 	out_flags = 0;
-	ret = net_endpoint_recv(ep, (u8 *)msg.data, msg.length,
-				msg.addr ? &addr : NULL, msg.flags, &out_flags);
-	if (ret < 0) {
-		return (ret);
+	ret = net_endpoint_recv(ep, buffer, msg.length,
+	    msg.addr ? &addr : NULL, msg.flags, &out_flags);
+	if (ret >= 0) {
+		if ((u32)ret > msg.length ||
+		    copyout(buffer, msg.data, (u32)ret) != 0) {
+			ret = -API_ERR_BAD_ADDR;
+		} else if (msg.addr != NULL &&
+		    api_net_to_user_addr(msg.addr, &addr) != 0) {
+			ret = -API_ERR_BAD_ADDR;
+		} else {
+			msg.flags = (msg.flags & API_NET_MSG_NONBLOCK) | out_flags;
+			if (copyout(&msg, umsg, sizeof(msg)) != 0) {
+				ret = -API_ERR_BAD_ADDR;
+			}
+		}
 	}
-	if (msg.addr) {
-		api_net_to_user_addr(msg.addr, &addr);
-	}
-	msg.flags = (msg.flags & API_NET_MSG_NONBLOCK) | out_flags;
-	umsg->flags = msg.flags;
+	kmem_free(buffer);
 	return (ret);
 }
 
-int
-api_net_ctl(int handle, int op, void *arg)
+static int
+api_net_ctl_body(int handle, int op, void *arg)
 {
 	net_endpoint_t *ep;
 	net_endpoint_addr_t addr;
@@ -525,7 +613,7 @@ api_net_ctl(int handle, int op, void *arg)
 	    !proc_has_privilege(process_current())) {
 		return (-API_ERR_PERM);
 	}
-	ret = api_net_get_endpoint(handle, &ep);
+	ret = api_net_get_endpoint(handle, ENTITY_ACCESS_READ, &ep);
 	if (ret != 0) {
 		return (ret);
 	}
@@ -548,4 +636,122 @@ api_net_ctl(int handle, int op, void *arg)
 	default:
 		return (-API_ERR_NOT_SUPPORTED);
 	}
+}
+int
+api_net_bind(int handle, const struct api_net_addr *uaddr)
+{
+	io_request_t frame;
+	entity_id_t id;
+	int result;
+
+	result = api_net_scope_begin(&frame, handle, &id);
+	if (result != 0) {
+		return (result);
+	}
+	result = api_net_bind_body(handle, uaddr);
+	entity_release(id);
+	io_request_end(&frame);
+	return (result);
+}
+
+int
+api_net_connect(int handle, const struct api_net_addr *uaddr)
+{
+	io_request_t frame;
+	entity_id_t id;
+	int result;
+
+	result = api_net_scope_begin(&frame, handle, &id);
+	if (result != 0) {
+		return (result);
+	}
+	result = api_net_connect_body(handle, uaddr);
+	entity_release(id);
+	io_request_end(&frame);
+	return (result);
+}
+
+int
+api_net_listen(int handle, int backlog)
+{
+	io_request_t frame;
+	entity_id_t id;
+	int result;
+
+	result = api_net_scope_begin(&frame, handle, &id);
+	if (result != 0) {
+		return (result);
+	}
+	result = api_net_listen_body(handle, backlog);
+	entity_release(id);
+	io_request_end(&frame);
+	return (result);
+}
+
+int
+api_net_accept(int handle, struct api_net_addr *uaddr, u32 flags)
+{
+	io_request_t frame;
+	entity_id_t id;
+	int result;
+
+	result = api_net_scope_begin(&frame, handle, &id);
+	if (result != 0) {
+		return (result);
+	}
+	result = api_net_accept_body(handle, uaddr, flags);
+	entity_release(id);
+	io_request_end(&frame);
+	return (result);
+}
+
+int
+api_net_send(int handle, const struct api_net_msg *umsg)
+{
+	io_request_t frame;
+	entity_id_t id;
+	int result;
+
+	result = api_net_scope_begin(&frame, handle, &id);
+	if (result != 0) {
+		return (result);
+	}
+	result = api_net_send_body(handle, umsg);
+	entity_release(id);
+	io_request_end(&frame);
+	return (result);
+}
+
+int
+api_net_recv(int handle, struct api_net_msg *umsg)
+{
+	io_request_t frame;
+	entity_id_t id;
+	int result;
+
+	result = api_net_scope_begin(&frame, handle, &id);
+	if (result != 0) {
+		return (result);
+	}
+	result = api_net_recv_body(handle, umsg);
+	entity_release(id);
+	io_request_end(&frame);
+	return (result);
+}
+
+int
+api_net_ctl(int handle, int op, void *arg)
+{
+	io_request_t frame;
+	entity_id_t id;
+	int result;
+
+	result = api_net_scope_begin(&frame, handle, &id);
+	if (result != 0) {
+		return (result);
+	}
+	result = api_net_ctl_body(handle, op, arg);
+	entity_release(id);
+	io_request_end(&frame);
+	return (result);
 }

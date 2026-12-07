@@ -86,8 +86,14 @@ static device_t
 newbus_alloc_device(const char *name, int unit)
 {
 	device_t	dev;
+	int		index;
 
-	if (newbus_device_count >= NEWBUS_MAX_DEVICES) {
+	for (index = 0; index < newbus_device_count; index++) {
+		if (newbus_devices[index] == NULL) {
+			break;
+		}
+	}
+	if (index >= NEWBUS_MAX_DEVICES) {
 		drivers_log("[NEWBUS] device limit reached\n");
 		return (NULL);
 	}
@@ -101,8 +107,11 @@ newbus_alloc_device(const char *name, int unit)
 	dev->state = DS_ALIVE;
 	snprintf(dev->nameunit, sizeof(dev->nameunit), "%s%d",
 	    dev->name, dev->unit);
-	dev->index = newbus_device_count;
-	newbus_devices[newbus_device_count++] = dev;
+	dev->index = index;
+	newbus_devices[index] = dev;
+	if (index == newbus_device_count) {
+		newbus_device_count++;
+	}
 	newbus_generation++;
 	return (dev);
 }
@@ -115,7 +124,8 @@ newbus_assign_unit(const char *name)
 	for (unit = 0; unit < NEWBUS_MAX_DEVICES; unit++) {
 		used = 0;
 		for (i = 0; i < newbus_device_count; i++) {
-			if (strcmp(newbus_devices[i]->name, name) == 0 &&
+			if (newbus_devices[i] != NULL &&
+			    strcmp(newbus_devices[i]->name, name) == 0 &&
 			    newbus_devices[i]->unit == unit) {
 				used = 1;
 				break;
@@ -341,6 +351,10 @@ device_delete_child(device_t parent, device_t child)
 	if (parent == NULL || child == NULL || child->parent != parent) {
 		return (-1);
 	}
+	if (child->child != NULL && (child->driver == NULL ||
+	    child->driver->detach == NULL)) {
+		return (-1);
+	}
 	if (child->state == DS_ATTACHED && child->driver != NULL &&
 	    child->driver->detach != NULL) {
 		ret = child->driver->detach(child);
@@ -349,6 +363,9 @@ device_delete_child(device_t parent, device_t child)
 			    child->nameunit, child->driver->name, ret);
 			return (ret);
 		}
+	}
+	if (child->child != NULL || newbus_interface_count(child) != 0) {
+		return (-1);
 	}
 	link = &parent->child;
 	while (*link != NULL && *link != child) {
@@ -369,6 +386,12 @@ device_delete_child(device_t parent, device_t child)
 	child->state = DS_DETACHED;
 	newbus_generation++;
 	newbus_entity_device_sync(child);
+	newbus_devices[child->index] = NULL;
+	while (newbus_device_count > 0 &&
+	    newbus_devices[newbus_device_count - 1] == NULL) {
+		newbus_device_count--;
+	}
+	kmem_free(child);
 	return (0);
 }
 
@@ -509,7 +532,8 @@ newbus_device_find_name(const char *name)
 	dev = NULL;
 	smp_lock();
 	for (i = 0; i < newbus_device_count; i++) {
-		if (strcmp(newbus_devices[i]->name, name) == 0) {
+		if (newbus_devices[i] != NULL &&
+		    strcmp(newbus_devices[i]->name, name) == 0) {
 			dev = newbus_devices[i];
 			break;
 		}
@@ -530,7 +554,8 @@ newbus_device_find_nameunit(const char *nameunit)
 	dev = NULL;
 	smp_lock();
 	for (i = 0; i < newbus_device_count; i++) {
-		if (strcmp(newbus_devices[i]->nameunit, nameunit) == 0) {
+		if (newbus_devices[i] != NULL &&
+		    strcmp(newbus_devices[i]->nameunit, nameunit) == 0) {
 			dev = newbus_devices[i];
 			break;
 		}
@@ -620,7 +645,7 @@ newbus_run_identify(int pass)
 		}
 		for (j = 0; j < newbus_device_count; j++) {
 			parent = newbus_devices[j];
-			if (parent->state != DS_ATTACHED) {
+			if (parent == NULL || parent->state != DS_ATTACHED) {
 				continue;
 			}
 			if (strcmp(parent->name, module->bus_name) != 0) {
@@ -751,7 +776,8 @@ newbus_attach_devices(int pass)
 	for (order = NEWBUS_ORDER_FIRST; order <= NEWBUS_ORDER_LAST;
 	    order++) {
 		for (i = 0; i < newbus_device_count; i++) {
-			if (newbus_devices[i]->state != DS_PROBED ||
+			if (newbus_devices[i] == NULL ||
+			    newbus_devices[i]->state != DS_PROBED ||
 			    newbus_devices[i]->module == NULL) {
 				continue;
 			}
@@ -831,8 +857,8 @@ newbus_shutdown(void)
 
 	for (i = newbus_device_count - 1; i >= 0; i--) {
 		dev = newbus_devices[i];
-		if (dev->state == DS_ATTACHED && dev->driver != NULL &&
-		    dev->driver->shutdown != NULL) {
+		if (dev != NULL && dev->state == DS_ATTACHED &&
+		    dev->driver != NULL && dev->driver->shutdown != NULL) {
 			dev->driver->shutdown(dev);
 		}
 	}

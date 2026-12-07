@@ -135,72 +135,188 @@ typedef struct {
   char cmdline[];
 } __attribute__((packed)) multiboot2_tag_module_t;
 
-static inline multiboot2_tag_t *multiboot2_find_tag(multiboot2_info_t *mb_info,
-                                                    u32 type) {
-  multiboot2_tag_t *tag = (multiboot2_tag_t *)((u8 *)mb_info + 8);
+/* Check the complete chain before returning any borrowed tag pointer. */
+static inline int
+multiboot2_valid(const multiboot2_info_t *info)
+{
+	const multiboot2_tag_t *tag;
+	const multiboot2_tag_mmap_t *map;
+	const multiboot2_tag_module_t *module;
+	const multiboot2_mmap_entry_t *entry;
+	const multiboot2_tag_framebuffer_t *fb;
+	u64 offset, step, index;
+	u32 size, minimum;
 
-  while (tag->type != MULTIBOOT2_TAG_TYPE_END) {
-    if (tag->type == type) {
-      return tag;
-    }
-    u64 next_addr = (u64)tag + tag->size;
-    next_addr = (next_addr + 7) & ~7;
-    tag = (multiboot2_tag_t *)next_addr;
-  }
-  return 0;
+	if (info == NULL || ((u64)info & 7) != 0 || info->reserved != 0) {
+		return (0);
+	}
+	size = info->total_size;
+	if (size < 16 || (size & 7) != 0 || (u64)info > ~0ULL - size) {
+		return (0);
+	}
+	for (offset = 8; offset <= size - 8; offset += step) {
+		tag = (const void *)((const u8 *)info + offset);
+		if (tag->size < 8 || tag->size > size - offset) {
+			return (0);
+		}
+		if (tag->type == MULTIBOOT2_TAG_TYPE_END) {
+			return (tag->size == 8 && offset == size - 8);
+		}
+		minimum = 8;
+		switch (tag->type) {
+		case MULTIBOOT2_TAG_TYPE_CMDLINE:
+		case MULTIBOOT2_TAG_TYPE_BOOT_LOADER_NAME:
+			minimum = 9;
+			if (((const u8 *)tag)[tag->size - 1] != 0) {
+				return (0);
+			}
+			break;
+		case MULTIBOOT2_TAG_TYPE_MODULE:
+			minimum = 17;
+			if (tag->size < minimum) {
+				return (0);
+			}
+			module = (const void *)tag;
+			if (module->mod_start > module->mod_end ||
+			    ((const u8 *)tag)[tag->size - 1] != 0) {
+				return (0);
+			}
+			break;
+		case MULTIBOOT2_TAG_TYPE_MMAP:
+			minimum = sizeof(*map);
+			if (tag->size < minimum) {
+				return (0);
+			}
+			map = (const void *)tag;
+			if (map->entry_size < sizeof(*entry) ||
+			    (tag->size - minimum) % map->entry_size != 0) {
+				return (0);
+			}
+			for (index = minimum; index < tag->size;
+			    index += map->entry_size) {
+				entry = (const void *)((const u8 *)tag + index);
+				if (entry->base_addr > ~0ULL - entry->length) {
+					return (0);
+				}
+			}
+			break;
+		case MULTIBOOT2_TAG_TYPE_FRAMEBUFFER:
+			minimum = sizeof(*fb);
+			if (tag->size < minimum) {
+				return (0);
+			}
+			fb = (const void *)tag;
+			if (fb->framebuffer_type == MULTIBOOT2_FRAMEBUFFER_TYPE_RGB) {
+				minimum += 6;
+			}
+			break;
+		case MULTIBOOT2_TAG_TYPE_BASIC_MEMINFO:
+		case MULTIBOOT2_TAG_TYPE_EFI64:
+		case MULTIBOOT2_TAG_TYPE_EFI64_IH:
+		case MULTIBOOT2_TAG_TYPE_SMBIOS:
+			minimum = 16;
+			break;
+		case MULTIBOOT2_TAG_TYPE_EFI32:
+		case MULTIBOOT2_TAG_TYPE_EFI32_IH:
+		case MULTIBOOT2_TAG_TYPE_LOAD_BASE_ADDR:
+			minimum = 12;
+			break;
+		case MULTIBOOT2_TAG_TYPE_ACPI_OLD:
+			minimum = 28;
+			break;
+		case MULTIBOOT2_TAG_TYPE_ACPI_NEW:
+			minimum = 44;
+			break;
+		case MULTIBOOT2_TAG_TYPE_ROOT_VOLUME:
+			minimum = sizeof(multiboot2_root_volume_t);
+			break;
+		}
+		if (tag->size < minimum) {
+			return (0);
+		}
+		step = ((u64)tag->size + 7) & ~7ULL;
+	}
+	return (0);
 }
 
-static inline int multiboot2_find_module(multiboot2_info_t *mb_info,
-                                         const char *name, void **out_start,
-                                         u32 *out_size) {
-  multiboot2_tag_t *tag = (multiboot2_tag_t *)((u8 *)mb_info + 8);
+static inline multiboot2_tag_t *
+multiboot2_find_tag(multiboot2_info_t *info, u32 type)
+{
+	multiboot2_tag_t *tag;
+	u64 offset;
 
-  while (tag->type != MULTIBOOT2_TAG_TYPE_END) {
-    if (tag->type == MULTIBOOT2_TAG_TYPE_MODULE) {
-      multiboot2_tag_module_t *mod = (multiboot2_tag_module_t *)tag;
-      if (strcmp(mod->cmdline, name) == 0) {
-        if (out_start) {
-          *out_start = (void *)(u64)mod->mod_start;
-        }
-        if (out_size) {
-          *out_size = mod->mod_end - mod->mod_start;
-        }
-        return 0;
-      }
-    }
-    u64 next_addr = (u64)tag + tag->size;
-    next_addr = (next_addr + 7) & ~7;
-    tag = (multiboot2_tag_t *)next_addr;
-  }
-  return -1;
+	if (!multiboot2_valid(info)) {
+		return (NULL);
+	}
+	for (offset = 8; offset < info->total_size - 8;
+	    offset += ((u64)tag->size + 7) & ~7ULL) {
+		tag = (void *)((u8 *)info + offset);
+		if (tag->type == type) {
+			return (tag);
+		}
+	}
+	return (NULL);
 }
 
-static inline u64 multiboot2_get_ram_kb(multiboot2_info_t *mb_info) {
-  multiboot2_tag_mmap_t *mmap = (multiboot2_tag_mmap_t *)multiboot2_find_tag(
-      mb_info, MULTIBOOT2_TAG_TYPE_MMAP);
+static inline int
+multiboot2_find_module(multiboot2_info_t *info, const char *name,
+    void **out_start, u32 *out_size)
+{
+	multiboot2_tag_module_t *module;
+	multiboot2_tag_t *tag;
+	u64 offset;
 
-  if (!mmap) {
-    multiboot2_tag_basic_meminfo_t *basic =
-        (multiboot2_tag_basic_meminfo_t *)multiboot2_find_tag(
-            mb_info, MULTIBOOT2_TAG_TYPE_BASIC_MEMINFO);
-    if (basic) {
-      return basic->mem_lower + basic->mem_upper + 1024;
-    }
-    return 0;
-  }
+	if (!multiboot2_valid(info) || name == NULL) {
+		return (-1);
+	}
+	for (offset = 8; offset < info->total_size - 8;
+	    offset += ((u64)tag->size + 7) & ~7ULL) {
+		tag = (void *)((u8 *)info + offset);
+		if (tag->type != MULTIBOOT2_TAG_TYPE_MODULE) {
+			continue;
+		}
+		module = (void *)tag;
+		if (strcmp(module->cmdline, name) != 0) {
+			continue;
+		}
+		if (out_start != NULL) {
+			*out_start = (void *)(u64)module->mod_start;
+		}
+		if (out_size != NULL) {
+			*out_size = module->mod_end - module->mod_start;
+		}
+		return (0);
+	}
+	return (-1);
+}
 
-  u64 total = 0;
-  u8 *end = (u8 *)mmap + mmap->size;
-  multiboot2_mmap_entry_t *entry = (multiboot2_mmap_entry_t *)((u8 *)mmap + 16);
+static inline u64
+multiboot2_get_ram_kb(multiboot2_info_t *info)
+{
+	multiboot2_tag_basic_meminfo_t *basic;
+	multiboot2_tag_mmap_t *map;
+	multiboot2_mmap_entry_t *entry;
+	u64 total, offset;
 
-  while ((u8 *)entry < end) {
-    if (entry->type == MULTIBOOT2_MEMORY_AVAILABLE) {
-      total += entry->length;
-    }
-    entry = (multiboot2_mmap_entry_t *)((u8 *)entry + mmap->entry_size);
-  }
-
-  return total / 1024;
+	map = (void *)multiboot2_find_tag(info, MULTIBOOT2_TAG_TYPE_MMAP);
+	if (map == NULL) {
+		basic = (void *)multiboot2_find_tag(info,
+		    MULTIBOOT2_TAG_TYPE_BASIC_MEMINFO);
+		return (basic != NULL ? (u64)basic->mem_lower +
+		    basic->mem_upper + 1024 : 0);
+	}
+	total = 0;
+	for (offset = sizeof(*map); offset < map->size;
+	    offset += map->entry_size) {
+		entry = (void *)((u8 *)map + offset);
+		if (entry->type == MULTIBOOT2_MEMORY_AVAILABLE) {
+			if (entry->length > ~0ULL - total) {
+				return (~0ULL / 1024);
+			}
+			total += entry->length;
+		}
+	}
+	return (total / 1024);
 }
 
 #endif

@@ -11,6 +11,7 @@ $define %func kernel_taskqueue_enqueue as function with args
 $define %func kernel_taskqueue_cancel as function with args
 	kernel_taskqueue_task_t *
 $define %func kernel_taskqueue_init as function with args void
+$define %func kernel_taskqueue_bootstrap as function with args void
 
 */
 
@@ -18,6 +19,7 @@ $define %func kernel_taskqueue_init as function with args void
 
 $space %export kernel_taskqueue_task_init, kernel_taskqueue_enqueue
 $space %export kernel_taskqueue_cancel, kernel_taskqueue_init
+$space %export kernel_taskqueue_bootstrap
 
 */
 
@@ -70,5 +72,7 @@ void	kernel_taskqueue_task_init(kernel_taskqueue_task_t *,
 int	kernel_taskqueue_enqueue(kernel_taskqueue_task_t *);
 int	kernel_taskqueue_cancel(kernel_taskqueue_task_t *);
 int	kernel_taskqueue_init(void);
+/* Boot UI only: no current thread, IRQs enabled, no held spinlocks. */
+int	kernel_taskqueue_bootstrap(void);
 
 #endif

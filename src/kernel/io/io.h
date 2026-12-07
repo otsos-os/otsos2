@@ -14,6 +14,8 @@ $define %func io_request_check as function with args io_request_t *request
 $define %func io_request_sleep as function with args io_request_t *request, void
 	*channel, spin_t *interlock
 $define %func io_request_cancel as procedure with args io_request_t *request
+$define %func io_position_transaction as function with args entity_id_t,
+	io_request_t *, io_position_fn, void *
 $define %func io_entity_request as function with args entity_id_t id,
 	io_request_t *request
 $define %func io_handle_request as function with args struct process *proc, int
@@ -59,6 +61,7 @@ $define %func io_request_begin as function with args io_request_t *request
 $define %func io_request_end as procedure with args io_request_t *request
 $define %func io_request_clone as procedure with args io_request_t *dst, const
 	io_request_t *src
+$define %func io_legacy_sleep as function with args void *channel
 $define %func io_process_active as function with args const struct process *proc
 $define %func io_thread_defer_retirement as function with args struct thread
 	*thread, int code
@@ -77,7 +80,7 @@ $space %export io_request_init
 $space %export io_request_check
 $space %export io_request_sleep
 $space %export io_request_cancel
-$space %export io_entity_request
+$space %export io_position_transaction, io_entity_request
 $space %export io_handle_request
 $space %export io_handle_control
 $space %export io_poll
@@ -102,7 +105,7 @@ $space %export io_closed_notify
 $space %export io_request_begin
 $space %export io_request_end
 $space %export io_request_clone
-$space %export io_process_active
+$space %export io_process_active, io_legacy_sleep
 $space %export io_thread_defer_retirement
 $space %export io_thread_finish_retirement
 $space %export io_execution_enter, io_execution_leave
@@ -194,6 +197,10 @@ typedef struct io_provider {
 } io_provider_t;
 
 typedef s64 (*io_transfer_fn)(void *context, io_request_t *request);
+typedef s64 (*io_position_fn)(void *context, u64 *position,
+    io_request_t *request);
+s64 io_position_transaction(entity_id_t id, io_request_t *request,
+    io_position_fn operation, void *context);
 
 void
 io_init(void);
@@ -282,6 +289,9 @@ io_request_end(io_request_t *request);
 /* Copy operation state into a fresh nested request, not its active linkage. */
 void
 io_request_clone(io_request_t *dst, const io_request_t *src);
+/* BKL-serialized legacy provider: caller owns no resource/event lock. */
+int
+io_legacy_sleep(void *channel);
 int
 io_process_active(const struct process *proc);
 /* Caller holds thread_lock; only generic published waits are woken. */

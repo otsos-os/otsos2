@@ -27,6 +27,7 @@
 #define MULTIBOOT_H
 
 #include <mlibc/mlibc.h>
+#include <mm/vm/pmap.h>
 
 #define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002
 
@@ -88,27 +89,116 @@ typedef struct {
   u32 type;
 } __attribute__((packed)) multiboot_mmap_entry_t;
 
-static inline u64 multiboot_get_ram_kb(multiboot_info_t *mb_info) {
-  if (!(mb_info->flags & MULTIBOOT_FLAG_MMAP)) {
-    if (mb_info->flags & MULTIBOOT_FLAG_MEM) {
-      return mb_info->mem_lower + mb_info->mem_upper + 1024;
-    }
-    return 0;
-  }
+typedef struct {
+	u32 mod_start, mod_end, string, reserved;
+} __attribute__((packed)) multiboot_module_t;
 
-  u64 total = 0;
-  multiboot_mmap_entry_t *entry =
-      (multiboot_mmap_entry_t *)(u64)mb_info->mmap_addr;
-  u64 end = (u64)mb_info->mmap_addr + mb_info->mmap_length;
+static inline const char *
+multiboot_boot_string(u32 address)
+{
+	const char *string;
+	u32 index;
 
-  while ((u64)entry < end) {
-    if (entry->type == MULTIBOOT_MEMORY_AVAILABLE) {
-      total += entry->length;
-    }
-    entry = (multiboot_mmap_entry_t *)((u64)entry + entry->size + 4);
-  }
+	string = pmap_direct_map(address, 4096);
+	if (string == NULL) {
+		return (NULL);
+	}
+	for (index = 0; index < 4096; index++) {
+		if (string[index] == 0) {
+			return (string);
+		}
+	}
+	return (NULL);
+}
 
-  return total / 1024;
+static inline int
+multiboot_valid(const multiboot_info_t *info)
+{
+	const multiboot_mmap_entry_t *entry;
+	const multiboot_module_t *modules;
+	const u8 *map;
+	u64 offset, length;
+	u32 index;
+
+	if (info == NULL) {
+		return (0);
+	}
+	if ((info->flags & MULTIBOOT_FLAG_CMDLINE) != 0 &&
+	    multiboot_boot_string(info->cmdline) == NULL) {
+		return (0);
+	}
+	if ((info->flags & MULTIBOOT_FLAG_BOOTLOADER_NAME) != 0 &&
+	    multiboot_boot_string(info->boot_loader_name) == NULL) {
+		return (0);
+	}
+	if ((info->flags & MULTIBOOT_FLAG_MMAP) != 0) {
+		length = info->mmap_length;
+		if (length == 0 || length > 0x100000000ULL - info->mmap_addr) {
+			return (0);
+		}
+		map = pmap_direct_map(info->mmap_addr, length);
+		if (map == NULL) {
+			return (0);
+		}
+		for (offset = 0; offset < length; offset += (u64)entry->size + 4) {
+			if (length - offset < sizeof(*entry)) {
+				return (0);
+			}
+			entry = (const void *)(map + offset);
+			if (entry->size < sizeof(*entry) - 4 ||
+			    (u64)entry->size + 4 > length - offset ||
+			    entry->base_addr > ~0ULL - entry->length) {
+				return (0);
+			}
+		}
+	}
+	if ((info->flags & MULTIBOOT_FLAG_MODS) != 0 && info->mods_count != 0) {
+		length = (u64)info->mods_count * sizeof(*modules);
+		if (length > 0x100000000ULL - info->mods_addr) {
+			return (0);
+		}
+		modules = pmap_direct_map(info->mods_addr, length);
+		if (modules == NULL) {
+			return (0);
+		}
+		for (index = 0; index < info->mods_count; index++) {
+			if (modules[index].mod_start > modules[index].mod_end ||
+			    (modules[index].string != 0 &&
+			    multiboot_boot_string(modules[index].string) == NULL)) {
+				return (0);
+			}
+		}
+	}
+	return (1);
+}
+
+static inline u64
+multiboot_get_ram_kb(multiboot_info_t *info)
+{
+	const multiboot_mmap_entry_t *entry;
+	const u8 *map;
+	u64 offset, total;
+
+	if (!multiboot_valid(info)) {
+		return (0);
+	}
+	if ((info->flags & MULTIBOOT_FLAG_MMAP) == 0) {
+		return ((info->flags & MULTIBOOT_FLAG_MEM) != 0 ?
+		    (u64)info->mem_lower + info->mem_upper + 1024 : 0);
+	}
+	map = pmap_direct_map(info->mmap_addr, info->mmap_length);
+	total = 0;
+	for (offset = 0; offset < info->mmap_length;
+	    offset += (u64)entry->size + 4) {
+		entry = (const void *)(map + offset);
+		if (entry->type == MULTIBOOT_MEMORY_AVAILABLE) {
+			if (entry->length > ~0ULL - total) {
+				return (0);
+			}
+			total += entry->length;
+		}
+	}
+	return (total / 1024);
 }
 
 #endif

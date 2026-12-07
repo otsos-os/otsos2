@@ -131,6 +131,7 @@ $space %export net_endpoint_tcp_alloc_buffers, net_endpoint_tcp_release
 #include <kernel/net/tcp.h>
 #include <kernel/net/tcp_endpoint.h>
 #include <kernel/process.h>
+#include <kernel/io/io.h>
 #include <kernel/time.h>
 #include <mlibc/mlibc.h>
 #include <mm/kmem.h>
@@ -1283,7 +1284,9 @@ net_endpoint_tcp_connect(net_endpoint_t *ep,
 		return (-API_ERR_RETRY);
 	}
 	while (ep->used && ep->tcp_state == TCP_STATE_SYN_SENT) {
-		proc_sleep((void *)ep);
+		if (io_legacy_sleep((void *)ep) != 0) {
+			return (-API_ERR_INTR);
+		}
 	}
 	if (!ep->used) {
 		return (-API_ERR_BAD_HANDLE);
@@ -1355,7 +1358,9 @@ net_endpoint_tcp_accept(net_endpoint_t *ep, net_endpoint_t **out_ep,
 		    (flags & NET_ENDPOINT_MSG_NONBLOCK)) {
 			return (-API_ERR_RETRY);
 		}
-		proc_sleep((void *)ep);
+		if (io_legacy_sleep((void *)ep) != 0) {
+			return (-API_ERR_INTR);
+		}
 		if (!ep->used) {
 			return (-API_ERR_BAD_HANDLE);
 		}
@@ -1453,7 +1458,9 @@ net_endpoint_tcp_send_user(net_endpoint_t *ep, const u8 *data,
 	}
 	while (ep->used && net_endpoint_tcp_can_send(ep) &&
 	    net_endpoint_tcp_flight(ep) >= net_endpoint_tcp_send_limit(ep)) {
-		proc_sleep((void *)ep);
+		if (io_legacy_sleep((void *)ep) != 0) {
+			return (-API_ERR_INTR);
+		}
 	}
 	if (!ep->used) {
 		return (-API_ERR_BAD_HANDLE);
@@ -1496,7 +1503,9 @@ net_endpoint_tcp_recv_user(net_endpoint_t *ep, u8 *buf, u32 len,
 		    (flags & NET_ENDPOINT_MSG_NONBLOCK)) {
 			return (-API_ERR_RETRY);
 		}
-		proc_sleep((void *)ep);
+		if (io_legacy_sleep((void *)ep) != 0) {
+			return (-API_ERR_INTR);
+		}
 		if (!ep->used) {
 			return (-API_ERR_BAD_HANDLE);
 		}

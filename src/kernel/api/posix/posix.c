@@ -1490,8 +1490,13 @@ posix_signal_deliver(struct process *proc, registers_t *regs)
 			posix_signal_fill_frame(&frame, user_frame, regs, sig,
 				oldmask);
 
-			memcpy(user_frame, &frame, sizeof(frame));
-			memcpy((void *)ret_sp, &restorer, sizeof(restorer));
+			if (copyout(&frame, user_frame, sizeof(frame)) != 0 ||
+			    copyout(&restorer, (void *)ret_sp,
+			    sizeof(restorer)) != 0) {
+				proc->sigpending &= ~mask;
+				posix_signal_terminate_badframe(proc);
+				return;
+			}
 
 			proc->sigmask |= action_mask;
 			if (!(flags & POSIX_SA_NODEFER)) {

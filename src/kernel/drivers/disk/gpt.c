@@ -120,6 +120,8 @@ gpt_slice_submit(disk_t *self, bio_t *bio)
 		return (-1);
 	}
 	if (bio->cmd == BIO_FLUSH) {
+		/* Timeout/cancellation follow the driver that owns this request. */
+		bio->disk = slice->parent;
 		return (slice->parent->ops->submit(slice->parent, bio));
 	}
 	end = bio->lba + (u64)bio->nsectors;
@@ -297,45 +299,43 @@ gpt_name_utf16(u16 *dst, const char *src)
 static int
 gpt_read_header(disk_t *disk, gpt_header_t *hdr)
 {
-	u8	*sector;
-	u32	saved_crc;
-	u32	calc;
+	gpt_header_t *raw;
+	u8 *sector;
+	u32 saved_crc, calculated;
+	int result;
 
-	if (disk->sector_size < sizeof(gpt_header_t) ||
-	    disk->total_sectors < 34) {
+	if (disk->sector_size < sizeof(*hdr) || disk->total_sectors < 34) {
 		return (-1);
 	}
 	sector = kmem_alloc(disk->sector_size);
 	if (sector == NULL) {
 		return (-1);
 	}
+	result = -1;
 	if (bio_read(disk, GPT_HEADER_LBA, 1, sector) != BIO_STATUS_OK) {
-		kmem_free(sector);
-		return (-1);
+		goto out;
 	}
-	memcpy(hdr, sector, sizeof(*hdr));
-	kmem_free(sector);
-	if (hdr->signature != GPT_SIGNATURE) {
-		return (-1);
+	raw = (gpt_header_t *)sector;
+	if (raw->signature != GPT_SIGNATURE ||
+	    raw->header_size < sizeof(*hdr) ||
+	    raw->header_size > disk->sector_size || raw->entry_count == 0 ||
+	    raw->entry_count > GPT_ENTRY_COUNT ||
+	    raw->entry_size != GPT_ENTRY_SIZE) {
+		goto out;
 	}
-	if (hdr->header_size < 92 || hdr->header_size > disk->sector_size) {
-		return (-1);
-	}
-	if (hdr->entry_count == 0 || hdr->entry_count > GPT_ENTRY_COUNT) {
-		return (-1);
-	}
-	if (hdr->entry_size != GPT_ENTRY_SIZE) {
-		return (-1);
-	}
-	saved_crc = hdr->header_crc32;
-	hdr->header_crc32 = 0;
-	calc = gpt_crc32(hdr, hdr->header_size);
-	hdr->header_crc32 = saved_crc;
-	if (calc != saved_crc) {
+	saved_crc = raw->header_crc32;
+	raw->header_crc32 = 0;
+	calculated = gpt_crc32(sector, raw->header_size);
+	raw->header_crc32 = saved_crc;
+	if (calculated != saved_crc) {
 		drivers_log("[GPT] %s header CRC mismatch\n", disk->name);
-		return (-1);
+		goto out;
 	}
-	return (0);
+	memcpy(hdr, raw, sizeof(*hdr));
+	result = 0;
+out:
+	kmem_free(sector);
+	return (result);
 }
 
 static int

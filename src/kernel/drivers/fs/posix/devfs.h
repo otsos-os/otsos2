@@ -39,6 +39,8 @@
 #define	DEVFS_DEV_PTMX		8
 #define	DEVFS_DEV_PTS		9
 
+int
+devfs_register_directory(const char *name);
 void
 devfs_init(void);
 vnode_t *

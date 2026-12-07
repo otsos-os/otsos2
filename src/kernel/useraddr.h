@@ -28,8 +28,21 @@
 #define USERADDR_H
 
 #include <mlibc/mlibc.h>
+#include <kernel/interrupts/idt.h>
+
+struct process;
 
 int is_user_address(const void *addr, size_t size);
 int user_range_fault_in(const void *addr, size_t size, int write);
+int copyin(const void *user, void *kernel, size_t size);
+int copyout(const void *kernel, void *user, size_t size);
+/* Caller retains proc and has already loaded its CR3. */
+int copyout_process(struct process *proc, const void *kernel, void *user,
+    size_t size);
+/* Aligned atomic read; never faults pages in while a caller lock is held. */
+int user_load32(const u32 *user, u32 *value);
+/* copyinstr: 0 = NUL copied, -1 = fault, -2 = size exhausted. */
+int copyinstr(const char *user, char *kernel, size_t size);
+int user_copy_fault(registers_t *regs, u64 address);
 
 #endif

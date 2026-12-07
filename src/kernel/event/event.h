@@ -300,6 +300,7 @@ typedef struct knote {
 	s64			data;
 	u64			udata;
 	u64			fpriv;
+	u64 timer_period;
 	u64 retired_entity;
 	struct vm_object *retired_object;
 	u32 retired;

@@ -12,7 +12,7 @@ $define %type elf_loadinfo_t as ELF image load metadata
 $define %func status_line as procedure with args const char *label, int ok
 $define %func userspace_init as procedure with args void
 $define %func allocate_user_stack as function with args process_t *proc
-$define %func register_data_bss as procedure with args process_t *proc, u64
+$define %func register_data_bss as function with args process_t *proc, u64
 	data_start, u64 data_end
 $define %func userspace_load_elf as function with args const char *name, void
 	*elf_data, u64 elf_size
@@ -112,39 +112,38 @@ allocate_user_stack(process_t *proc)
 	return (USER_STACK_BASE);
 }
 
-void
+int
 register_data_bss(process_t *proc, u64 data_start, u64 data_end)
 {
-	vm_object_t *obj;
-	u64 va, phys, idx;
+	u64 va, start, flags, next;
+	u32 prot;
 
 	if (data_start == 0 || data_end == 0 || data_start >= data_end) {
-		return;
+		return (0);
 	}
-	obj = vm_object_create(VM_OBJ_ANON, data_end - data_start, NULL);
-	if (obj == NULL) {
-		printk("[USERSPACE] Error: failed to create data/BSS object\n");
-		return;
-	}
-	for (va = data_start, idx = 0; va < data_end; va += PAGE_SIZE, idx++) {
-		phys = pmap_extract(va);
-		if (phys == 0) {
-			phys = vm_page_alloc_phys(0);
-			if (phys == 0) {
-				printk("[USERSPACE] Error: failed to allocate "
-				       "data/BSS page at %p\n",
-					(void *)va);
-				break;
-			}
-			memset((void *)(phys + DMAP_BASE), 0, PAGE_SIZE);
-			pmap_enter(va, phys, PTE_PRESENT | PTE_RW | PTE_USER);
+	/* Writable PT_LOAD segments may have holes or share executable pages.
+	 * Preserve the loader's actual page layout and permission union. */
+	for (va = data_start; va < data_end;) {
+		flags = pmap_extract_flags(va);
+		if ((flags & (PTE_PRESENT | PTE_USER)) !=
+		    (PTE_PRESENT | PTE_USER)) {
+			va += PAGE_SIZE;
+			continue;
 		}
-		vm_object_set_page(obj, idx, phys);
+		start = va;
+		do {
+			va += PAGE_SIZE;
+			next = pmap_extract_flags(va);
+		} while (va < data_end &&
+		    (next & (PTE_PRESENT | PTE_USER | PTE_RW | PTE_NX)) ==
+		    (flags & (PTE_PRESENT | PTE_USER | PTE_RW | PTE_NX)));
+		prot = API_MAP_READ | ((flags & PTE_RW) ? API_MAP_WRITE : 0) |
+		    ((flags & PTE_NX) ? 0 : API_MAP_EXEC);
+		if (vm_map_adopt(&proc->vm_map, start, va, prot) != 0) {
+			return (-1);
+		}
 	}
-	vm_map_insert(&proc->vm_map, data_start, data_end,
-		API_MAP_READ | API_MAP_WRITE, API_MAP_PRIVATE | API_MAP_ANON, 0,
-		obj, 0);
-	vm_object_unref(obj);
+	return (0);
 }
 
 process_t *
@@ -196,7 +195,11 @@ userspace_load_elf(const char *name, void *elf_data, u64 elf_size)
 		process_creation_abort(new_proc);
 		return (NULL);
 	}
-	register_data_bss(new_proc, li.data_start, li.data_end);
+	if (register_data_bss(new_proc, li.data_start, li.data_end) != 0) {
+		pmap_load(old_cr3);
+		process_creation_abort(new_proc);
+		return (NULL);
+	}
 	pmap_load(old_cr3);
 	new_proc->pid = next_pid++;
 	new_proc->ppid = 0;

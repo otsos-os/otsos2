@@ -40,6 +40,7 @@ $define %type dma_tag_t as opaque pointer to a device DMA constraint set
 $const VIRTIO_LEGACY_RING_MAX as highest physical address a legacy ring may use
 
 $define %func virtio_hw_init as function with args virtio_hw_t *, pci_device_t *
+$define %func virtio_hw_quiesce as procedure with args virtio_hw_t *
 $define %func virtio_hw_shutdown as procedure with args virtio_hw_t *
 $define %func virtio_dma_tags_destroy as procedure with args virtio_hw_t *
 $define %func virtio_hw_set_status as procedure with args virtio_hw_t *, u8
@@ -68,7 +69,7 @@ $define %func virtio_hw_set_queue_vector as function with args hw, vector
 
 /* !SPACE!
 
-$space %export virtio_hw_init, virtio_hw_shutdown
+$space %export virtio_hw_init, virtio_hw_shutdown, virtio_hw_quiesce
 $space %export virtio_dma_tags_destroy
 $space %export virtio_hw_set_status, virtio_hw_get_status
 $space %export virtio_hw_get_features, virtio_hw_set_features
@@ -226,6 +227,7 @@ typedef struct {
 
 int	virtio_hw_init(virtio_hw_t *hw, pci_device_t *dev);
 void	virtio_hw_shutdown(virtio_hw_t *hw);
+void	virtio_hw_quiesce(virtio_hw_t *hw);
 void	virtio_dma_tags_destroy(virtio_hw_t *hw);
 
 void	virtio_hw_set_status(virtio_hw_t *hw, u8 status);

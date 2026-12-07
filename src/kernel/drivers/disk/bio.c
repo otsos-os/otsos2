@@ -39,7 +39,6 @@ $define %func bio_wakeup_tick as function with args u64
 $define %func bio_fail as function with args bio_t *, int
 $define %func bio_account_done as procedure with args bio_t *
 $define %func bio_complete as procedure with args bio_t *, int, u32
-$define %func bio_force_timeout as procedure with args bio_t *
 $define %func bio_rw_sync as function with args disk_t *, u64, u32, void *, u32
 $define %func bio_init as procedure with args bio_t *, disk_t *, u32
 $define %func bio_submit as function with args bio_t *
@@ -58,7 +57,7 @@ $define %func bio_dump as procedure with args void
 
 $space %internal bio_now_ns, bio_fail, bio_account_done, bio_complete
 $space %internal bio_wakeup_tick
-$space %internal bio_force_timeout, bio_rw_sync
+$space %internal bio_rw_sync
 $space %export bio_init, bio_submit, bio_done, bio_wait
 $space %export bio_read, bio_write, bio_flush
 $space %export bio_status_name, bio_stats, bio_dump
@@ -334,17 +333,6 @@ bio_done(bio_t *bio, int status, u32 resid)
 }
 
 
-static void
-bio_force_timeout(bio_t *bio)
-{
-	disk_t	*disk;
-
-	disk = bio->disk;
-	printk("bio: %s cmd %u lba %u timed out\n",
-	    disk != NULL ? disk->name : "?", bio->cmd, (u32)bio->lba);
-	bio_complete(bio, BIO_STATUS_TIMEOUT, bio->nsectors);
-}
-
 int
 bio_wait(bio_t *bio, u64 timeout_ns)
 {
@@ -388,7 +376,11 @@ bio_wait(bio_t *bio, u64 timeout_ns)
 			spin_lock(&bio_wait_lock);
 			flags = __atomic_load_n(&bio->flags, __ATOMIC_ACQUIRE);
 			if ((flags & BIO_F_DONE) == 0) {
-				bio_force_timeout(bio);
+				/* The driver still owns the BIO and its buffer.
+				 * A deadline never authorizes freeing its stack. */
+				now = bio_now_ns();
+				deadline = BIO_TIMEOUT_DEFAULT_NS > ~0ULL - now ?
+				    ~0ULL : now + BIO_TIMEOUT_DEFAULT_NS;
 			}
 			continue;
 		}

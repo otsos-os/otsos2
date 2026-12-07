@@ -66,10 +66,12 @@ $define %func ipc_endpoint_target_pin as function with args ipc_endpoint_t
 $define %func ipc_waiter_alloc as function with args ipc_endpoint_t *endpoint,
 	u64 deadline
 $define %func ipc_waiter_release as procedure with args ipc_waiter_t *waiter
-$define %func ipc_cancel_add as procedure with args ipc_endpoint_t *endpoint,
-	u64 id
-$define %func ipc_cancel_take as function with args ipc_endpoint_t *endpoint,
-	u64 id
+$define %type ipc_call_state_t as one active synchronous correlation record
+$define %func ipc_call_find as function with args ipc_endpoint_t *, u64
+$define %func ipc_call_begin as function with args ipc_endpoint_t *,
+	ipc_call_state_t *
+$define %func ipc_call_end as procedure with args ipc_endpoint_t *,
+	ipc_call_state_t *, int
 $define %func ipc_init as procedure with args void
 $define %func ipc_service_create as function with args const char *name, u32
 	flags, u32 mode, int *error
@@ -147,8 +149,7 @@ $space %internal ipc_message_deliver
 $space %internal ipc_endpoint_target_pin
 $space %internal ipc_waiter_alloc
 $space %internal ipc_waiter_release
-$space %internal ipc_cancel_add
-$space %internal ipc_cancel_take
+$space %internal ipc_call_find, ipc_call_begin, ipc_call_end
 $space %export ipc_init
 $space %export ipc_service_create
 $space %export ipc_service_connect
@@ -187,6 +188,16 @@ $space %export ipc_timer_tick
 #include <mlibc/mlibc.h>
 #include <mlibc/stdio.h>
 
+/* Call ids occupy a separate, kernel-assigned correlation space. */
+#define IPC_CALL_ID (1ULL << 63)
+#define IPC_PUSH_DISCARDED 1
+
+typedef struct ipc_call_state {
+	struct ipc_call_state *next;
+	u64 id;
+	int reply_queued;
+} ipc_call_state_t;
+
 typedef struct ipc_waiter {
 	int			used;
 	int			expired;
@@ -201,8 +212,8 @@ static void
 ipc_message_release_handles(ipc_message_t *message);
 static int
 ipc_endpoint_pin(ipc_endpoint_t *endpoint);
-static int
-ipc_cancel_take(ipc_endpoint_t *endpoint, u64 id);
+static ipc_call_state_t *
+ipc_call_find(ipc_endpoint_t *endpoint, u64 id);
 
 static int
 ipc_name_valid(const char *name)
@@ -256,6 +267,7 @@ ipc_endpoint_alloc(int role)
 	endpoint->refcount = 1;
 	endpoint->role = role;
 	endpoint->next_id = 1;
+	endpoint->next_call_id = 1;
 	event_source_init(&endpoint->source);
 	return (endpoint);
 }
@@ -322,6 +334,7 @@ static int
 ipc_queue_push(ipc_endpoint_t *endpoint, const ipc_message_t *message,
 	u32 flags, io_request_t *request)
 {
+	ipc_call_state_t *call;
 	int nonblock, error;
 
 	nonblock = (flags & IPC_MSG_NONBLOCK) != 0 ||
@@ -331,6 +344,14 @@ ipc_queue_push(ipc_endpoint_t *endpoint, const ipc_message_t *message,
 		error = io_request_check(request);
 		if (error == 0 && endpoint->closed) {
 			error = -API_ERR_PIPE_CLOSED;
+		}
+		call = NULL;
+		if ((message->reply_to & IPC_CALL_ID) != 0) {
+			call = ipc_call_find(endpoint, message->reply_to);
+			if (call == NULL || call->reply_queued) {
+				event_unlock();
+				return (IPC_PUSH_DISCARDED);
+			}
 		}
 		/* Reserve a reply slot while input events remain queued. */
 		if (error == 0 && (flags & IPC_MSG_EVENT) != 0 && nonblock &&
@@ -355,6 +376,9 @@ ipc_queue_push(ipc_endpoint_t *endpoint, const ipc_message_t *message,
 			return (error);
 		}
 	}
+	if (call != NULL) {
+		call->reply_queued = 1;
+	}
 	endpoint->queue[endpoint->queue_tail] = *message;
 	endpoint->queue_tail = (endpoint->queue_tail + 1) % IPC_QUEUE_MESSAGES;
 	endpoint->queue_count++;
@@ -370,7 +394,7 @@ ipc_queue_pop(ipc_endpoint_t *endpoint, ipc_message_t *message, u64 reply_to,
 	u32 flags, io_request_t *request)
 {
 	u32	count, i, slot, next;
-	int canceled, found, nonblock, error;
+	int found, nonblock, error;
 
 	nonblock = (flags & IPC_MSG_NONBLOCK) != 0 ||
 		   (endpoint->flags & IPC_OPEN_NONBLOCK) != 0;
@@ -394,8 +418,6 @@ ipc_queue_pop(ipc_endpoint_t *endpoint, ipc_message_t *message, u64 reply_to,
 			break;
 		}
 		if (found) {
-			canceled = message->reply_to != 0 &&
-				ipc_cancel_take(endpoint, message->reply_to);
 			if (i == 0) {
 				endpoint->queue_head =
 					(endpoint->queue_head + 1) %
@@ -414,7 +436,7 @@ ipc_queue_pop(ipc_endpoint_t *endpoint, ipc_message_t *message, u64 reply_to,
 					IPC_QUEUE_MESSAGES;
 			}
 			endpoint->queue_count--;
-			endpoint->queue_reserved += !canceled;
+			endpoint->queue_reserved++;
 			if (endpoint->queue_bytes >= message->length) {
 				endpoint->queue_bytes -= message->length;
 			} else {
@@ -423,10 +445,6 @@ ipc_queue_pop(ipc_endpoint_t *endpoint, ipc_message_t *message, u64 reply_to,
 			event_unlock();
 			proc_wakeup(endpoint);
 			event_notify_ipc_change(endpoint);
-			if (canceled) {
-				ipc_message_release_handles(message);
-				continue;
-			}
 			return (0);
 		}
 		if (endpoint->closed) {
@@ -514,12 +532,15 @@ ipc_message_build(ipc_endpoint_t *endpoint, ipc_message_t *out,
 				? -API_ERR_TOO_BIG
 				: -API_ERR_INVAL);
 	}
+	if ((message->id & IPC_CALL_ID) != 0) {
+		return (-API_ERR_INVAL);
+	}
 	if (message->length > 0 && !payload) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	memset(out, 0, sizeof(*out));
 	out->id = message->id != 0 ? message->id : endpoint->next_id++;
-	if (endpoint->next_id == 0) {
+	if (endpoint->next_id >= IPC_CALL_ID) {
 		endpoint->next_id = 1;
 	}
 	out->reply_to = message->reply_to;
@@ -704,43 +725,82 @@ ipc_waiter_release(ipc_waiter_t *waiter)
 	}
 }
 
-static void
-ipc_cancel_add(ipc_endpoint_t *endpoint, u64 id)
+static ipc_call_state_t *
+ipc_call_find(ipc_endpoint_t *endpoint, u64 id)
 {
-	if (!endpoint || id == 0) {
-		return;
+	ipc_call_state_t *call;
+
+	for (call = endpoint->calls; call != NULL; call = call->next) {
+		if (call->id == id) {
+			return (call);
+		}
 	}
-	event_lock();
-	endpoint->canceled[endpoint->cancel_pos] = id;
-	endpoint->cancel_pos = (endpoint->cancel_pos + 1) % IPC_CANCEL_SLOTS;
-	event_unlock();
+	return (NULL);
 }
 
 static int
-ipc_cancel_take(ipc_endpoint_t *endpoint, u64 id)
+ipc_call_begin(ipc_endpoint_t *endpoint, ipc_call_state_t *call)
 {
-	int	i, owned;
+	event_lock();
+	if (endpoint->next_call_id >= IPC_CALL_ID) {
+		event_unlock();
+		return (-API_ERR_BUSY);
+	}
+	call->id = IPC_CALL_ID | endpoint->next_call_id++;
+	call->reply_queued = 0;
+	call->next = endpoint->calls;
+	endpoint->calls = call;
+	event_unlock();
+	return (0);
+}
 
-	if (!endpoint || id == 0) {
-		return (0);
+static void
+ipc_call_end(ipc_endpoint_t *endpoint, ipc_call_state_t *call, int result)
+{
+	ipc_message_t discarded;
+	ipc_call_state_t **link;
+	u32 i, slot, next;
+	int found;
+
+	if (call->id == 0) {
+		return;
 	}
-	owned = event_lock_owned();
-	if (!owned) {
-		event_lock();
-	}
-	for (i = 0; i < IPC_CANCEL_SLOTS; i++) {
-		if (endpoint->canceled[i] == id) {
-			endpoint->canceled[i] = 0;
-			if (!owned) {
-				event_unlock();
-			}
-			return (1);
+	found = 0;
+	event_lock();
+	for (link = &endpoint->calls; *link != NULL;
+	    link = &(*link)->next) {
+		if (*link == call) {
+			*link = call->next;
+			break;
 		}
 	}
-	if (!owned) {
-		event_unlock();
+	/* A reply racing cancellation must not survive the canceled call. */
+	if (result < 0 && result != -API_ERR_TOO_BIG) {
+		for (i = 0; i < endpoint->queue_count; i++) {
+			slot = (endpoint->queue_head + i) % IPC_QUEUE_MESSAGES;
+			if (endpoint->queue[slot].reply_to != call->id) {
+				continue;
+			}
+			discarded = endpoint->queue[slot];
+			for (; i + 1 < endpoint->queue_count; i++) {
+				next = (slot + 1) % IPC_QUEUE_MESSAGES;
+				endpoint->queue[slot] = endpoint->queue[next];
+				slot = next;
+			}
+			endpoint->queue_tail = (endpoint->queue_tail +
+			    IPC_QUEUE_MESSAGES - 1) % IPC_QUEUE_MESSAGES;
+			endpoint->queue_count--;
+			endpoint->queue_bytes -= discarded.length;
+			found = 1;
+			break;
+		}
 	}
-	return (0);
+	event_unlock();
+	if (found) {
+		ipc_message_release_handles(&discarded);
+		proc_wakeup(endpoint);
+		event_notify_ipc_change(endpoint);
+	}
 }
 
 void
@@ -1094,17 +1154,12 @@ ipc_endpoint_send_body(ipc_endpoint_t *endpoint,
 		ipc_message_release_handles(&queued);
 		return (-API_ERR_NOT_FOUND);
 	}
-	if (queued.reply_to != 0 && ipc_cancel_take(target, queued.reply_to)) {
-		ipc_message_release_handles(&queued);
-		ipc_endpoint_release(target);
-		return (0);
-	}
 	ret = ipc_queue_push(target, &queued, message->flags, frame);
 	if (ret != 0) {
 		ipc_message_release_handles(&queued);
 	}
 	ipc_endpoint_release(target);
-	return (ret);
+	return (ret == IPC_PUSH_DISCARDED ? 0 : ret);
 }
 
 static int
@@ -1130,7 +1185,7 @@ static int
 ipc_endpoint_call_body(ipc_endpoint_t *endpoint,
 	const struct api_ipc_message *request, const void *request_payload,
 	struct api_ipc_message *reply, void *reply_payload, s64 timeout_ms,
-	io_request_t *frame)
+	io_request_t *frame, ipc_call_state_t *call)
 {
 	ipc_message_t	queued;
 	ipc_message_t	out;
@@ -1149,8 +1204,14 @@ ipc_endpoint_call_body(ipc_endpoint_t *endpoint,
 	if (ret != 0) {
 		return (ret);
 	}
-	out.flags |= IPC_MSG_REQUEST;
-	request_id = out.id;
+	ret = ipc_call_begin(endpoint, call);
+	if (ret != 0) {
+		ipc_message_release_handles(&out);
+		return (ret);
+	}
+	out.flags = (out.flags & ~(IPC_MSG_REPLY | IPC_MSG_EVENT)) |
+	    IPC_MSG_REQUEST;
+	request_id = out.id = call->id;
 	target = ipc_endpoint_target_pin(endpoint, &out);
 	if (target == NULL) {
 		ipc_message_release_handles(&out);
@@ -1166,7 +1227,6 @@ ipc_endpoint_call_body(ipc_endpoint_t *endpoint,
 		ret = ipc_queue_pop(endpoint, &queued, request_id,
 			reply->flags & ~IPC_MSG_NONBLOCK, frame);
 		if (ret != 0) {
-			ipc_cancel_add(endpoint, request_id);
 			return (ret);
 		}
 		return (ipc_message_deliver(endpoint, &queued, reply,
@@ -1176,7 +1236,6 @@ ipc_endpoint_call_body(ipc_endpoint_t *endpoint,
 		ret = ipc_queue_pop(endpoint, &queued, request_id,
 			reply->flags | IPC_MSG_NONBLOCK, frame);
 		if (ret != 0) {
-			ipc_cancel_add(endpoint, request_id);
 			return (ret);
 		}
 		return (ipc_message_deliver(endpoint, &queued, reply,
@@ -1184,14 +1243,12 @@ ipc_endpoint_call_body(ipc_endpoint_t *endpoint,
 	}
 	ret = io_request_init(&timed, IO_OP_READ, NULL, 0, 0, timeout_ms);
 	if (ret != 0) {
-		ipc_cancel_add(endpoint, request_id);
 		return (ret);
 	}
 	deadline = timed.deadline;
 	frame->deadline = deadline;
 	waiter = ipc_waiter_alloc(endpoint, deadline);
 	if (!waiter) {
-		ipc_cancel_add(endpoint, request_id);
 		return (-API_ERR_BUSY);
 	}
 	for (;;) {
@@ -1203,19 +1260,16 @@ ipc_endpoint_call_body(ipc_endpoint_t *endpoint,
 				reply_payload));
 		}
 		if (ret != -API_ERR_RETRY) {
-			ipc_cancel_add(endpoint, request_id);
 			ipc_waiter_release(waiter);
 			return (ret);
 		}
 		if (__atomic_load_n(&waiter->expired, __ATOMIC_ACQUIRE) ||
 			timer_get_ticks() >= deadline) {
-			ipc_cancel_add(endpoint, request_id);
 			ipc_waiter_release(waiter);
 			return (-API_ERR_TIMED_OUT);
 		}
 		ret = ipc_queue_wait(endpoint, request_id, frame);
 		if (ret != 0) {
-			ipc_cancel_add(endpoint, request_id);
 			ipc_waiter_release(waiter);
 			return (ret);
 		}
@@ -1297,14 +1351,17 @@ ipc_endpoint_call(ipc_endpoint_t *endpoint,
 	struct api_ipc_message *reply, void *reply_payload, s64 timeout_ms)
 {
 	io_request_t frame;
+	ipc_call_state_t call;
 	int ret;
 
+	memset(&call, 0, sizeof(call));
 	ret = ipc_operation_begin(endpoint, &frame, IO_OP_CONTROL);
 	if (ret != 0) {
 		return (ret);
 	}
 	ret = ipc_endpoint_call_body(endpoint, request, request_payload, reply,
-		reply_payload, timeout_ms, &frame);
+		reply_payload, timeout_ms, &frame, &call);
+	ipc_call_end(endpoint, &call, ret);
 	return (ipc_operation_end(endpoint, &frame, ret));
 }
 

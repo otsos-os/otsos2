@@ -30,6 +30,11 @@
 
 #include <drm/drm.h>
 
+/* Validate a rectangle against both row stride and retained GEM backing. */
+int
+drm_framebuffer_check_region(const drm_framebuffer_t *fb, u64 x, u64 y,
+    u64 width, u64 height);
+
 /* Wrap a GEM buffer as a scanout framebuffer. Returns an id or DRM_ID_NONE. */
 drm_id_t
 drm_framebuffer_create(drm_handle_t gem, u32 width, u32 height, u32 pitch,

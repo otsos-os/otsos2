@@ -72,6 +72,7 @@ $space %export nvme_get_info
 #include <kernel/mm/vm/pmap.h>
 #include <kernel/pci/utils/bar.h>
 #include <kernel/smp/smp.h>
+#include <kernel/panic.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
@@ -129,7 +130,7 @@ nvme_wait_ready(nvme_ctrl_t *ctrl, u32 want)
 	spins = 0;
 	for (;;) {
 		csts = nvme_reg32(ctrl, NVME_REG_CSTS);
-		if ((csts & NVME_CSTS_CFS) != 0) {
+		if (want != 0 && (csts & NVME_CSTS_CFS) != 0) {
 			drivers_log("[NVME] controller fatal status while "
 			    "waiting for RDY=%u (csts=0x%x)\n", want, csts);
 			return (-1);
@@ -213,6 +214,9 @@ nvme_ctrl_reset(nvme_ctrl_t *ctrl)
 	}
 
 	error = nvme_ctrl_disable(ctrl);
+	if (error != 0 && pci_dma_quiesce(ctrl->pci) != 0) {
+		panic("NVMe: cannot fence DMA after failed controller reset");
+	}
 
 	for (i = 0; i < NVME_MAX_IO_QUEUES; i++) {
 		ctrl->io_q[i].created = 0;
@@ -636,7 +640,7 @@ nvme_get_info(const disk_t *disk, nvme_info_t *info)
 int
 nvme_ns_attach(nvme_ctrl_t *ctrl)
 {
-	const u32	*list;
+	u32 *list;
 	nvme_sqe_t	sqe;
 	u32		i, nsid, attached;
 
@@ -650,7 +654,12 @@ nvme_ns_attach(nvme_ctrl_t *ctrl)
 		return (-1);
 	}
 
-	list = ctrl->id_mem.virt;
+	list = kmem_alloc(NVME_ID_DATA_SIZE);
+	if (list == NULL) {
+		return (-1);
+	}
+	/* Identify Namespace reuses id_mem; retain the complete NSID list. */
+	memcpy(list, ctrl->id_mem.virt, NVME_ID_DATA_SIZE);
 	attached = 0;
 
 	for (i = 0; i < NVME_NSLIST_MAX && attached < NVME_MAX_NAMESPACES;
@@ -678,6 +687,7 @@ nvme_ns_attach(nvme_ctrl_t *ctrl)
 		    ctrl->ns[attached].disk.max_io_sectors);
 		attached++;
 	}
+	kmem_free(list);
 	if (attached == 0) {
 		drivers_log("[NVME] nvme%u: no usable namespace\n", ctrl->unit);
 		return (-1);
@@ -717,6 +727,9 @@ nvme_ctrl_free(nvme_ctrl_t *ctrl)
 
 	if (ctrl == NULL) {
 		return;
+	}
+	if (pci_dma_quiesce(ctrl->pci) != 0) {
+		panic("NVMe: cannot fence DMA before freeing queues");
 	}
 	for (i = 0; i < NVME_MAX_IO_QUEUES; i++) {
 		nvme_queue_fini(&ctrl->io_q[i]);
@@ -980,6 +993,9 @@ nvme_pci_remove(pci_device_t *pdev)
 	}
 	(void)nvme_ioq_delete(ctrl);
 	(void)nvme_ctrl_disable(ctrl);
+	if (pci_dma_quiesce(ctrl->pci) != 0) {
+		panic("NVMe: cannot fence DMA during detach");
+	}
 	nvme_irq_free(ctrl);
 	for (qi = 0; qi < NVME_MAX_IO_QUEUES; qi++) {
 		nvme_queue_flush_inflight(&ctrl->io_q[qi], BIO_STATUS_NODEV);

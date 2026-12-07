@@ -210,6 +210,12 @@ int drm_kms_state_validate(const drm_kms_state_t *st) {
     if (!fb || !crtc) {
       continue;
     }
+		if (drm_framebuffer_check_region(fb,
+		    st->plane_props[i][DRM_PROP_PLANE_SRC_X],
+		    st->plane_props[i][DRM_PROP_PLANE_SRC_Y],
+		    fb->width, fb->height) != DRM_OK) {
+			return (DRM_ERR_RANGE);
+		}
     if (plane && plane->type == DRM_PLANE_CURSOR) {
       if (fb->bpp != 32) {
         drivers_log("[ATOMIC] cursor plane requires ARGB32 fb\n");

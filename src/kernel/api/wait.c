@@ -33,6 +33,7 @@ $define %type s32 as 32 bit signed
 $define %type process_t as struct with process state
 $define %type entity_id_t as 64 bit generation tagged object id
 
+$define %func proc_wait_consume as function with args entity_id_t
 $define %func proc_wait_take as function with args entity_id_t id, int *status
 $define %func api_proc_wait as function with args int *status
 $define %func api_proc_trywait as function with args int *status
@@ -47,6 +48,7 @@ $define %func api_proc_upcall as function with args u64 handler, int special
 
 /* !SPACE!
 
+$space %internal proc_wait_consume
 $space %internal proc_wait_take
 $space %export api_proc_wait
 $space %export api_proc_trywait
@@ -68,6 +70,22 @@ $space %export api_proc_upcall
 #define	PROC_WAIT_PASSES	4096
 
 static int
+proc_wait_consume(entity_id_t id)
+{
+	process_t *current;
+	u64 parent;
+
+	current = process_current();
+	parent = 0;
+	if (current == NULL ||
+	    entity_get_data(id, PROC_REC_PARENT_ID, &parent) != 0 ||
+	    current->entity != parent) {
+		return (0);
+	}
+	return (process_record_consume(id));
+}
+
+static int
 proc_wait_take(entity_id_t id, int *status)
 {
 	u32	pid, ppid;
@@ -76,10 +94,10 @@ proc_wait_take(entity_id_t id, int *status)
 	if (process_record_read(id, &code, &flags, &pid, &ppid) != 0) {
 		return (-API_ERR_NO_CHILD);
 	}
-	if (status && is_user_address(status, sizeof(int))) {
-		*status = code;
+	if (status != NULL && copyout(&code, status, sizeof(code)) != 0) {
+		return (-API_ERR_BAD_ADDR);
 	}
-	if (process_record_consume(id) != 0) {
+	if (proc_wait_consume(id) != 0) {
 		return (-API_ERR_NO_CHILD);
 	}
 	return ((int)pid);
@@ -195,8 +213,10 @@ api_proc_exitcode(int handle, int *code)
 	if ((flags & PROC_EXIT_EXITED) == 0) {
 		return (0);
 	}
-	*code = value;
-	(void)process_record_consume(id);
+	if (copyout(&value, code, sizeof(value)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	(void)proc_wait_consume(id);
 	return (1);
 }
 
@@ -226,10 +246,11 @@ api_proc_waith(int handle, int *code)
 			return (-API_ERR_BAD_HANDLE);
 		}
 		if (flags & PROC_EXIT_EXITED) {
-			if (code && is_user_address(code, sizeof(int))) {
-				*code = value;
+			if (code != NULL &&
+			    copyout(&value, code, sizeof(value)) != 0) {
+				return (-API_ERR_BAD_ADDR);
 			}
-			(void)process_record_consume(id);
+			(void)proc_wait_consume(id);
 			return (0);
 		}
 		proc_sleep((void *)current);
@@ -242,6 +263,7 @@ api_proc_notify(int handle, int mode)
 {
 	process_t	*current;
 	entity_id_t	id;
+	u64 parent;
 	u32		access;
 	int		ret;
 
@@ -256,6 +278,11 @@ api_proc_notify(int handle, int mode)
 	}
 	if (entity_arch(id) != ENTITY_ARCH_PROCESS) {
 		return (-API_ERR_BAD_HANDLE);
+	}
+	parent = 0;
+	if (entity_get_data(id, PROC_REC_PARENT_ID, &parent) != 0 ||
+	    parent != current->entity) {
+		return (-API_ERR_PERM);
 	}
 	return (process_record_set_notify(id, mode));
 }

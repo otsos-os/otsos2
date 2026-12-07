@@ -33,23 +33,10 @@ int
 api_fs_chdir(const char *path)
 {
 	char	kpath[API_FS_PATH_MAX];
-	int	len, ret;
+	int	ret;
 
-	if (!is_user_address(path, 1)) {
+	if (copyinstr(path, kpath, sizeof(kpath)) != 0) {
 		return (-API_ERR_BAD_ADDR);
-	}
-
-	memset(kpath, 0, sizeof(kpath));
-	len = 0;
-	while (len < API_FS_PATH_MAX - 1) {
-		if (!is_user_address(path + len, 1)) {
-			return (-API_ERR_BAD_ADDR);
-		}
-		if (path[len] == '\0') {
-			break;
-		}
-		kpath[len] = path[len];
-		len++;
 	}
 
 	ret = vfs_chdir(kpath);

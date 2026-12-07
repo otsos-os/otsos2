@@ -110,34 +110,16 @@ static char *
 api_reg_copy_string(const char *src, int allow_null)
 {
 	char *buf;
-	u32 len;
 
-	if (!src) {
-		if (!allow_null) {
-			return (NULL);
-		}
-		buf = (char *)kmem_calloc(1, 1);
-		return (buf);
-	}
-	for (len = 0; len < API_REG_MAX_STRING; len++) {
-		if (!is_user_address(src + len, 1)) {
-			return (NULL);
-		}
-		if (src[len] == '\0') {
-			break;
-		}
-	}
-	if (len == API_REG_MAX_STRING) {
+	if (src == NULL && !allow_null) {
 		return (NULL);
 	}
-	buf = (char *)kmem_calloc(len + 1, 1);
-	if (!buf) {
+	buf = kmem_calloc(API_REG_MAX_STRING, 1);
+	if (buf != NULL && src != NULL &&
+	    copyinstr(src, buf, API_REG_MAX_STRING) != 0) {
+		kmem_free(buf);
 		return (NULL);
 	}
-	if (len != 0) {
-		memcpy(buf, src, len);
-	}
-	buf[len] = '\0';
 	return (buf);
 }
 
@@ -452,6 +434,7 @@ api_reg_get(int handle, struct api_reg_value *uvalue)
 	struct api_reg_value value;
 	entity_id_t id;
 	char *name;
+	void *buffer;
 	u32 type, need, got, flags, which;
 	int is_kusr, ret;
 
@@ -466,7 +449,9 @@ api_reg_get(int handle, struct api_reg_value *uvalue)
 	    !user_range_fault_in(uvalue, sizeof(*uvalue), 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(&value, uvalue, sizeof(value));
+	if (copyin(uvalue, &value, sizeof(value)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	name = api_reg_copy_string(value.name, 0);
 	if (!name) {
 		return (-API_ERR_BAD_ADDR);
@@ -495,12 +480,18 @@ api_reg_get(int handle, struct api_reg_value *uvalue)
 	value.type = type;
 	value.bytes = need;
 	if (!value.data || value.size == 0) {
-		memcpy(uvalue, &value, sizeof(value));
+		if (copyout(&value, uvalue, sizeof(value)) != 0) {
+			kmem_free(name);
+			return (-API_ERR_BAD_ADDR);
+		}
 		kmem_free(name);
 		return ((int)need);
 	}
 	if (need > value.size) {
-		memcpy(uvalue, &value, sizeof(value));
+		if (copyout(&value, uvalue, sizeof(value)) != 0) {
+			kmem_free(name);
+			return (-API_ERR_BAD_ADDR);
+		}
 		kmem_free(name);
 		return (-API_ERR_TOO_BIG);
 	}
@@ -509,15 +500,30 @@ api_reg_get(int handle, struct api_reg_value *uvalue)
 		kmem_free(name);
 		return (-API_ERR_BAD_ADDR);
 	}
+	buffer = kmem_alloc(need != 0 ? need : 1);
+	if (buffer == NULL) {
+		kmem_free(name);
+		return (-API_ERR_NO_MEMORY);
+	}
 	got = 0;
 	ret = cm_read_value(which, api_reg_object_hive(id),
-			    api_reg_object_key(id), name, value.data,
-			    value.size, &got);
+			    api_reg_object_key(id), name, buffer,
+			    need, &got);
 	if (ret == 0) {
+		if (copyout(buffer, value.data, got) != 0) {
+			kmem_free(buffer);
+			kmem_free(name);
+			return (-API_ERR_BAD_ADDR);
+		}
 		value.bytes = got;
-		memcpy(uvalue, &value, sizeof(value));
+		if (copyout(&value, uvalue, sizeof(value)) != 0) {
+			kmem_free(buffer);
+			kmem_free(name);
+			return (-API_ERR_BAD_ADDR);
+		}
 		ret = (int)got;
 	}
+	kmem_free(buffer);
 	kmem_free(name);
 	return (ret);
 }
@@ -528,6 +534,7 @@ api_reg_set(int handle, const struct api_reg_value *uvalue)
 	struct api_reg_value value;
 	entity_id_t id;
 	char *name;
+	void *buffer;
 	u32 old_type, old_size, flags, which;
 	int is_kusr, ret;
 
@@ -542,7 +549,9 @@ api_reg_set(int handle, const struct api_reg_value *uvalue)
 	    !user_range_fault_in(uvalue, sizeof(*uvalue), 0)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(&value, uvalue, sizeof(value));
+	if (copyin(uvalue, &value, sizeof(value)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (value.flags != 0 || !api_reg_type_valid(value.type) ||
 	    value.size > API_REG_MAX_VALUE_SIZE) {
 		return (-API_ERR_BAD_VALUE);
@@ -575,9 +584,20 @@ api_reg_set(int handle, const struct api_reg_value *uvalue)
 		kmem_free(name);
 		return (ret);
 	}
+	buffer = kmem_alloc(value.size != 0 ? value.size : 1);
+	if (buffer == NULL) {
+		kmem_free(name);
+		return (-API_ERR_NO_MEMORY);
+	}
+	if (copyin(value.data, buffer, value.size) != 0) {
+		kmem_free(buffer);
+		kmem_free(name);
+		return (-API_ERR_BAD_ADDR);
+	}
 	ret =
 	    cm_set_value(which, api_reg_object_hive(id), api_reg_object_key(id),
-			 name, value.type, value.data, value.size);
+			 name, value.type, buffer, value.size);
+	kmem_free(buffer);
 	kmem_free(name);
 	return (ret);
 }
@@ -721,7 +741,9 @@ api_reg_enum(int handle, struct api_reg_entry *uentry)
 	    !user_range_fault_in(uentry, sizeof(*uentry), 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(&entry, uentry, sizeof(entry));
+	if (copyin(uentry, &entry, sizeof(entry)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	index = entry.index;
 	is_kusr = api_reg_is_kusr();
 	which = api_reg_object_which(id);
@@ -743,7 +765,9 @@ api_reg_enum(int handle, struct api_reg_entry *uentry)
 	entry.type = cm_entry.type;
 	entry.size = cm_entry.size;
 	memcpy(entry.name, cm_entry.name, sizeof(entry.name));
-	memcpy(uentry, &entry, sizeof(entry));
+	if (copyout(&entry, uentry, sizeof(entry)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (1);
 }
 
@@ -759,7 +783,9 @@ api_reg_enum_hives(struct api_reg_hive *uhive)
 	    !user_range_fault_in(uhive, sizeof(*uhive), 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(&hive, uhive, sizeof(hive));
+	if (copyin(uhive, &hive, sizeof(hive)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	index = hive.index;
 	which = hive.which;
 	if (which > 1) {
@@ -781,7 +807,9 @@ api_reg_enum_hives(struct api_reg_hive *uhive)
 	hive.access = cm_hive.access;
 	hive.which = which;
 	memcpy(hive.name, cm_hive.name, sizeof(hive.name));
-	memcpy(uhive, &hive, sizeof(hive));
+	if (copyout(&hive, uhive, sizeof(hive)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (1);
 }
 
@@ -820,7 +848,9 @@ api_reg_generation(int handle, u64 *generation)
 	}
 	result = cm_generation(which, api_reg_object_hive(id), &value);
 	if (result == 0) {
-		memcpy(generation, &value, sizeof(value));
+		if (copyout(&value, generation, sizeof(value)) != 0) {
+			result = -API_ERR_BAD_ADDR;
+		}
 	}
 	return (result);
 }
@@ -852,7 +882,10 @@ api_reg_write_values(entity_id_t id, const char *key,
 	bytes = 0;
 	ret = 0;
 	for (i = 0; i < count; i++) {
-		memcpy(&value, &uvalues[i], sizeof(value));
+		if (copyin(&uvalues[i], &value, sizeof(value)) != 0) {
+			ret = -API_ERR_BAD_ADDR;
+			break;
+		}
 		if (value.flags != 0 || !api_reg_type_valid(value.type) ||
 		    value.size > API_REG_MAX_VALUE_SIZE - bytes) {
 			ret = -API_ERR_BAD_VALUE;
@@ -878,7 +911,11 @@ api_reg_write_values(entity_id_t id, const char *key,
 				ret = -API_ERR_NO_MEMORY;
 				break;
 			}
-			memcpy((void *)updates[i].data, value.data, value.size);
+			if (copyin(value.data, (void *)updates[i].data,
+			    value.size) != 0) {
+				ret = -API_ERR_BAD_ADDR;
+				break;
+			}
 		}
 		if (exclusive) {
 			continue;

@@ -37,37 +37,16 @@
 static int
 copy_user_path(const char *path, char *out, int *use_cwd)
 {
-	int	len;
-
-	if (!out || !use_cwd) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	if (!path) {
+	if (path == NULL) {
 		out[0] = '\0';
 		*use_cwd = 1;
 		return (0);
 	}
-	if (!is_user_address(path, 1) ||
-	    !user_range_fault_in(path, 1, 0)) {
+	if (copyinstr(path, out, API_FS_PATH_MAX) != 0) {
 		return (-API_ERR_BAD_ADDR);
 	}
-
-	len = 0;
-	while (len < API_FS_PATH_MAX - 1) {
-		if (!is_user_address(path + len, 1) ||
-		    !user_range_fault_in(path + len, 1, 0)) {
-			return (-API_ERR_BAD_ADDR);
-		}
-		out[len] = path[len];
-		if (out[len] == '\0') {
-			*use_cwd = (len == 0);
-			return (0);
-		}
-		len++;
-	}
-
-	out[0] = '\0';
-	return (-API_ERR_TOO_BIG);
+	*use_cwd = out[0] == '\0';
+	return (0);
 }
 
 static u8
@@ -107,6 +86,7 @@ int
 api_fs_listdir_at(const char *path, u32 offset, struct api_dirent *buf,
     u32 max_entries)
 {
+	struct api_dirent entry;
 	vfs_dirent_t	*entries;
 	vnode_t		*vn;
 	size_t		user_size;
@@ -192,7 +172,13 @@ api_fs_listdir_at(const char *path, u32 offset, struct api_dirent *buf,
 			return (-API_ERR_BAD_ADDR);
 		}
 		for (i = 0; i < count; i++) {
-			copy_dirent_to_user(&buf[listed + i], &entries[i]);
+			copy_dirent_to_user(&entry, &entries[i]);
+			if (copyout(&entry, &buf[listed + i],
+			    sizeof(entry)) != 0) {
+				kmem_free(entries);
+				vnode_release(vn);
+				return (-API_ERR_BAD_ADDR);
+			}
 		}
 		listed += count;
 	}

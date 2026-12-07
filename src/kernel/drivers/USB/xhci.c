@@ -51,6 +51,8 @@ $define %func xhci_pci_probe as function with args pci_device_t *, match
 $define %func xhci_pci_remove as function with args pci_device_t *
 $define %func xhci_pci_register as function with args void
 
+$define %func xhci_cancel as function with args void *, usb_device_t *, usb_endpoint_t *
+
 */
 
 /* !SPACE!
@@ -65,9 +67,12 @@ $space %internal xhci_normal_transfer_locked, xhci_interrupt_locked
 $space %internal xhci_pci_probe, xhci_pci_remove
 $space %export xhci_pci_register
 
+$space %internal xhci_cancel
+
 */
 
 #include <kernel/drivers/USB/xhci.h>
+#include <kernel/panic.h>
 #include <kernel/drivers/USB/usb.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/mm/dma/dma.h>
@@ -127,6 +132,9 @@ $space %export xhci_pci_register
 #define	XHCI_TRB_TYPE_ADDRESS_DEVICE	11
 #define	XHCI_TRB_TYPE_CONFIGURE_ENDPOINT	12
 #define	XHCI_TRB_TYPE_EVALUATE_CONTEXT	13
+#define	XHCI_TRB_TYPE_RESET_ENDPOINT	14
+#define	XHCI_TRB_TYPE_STOP_ENDPOINT	15
+#define	XHCI_TRB_TYPE_SET_DEQUEUE	16
 #define	XHCI_TRB_TYPE_TRANSFER_EVENT	32
 #define	XHCI_TRB_TYPE_COMMAND_EVENT	33
 #define	XHCI_TRB_TYPE_PORT_STATUS_EVENT	34
@@ -235,8 +243,10 @@ typedef struct {
 	resource_t		*irq_res;
 	resource_t		*irq_intr_res;
 	void			*irq_cookie;
+	void			*poll_cookie;
 	usb_controller_t	usb;
 	u8			irq_msi;
+	u8			failed;
 } xhci_state_t;
 
 static xhci_state_t	*xhci_states[XHCI_MAX_CONTROLLERS];
@@ -249,6 +259,7 @@ static int	xhci_configure_device(void *priv, usb_device_t *dev);
 static int	xhci_configure_interface(void *priv, usb_device_t *dev,
 		    u8 interface_number, u8 alternate);
 static int	xhci_remove_device(void *priv, usb_device_t *dev);
+static int	xhci_cancel(void *priv, usb_device_t *dev, usb_endpoint_t *ep);
 static int	xhci_control(void *priv, usb_device_t *dev,
 	    const usb_setup_t *setup, void *data, u16 length, u32 timeout);
 static int	xhci_bulk(void *priv, usb_device_t *dev, usb_endpoint_t *ep,
@@ -280,6 +291,7 @@ static const usb_controller_ops_t xhci_usb_ops = {
 	.update_ep0 = xhci_update_ep0,
 	.configure_device = xhci_configure_device,
 	.configure_interface = xhci_configure_interface,
+	.cancel = xhci_cancel,
 	.remove_device = xhci_remove_device,
 	.control = xhci_control,
 	.bulk = xhci_bulk,
@@ -524,7 +536,8 @@ xhci_port_connected(void *priv, u8 port, u8 *speed)
 	u32		value;
 
 	state = priv;
-	if (state == NULL || port == 0 || port > state->max_ports) {
+	if (state == NULL || state->failed ||
+	    port == 0 || port > state->max_ports) {
 		return (0);
 	}
 	value = *(volatile u32 *)(state->op + XHCI_PORTSC_BASE +
@@ -544,7 +557,8 @@ xhci_port_reset(void *priv, u8 port)
 	u32		value;
 
 	state = priv;
-	if (state == NULL || port == 0 || port > state->max_ports) {
+	if (state == NULL || state->failed ||
+	    port == 0 || port > state->max_ports) {
 		return (-1);
 	}
 	reg = (volatile u32 *)(state->op + XHCI_PORTSC_BASE +
@@ -598,15 +612,30 @@ xhci_device_free(xhci_state_t *state, xhci_device_t *device)
 static void
 xhci_slot_release(xhci_state_t *state, u8 slot_id, xhci_device_t *device)
 {
+	u32 i;
+
 	if (slot_id == 0 || slot_id > state->max_slots) {
 		xhci_device_free(state, device);
 		return;
 	}
+	if (device != NULL) {
+		for (i = 1; i < 32; i++) {
+			device->eps[i].active = 0;
+			device->eps[i].complete = NULL;
+		}
+	}
+	if (!state->failed &&
+	    (*(volatile u32 *)(state->op + XHCI_USBSTS) &
+	    XHCI_USBSTS_HCH) == 0 && xhci_command(state, 0, 0,
+	    (XHCI_TRB_TYPE_DISABLE_SLOT << XHCI_TRB_TYPE_SHIFT) |
+	    ((u32)slot_id << XHCI_TRB_SLOT_SHIFT), NULL) != 0) {
+		if (pci_dma_quiesce(state->pci) != 0) {
+			panic("XHCI: cannot fence DMA after disable-slot failure");
+		}
+		state->failed = 1;
+	}
 	state->dcbaa[slot_id] = 0;
 	state->slots[slot_id] = NULL;
-	(void)xhci_command(state, 0, 0,
-	    (XHCI_TRB_TYPE_DISABLE_SLOT << XHCI_TRB_TYPE_SHIFT) |
-	    ((u32)slot_id << XHCI_TRB_SLOT_SHIFT), NULL);
 	xhci_device_free(state, device);
 }
 
@@ -699,7 +728,10 @@ xhci_remove_device(void *priv, usb_device_t *dev)
 		return (-1);
 	}
 	slot_id = dev->slot_id;
-	if (slot_id == 0 || slot_id > state->max_slots ||
+	if (slot_id == 0) {
+		return (0);
+	}
+	if ( slot_id > state->max_slots ||
 	    (device = state->slots[slot_id]) == NULL) {
 		return (-1);
 	}
@@ -889,6 +921,60 @@ xhci_endpoint_ring_reset(xhci_device_t *device, u8 endpoint_id)
 	endpoint->complete_arg = NULL;
 	endpoint->buffer = NULL;
 	endpoint->length = 0;
+}
+
+static int
+xhci_cancel(void *priv, usb_device_t *dev, usb_endpoint_t *ep)
+{
+	xhci_state_t *state;
+	xhci_device_t *device;
+	xhci_endpoint_t *endpoint;
+	u64 flags;
+	u32 command, ep_state;
+	u8 ep_id;
+	int error;
+
+	state = priv;
+	if (ep == NULL) {
+		return (xhci_remove_device(priv, dev));
+	}
+	if (dev->slot_id == 0 ||
+	    (device = state->slots[dev->slot_id]) == NULL) {
+		return (0);
+	}
+	ep_id = xhci_endpoint_id(ep);
+	if (ep_id == 0 || ep_id >= 32) {
+		return (-1);
+	}
+	(void)xhci_drain_enter(state, &flags);
+	endpoint = &device->eps[ep_id];
+	endpoint->active = 0;
+	endpoint->complete = NULL;
+	error = 0;
+	if (endpoint->map_live && !state->failed &&
+	    (*(volatile u32 *)(state->op + XHCI_USBSTS) &
+	    XHCI_USBSTS_HCH) == 0) {
+		ep_state = xhci_context(device->output_ctx,
+		    xhci_context_size(state), ep_id)[0] & 7;
+		command = ((u32)dev->slot_id << XHCI_TRB_SLOT_SHIFT) |
+		    ((u32)ep_id << XHCI_TRB_EP_SHIFT);
+		if (ep_state == 1 || ep_state == 2) {
+			error = xhci_command(state, 0, 0, command |
+			    ((ep_state == 1 ? XHCI_TRB_TYPE_STOP_ENDPOINT :
+			    XHCI_TRB_TYPE_RESET_ENDPOINT) << XHCI_TRB_TYPE_SHIFT),
+			    NULL);
+		}
+		if (error == 0 && ep_state != 0) {
+			error = xhci_command(state, endpoint->ring.phys | 1, 0,
+			    command | (XHCI_TRB_TYPE_SET_DEQUEUE <<
+			    XHCI_TRB_TYPE_SHIFT), NULL);
+		}
+	}
+	if (error == 0) {
+		xhci_endpoint_ring_reset(device, ep_id);
+	}
+	xhci_drain_exit(state, flags);
+	return (error);
 }
 
 static int
@@ -1404,7 +1490,7 @@ xhci_intr(void *arg)
 		return (-1);
 	}
 	xhci_intr_ack(state);
-	xhci_poll(state);
+	newbus_poll_dispatch(NB_POLL_IRQ);
 	return (0);
 }
 
@@ -1729,6 +1815,12 @@ xhci_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 		xhci_state_destroy(state);
 		return (-1);
 	}
+	if (bus_setup_poll(state->nb_dev, NB_POLL_IRQ, xhci_poll, state,
+	    &state->poll_cookie) != 0) {
+		usb_controller_fini(&state->usb);
+		xhci_state_destroy(state);
+		return (-1);
+	}
 	rid = 0;
 	state->irq_res = bus_alloc_resource_any(state->nb_dev, SYS_RES_IRQ,
 	    &rid, RF_ACTIVE);
@@ -1766,6 +1858,18 @@ xhci_state_destroy(xhci_state_t *state)
 	if (state == NULL) {
 		return;
 	}
+	if (state->poll_cookie != NULL) {
+		(void)bus_teardown_poll(state->nb_dev, state->poll_cookie);
+		state->poll_cookie = NULL;
+	}
+	if (state->usb.bus_device != NULL) {
+		(void)device_delete_child(state->nb_dev,
+		    state->usb.bus_device);
+		state->usb.bus_device = NULL;
+	}
+	if (pci_dma_quiesce(state->pci) != 0) {
+		panic("XHCI: cannot fence DMA before freeing controller");
+	}
 	if (state->scratch_bufs != NULL) {
 		for (index = 0; index < (int)state->scratch_count; index++) {
 			dma_mem_free(&state->scratch_bufs[index]);
@@ -1792,6 +1896,27 @@ xhci_pci_remove(pci_device_t *pdev)
 	if (state == NULL) {
 		return (0);
 	}
+	*(volatile u32 *)(state->op + XHCI_USBCMD) &= ~XHCI_USBCMD_INTE;
+	if (state->irq_cookie != NULL) {
+		if (bus_teardown_intr(state->nb_dev, state->irq_res,
+		    state->irq_cookie) != 0) {
+			return (-1);
+		}
+		state->irq_cookie = NULL;
+	}
+	if (state->poll_cookie != NULL) {
+		if (bus_teardown_poll(state->nb_dev, state->poll_cookie) != 0) {
+			return (-1);
+		}
+		state->poll_cookie = NULL;
+	}
+	if (usb_controller_fini(&state->usb) != 0) {
+		return (-1);
+	}
+	if (device_delete_child(state->nb_dev, state->usb.bus_device) != 0) {
+		return (-1);
+	}
+	state->usb.bus_device = NULL;
 	if (state->irq_cookie != NULL) {
 		bus_teardown_intr(state->nb_dev, state->irq_intr_res,
 		    state->irq_cookie);

@@ -32,17 +32,25 @@
 int
 api_sys_random(u8 *buf, u32 len)
 {
-	if (len == 0) {
-		return (0);
-	}
+	u8 bytes[256];
+	u32 done, count;
 
-	if (!is_user_address(buf, len)) {
-		return (-API_ERR_BAD_ADDR);
+	if (len > 0x7fffffffU) {
+		return (-API_ERR_TOO_BIG);
 	}
-
-	if (crypto_rng_bytes(buf, len) != 0) {
-		return (-API_ERR_NO_MEMORY);
+	done = 0;
+	while (done < len) {
+		count = len - done;
+		if (count > sizeof(bytes)) {
+			count = sizeof(bytes);
+		}
+		if (crypto_rng_bytes(bytes, count) != 0) {
+			return (-API_ERR_NO_MEMORY);
+		}
+		if (copyout(bytes, buf + done, count) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
+		done += count;
 	}
-
-	return ((int)len);
+	return ((int)done);
 }

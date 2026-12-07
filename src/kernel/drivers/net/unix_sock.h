@@ -69,7 +69,6 @@ struct unix_sock {
 	u32			bound_mount;
 	int			accept_queue[UNIX_SOCK_BACKLOG];
 	int			accept_head;
-	int			accept_tail;
 	int			accept_count;
 	char			stream_buf[UNIX_SOCK_BUF_SIZE];
 	int			stream_head;

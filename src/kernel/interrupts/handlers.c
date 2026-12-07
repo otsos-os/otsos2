@@ -39,6 +39,7 @@
 #include <kernel/smp/smp.h>
 #include <kernel/sync/sync.h>
 #include <kernel/thread.h>
+#include <kernel/useraddr.h>
 #include <kernel/trace/trace.h>
 #include <mlibc/mlibc.h>
 
@@ -63,6 +64,12 @@ isr_handler(registers_t *regs)
 	if (regs->int_no == 128) {
 		syscall_handler(regs);
 		return;
+	}
+	if (regs->int_no == 14 && (regs->cs & 3) == 0) {
+		__asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
+		if (user_copy_fault(regs, cr2)) {
+			return;
+		}
 	}
 	if (regs->int_no == 2 || (regs->cs & 3) != 3) {
 		kernel_panic(regs);

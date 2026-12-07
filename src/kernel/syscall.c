@@ -5,6 +5,7 @@ $define %func wrmsr as procedure with args u32 msr, u64 value
 $define %func rdmsr as function with args u32 msr
 $define %func syscall_init as procedure with args void
 $define %func syscall_is_initialized as function with args void
+$define %func syscall_kevent as function with args const void *user_args
 $define %func syscall_handler as procedure with args registers_t *regs
 
 */
@@ -16,6 +17,7 @@ $space %internal wrmsr
 $space %internal rdmsr
 $space %export syscall_init
 $space %export syscall_is_initialized
+$space %internal syscall_kevent
 $space %export syscall_handler
 
 */
@@ -63,6 +65,8 @@ $space %export syscall_handler
 #include <kernel/trace/trace.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <mlibc/stdio.h>
+#include <kernel/useraddr.h>
+#include <mm/kmem.h>
 
 #define MSR_EFER 0xC0000080
 #define MSR_STAR 0xC0000081
@@ -113,7 +117,7 @@ syscall_init(void)
 	/* 4. Configure SFMASK (RFLAGS mask)
    * Mask IF (interrupts), TF (trap), etc.
    */
-	wrmsr(MSR_SFMASK, 0x200); /* Mask interrupts (IF) */
+	wrmsr(MSR_SFMASK, 0x44700); /* IF, TF, DF, NT and AC. */
 
 	printk("[SYSCALL] syscall/sysret initialized\n");
 	syscall_initialized = 1;
@@ -123,6 +127,72 @@ int
 syscall_is_initialized(void)
 {
 	return (syscall_initialized);
+}
+
+static int
+syscall_kevent(const void *user_args)
+{
+	struct {
+		int kq_idx;
+		struct kevent *changelist;
+		int nchanges;
+		struct kevent *eventlist;
+		int nevents;
+		s64 timeout_ms;
+	} args;
+	io_request_t request;
+	struct kevent *changes, *events;
+	size_t change_size, event_size;
+	int result;
+
+	if (copyin(user_args, &args, sizeof(args)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	if (args.nchanges < 0 || args.nevents < 0 || args.timeout_ms < -1) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	change_size = (size_t)args.nchanges * sizeof(*changes);
+	event_size = (size_t)args.nevents * sizeof(*events);
+	changes = NULL;
+	events = NULL;
+	(void)io_request_init(&request, IO_OP_QUERY, NULL, 0, 0, -1);
+	result = io_request_begin(&request);
+	if (result != 0) {
+		return (result);
+	}
+	if (change_size != 0) {
+		changes = kmem_alloc(change_size);
+		if (changes == NULL) {
+			result = -API_ERR_NO_MEMORY;
+			goto out;
+		}
+		if (copyin(args.changelist, changes, change_size) != 0) {
+			result = -API_ERR_BAD_ADDR;
+			goto out;
+		}
+	}
+	if (event_size != 0) {
+		if (!user_range_fault_in(args.eventlist, event_size, 1)) {
+			result = -API_ERR_BAD_ADDR;
+			goto out;
+		}
+		events = kmem_calloc(1, event_size);
+		if (events == NULL) {
+			result = -API_ERR_NO_MEMORY;
+			goto out;
+		}
+	}
+	result = kevent_process(args.kq_idx, changes, args.nchanges,
+	    events, args.nevents, args.timeout_ms);
+	if (result > 0 && copyout(events, args.eventlist,
+	    (size_t)result * sizeof(*events)) != 0) {
+		result = -API_ERR_BAD_ADDR;
+	}
+out:
+	kmem_free(events);
+	kmem_free(changes);
+	io_request_end(&request);
+	return (result);
 }
 
 void
@@ -353,7 +423,7 @@ syscall_handler(registers_t *regs)
 		regs->rax = (u64)api_apc_queue((u32)arg1, arg2, arg3);
 		break;
 	case CALL_PROC_KILL:
-		regs->rax = process_send_signal((u32)arg1, (int)arg2);
+		regs->rax = process_signal_user((u32)arg1, (int)arg2);
 		break;
 	case CALL_PROC_LIST:
 
@@ -378,27 +448,9 @@ syscall_handler(registers_t *regs)
 	case CALL_EVENT_KQUEUE:
 		regs->rax = (u64)kqueue_create();
 		break;
-	case CALL_EVENT_KEVENT: {
-		/* arg1 = kq_idx, arg2 = pointer to kevent_args struct */
-		struct {
-			int kq_idx;
-			struct kevent *changelist;
-			int nchanges;
-			struct kevent *eventlist;
-			int nevents;
-			s64 timeout_ms;
-		} *args;
-
-		args = (void *)arg2;
-		if (!args) {
-			regs->rax = (u64)(-API_ERR_BAD_ADDR);
-			break;
-		}
-		regs->rax = (u64)kevent_process(args->kq_idx, args->changelist,
-			args->nchanges, args->eventlist, args->nevents,
-			args->timeout_ms);
+	case CALL_EVENT_KEVENT:
+		regs->rax = (u64)syscall_kevent((const void *)arg2);
 		break;
-	}
 	case CALL_EVENT_CLOSE:
 		regs->rax = (u64)kqueue_destroy((int)arg1);
 		break;

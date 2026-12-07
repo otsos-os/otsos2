@@ -51,28 +51,11 @@ $space %export api_fs_linknew, api_fs_linkgo
 static int
 copy_user_path(const char *path, char *out)
 {
-	int	len;
-	if (!path || !is_user_address(path, 1)) {
+	if (copyinstr(path, out, API_FS_PATH_MAX) != 0) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	len = 0;
-	while (len < API_FS_PATH_MAX - 1) {
-		if (!is_user_address(path + len, 1)) {
-			return (-API_ERR_BAD_ADDR);
-		}
-		out[len] = path[len];
-		if (path[len] == '\0') {
-			if (len == 0) {
-				return (-API_ERR_BAD_VALUE);
-			}
-			return (0);
-		}
-		len++;
-	}
-	out[0] = '\0';
-	return (-API_ERR_TOO_BIG);
+	return (out[0] == '\0' ? -API_ERR_BAD_VALUE : 0);
 }
-
 int
 api_fs_linknew(const char *target, const char *linkpath, u32 flags)
 {
@@ -138,9 +121,13 @@ api_fs_linkgo(const char *path, char *buf, u32 bufsize)
 	ktarget[sizeof(ktarget) - 1] = '\0';
 	len = strlen(ktarget);
 	if (len >= bufsize) {
-		memcpy(buf, ktarget, bufsize);
+		if (copyout(ktarget, buf, bufsize) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 		return (-API_ERR_TOO_BIG);
 	}
-	memcpy(buf, ktarget, len + 1);
+	if (copyout(ktarget, buf, len + 1) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }

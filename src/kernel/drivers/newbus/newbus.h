@@ -186,6 +186,7 @@ $space %export newbus_interface_ioctl_entity, newbus_interface_stat_entity
 #define	NB_POLL_TIMER		0x0001
 #define	NB_POLL_IDLE		0x0002
 #define	NB_POLL_SHUTDOWN	0x0004
+#define	NB_POLL_IRQ		0x0008
 
 typedef enum newbus_device_state {
 	DS_NOTPRESENT = 0,

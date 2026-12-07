@@ -493,7 +493,9 @@ posix_io_copyin(void *kernel, const void *user, u32 size)
 		!user_range_fault_in(user, size, 0)) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(kernel, user, size);
+	if (copyin(user, kernel, size) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	return (0);
 }
 
@@ -504,7 +506,9 @@ posix_io_copyout(void *user, const void *kernel, u32 size)
 		!user_range_fault_in(user, size, 1)) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(user, kernel, size);
+	if (copyout(kernel, user, size) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	return (0);
 }
 

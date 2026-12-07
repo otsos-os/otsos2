@@ -51,31 +51,11 @@ $space %export api_data_dir
 static int
 copy_user_path(const char *path, char *out)
 {
-	int	len;
-
-	if (!path || !is_user_address(path, 1)) {
+	if (copyinstr(path, out, API_FS_PATH_MAX) != 0) {
 		return (-API_ERR_BAD_ADDR);
 	}
-
-	len = 0;
-	while (len < API_FS_PATH_MAX - 1) {
-		if (!is_user_address(path + len, 1)) {
-			return (-API_ERR_BAD_ADDR);
-		}
-		out[len] = path[len];
-		if (path[len] == '\0') {
-			if (len == 0) {
-				return (-API_ERR_BAD_VALUE);
-			}
-			return (0);
-		}
-		len++;
-	}
-
-	out[0] = '\0';
-	return (-API_ERR_TOO_BIG);
+	return (out[0] == '\0' ? -API_ERR_BAD_VALUE : 0);
 }
-
 int
 api_data_dir(u32 op, const char *path, const char *newpath)
 {

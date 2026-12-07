@@ -465,7 +465,9 @@ api_shm_get(struct api_shmget_args *uargs)
 		return (-API_ERR_BAD_ADDR);
 	}
 
-	memcpy(&args, uargs, sizeof(args));
+	if (copyin(uargs, &args, sizeof(args)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	seg = shm_get_or_create(args.key, args.size, (int)args.flags,
 	    &error);
 	if (seg == NULL) {
@@ -483,7 +485,11 @@ api_shm_get(struct api_shmget_args *uargs)
 		return (handle);
 	}
 	args.id = (u32)handle;
-	memcpy(uargs, &args, sizeof(args));
+	if (copyout(&args, uargs, sizeof(args)) != 0) {
+		(void)entity_handle_free(proc, handle);
+		shm_put(seg);
+		return (-API_ERR_BAD_ADDR);
+	}
 	shm_put(seg);
 	return (0);
 }
@@ -500,7 +506,9 @@ api_shm_map(struct api_shmmap_args *uargs)
 		return ((u64)-API_ERR_BAD_ADDR);
 	}
 
-	memcpy(&args, uargs, sizeof(args));
+	if (copyin(uargs, &args, sizeof(args)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	access = 0;
 	if (args.prot & API_MAP_READ) {
 		access |= ENTITY_ACCESS_READ;
@@ -555,6 +563,8 @@ api_shm_ctl(int id, int cmd, void *uarg)
 	if (ret != 0) {
 		return (ret);
 	}
-	memcpy(uarg, &info, sizeof(info));
+	if (copyout(&info, uarg, sizeof(info)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }

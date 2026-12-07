@@ -1,9 +1,13 @@
 /* !DEFINES!
 $define %func usb_mouse_probe as function with args device_t
 $define %func usb_mouse_attach as function with args device_t
+$define %func usb_mouse_detach as function with args device_t
+
 */
 /* !SPACE!
 $space %internal usb_mouse_probe, usb_mouse_attach, usb_mouse_complete
+$space %internal usb_mouse_detach
+
 */
 #include <kernel/drivers/HID/hid.h>
 #include <kernel/drivers/input/input.h>
@@ -43,14 +47,52 @@ usb_mouse_probe(device_t dev)
 static int
 usb_mouse_attach(device_t dev)
 {
-	usb_mouse_t *mouse; hid_interface_t *hid;
-	hid = hid_interface_get(dev); if (hid == NULL) return (-1);
-	(void)hid_set_boot_protocol(hid);
-	mouse = kmem_calloc(1, sizeof(*mouse)); if (mouse == NULL) return (-1);
-	mouse->hid = hid; device_set_softc(dev, mouse);
-	return (hid_interrupt_submit(hid, mouse->buffer, sizeof(mouse->buffer),
-	    usb_mouse_complete, mouse));
+	usb_mouse_t *mouse;
+	hid_interface_t *hid;
+
+	hid = hid_interface_get(dev);
+	if (hid == NULL) {
+		return (-1);
+	}
+	if (hid_set_boot_protocol(hid) != 0) {
+		kmem_free(hid);
+		return (-1);
+	}
+	mouse = kmem_calloc(1, sizeof(*mouse));
+	if (mouse == NULL) {
+		kmem_free(hid);
+		return (-1);
+	}
+	mouse->hid = hid;
+	if (hid_interrupt_submit(hid, mouse->buffer, sizeof(mouse->buffer),
+	    usb_mouse_complete, mouse) != 0) {
+		kmem_free(mouse);
+		kmem_free(hid);
+		return (-1);
+	}
+	device_set_softc(dev, mouse);
+	return (0);
 }
+
+static int
+usb_mouse_detach(device_t dev)
+{
+	usb_mouse_t *mouse;
+	int error;
+
+	mouse = device_get_softc(dev);
+	if (mouse == NULL) {
+		return (0);
+	}
+	error = hid_interface_release(mouse->hid);
+	if (error != 0) {
+		return (error);
+	}
+	device_set_softc(dev, NULL);
+	kmem_free(mouse);
+	return (0);
+}
+
 static devclass_t usb_mouse_devclass = { .name = "usb_mouse", .maxunit = USB_MAX_DEVICES };
-static driver_t usb_mouse_driver = { .name = "usb_mouse", .probe = usb_mouse_probe, .attach = usb_mouse_attach };
+static driver_t usb_mouse_driver = { .name = "usb_mouse", .probe = usb_mouse_probe, .attach = usb_mouse_attach, .detach = usb_mouse_detach };
 DRIVER_MODULE(usb_mouse, usb, usb_mouse_driver, usb_mouse_devclass, NEWBUS_PASS_LATE, NEWBUS_ORDER_MIDDLE);

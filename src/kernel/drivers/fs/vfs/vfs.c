@@ -60,6 +60,10 @@ $define %func vfs_mount_can_exec as function with args const char *
 $define %func vnode_alloc as function with args int, const char *
 $define %func vnode_acquire as function with args vnode_t *
 $define %func vnode_release as procedure with args vnode_t *
+$define %func vfs_stat_access as function with args const posix_stat_t *, u32
+$define %func vnode_access as function with args vnode_t *, u32
+$define %func vfs_stat_setattr as function with args const posix_stat_t *,
+	const vfs_attr_t *
 $define %func vnode_can_exec as function with args vnode_t *
 $define %func vnode_check_write as function with args vnode_t *
 $define %func vnode_can_mmap as function with args vnode_t *
@@ -119,6 +123,7 @@ $space %export vnode_sync, vnode_submit_view, vnode_read_committed
 $space %export vnode_listdir_chunk
 $space %export vfs_mount, vfs_mount_named
 $space %export vfs_umount, vfs_unmount, vfs_mount_can_exec
+$space %export vfs_stat_access, vnode_access, vfs_stat_setattr
 $space %export vnode_alloc, vnode_acquire, vnode_release, vnode_can_exec
 $space %export vnode_check_write, vnode_can_mmap
 $space %export vfs_mount_list, vfs_type_list
@@ -145,6 +150,7 @@ $space %export vfs_read_file_full, vfs_write_file
 #include <mlibc/mlibc.h>
 #include <mlibc/stdio.h>
 #include <mm/kmem.h>
+#include <kernel/process.h>
 
 static int	vfs_initialized;
 
@@ -386,13 +392,80 @@ vnode_release(vnode_t *vn)
 	kmem_free(vn);
 }
 
+/* access uses the Unix read/write/search bits: 4, 2 and 1. */
+int
+vfs_stat_access(const posix_stat_t *stat, u32 access)
+{
+	process_t *proc;
+	u32 mode;
+
+	if (stat == NULL || (access & ~7U) != 0) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	proc = process_current();
+	if (proc == NULL || proc_has_privilege(proc)) {
+		if ((access & 1) != 0 &&
+		    (stat->st_mode & POSIX_S_IFMT) != POSIX_S_IFDIR &&
+		    (stat->st_mode & 0111) == 0) {
+			return (-API_ERR_ACCESS);
+		}
+		return (0);
+	}
+	if (proc == NULL) {
+		return (-API_ERR_ACCESS);
+	}
+	mode = stat->st_mode;
+	if (proc->euid == stat->st_uid) {
+		mode >>= 6;
+	} else if (proc->egid == stat->st_gid) {
+		mode >>= 3;
+	}
+	return ((mode & access) == access ? 0 : -API_ERR_ACCESS);
+}
+
+int
+vnode_access(vnode_t *vn, u32 access)
+{
+	posix_stat_t stat;
+	int error;
+
+	error = vnode_stat(vn, &stat);
+	return (error != 0 ? error : vfs_stat_access(&stat, access));
+}
+
+int
+vfs_stat_setattr(const posix_stat_t *stat, const vfs_attr_t *attr)
+{
+	process_t *proc;
+
+	proc = process_current();
+	if (proc == NULL || proc_has_privilege(proc)) {
+		return (0);
+	}
+	if (proc == NULL || proc->euid != stat->st_uid ||
+	    ((attr->mask & VFS_ATTR_UID) != 0 && attr->uid != stat->st_uid) ||
+	    ((attr->mask & VFS_ATTR_GID) != 0 && attr->gid != stat->st_gid &&
+	    attr->gid != proc->egid)) {
+		return (-API_ERR_PERM);
+	}
+	if ((attr->mask & VFS_ATTR_MODE) != 0 &&
+	    (attr->mode & POSIX_S_ISGID) != 0 &&
+	    (((attr->mask & VFS_ATTR_GID) != 0 ? attr->gid : stat->st_gid) !=
+	    proc->egid)) {
+		return (-API_ERR_PERM);
+	}
+	return (0);
+}
+
 int
 vnode_can_exec(vnode_t *vn)
 {
 	if (!vfs_initialized || !vn) {
 		return (0);
 	}
-	return (vfs_back_mount_can_exec_id(vn->mount_id));
+	return (vn->type == VREG &&
+	    vfs_back_mount_can_exec_id(vn->mount_id) &&
+	    vnode_access(vn, 1) == 0);
 }
 
 int
@@ -632,6 +705,7 @@ vnode_stat(vnode_t *vn, posix_stat_t *st)
 int
 vnode_setattr(vnode_t *vn, const vfs_attr_t *attr)
 {
+	posix_stat_t stat;
 	struct vnode_request	request;
 	int			ret;
 
@@ -640,6 +714,13 @@ vnode_setattr(vnode_t *vn, const vfs_attr_t *attr)
 		return (-API_ERR_BAD_VALUE);
 	}
 	ret = vnode_check_write(vn);
+	if (ret != 0) {
+		return (ret);
+	}
+	ret = vnode_stat(vn, &stat);
+	if (ret == 0) {
+		ret = vfs_stat_setattr(&stat, attr);
+	}
 	if (ret != 0) {
 		return (ret);
 	}

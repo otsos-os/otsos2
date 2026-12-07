@@ -43,8 +43,8 @@ $define %func apc_deliverable as function with args int type, int context, int
 $define %func apc_wake as procedure with args thread_t *td
 $define %func apc_queue_kernel as function with args thread_t *td, apc_kernel_fn
 	fn, u64 arg1, u64 arg2, u64 arg3
-$define %func apc_queue_user as function with args thread_t *td, u64 handler,
-	int special, u64 arg1, u64 arg2, u64 arg3
+$define %func apc_queue_user as function with args u64 target, u64 owner,
+	u64 handler, int special, u64 arg1, u64 arg2, u64 arg3
 $define %func apc_pending as function with args thread_t *td, int context
 $define %func apc_interrupt_pending as function with args thread_t *td
 $define %func apc_enter_alertable as procedure with args thread_t *td
@@ -276,28 +276,39 @@ apc_queue_kernel(thread_t *td, apc_kernel_fn fn, u64 arg1, u64 arg2, u64 arg3)
 }
 
 int
-apc_queue_user(thread_t *td, u64 handler, int special, u64 arg1, u64 arg2,
-	u64 arg3)
+apc_queue_user(u64 target, u64 owner, u64 handler, int special,
+    u64 arg1, u64 arg2, u64 arg3)
 {
-	u32	slot;
-	int	err;
+	thread_t *td;
+	u32 slot, index;
+	int error;
 
-	if (!td || !td->used || handler == 0) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	if (!is_user_address((const void *)handler, 1)) {
+	if (handler == 0 || !is_user_address((const void *)handler, 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
+	index = entity_id_index(target);
+	if (target == 0 || owner == 0 || index >= MAX_THREADS) {
+		return (-API_ERR_NO_PROC);
+	}
+	/* APC -> thread is the normal lock order. The generation and owner
+	 * are checked under the lock that excludes thread-slot reuse.
+	 */
 	spin_lock(&apc_spin);
-	if (thread_state_get(td) == PROC_STATE_TERMINATED) {
+	thread_lock();
+	td = &thread_table[index];
+	if (!td->used || td->entity != target || td->proc == NULL ||
+	    td->proc->entity != owner || td->retiring ||
+	    thread_state_get(td) == PROC_STATE_TERMINATED ||
+	    td->proc->reapable) {
+		thread_unlock();
 		spin_unlock(&apc_spin);
 		return (-API_ERR_NO_PROC);
 	}
 	slot = apc_alloc();
 	if (slot == APC_SLOT_NONE) {
 		apc_dropped_total++;
+		thread_unlock();
 		spin_unlock(&apc_spin);
-		printk("[APC] pool exhausted, user APC dropped\n");
 		return (-API_ERR_RETRY);
 	}
 	apc_pool_type[slot] = special ? APC_USER_SPECIAL : APC_USER_NORMAL;
@@ -305,17 +316,19 @@ apc_queue_user(thread_t *td, u64 handler, int special, u64 arg1, u64 arg2,
 	apc_pool_arg1[slot] = arg1;
 	apc_pool_arg2[slot] = arg2;
 	apc_pool_arg3[slot] = arg3;
-	err = apc_append(td, slot);
-	if (err != 0) {
+	error = apc_append(td, slot);
+	if (error != 0) {
 		apc_free(slot);
 		apc_dropped_total++;
-		spin_unlock(&apc_spin);
-		return (err);
+	} else {
+		apc_queued_total++;
 	}
-	apc_queued_total++;
-	apc_wake(td);
+	thread_unlock();
+	if (error == 0) {
+		apc_wake(td);
+	}
 	spin_unlock(&apc_spin);
-	return (0);
+	return (error);
 }
 
 int
@@ -644,6 +657,7 @@ api_apc_queue(u32 tid, u64 handler, u64 arg)
 {
 	process_t	*proc;
 	thread_t	*td;
+	u64 target;
 
 	proc = process_current();
 	if (!proc) {
@@ -654,8 +668,9 @@ api_apc_queue(u32 tid, u64 handler, u64 arg)
 	}
 
 	td = (tid == 0) ? thread_current() : thread_get(tid);
-	if (!td || td->proc != proc) {
-		return (-API_ERR_NO_PROC);
-	}
-	return (apc_queue_user(td, handler, 0, arg, 0, 0));
+	thread_lock();
+	target = td != NULL && td->proc == proc &&
+	    (tid == 0 || td->tid == tid) ? td->entity : 0;
+	thread_unlock();
+	return (apc_queue_user(target, proc->entity, handler, 0, arg, 0, 0));
 }

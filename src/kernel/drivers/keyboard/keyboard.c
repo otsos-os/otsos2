@@ -48,6 +48,8 @@ $define %func keyboard_driver_matches as function with args keyboard_driver_t
 $define %func keyboard_find_preferred as function with args const char
 	*preference
 $define %func keyboard_manager_init as procedure with args void
+$define %func keyboard_unregister_driver as function with args
+	keyboard_driver_t *driver
 $define %func keyboard_register_driver as function with args keyboard_driver_t
 	*driver
 $define %func keyboard_switch_driver as function with args keyboard_driver_t
@@ -96,7 +98,7 @@ $space %internal keyboard_driver_priority
 $space %internal keyboard_driver_matches
 $space %internal keyboard_find_preferred
 $space %export keyboard_manager_init
-$space %export keyboard_register_driver
+$space %export keyboard_unregister_driver, keyboard_register_driver
 $space %export keyboard_switch_driver
 $space %export keyboard_cm_update
 $space %export keyboard_getchar
@@ -291,6 +293,32 @@ keyboard_register_driver(keyboard_driver_t *driver)
 	}
 
 	drivers_log("[KEYBOARD] detected: %s\n", (char *)driver->name);
+	return (0);
+}
+
+int
+keyboard_unregister_driver(keyboard_driver_t *driver)
+{
+	int i;
+
+	for (i = 0; i < keyboard_driver_count; i++) {
+		if (keyboard_drivers[i] == driver) {
+			break;
+		}
+	}
+	if (i == keyboard_driver_count) {
+		return (-1);
+	}
+	for (; i + 1 < keyboard_driver_count; i++) {
+		keyboard_drivers[i] = keyboard_drivers[i + 1];
+	}
+	keyboard_drivers[--keyboard_driver_count] = NULL;
+	if (current_driver == driver) {
+		current_driver = keyboard_find_preferred(keyboard_preferred_driver);
+		if (current_driver == NULL) {
+			current_driver = keyboard_find_preferred("auto");
+		}
+	}
 	return (0);
 }
 

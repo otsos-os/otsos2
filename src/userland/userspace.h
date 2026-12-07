@@ -42,7 +42,7 @@ userspace_prepare_init(void *module_start, u64 module_size);
 /* Load ELF into an owned process whose main thread remains an EMBRYO. */
 process_t *
 userspace_load_elf(const char *name, void *elf_data, u64 elf_size);
-void
+int
 register_data_bss(process_t *proc, u64 data_start, u64 data_end);
 
 /*

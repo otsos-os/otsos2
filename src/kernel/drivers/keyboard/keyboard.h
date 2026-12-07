@@ -39,6 +39,8 @@ scancode events
 $define %type kbd_event as struct with normalized keyboard input event
 
 $define %func keyboard_manager_init as procedure with args void
+$define %func keyboard_unregister_driver as function with args
+	keyboard_driver_t *driver
 $define %func keyboard_register_driver as function with args keyboard_driver_t
 *driver
 $define %func keyboard_switch_driver as function with args keyboard_driver_t
@@ -75,7 +77,7 @@ $define %func kbd_event_wait as function with args void
 /* !SPACE!
 
 $space %export keyboard_manager_init
-$space %export keyboard_register_driver
+$space %export keyboard_unregister_driver, keyboard_register_driver
 $space %export keyboard_switch_driver
 $space %export keyboard_char_put
 $space %export keyboard_driver_is_active
@@ -139,6 +141,7 @@ struct kbd_event {
 
 void		keyboard_manager_init(void);
 int		keyboard_register_driver(keyboard_driver_t *driver);
+int		keyboard_unregister_driver(keyboard_driver_t *driver);
 int		keyboard_switch_driver(keyboard_driver_t *driver);
 void		keyboard_char_put(keyboard_driver_t *driver, char c);
 int		keyboard_driver_is_active(keyboard_driver_t *driver);

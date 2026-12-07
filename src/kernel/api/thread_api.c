@@ -79,11 +79,17 @@ api_thread_exit(int code)
 int
 api_thread_join(u32 tid, int *status)
 {
-	if (status && !is_user_address(status, sizeof(int))) {
+	int value, result;
+
+	if (status && !user_range_fault_in(status, sizeof(*status), 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-
-	return (thread_join(tid, status));
+	result = thread_join(tid, &value);
+	if (result >= 0 && status != NULL &&
+	    copyout(&value, status, sizeof(value)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	return (result);
 }
 
 void
@@ -111,8 +117,9 @@ api_proc_set_tid_address(u64 tidptr)
 
 	td->tid_address = tidptr;
 
-	if (tidptr && is_user_address((void *)tidptr, sizeof(u32))) {
-		*(u32 *)tidptr = td->tid;
+	if (tidptr != 0 &&
+	    copyout(&td->tid, (void *)tidptr, sizeof(td->tid)) != 0) {
+		return (-API_ERR_BAD_ADDR);
 	}
 
 	return ((int)td->tid);

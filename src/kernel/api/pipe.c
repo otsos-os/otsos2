@@ -101,6 +101,10 @@ api_data_pipe(int handles_out[2])
 		entity_destroy(endpoints[1]);
 		return (handles[1]);
 	}
-	memcpy(handles_out, handles, sizeof(handles));
+	if (copyout(handles, handles_out, sizeof(handles)) != 0) {
+		(void)entity_handle_free(process_current(), handles[0]);
+		(void)entity_handle_free(process_current(), handles[1]);
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }

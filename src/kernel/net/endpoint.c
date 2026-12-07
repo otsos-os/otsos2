@@ -137,6 +137,7 @@ $space %export net_endpoint_tick
 #include <kernel/net/tcp_endpoint.h>
 #include <kernel/net/udp.h>
 #include <kernel/process.h>
+#include <kernel/io/io.h>
 #include <mlibc/mlibc.h>
 
 net_endpoint_t g_endpoints[NET_ENDPOINT_MAX];
@@ -804,7 +805,9 @@ net_endpoint_recv(net_endpoint_t *ep, u8 *buf, u32 len,
 		    (flags & NET_ENDPOINT_MSG_NONBLOCK)) {
 			return (-API_ERR_RETRY);
 		}
-		proc_sleep((void *)ep);
+		if (io_legacy_sleep((void *)ep) != 0) {
+			return (-API_ERR_INTR);
+		}
 		if (!ep->used) {
 			return (-API_ERR_BAD_HANDLE);
 		}

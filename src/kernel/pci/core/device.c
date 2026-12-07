@@ -25,6 +25,7 @@
  */
 
 #include <kernel/pci/pci.h>
+#include <kernel/time.h>
 
 u16 pci_read_command(const pci_device_t *dev) {
   if (!dev) {
@@ -56,4 +57,50 @@ void pci_enable_bus_mastering(const pci_device_t *dev) {
   u16 command = pci_read_command(dev);
   command |= PCI_COMMAND_BUS_MASTER;
   pci_write_command(dev, command);
+}
+
+/* Stop new DMA and drain outstanding PCIe reads before releasing backing.
+ * The caller must first exclude submissions and device callbacks. A failed
+ * fence does not transfer ownership of any DMA buffer back to software.
+ */
+int
+pci_dma_quiesce(const pci_device_t *dev)
+{
+	struct bintime start, now;
+	u32 attempt;
+	u16 command, status;
+	u8 cap;
+
+	if (dev == NULL) {
+		return (-1);
+	}
+	command = pci_read_command(dev);
+	pci_write_command(dev, command & ~PCI_COMMAND_BUS_MASTER);
+	if ((pci_read_command(dev) & PCI_COMMAND_BUS_MASTER) != 0) {
+		return (-1);
+	}
+	cap = pci_find_capability(dev, PCI_CAP_ID_EXPRESS);
+	if (cap == 0) {
+		__atomic_thread_fence(__ATOMIC_SEQ_CST);
+		return (0);
+	}
+	if (cap > 0xf4) {
+		return (-1);
+	}
+	binuptime(&start);
+	for (attempt = 0; attempt < 10000000; attempt++) {
+		status = pci_cfg_read16(dev->bus, dev->slot, dev->function,
+		    cap + PCI_EXP_DEVICE_STATUS);
+		if ((status & PCI_EXP_TRANSACTION_PENDING) == 0) {
+			__atomic_thread_fence(__ATOMIC_SEQ_CST);
+			return (0);
+		}
+		binuptime(&now);
+		bintime_sub(&now, &start);
+		if (now.sec >= 1) {
+			break;
+		}
+		__asm__ volatile("pause" ::: "memory");
+	}
+	return (-1);
 }

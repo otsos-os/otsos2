@@ -72,31 +72,11 @@ $space %export api_fs_transaction_release, api_fs_transaction_cleanup
 static int
 copy_user_path(const char *path, char *out)
 {
-	int	len;
-
-	if (path == NULL) {
+	if (copyinstr(path, out, API_FS_PATH_MAX) != 0) {
 		return (-API_ERR_BAD_ADDR);
 	}
-
-	len = 0;
-	while (len < API_FS_PATH_MAX) {
-		if (!user_range_fault_in(path + len, 1, 0)) {
-			return (-API_ERR_BAD_ADDR);
-		}
-		out[len] = path[len];
-		if (out[len] == '\0') {
-			if (len == 0) {
-				return (-API_ERR_BAD_VALUE);
-			}
-			return (0);
-		}
-		len++;
-	}
-
-	out[0] = '\0';
-	return (-API_ERR_BAD_VALUE);
+	return (out[0] == '\0' ? -API_ERR_BAD_VALUE : 0);
 }
-
 static int
 api_fs_stat_common(const char *path, struct api_fs_stat *buf, int follow)
 {
@@ -151,10 +131,9 @@ api_fs_stat_common(const char *path, struct api_fs_stat *buf, int follow)
 	memcpy(kst.name, vn->name, sizeof(kst.name) - 1);
 
 	vnode_release(vn);
-	if (!user_range_fault_in(buf, sizeof(kst), 1)) {
+	if (copyout(&kst, buf, sizeof(kst)) != 0) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(buf, &kst, sizeof(kst));
 	return (0);
 }
 
@@ -186,7 +165,9 @@ api_fs_setattr(const char *path, const struct api_fs_attr *attr)
 	if (restrict_kusr_check(kpath)) {
 		return (-API_ERR_PERM);
 	}
-	memcpy(&kattr, attr, sizeof(kattr));
+	if (copyin(attr, &kattr, sizeof(kattr)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (kattr.mask == 0 ||
 	    (kattr.mask & ~(API_FS_ATTR_MODE | API_FS_ATTR_UID |
 	    API_FS_ATTR_GID | API_FS_ATTR_ATIME |

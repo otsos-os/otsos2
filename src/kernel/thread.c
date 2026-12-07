@@ -264,7 +264,8 @@ thread_state_get(thread_t *td)
 void
 thread_runq_enqueue(thread_t *td)
 {
-	if (!td || td->rq_queued) {
+	if (!td || td->rq_queued ||
+	    thread_state_get(td) != PROC_STATE_RUNNABLE) {
 		return;
 	}
 	td->rq_next = NULL;
@@ -424,7 +425,13 @@ thread_sleep_dequeue(thread_t *td)
 void
 thread_wake_unit(thread_t *td)
 {
+	if (td == NULL) {
+		return;
+	}
 	thread_sleep_dequeue(td);
+	if (!td->used || thread_state_get(td) != PROC_STATE_SLEEPING) {
+		return;
+	}
 	thread_state_set(td, PROC_STATE_RUNNABLE);
 	thread_runq_enqueue(td);
 }
@@ -514,6 +521,7 @@ thread_mark_dead(thread_t *td)
 		thread_state_set(td, PROC_STATE_TERMINATED);
 	}
 	thread_runq_remove(td);
+	thread_sleep_dequeue(td);
 	thread_unlock();
 	api_fs_transaction_cleanup(td);
 }
@@ -800,6 +808,12 @@ thread_unlink(thread_t *td)
 		td->next->prev = td->prev;
 	}
 
+	if (proc->main_thread == td) {
+		proc->main_thread = NULL;
+	}
+	if (proc->cur_thread == td) {
+		proc->cur_thread = NULL;
+	}
 	proc->thread_count--;
 	if (proc->thread_count < 0) {
 		proc->thread_count = 0;
@@ -1087,19 +1101,15 @@ void
 thread_clear_tid_address(thread_t *td)
 {
 	u64	address;
+	u32 zero;
 
 	address = td->tid_address;
 	if (address == 0) {
 		return;
 	}
 	td->tid_address = 0;
-	if (is_user_address((void *)address, sizeof(u32)) &&
-		(user_range_fault_in((void *)address, sizeof(u32), 1) ||
-			(vm_cow_fault(address, 0x3) == 0 &&
-				user_range_fault_in((void *)address,
-					sizeof(u32), 1)))) {
-		*(u32 *)address = 0;
-	}
+	zero = 0;
+	(void)copyout_process(td->proc, &zero, (void *)address, sizeof(zero));
 	futex_wake_all(address);
 }
 
@@ -1150,7 +1160,7 @@ thread_join(u32 tid, int *status)
 	int		i;
 
 	td = thread_get(tid);
-	if (!td) {
+	if (!td || td->proc != process_current()) {
 		return (-1);
 	}
 	if (td == thread_current()) {
@@ -1158,6 +1168,10 @@ thread_join(u32 tid, int *status)
 	}
 
 	for (i = 0; i < THREAD_JOIN_SPINS; i++) {
+		if (!td->used || td->tid != tid ||
+		    td->proc != process_current()) {
+			return (-1);
+		}
 		if (thread_state_get(td) == PROC_STATE_TERMINATED ||
 			thread_state_get(td) == PROC_STATE_UNUSED) {
 			break;
@@ -1173,6 +1187,10 @@ thread_join(u32 tid, int *status)
 	}
 
 	for (i = 0; i < THREAD_JOIN_SPINS; i++) {
+		if (!td->used || td->tid != tid ||
+		    td->proc != process_current()) {
+			return (-1);
+		}
 		if (__atomic_load_n(&td->running_cpu, __ATOMIC_ACQUIRE) < 0) {
 			break;
 		}
@@ -1222,7 +1240,7 @@ thread_kill_all(process_t *proc)
 	smp_lock();
 	for (td = proc->thread_list; td != NULL; td = next) {
 		next = td->next;
-		if (td != proc->cur_thread &&
+		if (td != thread_current() &&
 		    thread_state_get(td) != PROC_STATE_TERMINATED) {
 			td->exit_code = -1;
 			thread_mark_dead(td);

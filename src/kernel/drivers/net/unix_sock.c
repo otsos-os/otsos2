@@ -2,6 +2,7 @@
 #include <kernel/api/errno.h>
 #include <kernel/api/posix/posix.h>
 #include <kernel/process.h>
+#include <kernel/io/io.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 #include <mm/kmem.h>
@@ -96,7 +97,16 @@ static void
 sock_cleanup(unix_sock_t *s)
 {
 	dgram_msg_t	*msg, *next;
+	unix_sock_t *pending;
+	int slot;
 
+	while (s->accept_count != 0) {
+		slot = s->accept_head;
+		pending = &unix_socks[s->accept_queue[slot]];
+		s->accept_head = (slot + 1) % UNIX_SOCK_BACKLOG;
+		s->accept_count--;
+		unix_sock_put(pending);
+	}
 	if (s->peer) {
 		s->peer->peer = NULL;
 		proc_wakeup(&s->peer->read_wait);
@@ -230,8 +240,7 @@ unix_sock_connect_stream(unix_sock_t *c, unix_sock_t *target)
 		return (-POSIX_ENOMEM);
 
 	if (target->accept_count >= UNIX_SOCK_BACKLOG) {
-		sock_cleanup(n);
-		n->state = UNIX_SOCK_FREE;
+		unix_sock_put(n);
 		return (-POSIX_ECONNREFUSED);
 	}
 
@@ -243,8 +252,8 @@ unix_sock_connect_stream(unix_sock_t *c, unix_sock_t *target)
 	slot = (target->accept_head + target->accept_count) %
 	    UNIX_SOCK_BACKLOG;
 	target->accept_queue[slot] = (int)(n - unix_socks);
+	/* The queue owns the constructor reference until accept or close. */
 	target->accept_count++;
-	unix_sock_hold(n);
 
 	proc_wakeup(&target->accept_wait);
 	event_source_notify(&c->event_source, EVENT_READ | EVENT_WRITE |
@@ -267,16 +276,19 @@ unix_sock_accept_dequeue(unix_sock_t *s, int nonblock)
 	while (s->accept_count == 0) {
 		if (nonblock)
 			return (NULL);
-		proc_sleep(&s->accept_wait);
+		if (io_legacy_sleep(&s->accept_wait) != 0) {
+			return (NULL);
+		}
 		if (s->state != UNIX_SOCK_LISTENING)
 			return (NULL);
 	}
 
-	slot = s->accept_tail;
+	slot = s->accept_head;
 	n = &unix_socks[s->accept_queue[slot]];
-	s->accept_tail = (s->accept_tail + 1) % UNIX_SOCK_BACKLOG;
+	s->accept_queue[slot] = 0;
+	s->accept_head = (slot + 1) % UNIX_SOCK_BACKLOG;
 	s->accept_count--;
-	unix_sock_put(n);
+	/* Transfer the queue reference to the accepted file. */
 
 	return (n);
 }
@@ -291,10 +303,6 @@ unix_sock_stream_read(unix_sock_t *s, void *buf, u32 count, int nonblock)
 		return (-POSIX_EBADF);
 	if (s->shut_rd)
 		return (0);
-	if (!s->peer || s->peer->state == UNIX_SOCK_FREE ||
-	    s->peer->state == UNIX_SOCK_CLOSED)
-		return (0);
-
 	out = (char *)buf;
 	n = 0;
 
@@ -308,18 +316,18 @@ unix_sock_stream_read(unix_sock_t *s, void *buf, u32 count, int nonblock)
 				proc_wakeup(&s->peer->write_wait);
 				event_source_notify(&s->peer->event_source, EVENT_WRITE);
 			}
-		} else if (nonblock) {
-			if (n == 0)
-				return (-POSIX_EAGAIN);
+		} else if (n != 0) {
 			break;
-		} else if (s->peer->shut_wr ||
+		} else if (s->peer == NULL || s->peer->shut_wr ||
 		    s->peer->state == UNIX_SOCK_CLOSED ||
 		    s->peer->state == UNIX_SOCK_FREE) {
-			if (n == 0)
-				return (0);
-			break;
+			return (0);
+		} else if (nonblock) {
+			return (-POSIX_EAGAIN);
 		} else {
-			proc_sleep(&s->read_wait);
+			if (io_legacy_sleep(&s->read_wait) != 0) {
+				return (-POSIX_EINTR);
+			}
 		}
 	}
 	return (n);
@@ -351,7 +359,9 @@ unix_sock_stream_write(unix_sock_t *s, const void *buf, u32 count,
 					return (-POSIX_EAGAIN);
 				return (i);
 			}
-			proc_sleep(&s->write_wait);
+			if (io_legacy_sleep(&s->write_wait) != 0) {
+				return (i != 0 ? i : -POSIX_EINTR);
+			}
 			if (s->shut_wr)
 				return (-POSIX_EPIPE);
 			if (!s->peer ||
@@ -427,7 +437,9 @@ unix_sock_dgram_recvfrom(unix_sock_t *s, void *buf, u32 len,
 	while (!s->msg_head) {
 		if (nonblock)
 			return (-POSIX_EAGAIN);
-		proc_sleep(&s->read_wait);
+		if (io_legacy_sleep(&s->read_wait) != 0) {
+			return (-POSIX_EINTR);
+		}
 		if (s->shut_rd)
 			return (0);
 	}

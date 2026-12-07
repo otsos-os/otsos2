@@ -21,6 +21,7 @@ $define %func vm_map_find_free as function with args vm_map_t *, u64
 $define %func vm_map_range_free as function with args vm_map_t *, u64,
 	u64, vm_map_entry_t *
 $define %func vm_map_clip_range as function with args vm_map_t *, u64, u64
+$define %func vm_map_adopt as function with args vm_map_t *, u64, u64, u32
 $define %func vm_map_protect as function with args vm_map_t *, u64, u64, u32
 $define %func vm_map_insert as function with args vm_map_t *, u64, u64,
 	u32, u32, u32, vm_object_t *, u64
@@ -37,6 +38,7 @@ $define %func vm_map_free_all_in as procedure with args vm_map_t *, u64
 $define %func vm_map_unmap_pages as procedure with args vm_map_t *, u64, u64
 $define %func vm_map_fork as function with args vm_map_t *, vm_map_t *
 $define %func vm_map_fault as function with args vm_map_t *, u64, u64
+$define %func vm_cow_fault_in as function with args vm_map_t *, u64, u64
 $define %func vm_cow_fault as function with args u64, u64
 
 */
@@ -47,14 +49,14 @@ $space %export vm_map_module_init, vm_map_init, vm_map_create, vm_map_destroy
 $space %export vm_map_first, vm_map_next, vm_map_entry_count
 $space %export vm_map_hint_get, vm_map_hint_set
 $space %export vm_map_find_free, vm_map_range_free, vm_map_clip_range
-$space %export vm_map_protect
+$space %export vm_map_adopt, vm_map_protect
 $space %export vm_map_insert, vm_map_create_user_stack
 $space %export vm_map_remove, vm_map_remove_range
 $space %export vm_map_relocate, vm_map_lookup, vm_map_free_all
 $space %export vm_map_reference_object
 $space %export vm_map_unmap_pages
 $space %export vm_map_free_all_in
-$space %export vm_map_fork, vm_map_fault, vm_cow_fault
+$space %export vm_map_fork, vm_map_fault, vm_cow_fault, vm_cow_fault_in
 
 */
 
@@ -153,6 +155,8 @@ u64		vm_map_find_free(vm_map_t *map, u64 length);
 int		vm_map_range_free(vm_map_t *map, u64 start, u64 end,
 		    vm_map_entry_t *ignore);
 int		vm_map_clip_range(vm_map_t *map, u64 start, u64 end);
+/* Adopt mapped user pages; failure preserves the original translations. */
+int		vm_map_adopt(vm_map_t *map, u64 start, u64 end, u32 prot);
 int		vm_map_protect(vm_map_t *map, u64 start, u64 end, u32 prot);
 int		vm_map_insert(vm_map_t *map, u64 start, u64 end, u32 prot,
 		    u32 flags, u32 gem_handle, vm_object_t *object,
@@ -172,6 +176,7 @@ vm_map_free_all_in(vm_map_t *map, u64 cr3);
 void		vm_map_unmap_pages(vm_map_t *map, u64 start, u64 end);
 int		vm_map_fork(vm_map_t *parent, vm_map_t *child);
 int		vm_map_fault(vm_map_t *map, u64 addr, u64 err_code);
+int		vm_cow_fault_in(vm_map_t *map, u64 addr, u64 err_code);
 int		vm_cow_fault(u64 addr, u64 err_code);
 
 #endif

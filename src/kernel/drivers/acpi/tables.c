@@ -69,10 +69,11 @@ acpi_madt_foreach(u8 entry_type,
 	acpi_madt_t			*madt;
 	u8				*ptr, *end;
 	int				count;
+	u32 minimum;
 	acpi_madt_entry_header_t	*entry;
 
 	madt = acpi_get_madt();
-	if (!madt) {
+	if (!madt || madt->header.length < sizeof(*madt)) {
 		return (-1);
 	}
 
@@ -81,10 +82,36 @@ acpi_madt_foreach(u8 entry_type,
 	count = 0;
 
 	while (ptr < end) {
+		if ((u64)(end - ptr) < sizeof(*entry)) {
+			return (-1);
+		}
 		entry = (acpi_madt_entry_header_t *)ptr;
-
-		if (entry->length == 0) {
+		minimum = sizeof(*entry);
+		switch (entry->type) {
+		case ACPI_MADT_LOCAL_APIC:
+			minimum = sizeof(acpi_madt_local_apic_t);
 			break;
+		case ACPI_MADT_IO_APIC:
+			minimum = sizeof(acpi_madt_io_apic_t);
+			break;
+		case ACPI_MADT_INT_SRC_OVERRIDE:
+			minimum = sizeof(acpi_madt_int_override_t);
+			break;
+		case ACPI_MADT_NMI_SOURCE:
+			minimum = 8;
+			break;
+		case ACPI_MADT_LOCAL_APIC_NMI:
+			minimum = 6;
+			break;
+		case ACPI_MADT_LOCAL_APIC_ADDR:
+			minimum = 12;
+			break;
+		case ACPI_MADT_LOCAL_X2APIC:
+			minimum = 16;
+			break;
+		}
+		if (entry->length < minimum || entry->length > (u64)(end - ptr)) {
+			return (-1);
 		}
 
 		if (entry->type == entry_type) {

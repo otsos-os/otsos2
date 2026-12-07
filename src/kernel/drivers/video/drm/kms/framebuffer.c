@@ -49,6 +49,32 @@ framebuffer_alloc_index(void)
 	return (DRM_KMS_MAX_FRAMEBUFFERS);
 }
 
+int
+drm_framebuffer_check_region(const drm_framebuffer_t *fb, u64 x, u64 y,
+    u64 width, u64 height)
+{
+	u64 available, bytes, column;
+
+	if (fb == NULL || fb->gem == NULL || fb->gem->data == NULL ||
+	    fb->pitch == 0 || width == 0 || height == 0 || x >= fb->width ||
+	    width > fb->width - x ||
+	    (fb->bpp != 16 && fb->bpp != 24 && fb->bpp != 32)) {
+		return (DRM_ERR_RANGE);
+	}
+	column = x * (fb->bpp / 8);
+	bytes = width * (fb->bpp / 8);
+	if (column > fb->pitch || bytes > fb->pitch - column ||
+	    y > fb->gem->size / fb->pitch) {
+		return (DRM_ERR_RANGE);
+	}
+	available = fb->gem->size - y * fb->pitch;
+	if (column > available || bytes > available - column ||
+	    height - 1 > (available - column - bytes) / fb->pitch) {
+		return (DRM_ERR_RANGE);
+	}
+	return (DRM_OK);
+}
+
 drm_id_t
 drm_framebuffer_create(drm_handle_t gem, u32 width, u32 height, u32 pitch,
 	u8 bpp)

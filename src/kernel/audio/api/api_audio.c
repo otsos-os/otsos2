@@ -68,6 +68,7 @@ $space %export api_audio_endpoint_count
 #include <kernel/api/api.h>
 #include <kernel/entity/entity.h>
 #include <kernel/process.h>
+#include <kernel/useraddr.h>
 #include <mlibc/stdio.h>
 
 #define	API_AUDIO_MAX_STREAMS	64
@@ -212,8 +213,8 @@ api_audio_info_fill(entity_id_t id, void *arg)
 	info.container = entry->format.container;
 	info.valid_bits = entry->format.valid_bits;
 	memcpy(info.name, entry->name, sizeof(info.name));
-	memcpy(arg, &info, sizeof(info));
-	return (0);
+	return (copyout(&info, arg, sizeof(info)) == 0 ?
+	    0 : -API_ERR_BAD_ADDR);
 }
 
 static int
@@ -301,7 +302,9 @@ api_audio_stream_set_format(entity_id_t id, void *arg)
 	if (st == NULL || arg == NULL) {
 		return (-1);
 	}
-	memcpy(&format, arg, sizeof(format));
+	if (copyin(arg, &format, sizeof(format)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (format.channels == 0 || format.channels > KS_MAX_CHANNELS ||
 	    format.container == 0 || format.rate == 0) {
 		return (-1);
@@ -327,8 +330,8 @@ api_audio_stream_get_position(entity_id_t id, void *arg)
 		pos.play_offset = stream->ring.read_cursor;
 		pos.write_offset = stream->ring.write_cursor;
 	}
-	memcpy(arg, &pos, sizeof(pos));
-	return (0);
+	return (copyout(&pos, arg, sizeof(pos)) == 0 ?
+	    0 : -API_ERR_BAD_ADDR);
 }
 
 static int
@@ -343,7 +346,9 @@ api_audio_stream_set_state(entity_id_t id, void *arg)
 	if (st == NULL || arg == NULL) {
 		return (-1);
 	}
-	state = *(const u32 *)arg;
+	if (copyin(arg, &state, sizeof(state)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (state > KS_STATE_RUN) {
 		return (-1);
 	}
@@ -370,9 +375,8 @@ api_audio_stream_get_volume(entity_id_t id, void *arg)
 	if (st == NULL || arg == NULL) {
 		return (-1);
 	}
-	memset(arg, 0, sizeof(u32));
-	*(u32 *)arg = st->volume;
-	return (0);
+	return (copyout(&st->volume, arg, sizeof(st->volume)) == 0 ?
+	    0 : -API_ERR_BAD_ADDR);
 }
 
 static int
@@ -386,7 +390,9 @@ api_audio_stream_set_volume(entity_id_t id, void *arg)
 	if (st == NULL || arg == NULL) {
 		return (-1);
 	}
-	volume = *(const u32 *)arg;
+	if (copyin(arg, &volume, sizeof(volume)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (volume > AUDIO_VOLUME_MAX) {
 		volume = AUDIO_VOLUME_MAX;
 	}
@@ -418,8 +424,8 @@ api_audio_stream_get_info(entity_id_t id, void *arg)
 	info.container = st->format.container;
 	info.valid_bits = st->format.valid_bits;
 	memcpy(info.name, st->name, sizeof(info.name));
-	memcpy(arg, &info, sizeof(info));
-	return (0);
+	return (copyout(&info, arg, sizeof(info)) == 0 ?
+	    0 : -API_ERR_BAD_ADDR);
 }
 
 static int

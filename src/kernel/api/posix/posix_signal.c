@@ -26,6 +26,7 @@
 
 #include <kernel/api/posix/posix.h>
 #include <kernel/process.h>
+#include <kernel/gdt.h>
 #include <kernel/signal.h>
 #include <kernel/thread.h>
 #include <kernel/useraddr.h>
@@ -112,7 +113,9 @@ posix_rt_sigaction(u64 signum_u, u64 act_u, u64 oldact_u,
 		old.sa_flags = proc->sigaction[signum - 1].flags;
 		old.sa_restorer = proc->sigaction[signum - 1].restorer;
 		old.sa_mask = proc->sigaction[signum - 1].mask;
-		memcpy((void *)oldact_u, &old, sizeof(old));
+		if (copyout(&old, (void *)oldact_u, sizeof(old)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 	}
 
 	if (act_u && (signum == SIGKILL || signum == SIGSTOP)) {
@@ -124,7 +127,9 @@ posix_rt_sigaction(u64 signum_u, u64 act_u, u64 oldact_u,
 		    !user_range_fault_in((void *)act_u, sizeof(act), 0)) {
 			return (-POSIX_EFAULT);
 		}
-		memcpy(&act, (void *)act_u, sizeof(act));
+		if (copyin((void *)act_u, &act, sizeof(act)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		proc->sigaction[signum - 1].handler =
 		    (u64)act.sa_handler;
 		proc->sigaction[signum - 1].flags = act.sa_flags;
@@ -164,7 +169,9 @@ posix_rt_sigprocmask(u64 how_u, u64 set_u, u64 oldset_u,
 			return (-POSIX_EFAULT);
 		}
 		old_value = proc->sigmask;
-		memcpy((void *)oldset_u, &old_value, sizeof(old_value));
+		if (copyout(&old_value, (void *)oldset_u, sizeof(old_value)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 	}
 
 	if (set_u) {
@@ -173,7 +180,9 @@ posix_rt_sigprocmask(u64 how_u, u64 set_u, u64 oldset_u,
 		    0)) {
 			return (-POSIX_EFAULT);
 		}
-		memcpy(&set_value, (void *)set_u, sizeof(set_value));
+		if (copyin((void *)set_u, &set_value, sizeof(set_value)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		switch (how) {
 		case POSIX_SIG_BLOCK:
 			proc->sigmask |= set_value;
@@ -209,12 +218,10 @@ posix_rt_sigreturn(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 		return (-POSIX_EFAULT);
 	}
 
-	if (!is_user_address((void *)regs->rsp, sizeof(frame)) ||
-	    !user_range_fault_in((void *)regs->rsp, sizeof(frame), 0)) {
+	if (copyin((void *)regs->rsp, &frame, sizeof(frame)) != 0) {
 		posix_sigreturn_badframe(proc);
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&frame, (void *)regs->rsp, sizeof(frame));
 	mc = &frame.uc.mcontext;
 
 	if (!is_user_address((void *)mc->gregs[POSIX_REG_RIP], 1) ||
@@ -240,7 +247,10 @@ posix_rt_sigreturn(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 	regs->rcx = mc->gregs[POSIX_REG_RCX];
 	regs->rsp = mc->gregs[POSIX_REG_RSP];
 	regs->rip = mc->gregs[POSIX_REG_RIP];
-	regs->rflags = mc->gregs[POSIX_REG_EFL];
+	/* Arithmetic flags, TF, DF, RF, AC, ID; never IOPL/NT/VM/VIF/VIP. */
+	regs->rflags = (mc->gregs[POSIX_REG_EFL] & 0x250dd5ULL) | 0x202;
+	regs->cs = USER_CS;
+	regs->ss = USER_DS;
 
 	proc->sigmask = frame.uc.sigmask[0];
 	posix_signal_mask_fixup(proc);

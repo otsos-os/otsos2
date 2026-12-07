@@ -5,6 +5,8 @@
  */
 
 #include <kernel/bootmem.h>
+#include <kernel/panic.h>
+#include <mm/vm/pmap.h>
 #include <kernel/multiboot.h>
 #include <kernel/multiboot2.h>
 #include <kernel/sync/sync.h>
@@ -12,14 +14,6 @@
 #include <mlibc/mlibc.h>
 
 #define BOOTMEM_MAX_RANGES 64
-#define PAGE_SIZE 4096
-
-typedef struct {
-  u32 mod_start;
-  u32 mod_end;
-  u32 string;
-  u32 reserved;
-} __attribute__((packed)) multiboot_module_t;
 
 static bootmem_range_t free_ranges[BOOTMEM_MAX_RANGES];
 static u32 free_count;
@@ -42,6 +36,12 @@ static u64 align_down(u64 val, u64 align) {
 }
 
 static void add_free_range(u64 start, u64 end) {
+	if (start >= PMAP_DMAP_SIZE) {
+		return;
+	}
+	if (end > PMAP_DMAP_SIZE) {
+		end = PMAP_DMAP_SIZE;
+	}
   start = align_up(start, PAGE_SIZE);
   end = align_down(end, PAGE_SIZE);
   if (end <= start || free_count >= BOOTMEM_MAX_RANGES)
@@ -95,8 +95,10 @@ static void reserve_range(u64 start, u64 end) {
 }
 
 void bootmem_reserve_phys(u64 phys_start, u64 size) {
-  if (size == 0)
+  if (size == 0 || phys_start >= PMAP_DMAP_SIZE)
     return;
+  if (size > PMAP_DMAP_SIZE - phys_start)
+    size = PMAP_DMAP_SIZE - phys_start;
   spin_lock(&bootmem_spin);
   reserve_range(phys_start, phys_start + size);
   spin_unlock(&bootmem_spin);
@@ -105,8 +107,8 @@ void bootmem_reserve_phys(u64 phys_start, u64 size) {
 static void load_mb1_mmap(multiboot_info_t *mb) {
   if (mb->flags & MULTIBOOT_FLAG_MMAP) {
     multiboot_mmap_entry_t *entry =
-        (multiboot_mmap_entry_t *)(u64)mb->mmap_addr;
-    u64 end = (u64)mb->mmap_addr + mb->mmap_length;
+        pmap_direct_map(mb->mmap_addr, mb->mmap_length);
+    u64 end = (u64)entry + mb->mmap_length;
 
     while ((u64)entry < end) {
       if (entry->type == MULTIBOOT_MEMORY_AVAILABLE)
@@ -120,18 +122,42 @@ static void load_mb1_mmap(multiboot_info_t *mb) {
     add_free_range(0x100000, 0x100000 + ((u64)mb->mem_upper * 1024));
 }
 
-static void reserve_mb1(multiboot_info_t *mb) {
-  reserve_range((u64)mb, (u64)mb + sizeof(*mb));
+static void
+reserve_mb1(multiboot_info_t *mb)
+{
+	const multiboot_module_t *modules;
+	const char *string;
+	u64 length;
+	u32 i;
 
-  if (mb->flags & MULTIBOOT_FLAG_MMAP)
-    reserve_range((u64)mb->mmap_addr, (u64)mb->mmap_addr + mb->mmap_length);
-
-  if (mb->flags & MULTIBOOT_FLAG_MODS) {
-    multiboot_module_t *mods = (multiboot_module_t *)(u64)mb->mods_addr;
-    reserve_range((u64)mods, (u64)mods + mb->mods_count * sizeof(*mods));
-    for (u32 i = 0; i < mb->mods_count; i++)
-      reserve_range(mods[i].mod_start, mods[i].mod_end);
-  }
+	reserve_range((u64)mb - DMAP_BASE,
+	    (u64)mb - DMAP_BASE + sizeof(*mb));
+	if (mb->flags & MULTIBOOT_FLAG_MMAP) {
+		reserve_range(mb->mmap_addr, (u64)mb->mmap_addr + mb->mmap_length);
+	}
+	if (mb->flags & MULTIBOOT_FLAG_CMDLINE) {
+		string = multiboot_boot_string(mb->cmdline);
+		reserve_range(mb->cmdline, mb->cmdline + strlen(string) + 1);
+	}
+	if (mb->flags & MULTIBOOT_FLAG_BOOTLOADER_NAME) {
+		string = multiboot_boot_string(mb->boot_loader_name);
+		reserve_range(mb->boot_loader_name,
+		    mb->boot_loader_name + strlen(string) + 1);
+	}
+	if ((mb->flags & MULTIBOOT_FLAG_MODS) == 0 || mb->mods_count == 0) {
+		return;
+	}
+	length = (u64)mb->mods_count * sizeof(*modules);
+	modules = pmap_direct_map(mb->mods_addr, length);
+	reserve_range(mb->mods_addr, mb->mods_addr + length);
+	for (i = 0; i < mb->mods_count; i++) {
+		reserve_range(modules[i].mod_start, modules[i].mod_end);
+		if (modules[i].string != 0) {
+			string = multiboot_boot_string(modules[i].string);
+			reserve_range(modules[i].string,
+			    modules[i].string + strlen(string) + 1);
+		}
+	}
 }
 
 static void load_mb2_mmap(multiboot2_info_t *mb) {
@@ -158,7 +184,8 @@ static void load_mb2_mmap(multiboot2_info_t *mb) {
 }
 
 static void reserve_mb2(multiboot2_info_t *mb) {
-  reserve_range((u64)mb, (u64)mb + mb->total_size);
+  reserve_range((u64)mb - DMAP_BASE,
+      (u64)mb - DMAP_BASE + mb->total_size);
 
   multiboot2_tag_t *tag = (multiboot2_tag_t *)((u8 *)mb + 8);
   while (tag->type != MULTIBOOT2_TAG_TYPE_END) {
@@ -181,11 +208,19 @@ void bootmem_init(u64 magic, u64 info_addr, u64 kernel_start, u64 kernel_end) {
   retired = 0;
 
   if (magic == MULTIBOOT2_BOOTLOADER_MAGIC) {
-    multiboot2_info_t *mb = (multiboot2_info_t *)info_addr;
+    multiboot2_info_t *mb = pmap_direct_map(info_addr, sizeof(*mb));
+    if (mb == NULL ||
+        pmap_direct_map(info_addr, mb->total_size) == NULL ||
+        !multiboot2_valid(mb)) {
+      panic("Invalid Multiboot2 information");
+    }
     load_mb2_mmap(mb);
     reserve_mb2(mb);
   } else if (magic == MULTIBOOT_BOOTLOADER_MAGIC) {
-    multiboot_info_t *mb = (multiboot_info_t *)info_addr;
+    multiboot_info_t *mb = pmap_direct_map(info_addr, sizeof(*mb));
+    if (!multiboot_valid(mb)) {
+      panic("Invalid Multiboot1 information");
+    }
     load_mb1_mmap(mb);
     reserve_mb1(mb);
   }
@@ -209,7 +244,8 @@ void *bootmem_alloc(u64 size, u64 align) {
   void (*cb)(u64, u64);
   u64 got = 0;
 
-  if (!initialized || retired)
+  if (!initialized || retired || size == 0 || size > PMAP_DMAP_SIZE ||
+      align > PMAP_DMAP_SIZE || (align != 0 && (align & (align - 1)) != 0))
     return NULL;
   if (align < PAGE_SIZE)
     align = PAGE_SIZE;

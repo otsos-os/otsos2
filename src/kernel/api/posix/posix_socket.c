@@ -43,6 +43,7 @@ $define %type event_source_t as resource-owned readiness subscriptions
 $define %type event_watch_t as one readiness consumer subscription
 $define %type posix_sockaddr_in_t as Linux sockaddr_in layout
 $define %type posix_msghdr_t as Linux x86_64 msghdr layout
+$define %type posix_socket_address_t as trusted UNIX or IPv4 address storage
 
 $define %func posix_net_ret as function with args int ret
 $define %func posix_socket_from_vnode as function with args vnode_t *vn
@@ -83,11 +84,14 @@ $define %func posix_accept as function with args u64 sockfd_u, u64 addr_u, u64
 	addrlen_u, u64 a4, u64 a5, u64 a6, registers_t *regs
 $define %func posix_accept4 as function with args u64 sockfd_u, u64 addr_u, u64
 	addrlen_u, u64 flags_u, u64 a5, u64 a6, registers_t *regs
-$define %func posix_socket_send_data as function with args posix_socket_t *sock,
-	const void *buf, u32 len, int flags, u64 dest_addr_u, u64 addrlen_u, int
-	nonblock
-$define %func posix_socket_recv_data as function with args posix_socket_t *sock,
-	void *buf, u32 len, int flags, u64 src_addr_u, socklen_t *addrlen
+$define %func posix_socket_send_data as function with args posix_socket_t *,
+	const void *, u32, int, const posix_socket_address_t *, int
+$define %func posix_socket_recv_data as function with args posix_socket_t *,
+	void *, u32, int, posix_socket_address_t *
+$define %func posix_socket_address_copyout as function with args posix_socket_t *,
+	const posix_socket_address_t *, u64, socklen_t *
+$define %func posix_socket_user_io as function with args int, void *, u64,
+	int, u64, socklen_t *, int
 $define %func posix_sendto as function with args u64 sockfd_u, u64 buf_u, u64
 	len_u, u64 flags_u, u64 dest_addr_u, u64 addrlen_u, registers_t *regs
 $define %func posix_recvfrom as function with args u64 sockfd_u, u64 buf_u, u64
@@ -153,6 +157,7 @@ $space %internal posix_accept_common
 $space %export posix_accept
 $space %export posix_accept4
 $space %internal posix_socket_send_data
+$space %internal posix_socket_user_io, posix_socket_address_copyout
 $space %internal posix_socket_recv_data
 $space %export posix_sendto
 $space %export posix_recvfrom
@@ -219,6 +224,11 @@ typedef struct posix_msghdr {
 	int			pad2;
 	int			msg_flags;
 } posix_msghdr_t;
+
+typedef union posix_socket_address {
+	net_endpoint_addr_t inet;
+	struct sockaddr_un local;
+} posix_socket_address_t;
 
 typedef struct posix_socket {
 	u32		magic;
@@ -468,7 +478,9 @@ posix_sockaddr_in_from_user(u64 addr_u, u64 addrlen_u,
 	}
 
 	memset(&sin, 0, sizeof(sin));
-	memcpy(&sin, (void *)addr_u, sizeof(sin));
+	if (copyin((void *)addr_u, &sin, sizeof(sin)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	if (sin.sin_family != AF_INET) {
 		return (-POSIX_EAFNOSUPPORT);
 	}
@@ -507,7 +519,9 @@ posix_sockaddr_in_to_user(const net_endpoint_addr_t *addr, u64 addr_u,
 	sin.sin_port = __builtin_bswap16(addr->port);
 	sin.sin_addr = __builtin_bswap32(addr->ip);
 	if (ulen != 0) {
-		memcpy((void *)addr_u, &sin, (unsigned long)ulen);
+		if (copyout(&sin, (void *)addr_u, (unsigned long)ulen) != 0) {
+			return (-POSIX_EFAULT);
+		}
 	}
 	*addrlen = sizeof(sin);
 	return (0);
@@ -534,7 +548,12 @@ posix_sockaddr_un_from_user(u64 addr_u, u64 addrlen_u, struct sockaddr_un *sun)
 		copy_len = sizeof(*sun);
 	}
 	memset(sun, 0, sizeof(*sun));
-	memcpy(sun, (void *)addr_u, (unsigned long)copy_len);
+	if (copyin((void *)addr_u, sun, (unsigned long)copy_len) != 0) {
+		return (-POSIX_EFAULT);
+	}
+	if (sun->sun_path[sizeof(sun->sun_path) - 1] != '\0') {
+		return (-POSIX_ENAMETOOLONG);
+	}
 	if (sun->sun_family != AF_UNIX) {
 		return (-POSIX_EAFNOSUPPORT);
 	}
@@ -573,7 +592,9 @@ posix_sockaddr_un_to_user(unix_sock_t *local, u64 addr_u, socklen_t *addrlen)
 		return (ret);
 	}
 	if (ulen != 0) {
-		memcpy((void *)addr_u, &sun, (unsigned long)ulen);
+		if (copyout(&sun, (void *)addr_u, (unsigned long)ulen) != 0) {
+			return (-POSIX_EFAULT);
+		}
 	}
 	*addrlen = sizeof(sun);
 	return (0);
@@ -841,7 +862,9 @@ posix_accept_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u)
 				1)) {
 			return (-POSIX_EFAULT);
 		}
-		memcpy(&ulen, (void *)addrlen_u, sizeof(ulen));
+		if (copyin((void *)addrlen_u, &ulen, sizeof(ulen)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	}
 
 	msg_flags = 0;
@@ -877,7 +900,10 @@ posix_accept_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u)
 				posix_socket_uninstall(fd);
 				return ((s64)ret);
 			}
-			memcpy((void *)addrlen_u, &ulen, sizeof(ulen));
+			if (copyout(&ulen, (void *)addrlen_u, sizeof(ulen)) != 0) {
+				posix_socket_uninstall(fd);
+				return (-POSIX_EFAULT);
+			}
 		}
 		return ((s64)fd);
 	}
@@ -906,7 +932,10 @@ posix_accept_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u)
 			posix_socket_uninstall(fd);
 			return ((s64)ret);
 		}
-		memcpy((void *)addrlen_u, &ulen, sizeof(ulen));
+		if (copyout(&ulen, (void *)addrlen_u, sizeof(ulen)) != 0) {
+			posix_socket_uninstall(fd);
+			return (-POSIX_EFAULT);
+		}
 	}
 	return ((s64)fd);
 }
@@ -934,79 +963,56 @@ posix_accept4(u64 sockfd_u, u64 addr_u, u64 addrlen_u, u64 flags_u, u64 a5,
 
 static s64
 posix_socket_send_data(posix_socket_t *sock, const void *buf, u32 len,
-	int flags, u64 dest_addr_u, u64 addrlen_u, int nonblock)
+    int flags, const posix_socket_address_t *destination, int nonblock)
 {
-	net_endpoint_addr_t	addr;
-	struct sockaddr_un	sun;
-	const net_endpoint_addr_t *addrp;
-	u32			msg_flags;
-	int			ret;
-	u8			empty;
+	const net_endpoint_addr_t *addr;
+	u32 msg_flags;
+	int ret;
+	u8 empty;
 
-	if (!sock) {
+	if (sock == NULL) {
 		return (-POSIX_EBADF);
 	}
-	if (flags & ~POSIX_MSG_SEND_MASK) {
+	if ((flags & ~POSIX_MSG_SEND_MASK) != 0) {
 		return (-POSIX_EOPNOTSUPP);
 	}
-	if (len != 0 && !buf) {
+	if (len != 0 && buf == NULL) {
 		return (-POSIX_EFAULT);
 	}
 	empty = 0;
-	if (len == 0 && !buf) {
+	if (buf == NULL) {
 		buf = &empty;
 	}
 	if (sock->shut_wr) {
 		return (-POSIX_EPIPE);
 	}
-
+	if (sock->type == SOCK_STREAM && destination != NULL) {
+		return (-POSIX_EISCONN);
+	}
 	if (sock->kind == POSIX_SOCKET_UNIX) {
 		if (sock->type == SOCK_STREAM) {
-			if (dest_addr_u != 0) {
-				return (-POSIX_EISCONN);
-			}
-			return ((s64)unix_sock_stream_write(sock->u.local, buf,
-				len, nonblock || (flags & MSG_DONTWAIT)));
+			return (unix_sock_stream_write(sock->u.local, buf, len,
+			    nonblock || (flags & MSG_DONTWAIT)));
 		}
-		if (!dest_addr_u) {
-			if (!sock->u.local->peer) {
+		if (destination != NULL) {
+			if (destination->local.sun_path[0] == '\0') {
 				return (-POSIX_EDESTADDRREQ);
 			}
-			return ((s64)unix_sock_dgram_sendto(sock->u.local, buf,
-				len, sock->u.local->peer->bound_path));
+			return (unix_sock_dgram_sendto(sock->u.local, buf, len,
+			    destination->local.sun_path));
 		}
-		ret = posix_sockaddr_un_from_user(dest_addr_u, addrlen_u, &sun);
-		if (ret != 0) {
-			return ((s64)ret);
-		}
-		if (sun.sun_path[0] == '\0') {
+		if (sock->u.local->peer == NULL) {
 			return (-POSIX_EDESTADDRREQ);
 		}
-		return ((s64)unix_sock_dgram_sendto(sock->u.local, buf, len,
-			sun.sun_path));
+		return (unix_sock_dgram_sendto(sock->u.local, buf, len,
+		    sock->u.local->peer->bound_path));
 	}
-
-	msg_flags = 0;
-	if (nonblock || (flags & MSG_DONTWAIT)) {
-		msg_flags |= NET_ENDPOINT_MSG_NONBLOCK;
-	}
-
-	addrp = NULL;
-	if (dest_addr_u) {
-		ret = posix_sockaddr_in_from_user(dest_addr_u, addrlen_u,
-			&addr);
-		if (ret != 0) {
-			return ((s64)ret);
-		}
-		if (sock->type == SOCK_STREAM) {
-			return (-POSIX_EISCONN);
-		}
-		addrp = &addr;
-	}
-
-	ret = net_endpoint_send(sock->u.inet, (const u8 *)buf, len, addrp,
-		msg_flags);
-	if (ret == -API_ERR_BAD_VALUE && sock->type == SOCK_DGRAM && !addrp) {
+	msg_flags = nonblock || (flags & MSG_DONTWAIT) ?
+	    NET_ENDPOINT_MSG_NONBLOCK : 0;
+	addr = destination != NULL ? &destination->inet : NULL;
+	ret = net_endpoint_send(sock->u.inet, buf, len, addr, msg_flags);
+	if (ret == -API_ERR_BAD_VALUE && sock->type == SOCK_DGRAM &&
+	    addr == NULL) {
 		return (-POSIX_EDESTADDRREQ);
 	}
 	if (ret < 0) {
@@ -1017,261 +1023,280 @@ posix_socket_send_data(posix_socket_t *sock, const void *buf, u32 len,
 
 static s64
 posix_socket_recv_data(posix_socket_t *sock, void *buf, u32 len, int flags,
-	u64 src_addr_u, socklen_t *addrlen)
+    posix_socket_address_t *source)
 {
-	net_endpoint_addr_t	addr;
-	u32			msg_flags, out_flags;
-	int			ret;
-	char			from_path[108];
-	u32			from_len;
+	u32 msg_flags, out_flags, from_len;
+	int ret;
 
-	if (!sock) {
+	if (sock == NULL) {
 		return (-POSIX_EBADF);
 	}
-	if (flags & ~POSIX_MSG_RECV_MASK) {
+	if ((flags & ~POSIX_MSG_RECV_MASK) != 0) {
 		return (-POSIX_EOPNOTSUPP);
 	}
-	if (len != 0 && !buf) {
+	if (len != 0 && buf == NULL) {
 		return (-POSIX_EFAULT);
 	}
 	if (sock->shut_rd) {
 		return (0);
 	}
-
 	if (sock->kind == POSIX_SOCKET_UNIX) {
 		if (sock->type == SOCK_STREAM) {
-			return ((s64)unix_sock_stream_read(sock->u.local, buf,
-				len, flags & MSG_DONTWAIT));
+			return (unix_sock_stream_read(sock->u.local, buf, len,
+			    flags & MSG_DONTWAIT));
 		}
-		from_len = sizeof(from_path);
-		ret = unix_sock_dgram_recvfrom(sock->u.local, buf, len,
-			from_path, &from_len, flags & MSG_DONTWAIT);
-		if (ret < 0) {
-			return ((s64)ret);
+		from_len = source != NULL ? sizeof(source->local.sun_path) : 0;
+		if (source != NULL) {
+			memset(source, 0, sizeof(*source));
+			source->local.sun_family = AF_UNIX;
 		}
-		if (src_addr_u && addrlen) {
-			struct sockaddr_un	sun;
-			socklen_t		ulen;
-
-			ulen = *addrlen;
-			if (ulen > sizeof(sun)) {
-				ulen = sizeof(sun);
-			}
-			if (!is_user_address((void *)src_addr_u, ulen) ||
-				!user_range_fault_in((void *)src_addr_u, ulen,
-					1)) {
-				return (-POSIX_EFAULT);
-			}
-			memset(&sun, 0, sizeof(sun));
-			sun.sun_family = AF_UNIX;
-			if (from_path[0]) {
-				strcpy(sun.sun_path, from_path);
-			}
-			if (ulen != 0) {
-				memcpy((void *)src_addr_u, &sun,
-					(unsigned long)ulen);
-			}
-			*addrlen = sizeof(sun);
-		}
-		return ((s64)ret);
+		return (unix_sock_dgram_recvfrom(sock->u.local, buf, len,
+		    source != NULL ? source->local.sun_path : NULL,
+		    source != NULL ? &from_len : NULL, flags & MSG_DONTWAIT));
 	}
-
-	msg_flags = 0;
-	if (flags & MSG_DONTWAIT) {
-		msg_flags |= NET_ENDPOINT_MSG_NONBLOCK;
-	}
+	msg_flags = flags & MSG_DONTWAIT ? NET_ENDPOINT_MSG_NONBLOCK : 0;
 	out_flags = 0;
-	ret = net_endpoint_recv(sock->u.inet, (u8 *)buf, len,
-		src_addr_u ? &addr : NULL, msg_flags, &out_flags);
+	ret = net_endpoint_recv(sock->u.inet, buf, len,
+	    source != NULL ? &source->inet : NULL, msg_flags, &out_flags);
 	if (ret < 0) {
 		sock->so_error = (int)-posix_net_ret(ret);
 		return (posix_net_ret(ret));
 	}
-	if (src_addr_u && addrlen) {
-		ret = posix_sockaddr_in_to_user(&addr, src_addr_u, addrlen);
-		if (ret != 0) {
-			return ((s64)ret);
+	return (ret);
+}
+
+static int
+posix_socket_address_copyout(posix_socket_t *sock,
+    const posix_socket_address_t *source, u64 address, socklen_t *length)
+{
+	socklen_t copied;
+
+	if (sock->kind == POSIX_SOCKET_INET) {
+		return (posix_sockaddr_in_to_user(&source->inet, address, length));
+	}
+	if (sock->type == SOCK_STREAM) {
+		*length = 0;
+		return (0);
+	}
+	copied = *length < sizeof(source->local) ?
+	    *length : sizeof(source->local);
+	if (copyout(&source->local, (void *)address, copied) != 0) {
+		return (-POSIX_EFAULT);
+	}
+	*length = sizeof(source->local);
+	return (0);
+}
+
+static s64
+posix_socket_user_io(int fd, void *user, u64 length, int flags,
+    u64 address, socklen_t *address_length, int reading)
+{
+	posix_socket_address_t address_value, *address_ptr;
+	io_request_t request;
+	posix_fd_t snapshot;
+	posix_socket_t *socket;
+	void *buffer, *channel;
+	s64 result;
+	int error;
+
+	if (length > 0x7fffffffU) {
+		return (-POSIX_EMSGSIZE);
+	}
+	(void)io_request_init(&request, reading ? IO_OP_READ : IO_OP_WRITE,
+	    NULL, length, 0, -1);
+	error = io_request_begin(&request);
+	if (error != 0) {
+		return (posix_net_ret(error));
+	}
+	error = posix_fd_pin(process_current(), fd, &snapshot);
+	if (error != 0) {
+		io_request_end(&request);
+		return (error);
+	}
+	result = -POSIX_EBADF;
+	buffer = NULL;
+	socket = posix_socket_from_vnode(snapshot.vnode);
+	if (socket == NULL) {
+		goto out;
+	}
+	request.closed = &socket->closed;
+	if ((snapshot.flags & POSIX_O_NONBLOCK) != 0 ||
+	    (flags & MSG_DONTWAIT) != 0) {
+		request.flags |= IO_F_NONBLOCK;
+	}
+	address_ptr = address != 0 && address_length != NULL ?
+	    &address_value : NULL;
+	memset(&address_value, 0, sizeof(address_value));
+	if (!reading && address_ptr != NULL) {
+		error = socket->kind == POSIX_SOCKET_INET ?
+		    posix_sockaddr_in_from_user(address, *address_length,
+		    &address_value.inet) :
+		    posix_sockaddr_un_from_user(address, *address_length,
+		    &address_value.local);
+		if (error != 0) {
+			result = error;
+			goto out;
 		}
 	}
-	(void)out_flags;
-	return ((s64)ret);
+	if (length != 0 && (!is_user_address(user, length) ||
+	    (reading && !user_range_fault_in(user, length, 1)))) {
+		result = -POSIX_EFAULT;
+		goto out;
+	}
+	buffer = kmem_alloc(length != 0 ? length : 1);
+	if (buffer == NULL) {
+		result = -POSIX_ENOMEM;
+		goto out;
+	}
+	if (!reading && copyin(user, buffer, length) != 0) {
+		result = -POSIX_EFAULT;
+		goto out;
+	}
+	channel = socket->kind == POSIX_SOCKET_UNIX ?
+	    (reading ? (void *)&socket->u.local->read_wait :
+	    (void *)&socket->u.local->write_wait) : (void *)socket->u.inet;
+	/* Both the readiness check and sleep consume the same interlock.
+	 * Transport callbacks see only trusted, stable kernel buffers. */
+	for (;;) {
+		event_lock();
+		error = io_request_check(&request);
+		if (error != 0) {
+			event_unlock();
+			result = posix_net_ret(error);
+			break;
+		}
+		result = reading ?
+		    posix_socket_recv_data(socket, buffer, (u32)length,
+		    flags | MSG_DONTWAIT, address_ptr) :
+		    posix_socket_send_data(socket, buffer, (u32)length,
+		    flags | MSG_DONTWAIT, address_ptr, 1);
+		if (result != -POSIX_EAGAIN) {
+			event_unlock();
+			break;
+		}
+		error = io_request_sleep(&request, channel, NULL);
+		if (error != 0) {
+			result = posix_net_ret(error);
+			break;
+		}
+	}
+	if (reading && result >= 0) {
+		if ((u64)result > length ||
+		    copyout(buffer, user, (size_t)result) != 0) {
+			result = -POSIX_EFAULT;
+		} else if (address_ptr != NULL) {
+			error = posix_socket_address_copyout(socket, address_ptr,
+			    address, address_length);
+			if (error != 0) {
+				result = error;
+			}
+		}
+	}
+out:
+	kmem_free(buffer);
+	request.closed = NULL;
+	posix_fd_unpin(&snapshot);
+	io_request_end(&request);
+	return (result);
 }
 
 s64
-posix_sendto(u64 sockfd_u, u64 buf_u, u64 len_u, u64 flags_u, u64 dest_addr_u,
-	u64 addrlen_u, registers_t *regs)
+posix_sendto(u64 sockfd_u, u64 buf_u, u64 len_u, u64 flags_u,
+    u64 dest_addr_u, u64 addrlen_u, registers_t *regs)
 {
-	posix_socket_t	*sock;
-	posix_fd_t	*pfd;
-	const void	*buf;
-	u32		len;
+	socklen_t length;
 
 	(void)regs;
-
-	sock = posix_socket_from_fd((int)sockfd_u, &pfd);
-	if (!sock || !pfd) {
-		return (-POSIX_EBADF);
+	if (addrlen_u > 0xffffffffU) {
+		return (-POSIX_EINVAL);
 	}
-	if (len_u > 0xFFFFFFFFu) {
-		return (-POSIX_EMSGSIZE);
-	}
-	len = (u32)len_u;
-	buf = (const void *)buf_u;
-	if (len != 0 && (!is_user_address(buf, len) ||
-				!user_range_fault_in(buf, len, 0))) {
-		return (-POSIX_EFAULT);
-	}
-	return (posix_socket_send_data(sock, buf, len, (int)flags_u,
-		dest_addr_u, addrlen_u,
-		(pfd->flags & POSIX_O_NONBLOCK) ? 1 : 0));
+	length = (socklen_t)addrlen_u;
+	return (posix_socket_user_io((int)sockfd_u, (void *)buf_u, len_u,
+	    (int)flags_u, dest_addr_u, &length, 0));
 }
 
 s64
-posix_recvfrom(u64 sockfd_u, u64 buf_u, u64 len_u, u64 flags_u, u64 src_addr_u,
-	u64 addrlen_u, registers_t *regs)
+posix_recvfrom(u64 sockfd_u, u64 buf_u, u64 len_u, u64 flags_u,
+    u64 src_addr_u, u64 addrlen_u, registers_t *regs)
 {
-	posix_socket_t	*sock;
-	posix_fd_t	*pfd;
-	void		*buf;
-	s64		ret;
-	socklen_t	ulen;
-	u32		len;
+	s64 result;
+	socklen_t length;
 
 	(void)regs;
-
-	sock = posix_socket_from_fd((int)sockfd_u, &pfd);
-	if (!sock || !pfd) {
-		return (-POSIX_EBADF);
-	}
-	if (len_u > 0xFFFFFFFFu) {
-		return (-POSIX_EMSGSIZE);
-	}
-	len = (u32)len_u;
-	buf = (void *)buf_u;
-	if (len != 0 && (!is_user_address(buf, len) ||
-				!user_range_fault_in(buf, len, 1))) {
+	length = 0;
+	if (src_addr_u != 0 &&
+	    copyin((void *)addrlen_u, &length, sizeof(length)) != 0) {
 		return (-POSIX_EFAULT);
 	}
-
-	if (!src_addr_u) {
-		flags_u |= (pfd->flags & POSIX_O_NONBLOCK) ? MSG_DONTWAIT : 0;
-		return (posix_socket_recv_data(sock, buf, len, (int)flags_u, 0,
-			NULL));
+	result = posix_socket_user_io((int)sockfd_u, (void *)buf_u, len_u,
+	    (int)flags_u, src_addr_u, src_addr_u != 0 ? &length : NULL, 1);
+	if (result >= 0 && src_addr_u != 0 &&
+	    copyout(&length, (void *)addrlen_u, sizeof(length)) != 0) {
+		result = -POSIX_EFAULT;
 	}
-	if (!addrlen_u) {
-		return (-POSIX_EFAULT);
-	}
-	if (!is_user_address((void *)addrlen_u, sizeof(ulen)) ||
-		!user_range_fault_in((void *)addrlen_u, sizeof(ulen), 1)) {
-		return (-POSIX_EFAULT);
-	}
-	memcpy(&ulen, (void *)addrlen_u, sizeof(ulen));
-	flags_u |= (pfd->flags & POSIX_O_NONBLOCK) ? MSG_DONTWAIT : 0;
-	ret = posix_socket_recv_data(sock, buf, len, (int)flags_u, src_addr_u,
-		&ulen);
-	if (ret >= 0) {
-		memcpy((void *)addrlen_u, &ulen, sizeof(ulen));
-	}
-	return (ret);
+	return (result);
 }
 
 s64
-posix_sendmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5, u64 a6,
-	registers_t *regs)
+posix_sendmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5,
+    u64 a6, registers_t *regs)
 {
-	posix_msghdr_t		msg;
-	struct posix_iovec	iov;
-	posix_socket_t		*sock;
-	posix_fd_t		*pfd;
+	posix_msghdr_t message;
+	struct posix_iovec vector;
+	socklen_t length;
 
 	(void)a4;
 	(void)a5;
 	(void)a6;
 	(void)regs;
-
-	sock = posix_socket_from_fd((int)sockfd_u, &pfd);
-	if (!sock || !pfd) {
-		return (-POSIX_EBADF);
-	}
-	if (!msg_u || !is_user_address((void *)msg_u, sizeof(msg)) ||
-		!user_range_fault_in((void *)msg_u, sizeof(msg), 0)) {
+	if (copyin((void *)msg_u, &message, sizeof(message)) != 0) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&msg, (void *)msg_u, sizeof(msg));
-	if (msg.msg_iovlen != 1 || !msg.msg_iov) {
+	if (message.msg_iovlen != 1) {
 		return (-POSIX_EINVAL);
 	}
-	if (!is_user_address(msg.msg_iov, sizeof(iov)) ||
-		!user_range_fault_in(msg.msg_iov, sizeof(iov), 0)) {
+	if (copyin(message.msg_iov, &vector, sizeof(vector)) != 0) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&iov, msg.msg_iov, sizeof(iov));
-	if (iov.iov_len > 0xFFFFFFFFu) {
-		return (-POSIX_EMSGSIZE);
-	}
-	if (iov.iov_len != 0 &&
-		(!is_user_address(iov.iov_base, iov.iov_len) ||
-			!user_range_fault_in(iov.iov_base, iov.iov_len, 0))) {
-		return (-POSIX_EFAULT);
-	}
-	flags_u |= (pfd->flags & POSIX_O_NONBLOCK) ? MSG_DONTWAIT : 0;
-	return (posix_socket_send_data(sock, iov.iov_base, (u32)iov.iov_len,
-		(int)flags_u, (u64)msg.msg_name, (u64)msg.msg_namelen, 0));
+	length = message.msg_namelen;
+	return (posix_socket_user_io((int)sockfd_u, vector.iov_base,
+	    vector.iov_len, (int)flags_u, (u64)message.msg_name, &length, 0));
 }
 
 s64
-posix_recvmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5, u64 a6,
-	registers_t *regs)
+posix_recvmsg(u64 sockfd_u, u64 msg_u, u64 flags_u, u64 a4, u64 a5,
+    u64 a6, registers_t *regs)
 {
-	posix_msghdr_t		msg;
-	struct posix_iovec	iov;
-	posix_socket_t		*sock;
-	posix_fd_t		*pfd;
-	s64			ret;
-	socklen_t		namelen;
+	posix_msghdr_t message;
+	struct posix_iovec vector;
+	s64 result;
+	socklen_t length;
 
 	(void)a4;
 	(void)a5;
 	(void)a6;
 	(void)regs;
-
-	sock = posix_socket_from_fd((int)sockfd_u, &pfd);
-	if (!sock || !pfd) {
-		return (-POSIX_EBADF);
-	}
-	if (!msg_u || !is_user_address((void *)msg_u, sizeof(msg)) ||
-		!user_range_fault_in((void *)msg_u, sizeof(msg), 1)) {
+	if (copyin((void *)msg_u, &message, sizeof(message)) != 0) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&msg, (void *)msg_u, sizeof(msg));
-	if (msg.msg_iovlen != 1 || !msg.msg_iov) {
+	if (message.msg_iovlen != 1) {
 		return (-POSIX_EINVAL);
 	}
-	if (!is_user_address(msg.msg_iov, sizeof(iov)) ||
-		!user_range_fault_in(msg.msg_iov, sizeof(iov), 0)) {
+	if (copyin(message.msg_iov, &vector, sizeof(vector)) != 0) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&iov, msg.msg_iov, sizeof(iov));
-	if (iov.iov_len > 0xFFFFFFFFu) {
-		return (-POSIX_EMSGSIZE);
+	length = message.msg_namelen;
+	result = posix_socket_user_io((int)sockfd_u, vector.iov_base,
+	    vector.iov_len, (int)flags_u, (u64)message.msg_name,
+	    message.msg_name != NULL ? &length : NULL, 1);
+	if (result >= 0) {
+		message.msg_namelen = length;
+		message.msg_flags = 0;
+		if (copyout(&message, (void *)msg_u, sizeof(message)) != 0) {
+			result = -POSIX_EFAULT;
+		}
 	}
-	if (iov.iov_len != 0 &&
-		(!is_user_address(iov.iov_base, iov.iov_len) ||
-			!user_range_fault_in(iov.iov_base, iov.iov_len, 1))) {
-		return (-POSIX_EFAULT);
-	}
-
-	namelen = msg.msg_namelen;
-	flags_u |= (pfd->flags & POSIX_O_NONBLOCK) ? MSG_DONTWAIT : 0;
-	ret = posix_socket_recv_data(sock, iov.iov_base, (u32)iov.iov_len,
-		(int)flags_u, (u64)msg.msg_name,
-		msg.msg_name ? &namelen : NULL);
-	if (ret >= 0) {
-		msg.msg_namelen = namelen;
-		msg.msg_flags = 0;
-		memcpy((void *)msg_u, &msg, sizeof(msg));
-	}
-	return (ret);
+	return (result);
 }
 
 s64
@@ -1330,7 +1355,9 @@ posix_getname_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, int peer)
 		!user_range_fault_in((void *)addrlen_u, sizeof(ulen), 1)) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&ulen, (void *)addrlen_u, sizeof(ulen));
+	if (copyin((void *)addrlen_u, &ulen, sizeof(ulen)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 
 	if (sock->kind == POSIX_SOCKET_INET) {
 		if (peer) {
@@ -1353,7 +1380,9 @@ posix_getname_common(u64 sockfd_u, u64 addr_u, u64 addrlen_u, int peer)
 	if (ret != 0) {
 		return ((s64)ret);
 	}
-	memcpy((void *)addrlen_u, &ulen, sizeof(ulen));
+	if (copyout(&ulen, (void *)addrlen_u, sizeof(ulen)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	return (0);
 }
 
@@ -1388,7 +1417,7 @@ posix_socketpair(u64 domain_u, u64 type_u, u64 protocol_u, u64 sv_u, u64 a5,
 	int		*sv;
 	int		domain, type, protocol;
 	int		flags, fd_flags, cloexec;
-	int		fd_a, fd_b;
+	int		fd_a, fd_b, descriptors[2];
 
 	(void)a5;
 	(void)a6;
@@ -1457,8 +1486,13 @@ posix_socketpair(u64 domain_u, u64 type_u, u64 protocol_u, u64 sv_u, u64 a5,
 		return ((s64)fd_b);
 	}
 
-	sv[0] = fd_a;
-	sv[1] = fd_b;
+	descriptors[0] = fd_a;
+	descriptors[1] = fd_b;
+	if (copyout(descriptors, sv, sizeof(descriptors)) != 0) {
+		posix_socket_uninstall(fd_a);
+		posix_socket_uninstall(fd_b);
+		return (-POSIX_EFAULT);
+	}
 	return (0);
 }
 
@@ -1486,7 +1520,9 @@ posix_setsockopt(u64 sockfd_u, u64 level_u, u64 optname_u, u64 optval_u,
 				0)) {
 			return (-POSIX_EFAULT);
 		}
-		memcpy(&val, (void *)optval_u, sizeof(val));
+		if (copyin((void *)optval_u, &val, sizeof(val)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 	}
 
 	if (level == SOL_SOCKET) {
@@ -1530,7 +1566,9 @@ posix_copy_sockopt_int(u64 optval_u, u64 optlen_u, int val)
 		!user_range_fault_in((void *)optlen_u, sizeof(len), 1)) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&len, (void *)optlen_u, sizeof(len));
+	if (copyin((void *)optlen_u, &len, sizeof(len)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	if (len > sizeof(val)) {
 		len = sizeof(val);
 	}
@@ -1539,10 +1577,14 @@ posix_copy_sockopt_int(u64 optval_u, u64 optlen_u, int val)
 		return (-POSIX_EFAULT);
 	}
 	if (len != 0) {
-		memcpy((void *)optval_u, &val, (unsigned long)len);
+		if (copyout(&val, (void *)optval_u, (unsigned long)len) != 0) {
+			return (-POSIX_EFAULT);
+		}
 	}
 	len = sizeof(val);
-	memcpy((void *)optlen_u, &len, sizeof(len));
+	if (copyout(&len, (void *)optlen_u, sizeof(len)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	return (0);
 }
 
@@ -1619,7 +1661,7 @@ posix_socket_read(vnode_t *vn, void *buf, u32 count, int nonblock)
 		return (-POSIX_EBADF);
 	}
 	ret = posix_socket_recv_data(sock, buf, count,
-		nonblock ? MSG_DONTWAIT : 0, 0, NULL);
+		nonblock ? MSG_DONTWAIT : 0, NULL);
 	return ((int)ret);
 }
 
@@ -1634,7 +1676,7 @@ posix_socket_write(vnode_t *vn, const void *buf, u32 count, int nonblock)
 		return (-POSIX_EBADF);
 	}
 	ret = posix_socket_send_data(sock, buf, count,
-		nonblock ? MSG_DONTWAIT : 0, 0, 0, nonblock);
+		nonblock ? MSG_DONTWAIT : 0, NULL, nonblock);
 	return ((int)ret);
 }
 

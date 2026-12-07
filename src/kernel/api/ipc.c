@@ -39,7 +39,7 @@ $define %type api_ipc_call as native IPC call descriptor
 $define %func ipc_copy_name as function with args const char *user, char *name
 $define %func ipc_handle_alloc as function with args ipc_endpoint_t *endpoint,
 	u32 flags
-$define %func ipc_handle_get as function with args int handle
+$define %func ipc_handle_get as function with args int, u32, ipc_endpoint_t **
 $define %func ipc_api_begin as function with args io_request_t *frame
 $define %func ipc_reply_drop as procedure with args struct api_ipc_message
 	*message
@@ -89,22 +89,8 @@ $space %export api_ipc_ctl
 static int
 ipc_copy_name(const char *user, char *name)
 {
-	int	i;
-
-	if (!user || !name || !is_user_address(user, 1)) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	for (i = 0; i < IPC_NAME_MAX - 1; i++) {
-		if (!is_user_address(user + i, 1)) {
-			return (-API_ERR_BAD_ADDR);
-		}
-		name[i] = user[i];
-		if (name[i] == '\0') {
-			return (0);
-		}
-	}
-	name[0] = '\0';
-	return (-API_ERR_TOO_BIG);
+	return (copyinstr(user, name, IPC_NAME_MAX) == 0 ?
+	    0 : -API_ERR_BAD_ADDR);
 }
 
 static int
@@ -139,32 +125,34 @@ ipc_handle_alloc(ipc_endpoint_t *endpoint, u32 flags)
 	return (handle);
 }
 
-static ipc_endpoint_t *
-ipc_handle_get(int handle)
+static int
+ipc_handle_get(int handle, u32 required, ipc_endpoint_t **out)
 {
-	process_t	*proc;
-	entity_id_t	id;
-	ipc_endpoint_t	*endpoint;
-	u32		access;
-	int		ret;
+	entity_id_t id;
+	ipc_endpoint_t *endpoint;
+	u32 access;
+	int error;
 
-	proc = process_current();
-	ret = entity_handle_pin(proc, handle, &id, &access);
-	if (ret != 0) {
-		return (NULL);
+	*out = NULL;
+	error = entity_handle_pin(process_current(), handle, &id, &access);
+	if (error != 0) {
+		return (error);
 	}
-	if (entity_arch(id) != ENTITY_ARCH_IPC) {
-		entity_release(id);
-		return (NULL);
+	error = -API_ERR_BAD_HANDLE;
+	if (entity_arch(id) == ENTITY_ARCH_IPC) {
+		if ((access & required) != required) {
+			error = -API_ERR_ACCESS;
+		} else {
+			endpoint = entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
+			if (endpoint != NULL) {
+				ipc_endpoint_retain(endpoint);
+				*out = endpoint;
+				error = 0;
+			}
+		}
 	}
-	endpoint = (ipc_endpoint_t *)entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
-	if (!endpoint) {
-		entity_release(id);
-		return (NULL);
-	}
-	ipc_endpoint_retain(endpoint);
 	entity_release(id);
-	return (endpoint);
+	return (error);
 }
 
 static int
@@ -201,7 +189,10 @@ ipc_reply_copy(struct api_ipc_message *message, const void *payload, u32 bytes,
 		return (-API_ERR_BAD_ADDR);
 	}
 	if (bytes != 0) {
-		memcpy(message->data, payload, bytes);
+		if (copyout(payload, message->data, bytes) != 0) {
+			ipc_reply_drop(message);
+			return (-API_ERR_BAD_ADDR);
+		}
 	}
 	return (0);
 }
@@ -255,6 +246,7 @@ api_ipc_connect(const char *uname, u32 flags)
 int
 api_ipc_send(int handle, const struct api_ipc_message *umessage)
 {
+	u8 payload[IPC_MAX_PAYLOAD];
 	io_request_t frame;
 	struct api_ipc_message	message;
 	ipc_endpoint_t		*endpoint;
@@ -264,24 +256,33 @@ api_ipc_send(int handle, const struct api_ipc_message *umessage)
 	if (ret != 0) {
 		return (ret);
 	}
-	endpoint = ipc_handle_get(handle);
-	if (!endpoint) {
+	ret = ipc_handle_get(handle, ENTITY_ACCESS_WRITE, &endpoint);
+	if (ret != 0) {
 		io_request_end(&frame);
-		return (-API_ERR_BAD_HANDLE);
+		return (ret);
 	}
 	ret = -API_ERR_BAD_ADDR;
 	if (!umessage || !is_user_address(umessage, sizeof(message)) ||
 		!user_range_fault_in((void *)umessage, sizeof(message), 0)) {
 		goto out;
 	}
-	memcpy(&message, umessage, sizeof(message));
+	if (copyin(umessage, &message, sizeof(message)) != 0) {
+		goto out;
+	}
 	if (message.length > 0 &&
 		(!is_user_address(message.data, message.length) ||
 			!user_range_fault_in(message.data, message.length,
 				0))) {
 		goto out;
 	}
-	ret = ipc_endpoint_send(endpoint, &message, message.data);
+	if (message.length > sizeof(payload)) {
+		ret = -API_ERR_TOO_BIG;
+		goto out;
+	}
+	if (copyin(message.data, payload, message.length) != 0) {
+		goto out;
+	}
+	ret = ipc_endpoint_send(endpoint, &message, payload);
 out:
 	ipc_endpoint_release(endpoint);
 	io_request_end(&frame);
@@ -301,17 +302,19 @@ api_ipc_recv(int handle, struct api_ipc_message *umessage, u32 flags)
 	if (ret != 0) {
 		return (ret);
 	}
-	endpoint = ipc_handle_get(handle);
-	if (!endpoint) {
+	ret = ipc_handle_get(handle, ENTITY_ACCESS_READ, &endpoint);
+	if (ret != 0) {
 		io_request_end(&frame);
-		return (-API_ERR_BAD_HANDLE);
+		return (ret);
 	}
 	ret = -API_ERR_BAD_ADDR;
 	if (!umessage || !is_user_address(umessage, sizeof(message)) ||
 		!user_range_fault_in(umessage, sizeof(message), 1)) {
 		goto out;
 	}
-	memcpy(&message, umessage, sizeof(message));
+	if (copyin(umessage, &message, sizeof(message)) != 0) {
+		goto out;
+	}
 	if (message.capacity > IPC_MAX_PAYLOAD) {
 		message.capacity = IPC_MAX_PAYLOAD;
 	}
@@ -329,7 +332,10 @@ api_ipc_recv(int handle, struct api_ipc_message *umessage, u32 flags)
 		error = ipc_reply_copy(&message, payload, (u32)ret, umessage,
 			sizeof(message));
 		if (error == 0) {
-			memcpy(umessage, &message, sizeof(message));
+			if (copyout(&message, umessage, sizeof(message)) != 0) {
+				ipc_reply_drop(&message);
+				ret = -API_ERR_BAD_ADDR;
+			}
 		} else {
 			ret = error;
 		}
@@ -343,7 +349,7 @@ out:
 int
 api_ipc_call(int handle, struct api_ipc_call *ucall)
 {
-	u8 payload[IPC_MAX_PAYLOAD];
+	u8 payload[IPC_MAX_PAYLOAD], request[IPC_MAX_PAYLOAD];
 	struct api_ipc_call	call;
 	io_request_t frame;
 	ipc_endpoint_t		*endpoint;
@@ -353,17 +359,19 @@ api_ipc_call(int handle, struct api_ipc_call *ucall)
 	if (ret != 0) {
 		return (ret);
 	}
-	endpoint = ipc_handle_get(handle);
-	if (!endpoint) {
+	ret = ipc_handle_get(handle, ENTITY_ACCESS_READ | ENTITY_ACCESS_WRITE, &endpoint);
+	if (ret != 0) {
 		io_request_end(&frame);
-		return (-API_ERR_BAD_HANDLE);
+		return (ret);
 	}
 	ret = -API_ERR_BAD_ADDR;
 	if (!ucall || !is_user_address(ucall, sizeof(call)) ||
 		!user_range_fault_in(ucall, sizeof(call), 1)) {
 		goto out;
 	}
-	memcpy(&call, ucall, sizeof(call));
+	if (copyin(ucall, &call, sizeof(call)) != 0) {
+		goto out;
+	}
 	if (call.request.length > IPC_MAX_PAYLOAD ||
 		call.reply.capacity > IPC_MAX_PAYLOAD ||
 		call.request.handle_count > IPC_MAX_HANDLES) {
@@ -385,13 +393,19 @@ api_ipc_call(int handle, struct api_ipc_call *ucall)
 				call.reply.capacity, 1))) {
 		goto out;
 	}
-	ret = ipc_endpoint_call(endpoint, &call.request, call.request.data,
+	if (copyin(call.request.data, request, call.request.length) != 0) {
+		goto out;
+	}
+	ret = ipc_endpoint_call(endpoint, &call.request, request,
 		&call.reply, payload, call.timeout_ms);
 	if (ret >= 0) {
 		error = ipc_reply_copy(&call.reply, payload, (u32)ret, ucall,
 			sizeof(call));
 		if (error == 0) {
-			memcpy(ucall, &call, sizeof(call));
+			if (copyout(&call, ucall, sizeof(call)) != 0) {
+				ipc_reply_drop(&call.reply);
+				ret = -API_ERR_BAD_ADDR;
+			}
 		} else {
 			ret = error;
 		}
@@ -416,10 +430,11 @@ api_ipc_ctl(int handle, u32 op, void *uarg)
 	if (ret != 0) {
 		return (ret);
 	}
-	endpoint = ipc_handle_get(handle);
-	if (!endpoint) {
+	ret = ipc_handle_get(handle, (op == IPC_CTL_GET_INFO || op == IPC_CTL_PEER_LIST) ?
+	    ENTITY_ACCESS_READ : ENTITY_ACCESS_WRITE, &endpoint);
+	if (ret != 0) {
 		io_request_end(&frame);
-		return (-API_ERR_BAD_HANDLE);
+		return (ret);
 	}
 	ret = -API_ERR_NOT_SUPPORTED;
 	switch (op) {
@@ -431,7 +446,10 @@ api_ipc_ctl(int handle, u32 op, void *uarg)
 		}
 		ret = ipc_endpoint_ctl(endpoint, op, &info);
 		if (ret == 0) {
-			memcpy(uarg, &info, sizeof(info));
+			if (copyout(&info, uarg, sizeof(info)) != 0) {
+			ret = -API_ERR_BAD_ADDR;
+			break;
+		}
 		}
 		break;
 	case IPC_CTL_SET_MODE:
@@ -440,7 +458,10 @@ api_ipc_ctl(int handle, u32 op, void *uarg)
 			ret = -API_ERR_BAD_ADDR;
 			break;
 		}
-		memcpy(&mode, uarg, sizeof(mode));
+		if (copyin(uarg, &mode, sizeof(mode)) != 0) {
+			ret = -API_ERR_BAD_ADDR;
+			break;
+		}
 		ret = ipc_endpoint_ctl(endpoint, op, &mode);
 		break;
 	case IPC_CTL_DISCONNECT:
@@ -452,7 +473,10 @@ api_ipc_ctl(int handle, u32 op, void *uarg)
 			ret = -API_ERR_BAD_ADDR;
 			break;
 		}
-		memcpy(&peer, uarg, sizeof(peer));
+		if (copyin(uarg, &peer, sizeof(peer)) != 0) {
+			ret = -API_ERR_BAD_ADDR;
+			break;
+		}
 		ret = ipc_endpoint_ctl(endpoint, op, &peer);
 		break;
 	case IPC_CTL_PEER_LIST: {
@@ -466,7 +490,10 @@ api_ipc_ctl(int handle, u32 op, void *uarg)
 			ret = -API_ERR_BAD_ADDR;
 			break;
 		}
-		memcpy(&peers, uarg, sizeof(peers));
+		if (copyin(uarg, &peers, sizeof(peers)) != 0) {
+			ret = -API_ERR_BAD_ADDR;
+			break;
+		}
 		if (peers.max_peers == 0 ||
 			peers.max_peers > IPC_MAX_SESSIONS) {
 			ret = -API_ERR_BAD_VALUE;
@@ -492,9 +519,16 @@ api_ipc_ctl(int handle, u32 op, void *uarg)
 				ret = -API_ERR_BAD_ADDR;
 				break;
 			}
-			memcpy(peers.peers, list, (u64)copy * sizeof(u64));
+			if (copyout(list, peers.peers,
+			    (u64)copy * sizeof(u64)) != 0) {
+				ret = -API_ERR_BAD_ADDR;
+				break;
+			}
 		}
-		memcpy(uarg, &peers, sizeof(peers));
+		if (copyout(&peers, uarg, sizeof(peers)) != 0) {
+			ret = -API_ERR_BAD_ADDR;
+			break;
+		}
 		ret = 0;
 		break;
 	}

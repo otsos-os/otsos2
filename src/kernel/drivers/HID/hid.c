@@ -1,5 +1,6 @@
 /* !DEFINES!
 
+$define %func hid_interface_release as function with args hid_interface_t *
 $define %func hid_interface_get as function with args device_t
 $define %func hid_set_boot_protocol as function with args hid_interface_t *
 $define %func hid_interrupt_submit as function with args hid_interface_t *, void *, u32, callback, void *
@@ -7,7 +8,8 @@ $define %func hid_interrupt_submit as function with args hid_interface_t *, void
 */
 /* !SPACE!
 
-$space %export hid_interface_get, hid_set_boot_protocol, hid_interrupt_submit
+$space %export hid_interface_get, hid_interface_release
+$space %export hid_set_boot_protocol, hid_interrupt_submit
 
 */
 #include <kernel/drivers/HID/hid.h>
@@ -35,6 +37,22 @@ hid_interface_get(device_t dev)
 	hid->usb = usb;
 	return (hid);
 }
+int
+hid_interface_release(hid_interface_t *hid)
+{
+	int error;
+
+	if (hid == NULL) {
+		return (0);
+	}
+	error = usb_cancel(hid->usb->device, hid->interrupt_in);
+	if (error != 0) {
+		return (error);
+	}
+	kmem_free(hid);
+	return (0);
+}
+
 int
 hid_set_boot_protocol(hid_interface_t *hid)
 {

@@ -69,6 +69,7 @@ $define %func virtio_dma_tags_destroy as procedure with args virtio_hw_t *hw
 $define %func virtio_dma_tags_create as function with args virtio_hw_t *hw
 $define %func virtio_hw_init as function with args virtio_hw_t *hw, pci_device_t
 	*dev
+$define %func virtio_hw_quiesce as procedure with args virtio_hw_t *hw
 $define %func virtio_hw_shutdown as procedure with args virtio_hw_t *hw
 $define %func virtio_hw_set_status as procedure with args virtio_hw_t *hw, u8
 	status
@@ -143,7 +144,7 @@ $space %internal legacy_init
 $space %export virtio_dma_tags_destroy
 $space %internal virtio_dma_tags_create
 $space %export virtio_hw_init
-$space %export virtio_hw_shutdown
+$space %export virtio_hw_shutdown, virtio_hw_quiesce
 $space %export virtio_hw_set_status
 $space %export virtio_hw_get_status
 $space %export virtio_hw_get_features
@@ -173,6 +174,7 @@ $space %export virtio_hw_read_gpu_config
 #include <kernel/drivers/virtio/virtio_hw.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/pci/utils/bar.h>
+#include <kernel/panic.h>
 #include <kernel/pci/utils/io.h>
 #include <kernel/mm/vm/pmap.h>
 #include <mlibc/stdio.h>
@@ -641,13 +643,35 @@ virtio_hw_init(virtio_hw_t *hw, pci_device_t *dev)
 }
 
 void
-virtio_hw_shutdown(virtio_hw_t *hw)
+virtio_hw_quiesce(virtio_hw_t *hw)
 {
-	if (!hw || (hw->common_base == 0 && hw->legacy_io_base == 0)) {
+	u32 attempt;
+
+	if (hw == NULL) {
 		return;
 	}
-	virtio_hw_set_status(hw, VIRTIO_STATUS_RESET);
 	hw->ready = 0;
+	if (hw->common_base != 0 || hw->legacy_io_base != 0) {
+		virtio_hw_set_status(hw, VIRTIO_STATUS_RESET);
+		for (attempt = 0; attempt < 200000; attempt++) {
+			if (virtio_hw_get_status(hw) == VIRTIO_STATUS_RESET) {
+				break;
+			}
+			__asm__ volatile("pause" ::: "memory");
+		}
+	}
+	if (hw->pci_dev != NULL && pci_dma_quiesce(hw->pci_dev) != 0) {
+		panic("VirtIO: cannot fence DMA before releasing backing");
+	}
+}
+
+void
+virtio_hw_shutdown(virtio_hw_t *hw)
+{
+	if (hw == NULL) {
+		return;
+	}
+	virtio_hw_quiesce(hw);
 	virtio_dma_tags_destroy(hw);
 }
 

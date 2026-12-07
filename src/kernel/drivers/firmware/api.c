@@ -97,10 +97,7 @@ fw_copyout(void *dst, const void *src, u32 len)
 		return (-1);
 	}
 	if (process_current() != NULL) {
-		if (!is_user_address(dst, (size_t)len) ||
-		    !user_range_fault_in(dst, (size_t)len, 1)) {
-			return (-1);
-		}
+		return (copyout(src, dst, (size_t)len));
 	}
 	memcpy(dst, src, (unsigned long)len);
 	return (0);

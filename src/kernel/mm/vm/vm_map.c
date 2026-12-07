@@ -53,6 +53,9 @@ $define %func vm_map_find_free as function with args vm_map_t *, u64
 $define %func vm_map_range_free as function with args vm_map_t *, u64,
 	u64, vm_map_entry_t *
 $define %func vm_map_clip_range as function with args vm_map_t *, u64, u64
+$define %func vm_map_adopt as function with args vm_map_t *, u64, u64, u32
+$define %func vm_map_adopt_locked as function with args vm_map_t *, u64,
+	u64, u32
 $define %func vm_map_protect as function with args vm_map_t *, u64, u64, u32
 $define %func vm_map_insert as function with args vm_map_t *, u64, u64,
 	u32, u32, u32, vm_object_t *, u64
@@ -73,6 +76,8 @@ $define %func vm_map_unmap_page as procedure with args vm_map_entry_t *,
 $define %func vm_map_unmap_pages as procedure with args vm_map_t *, u64, u64
 $define %func vm_map_fork as function with args vm_map_t *, vm_map_t *
 $define %func vm_map_fault as function with args vm_map_t *, u64, u64
+$define %func vm_cow_fault_locked as function with args u64, u64
+$define %func vm_cow_fault_in as function with args vm_map_t *, u64, u64
 $define %func vm_cow_fault as function with args u64, u64
 
 */
@@ -94,14 +99,16 @@ $space %export vm_map_module_init, vm_map_init, vm_map_create, vm_map_destroy
 $space %export vm_map_first, vm_map_next, vm_map_entry_count
 $space %export vm_map_hint_get, vm_map_hint_set
 $space %export vm_map_find_free, vm_map_range_free, vm_map_clip_range
-$space %export vm_map_protect
+$space %internal vm_map_adopt_locked
+$space %export vm_map_adopt, vm_map_protect
 $space %export vm_map_insert, vm_map_create_user_stack
 $space %export vm_map_remove, vm_map_remove_range
 $space %export vm_map_relocate, vm_map_lookup, vm_map_free_all
 $space %export vm_map_reference_object
 $space %export vm_map_unmap_pages
 $space %export vm_map_free_all_in
-$space %export vm_map_fork, vm_map_fault, vm_cow_fault
+$space %internal vm_cow_fault_locked
+$space %export vm_map_fork, vm_map_fault, vm_cow_fault, vm_cow_fault_in
 
 */
 
@@ -140,6 +147,7 @@ $space %export vm_map_fork, vm_map_fault, vm_cow_fault
 #include <mm/vm/vm_object.h>
 #include <mm/vm/vm_page.h>
 #include <kernel/smp/pcpu.h>
+#include <kernel/process.h>
 #include <mlibc/mlibc.h>
 #include <mlibc/stdio.h>
 
@@ -945,12 +953,70 @@ vm_map_clip_range(vm_map_t *map, u64 start, u64 end)
 	return (result);
 }
 
+static int
+vm_map_adopt_locked(vm_map_t *map, u64 start, u64 end, u32 prot)
+{
+	tlb_batch_t batch;
+	vm_object_t *object;
+	u64 va, phys, flags;
+	int result;
+
+	object = vm_object_create(VM_OBJ_ANON, end - start, NULL);
+	if (object == NULL) {
+		return (-1);
+	}
+	result = -1;
+	for (va = start; va < end; va += VM_MAP_PAGE_SIZE) {
+		phys = pmap_extract(va);
+		flags = pmap_extract_flags(va);
+		if (phys == 0 || (flags & PTE_USER) == 0) {
+			goto out;
+		}
+		/* The raw PTE retains its original reference until unmap. */
+		vm_page_ref_phys(phys);
+		if (vm_object_set_page(object,
+		    (va - start) / VM_MAP_PAGE_SIZE, phys) != 0) {
+			vm_page_free_phys(phys);
+			goto out;
+		}
+	}
+	result = vm_map_insert_locked(map, start, end, prot,
+	    API_MAP_PRIVATE | API_MAP_ANON, 0, object, 0);
+	if (result == 0) {
+		tlb_batch_init(&batch, pmap_get_cr3());
+		for (va = start; va < end; va += VM_MAP_PAGE_SIZE) {
+			pmap_enter_batch(&batch, va, pmap_extract(va),
+			    pmap_extract_flags(va) | PTE_PMAP_REF);
+		}
+		tlb_batch_flush(&batch);
+	}
+out:
+	vm_object_unref(object);
+	return (result);
+}
+
+int
+vm_map_adopt(vm_map_t *map, u64 start, u64 end, u32 prot)
+{
+	int result;
+
+	if (map == NULL || end <= start ||
+	    ((start | end) & (VM_MAP_PAGE_SIZE - 1)) != 0) {
+		return (-1);
+	}
+	spin_lock(&map->spin);
+	result = vm_map_adopt_locked(map, start, end, prot);
+	spin_unlock(&map->spin);
+	return (result);
+}
+
 int
 vm_map_protect(vm_map_t *map, u64 start, u64 end, u32 prot)
 {
+	vm_unmap_batch_t unmap;
 	tlb_batch_t	batch;
 	vm_map_entry_t	*entry;
-	u64		va, phys, flags, index;
+	u64		va, phys, flags, index, run, next_flags;
 	u64		pflags;
 	int		cow;
 
@@ -973,16 +1039,44 @@ vm_map_protect(vm_map_t *map, u64 start, u64 end, u32 prot)
 			return (-1);
 		}
 	}
+	/* Raw ELF pages need backing before revoking translations. */
+	for (va = start; va < end;) {
+		entry = vm_map_lookup_locked(map, va);
+		if (entry != NULL) {
+			va = entry->end < end ? entry->end : end;
+			continue;
+		}
+		run = va;
+		flags = pmap_extract_flags(va);
+		do {
+			va += VM_MAP_PAGE_SIZE;
+			next_flags = pmap_extract_flags(va);
+		} while (va < end && vm_map_lookup_locked(map, va) == NULL &&
+		    (next_flags & (PTE_RW | PTE_NX)) ==
+		    (flags & (PTE_RW | PTE_NX)));
+		if (vm_map_adopt_locked(map, run, va, API_MAP_READ |
+		    ((flags & PTE_RW) != 0 ? API_MAP_WRITE : 0) |
+		    ((flags & PTE_NX) == 0 ? API_MAP_EXEC : 0)) != 0) {
+			spin_unlock(&map->spin);
+			return (-1);
+		}
+	}
 	if (vm_map_clip_locked(map, start) != 0 ||
 	    vm_map_clip_locked(map, end) != 0) {
 		spin_unlock(&map->spin);
 		return (-1);
 	}
 	tlb_batch_init(&batch, pmap_get_cr3());
+	tlb_batch_init(&unmap.tlb, pmap_get_cr3());
+	unmap.count = 0;
 	for (va = start; va < end; va += VM_MAP_PAGE_SIZE) {
 		entry = vm_map_lookup_locked(map, va);
 		if (entry != NULL) {
 			entry->prot = prot;
+		}
+		if (prot == 0) {
+			vm_map_unmap_page(entry, va, &unmap);
+			continue;
 		}
 		phys = pmap_extract(va);
 		if (phys == 0) {
@@ -1007,6 +1101,7 @@ vm_map_protect(vm_map_t *map, u64 start, u64 end, u32 prot)
 		pmap_enter_batch(&batch, va, phys, flags);
 	}
 	tlb_batch_flush(&batch);
+	vm_map_unmap_flush(&unmap);
 	spin_unlock(&map->spin);
 	return (0);
 }
@@ -1195,7 +1290,7 @@ vm_map_reference_object(vm_map_t *map, u64 addr, u64 length,
 	entry = vm_map_lookup_locked(map, addr);
 	if (entry != NULL && length <= entry->end - addr &&
 	    entry->object != NULL) {
-		delta = addr - entry->start;
+		delta = entry->object_base + addr - entry->start;
 		if (entry->object_offset <= UINT64_MAX - delta) {
 			*offset = entry->object_offset + delta;
 			*flags = entry->flags;
@@ -1365,7 +1460,7 @@ vm_map_fault(vm_map_t *map, u64 addr, u64 err_code)
 
 	spin_lock(&map->spin);
 	entry = vm_map_lookup_locked(map, addr);
-	if (entry == NULL || entry->object == NULL ||
+	if (entry == NULL || entry->object == NULL || entry->prot == 0 ||
 	    ((err_code & 0x2) != 0 && (entry->prot & API_MAP_WRITE) == 0) ||
 	    ((err_code & 0x10) != 0 && (entry->prot & API_MAP_EXEC) == 0)) {
 		spin_unlock(&map->spin);
@@ -1415,9 +1510,13 @@ vm_map_fault(vm_map_t *map, u64 addr, u64 err_code)
 			    VM_MAP_PAGE_SIZE);
 			if (vm_object_set_page(object, index, new_phys) != 0) {
 				vm_page_free_phys(new_phys);
-				goto out;
+				phys = vm_object_page(object, index);
+				if (phys == 0) {
+					goto out;
+				}
+			} else {
+				phys = new_phys;
 			}
-			phys = new_phys;
 		} else if ((prot & API_MAP_WRITE) != 0) {
 			new_flags = (new_flags & ~(u64)PTE_RW) | PTE_COW;
 		}
@@ -1429,6 +1528,17 @@ vm_map_fault(vm_map_t *map, u64 addr, u64 err_code)
 	    entry->flags == map_flags &&
 	    entry->object_base == object_base &&
 	    entry->object_offset == object_offset) {
+		/* A competing write fault may have installed the private page
+		 * while this read fault fetched its shadow. Never remap stale
+		 * shadow data over that winner. */
+		if (object->shadow != NULL &&
+		    (map_flags & (API_MAP_SHARED | API_MAP_GEM)) == 0) {
+			new_phys = vm_object_page(object, index);
+			if (new_phys != 0) {
+				phys = new_phys;
+				new_flags = page_flags_for_prot(prot);
+			}
+		}
 		old_phys = pmap_extract(page_va);
 		old_flags = pmap_extract_flags(page_va);
 		pmap_enter(page_va, phys, new_flags);
@@ -1447,8 +1557,8 @@ out:
 }
 
 
-int
-vm_cow_fault(u64 addr, u64 err_code)
+static int
+vm_cow_fault_locked(u64 addr, u64 err_code)
 {
 	vm_page_t	*page;
 	u64	page_va;
@@ -1494,4 +1604,30 @@ vm_cow_fault(u64 addr, u64 err_code)
 		pmap_enter(page_va, phys, new_flags);
 	}
 	return (0);
+}
+
+int
+vm_cow_fault_in(vm_map_t *map, u64 addr, u64 err_code)
+{
+	int result;
+
+	if (map == NULL) {
+		return (-1);
+	}
+	spin_lock(&map->spin);
+	/* Object-backed VMAs handle their COW and protections in map_fault. */
+	result = vm_map_lookup_locked(map, addr) == NULL ?
+	    vm_cow_fault_locked(addr, err_code) : -1;
+	spin_unlock(&map->spin);
+	return (result);
+}
+
+int
+vm_cow_fault(u64 addr, u64 err_code)
+{
+	process_t *proc;
+
+	proc = process_current();
+	return (vm_cow_fault_in(proc != NULL ? &proc->vm_map : NULL,
+	    addr, err_code));
 }

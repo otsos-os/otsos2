@@ -497,13 +497,16 @@ vm_object_set_page(vm_object_t *obj, u64 index, u64 phys)
 u64
 vm_object_get_page(vm_object_t *obj, u64 index, u64 file_offset)
 {
-	vm_object_t	*pager_obj;
+	vm_object_t	*pager_obj, *storage_obj;
 	vm_page_t	*page;
 	u64		 phys;
 	u64		 ra_phys, ra_off;
 	u64		 ra_end;
 	u64		 i;
 
+	if (obj == NULL || index >= obj->page_count) {
+		return (0);
+	}
 	phys = vm_object_find_page(obj, index);
 	if (phys != 0) {
 		return (phys);
@@ -521,10 +524,13 @@ vm_object_get_page(vm_object_t *obj, u64 index, u64 file_offset)
 	if (pager_obj->type == VM_OBJ_GEM || pager_obj->type == VM_OBJ_DEVICE) {
 		return (phys);
 	}
+	/* Growth belongs to this mapping, never to a fork's shared backing. */
+	storage_obj = index < pager_obj->page_count ? pager_obj : obj;
 	page = vm_page_lookup_phys(phys);
-	if (page == NULL || vm_object_set_page(pager_obj, index, phys) != 0) {
+	if (page == NULL || vm_object_set_page(storage_obj, index, phys) != 0) {
 		vm_page_free_phys(phys);
-		return (0);
+		/* Another fault may have populated this page while I/O slept. */
+		return (vm_object_page(storage_obj, index));
 	}
 
 	if (pager_obj->type == VM_OBJ_FILE) {
@@ -533,6 +539,9 @@ vm_object_get_page(vm_object_t *obj, u64 index, u64 file_offset)
 			ra_end = pager_obj->page_count;
 		}
 		for (i = index + 1; i < ra_end; i++) {
+			if (vm_object_page(pager_obj, i) != 0) {
+				continue;
+			}
 			ra_off =
 				file_offset + (i - index) * VM_OBJECT_PAGE_SIZE;
 			ra_phys = 0;

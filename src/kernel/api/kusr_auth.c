@@ -67,41 +67,19 @@ api_kusr_auth(const char *password)
 	u8		salt[KUSR_AUTH_SALT_LEN];
 	process_t	*proc;
 	u32		iterations, salt_decoded, hash_decoded;
-	int		configured, pass_len, max_pass;
+	int		configured, pass_len;
 	int		ret, match;
 
 	proc = process_current();
 	if (!proc) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	if (!is_user_address(password, 1)) {
+	memset(kpass, 0, sizeof(kpass));
+	if (copyinstr(password, kpass, sizeof(kpass)) != 0) {
+		crypto_secure_wipe(kpass, sizeof(kpass));
 		return (-API_ERR_BAD_ADDR);
 	}
-
-	memset(kpass, 0, sizeof(kpass));
-	max_pass = (int)sizeof(kpass) - 1;
-	pass_len = 0;
-	while (pass_len < max_pass) {
-		if (!is_user_address(password + pass_len, 1)) {
-			crypto_secure_wipe(kpass, sizeof(kpass));
-			return (-API_ERR_BAD_ADDR);
-		}
-		if (password[pass_len] == '\0') {
-			break;
-		}
-		kpass[pass_len] = password[pass_len];
-		pass_len++;
-	}
-	if (pass_len == max_pass) {
-		if (!is_user_address(password + pass_len, 1)) {
-			crypto_secure_wipe(kpass, sizeof(kpass));
-			return (-API_ERR_BAD_ADDR);
-		}
-		if (password[pass_len] != '\0') {
-			crypto_secure_wipe(kpass, sizeof(kpass));
-			return (-API_ERR_TOO_BIG);
-		}
-	}
+	pass_len = (int)strlen(kpass);
 
 	configured = 0;
 	ret = cm_get_bool(0, KUSR_AUTH_REG_HIVE, KUSR_AUTH_REG_KEY,

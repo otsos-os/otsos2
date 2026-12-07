@@ -102,7 +102,6 @@ $space %export ipc_timer_tick
 #define	IPC_MAX_PAYLOAD		1024
 #define	IPC_MAX_HANDLES		8
 #define	IPC_MAX_WAITERS	64
-#define	IPC_CANCEL_SLOTS	16
 #define	IPC_ENDPOINT_SERVER	1
 #define	IPC_ENDPOINT_CLIENT	2
 #define	IPC_MSG_REQUEST		0x00000001
@@ -187,6 +186,7 @@ typedef struct ipc_message {
 } ipc_message_t;
 
 struct ipc_service;
+struct ipc_call_state;
 struct knote;
 
 typedef struct ipc_endpoint {
@@ -200,8 +200,8 @@ typedef struct ipc_endpoint {
 	u32			flags;
 	u64			peer_id;
 	u64			next_id;
-	u64			canceled[IPC_CANCEL_SLOTS];
-	u32			cancel_pos;
+	u64			next_call_id;
+	struct ipc_call_state	*calls;
 	u32			peer_generation;
 	struct ipc_service	*service;
 	struct knote		*watchers;

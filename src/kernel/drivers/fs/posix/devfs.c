@@ -52,6 +52,10 @@ $define %func devfs_mount_identify as procedure with args driver_t *driver,
 	device_t parent
 $define %func devfs_mount_attach as function with args device_t dev
 
+$define %func devfs_directory_release as procedure with args vnode_t *
+$define %func devfs_directory_open as function with args const char *
+$define %func devfs_register_directory as function with args const char *
+
 */
 
 /* !SPACE!
@@ -83,6 +87,10 @@ $space %internal devfs_builtin_identify
 $space %internal devfs_builtin_attach
 $space %internal devfs_mount_identify
 $space %internal devfs_mount_attach
+
+$space %internal devfs_directory_release
+$space %internal devfs_directory_open
+$space %export devfs_register_directory
 
 */
 
@@ -448,6 +456,59 @@ devfs_init(void)
 	drivers_log("[DEVFS] registry initialized\n");
 }
 
+static void
+devfs_directory_release(vnode_t *vnode)
+{
+	kmem_free(vnode->data);
+}
+
+static vnode_t *
+devfs_directory_open(const char *prefix)
+{
+	vnode_t *vnode;
+	char *path;
+	size_t length;
+
+	length = strlen(prefix) + 1;
+	path = kmem_alloc(length);
+	if (path == NULL) {
+		return (NULL);
+	}
+	memcpy(path, prefix, length);
+	vnode = vnode_alloc(VDIR, length == 1 ? "dev" : prefix);
+	if (vnode == NULL) {
+		kmem_free(path);
+		return (NULL);
+	}
+	vnode->data = path;
+	vnode->mode = POSIX_S_IFDIR | 0555;
+	vnode->readdir_fn = devfs_root_readdir;
+	vnode->listdir_fn = devfs_root_listdir;
+	vnode->release_fn = devfs_directory_release;
+	return (vnode);
+}
+
+int
+devfs_register_directory(const char *name)
+{
+	devfs_node_t *node;
+	int error;
+
+	if (name == NULL) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	node = kmem_calloc(1, sizeof(*node));
+	if (node == NULL) {
+		return (-API_ERR_NO_MEMORY);
+	}
+	node->type = VDIR;
+	error = devfs_insert(node, name);
+	if (error != 0) {
+		kmem_free(node);
+	}
+	return (error);
+}
+
 vnode_t *
 devfs_lookup(const char *path)
 {
@@ -457,12 +518,7 @@ devfs_lookup(const char *path)
 
 	name = devfs_strip_prefix(path);
 	if (name[0] == '\0') {
-		vnode = vnode_alloc(VDIR, "dev");
-		if (vnode != NULL) {
-			vnode->readdir_fn = devfs_root_readdir;
-			vnode->listdir_fn = devfs_root_listdir;
-		}
-		return (vnode);
+		return (devfs_directory_open(""));
 	}
 	spin_lock(&devfs_lock);
 	node = devfs_find(name);
@@ -476,6 +532,11 @@ devfs_lookup(const char *path)
 	/* Constructor and allocation run after dropping
 	 * the registry interlock.
 	 */
+	if (node->type == VDIR) {
+		vnode = devfs_directory_open(node->name);
+		devfs_node_release(node);
+		return (vnode);
+	}
 	if (node->open_fn != NULL) {
 		vnode = node->open_fn(node->data);
 	} else {
@@ -500,60 +561,67 @@ devfs_lookup(const char *path)
 }
 
 int
-devfs_root_readdir(vnode_t *vnode, u32 index, char *name, int *type)
+devfs_root_readdir(vnode_t *vn, u32 index, char *name, int *type)
 {
-	devfs_node_t *node;
-	u32 current, target;
+	vfs_dirent_t entry;
+	u32 count;
+	int error;
 
-	(void)vnode;
-	spin_lock(&devfs_lock);
-	if (index >= (u32)devfs_count) {
-		spin_unlock(&devfs_lock);
+	error = devfs_root_listdir(vn, index, &entry, 1, &count);
+	if (error != 0) {
+		return (error);
+	}
+	if (count == 0) {
 		return (0);
 	}
-	target = (u32)devfs_count - index - 1;
-	current = 0;
-	for (node = devfs_list; node != NULL; node = node->next) {
-		if (current++ == target) {
-			memcpy(name, node->name, sizeof(node->name));
-			if (type != NULL) {
-				*type = node->type;
-			}
-			spin_unlock(&devfs_lock);
-			return (1);
-		}
+	strncpy(name, entry.name, VFS_NAME_MAX - 1);
+	name[VFS_NAME_MAX - 1] = '\0';
+	if (type != NULL) {
+		*type = entry.type;
 	}
-	spin_unlock(&devfs_lock);
-	return (0);
+	return (1);
 }
 
 int
-devfs_root_listdir(vnode_t *vnode, u32 start, vfs_dirent_t *entries,
-	u32 maximum, u32 *count)
+devfs_root_listdir(vnode_t *vn, u32 start, vfs_dirent_t *entries,
+    u32 max_entries, u32 *count)
 {
-	devfs_node_t *node;
-	u32 position, slot, copied;
+	devfs_node_t *cur;
+	const char *prefix, *name, *component;
+	size_t length;
+	u32 i, n;
 
-	(void)vnode;
 	if (entries == NULL || count == NULL) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	copied = 0;
+	prefix = vn != NULL && vn->data != NULL ? vn->data : "";
+	length = strlen(prefix);
+	i = n = 0;
 	spin_lock(&devfs_lock);
-	position = (u32)devfs_count;
-	for (node = devfs_list; node != NULL; node = node->next) {
-		position--;
-		if (position < start || position - start >= maximum) {
+	for (cur = devfs_list; cur != NULL && n < max_entries; cur = cur->next) {
+		name = cur->name;
+		if (length != 0) {
+			if (strncmp(name, prefix, length) != 0 || name[length] != '/') {
+				continue;
+			}
+			name += length + 1;
+		}
+		for (component = name; *component != '\0' && *component != '/';
+		    component++) {
+		}
+		if (*name == '\0' || *component == '/') {
 			continue;
 		}
-		slot = position - start;
-		memset(&entries[slot], 0, sizeof(entries[slot]));
-		memcpy(entries[slot].name, node->name, sizeof(node->name));
-		entries[slot].type = node->type;
-		copied++;
+		if (i++ < start) {
+			continue;
+		}
+		memset(&entries[n], 0, sizeof(entries[n]));
+		strncpy(entries[n].name, name, VFS_NAME_MAX - 1);
+		entries[n].type = cur->type;
+		n++;
 	}
 	spin_unlock(&devfs_lock);
-	*count = copied;
+	*count = n;
 	return (0);
 }
 

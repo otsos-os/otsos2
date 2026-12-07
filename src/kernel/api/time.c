@@ -38,17 +38,20 @@ bintime_to_nsec_frac(u64 frac)
 }
 
 int
-api_timeinfo(struct api_timeinfo *buf)
+api_timeinfo(struct api_timeinfo *user)
 {
+	struct api_timeinfo info, *buf;
 	struct bintime	bt;
 	struct bintime	bu;
 	struct timecounter *tc;
 
-	if (buf == NULL) {
+	buf = &info;
+	memset(buf, 0, sizeof(*buf));
+	if (user == NULL) {
 		return (-API_ERR_BAD_ADDR);
 	}
 
-	if (!is_user_address(buf, sizeof(struct api_timeinfo))) {
+	if (!is_user_address(user, sizeof(struct api_timeinfo))) {
 		return (-API_ERR_BAD_ADDR);
 	}
 
@@ -79,7 +82,8 @@ api_timeinfo(struct api_timeinfo *buf)
 		buf->clocksource[0] = '\0';
 	}
 
-	return (0);
+	return (copyout(buf, user, sizeof(*buf)) == 0 ?
+	    0 : -API_ERR_BAD_ADDR);
 }
 
 int

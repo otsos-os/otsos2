@@ -68,6 +68,12 @@ filt_entity_attach(knote_t *kn)
 	if (entity_handle_lookup(proc, (int)kn->ident, &id, &access) != 0) {
 		return (-API_ERR_BAD_HANDLE);
 	}
+	if ((access & ENTITY_ACCESS_READ) == 0) {
+		return (-API_ERR_ACCESS);
+	}
+	/* Observe an identity without retaining it or scanning handle tables. */
+	kn->fpriv = id;
+	kn->fflags = 0;
 	return (0);
 }
 
@@ -81,7 +87,7 @@ static int
 filt_entity_event(knote_t *kn, u32 nevents)
 {
 	(void)nevents;
-	return (1);
+	return (kn->fflags != 0);
 }
 
 static void

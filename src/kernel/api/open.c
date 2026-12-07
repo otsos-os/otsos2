@@ -62,7 +62,6 @@ static char *
 copy_user_path(const char *path)
 {
 	char *buf;
-	size_t length;
 
 	if (path == NULL) {
 		return (NULL);
@@ -71,15 +70,8 @@ copy_user_path(const char *path)
 	if (buf == NULL) {
 		return (NULL);
 	}
-	for (length = 0; length < API_FS_PATH_MAX; length++) {
-		if ((length == 0 || ((u64)(path + length) & 4095) == 0) &&
-		    !user_range_fault_in(path + length, 1, 0)) {
-			break;
-		}
-		buf[length] = path[length];
-		if (buf[length] == '\0') {
-			return (buf);
-		}
+	if (copyinstr(path, buf, API_FS_PATH_MAX) == 0) {
+		return (buf);
 	}
 	kmem_free(buf);
 	return (NULL);
@@ -160,6 +152,14 @@ api_data_open(const char *path, int flags)
 		vnode_release(vn);
 		kmem_free(kpath);
 		return (-API_ERR_IS_DIR);
+	}
+	ret = vnode_access(vn,
+	    ((flags & API_OPEN_READ) != 0 ? 4 : 0) |
+	    ((flags & API_OPEN_WRITE) != 0 ? 2 : 0));
+	if (ret != 0) {
+		vnode_release(vn);
+		kmem_free(kpath);
+		return (ret);
 	}
 	if ((flags & (API_OPEN_WRITE | API_OPEN_TRUNC)) != 0) {
 		ret = vnode_check_write(vn);

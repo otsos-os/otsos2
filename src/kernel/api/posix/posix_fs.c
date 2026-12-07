@@ -37,28 +37,20 @@
 char *
 posix_copy_user_string(const char *user, int capacity)
 {
-	char	*buffer;
-	int	length;
+	char *buffer;
 
-	if (user == NULL || capacity <= 0) {
+	if (capacity <= 0) {
 		return (NULL);
 	}
 	buffer = kmem_alloc((size_t)capacity);
-	if (buffer == NULL) {
+	if (buffer != NULL &&
+	    copyinstr(user, buffer, (size_t)capacity) != 0) {
+		kmem_free(buffer);
 		return (NULL);
 	}
-	for (length = 0; length < capacity; length++) {
-		if (!user_range_fault_in(user + length, 1, 0)) {
-			break;
-		}
-		buffer[length] = user[length];
-		if (buffer[length] == '\0') {
-			return (buffer);
-		}
-	}
-	kmem_free(buffer);
-	return (NULL);
+	return (buffer);
 }
+
 
 static s64
 posix_api_ret(int ret)
@@ -142,10 +134,9 @@ posix_copy_fsinfo(vnode_t *vn, u64 buf_u)
 	output.namelen = info.name_max;
 	output.frsize = info.block_size;
 	output.flags = (info.flags & 0xffffffffULL) | 0x20;
-	if (!user_range_fault_in((void *)buf_u, sizeof(output), 1)) {
+	if (copyout(&output, (void *)buf_u, sizeof(output)) != 0) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy((void *)buf_u, &output, sizeof(output));
 	return (0);
 }
 
@@ -367,8 +358,9 @@ posix_getcwd(u64 buf_u, u64 size_u, u64 a3, u64 a4, u64 a5, u64 a6,
 		return (-POSIX_ERANGE);
 	}
 
-	memcpy(buf, path, path_len);
-	buf[path_len] = '\0';
+	if (copyout(path, buf, path_len + 1) != 0) {
+		return (-POSIX_EFAULT);
+	}
 
 	return ((s64)(path_len + 1));
 }
@@ -520,7 +512,10 @@ posix_readlink(u64 path_u, u64 buf_u, u64 bufsize, u64 a4, u64 a5,
 		return (posix_api_ret(ret));
 	}
 
-	memcpy((void *)buf_u, kbuf, ret);
+	if (copyout(kbuf, (void *)buf_u, ret) != 0) {
+		kmem_free(kbuf);
+		return (-POSIX_EFAULT);
+	}
 	kmem_free(kbuf);
 	return ((s64)ret);
 }

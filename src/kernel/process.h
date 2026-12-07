@@ -203,6 +203,9 @@ int
 process_kill(u32 pid);
 int
 process_send_signal(u32 pid, int sig);
+/* Send a signal on behalf of the current user after checking credentials. */
+int
+process_signal_user(u32 pid, int sig);
 int
 process_entity_attach(process_t *proc);
 entity_id_t
@@ -254,7 +257,7 @@ proc_wakeup_one(void *channel);
 static inline int
 proc_has_privilege(const process_t *proc)
 {
-	return (proc != NULL && proc->kusr_auth);
+	return (proc != NULL && (proc->kusr_auth || proc->euid == 0));
 }
 
 /* Global process data */

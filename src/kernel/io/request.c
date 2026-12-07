@@ -2,6 +2,7 @@
 
 $define %func io_request_begin as function with args io_request_t *request
 $define %func io_request_end as procedure with args io_request_t *request
+$define %func io_legacy_sleep as function with args void *channel
 $define %func io_process_active as function with args const struct process *proc
 $define %func io_request_clone as procedure with args io_request_t *dst, const
 	io_request_t *src
@@ -18,7 +19,7 @@ $define %func io_execution_leave as procedure with args struct io_execution *
 
 $space %export io_request_begin
 $space %export io_request_end
-$space %export io_process_active
+$space %export io_process_active, io_legacy_sleep
 $space %export io_request_clone
 $space %export io_closed_notify
 $space %export io_thread_defer_retirement
@@ -131,6 +132,22 @@ io_request_end(io_request_t *request)
 	if (owner != 0) {
 		entity_release(owner);
 	}
+}
+
+int
+io_legacy_sleep(void *channel)
+{
+	io_request_t *request;
+	thread_t *thread;
+
+	thread = thread_current();
+	request = thread != NULL ? thread->io_requests : NULL;
+	if (request == NULL) {
+		proc_sleep(channel);
+		return (0);
+	}
+	event_lock();
+	return (io_request_sleep(request, channel, NULL));
 }
 
 int

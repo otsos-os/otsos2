@@ -14,6 +14,8 @@ $define %func usb_keyboard_handler as procedure with args void
 $define %func usb_keyboard_getchar as function with args void
 $define %func usb_keyboard_attach as function with args device_t dev
 
+$define %func usb_keyboard_detach as function with args device_t
+
 */
 /* !SPACE!
 
@@ -24,6 +26,8 @@ $space %internal usb_keyboard_probe
 $space %internal usb_keyboard_handler
 $space %internal usb_keyboard_getchar
 $space %internal usb_keyboard_attach
+
+$space %internal usb_keyboard_detach
 
 */
 
@@ -61,7 +65,8 @@ $space %internal usb_keyboard_attach
 #include <kernel/drivers/keyboard/keymap.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/mm/kmem.h>
-typedef struct {
+typedef struct usb_keyboard {
+	struct usb_keyboard *next;
 	hid_interface_t	*hid;
 	u8		previous[8], buffer[64];
 	char		cbuffer[64];
@@ -184,27 +189,72 @@ static keyboard_driver_t usb_keyboard_kbd_driver = {
 static int
 usb_keyboard_attach(device_t dev)
 {
-	usb_keyboard_t	*keyboard;
-	hid_interface_t	*hid;
+	usb_keyboard_t *keyboard;
+	hid_interface_t *hid;
 
 	hid = hid_interface_get(dev);
-	if (hid == NULL || hid_set_boot_protocol(hid)) {
+	if (hid == NULL) {
+		return (-1);
+	}
+	if (hid_set_boot_protocol(hid) != 0) {
+		kmem_free(hid);
 		return (-1);
 	}
 	keyboard = kmem_calloc(1, sizeof(*keyboard));
 	if (keyboard == NULL) {
+		kmem_free(hid);
 		return (-1);
 	}
 	keyboard->hid = hid;
 	if (keyboard_register_driver(&usb_keyboard_kbd_driver) != 0) {
 		kmem_free(keyboard);
+		kmem_free(hid);
 		return (-1);
 	}
+	if (hid_interrupt_submit(hid, keyboard->buffer, 8,
+	    usb_keyboard_complete, keyboard) != 0) {
+		if (usb_keyboard_state == NULL) {
+			(void)keyboard_unregister_driver(&usb_keyboard_kbd_driver);
+		}
+		kmem_free(keyboard);
+		kmem_free(hid);
+		return (-1);
+	}
+	keyboard->next = usb_keyboard_state;
 	usb_keyboard_state = keyboard;
 	device_set_softc(dev, keyboard);
-	return (hid_interrupt_submit(hid, keyboard->buffer, 8,
-	    usb_keyboard_complete, keyboard));
+	return (0);
 }
+
+static int
+usb_keyboard_detach(device_t dev)
+{
+	usb_keyboard_t *keyboard, **link;
+	int error;
+
+	keyboard = device_get_softc(dev);
+	if (keyboard == NULL) {
+		return (0);
+	}
+	error = hid_interface_release(keyboard->hid);
+	if (error != 0) {
+		return (error);
+	}
+	link = &usb_keyboard_state;
+	while (*link != NULL && *link != keyboard) {
+		link = &(*link)->next;
+	}
+	if (*link != NULL) {
+		*link = keyboard->next;
+	}
+	if (usb_keyboard_state == NULL) {
+		(void)keyboard_unregister_driver(&usb_keyboard_kbd_driver);
+	}
+	device_set_softc(dev, NULL);
+	kmem_free(keyboard);
+	return (0);
+}
+
 static devclass_t usb_keyboard_devclass = {
 	.name		= "usb_keyboard",
 	.maxunit	= USB_MAX_DEVICES,
@@ -213,6 +263,7 @@ static driver_t usb_keyboard_driver = {
 	.name		= "usb_keyboard",
 	.probe		= usb_keyboard_probe,
 	.attach		= usb_keyboard_attach,
+	.detach		= usb_keyboard_detach,
 };
 DRIVER_MODULE(usb_keyboard, usb, usb_keyboard_driver, usb_keyboard_devclass,
     NEWBUS_PASS_LATE, NEWBUS_ORDER_MIDDLE);

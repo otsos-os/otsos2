@@ -31,6 +31,12 @@ SECTIONS
         *(.rodata)
         *(.rodata.*)
     }
+    .user_fixup : AT(ADDR(.user_fixup) - KERNEL_VMA) {
+        . = ALIGN(8);
+        __start_user_fixup = .;
+        KEEP(*(.user_fixup))
+        __stop_user_fixup = .;
+    }
     .newbus_drivers : AT(ADDR(.newbus_drivers) - KERNEL_VMA) {
         . = ALIGN(8);
         __start_newbus_drivers = .;

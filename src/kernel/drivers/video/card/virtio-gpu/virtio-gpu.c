@@ -990,6 +990,11 @@ vgpu_drm_blit_full(const drm_framebuffer_t *src, u32 src_y)
 	u32			line_bytes, copy, y;
 
 	st = &g_state;
+	if (drm_framebuffer_check_region(src, 0, src_y,
+	    src->width, src->height) != DRM_OK || src->height > st->height ||
+	    (u64)st->pitch * src->height > st->backing_size) {
+		return (-1);
+	}
 	line_bytes = src->width * (u32)(src->bpp / 8);
 	copy = line_bytes < src->pitch ? line_bytes : src->pitch;
 	if (copy > st->pitch) {
@@ -997,7 +1002,7 @@ vgpu_drm_blit_full(const drm_framebuffer_t *src, u32 src_y)
 	}
 	for (y = 0; y < src->height; y++) {
 		memcpy(st->backing + (u64)y * st->pitch,
-			src->gem->data + (u64)(y + src_y) * src->pitch, copy);
+			src->gem->data + ((u64)y + src_y) * src->pitch, copy);
 	}
 	return (0);
 }
@@ -1015,24 +1020,23 @@ vgpu_drm_blit_rect(const drm_framebuffer_t *src, u32 src_y, u32 x, u32 y, u32 w,
 		return (0);
 	}
 
-	x2 = x + w;
-	y2 = y + h;
-	if (x2 > st->width) {
-		x2 = st->width;
-	}
-	if (y2 > st->height) {
-		y2 = st->height;
-	}
+	x2 = x + (w < st->width - x ? w : st->width - x);
+	y2 = y + (h < st->height - y ? h : st->height - y);
 	rw = x2 - x;
 	rh = y2 - y;
 
+	if (drm_framebuffer_check_region(src, x, (u64)y + src_y,
+	    rw, rh) != DRM_OK ||
+	    (u64)st->pitch * (y + rh) > st->backing_size) {
+		return (-1);
+	}
 	bpp_bytes = (u32)(src->bpp / 8);
 	src_line_bytes = rw * bpp_bytes;
 
 	for (ry = 0; ry < rh; ry++) {
 		memcpy(st->backing + (u64)(y + ry) * st->pitch +
 				(u64)x * bpp_bytes,
-			src->gem->data + (u64)(y + ry + src_y) * src->pitch +
+			src->gem->data + ((u64)y + ry + src_y) * src->pitch +
 				(u64)x * bpp_bytes,
 			src_line_bytes);
 	}
@@ -1125,14 +1129,8 @@ vgpu_drm_flush_rect(u32 x, u32 y, u32 w, u32 h)
 	if (x >= st->width || y >= st->height || w == 0 || h == 0) {
 		return (0);
 	}
-	x2 = x + w;
-	y2 = y + h;
-	if (x2 > st->width) {
-		x2 = st->width;
-	}
-	if (y2 > st->height) {
-		y2 = st->height;
-	}
+	x2 = x + (w < st->width - x ? w : st->width - x);
+	y2 = y + (h < st->height - y ? h : st->height - y);
 	rw = x2 - x;
 	rh = y2 - y;
 	bpp_bytes = (u32)(st->bpp / 8);
@@ -1190,12 +1188,30 @@ vgpu_drm_atomic_commit(const drm_kms_state_t *state)
 		src->bpp != g_state.bpp) {
 		return (-1);
 	}
+	if (state->plane_props[0][DRM_PROP_PLANE_SRC_Y] > 0xFFFFFFFFULL) {
+		return (-1);
+	}
 	src_y = (u32)state->plane_props[0][DRM_PROP_PLANE_SRC_Y];
+	if (drm_framebuffer_check_region(src, 0, src_y,
+	    src->width, src->height) != DRM_OK) {
+		return (-1);
+	}
 
 	dx = (u32)state->plane_props[0][DRM_PROP_PLANE_DIRTY_X];
 	dy = (u32)state->plane_props[0][DRM_PROP_PLANE_DIRTY_Y];
 	dw = (u32)state->plane_props[0][DRM_PROP_PLANE_DIRTY_W];
 	dh = (u32)state->plane_props[0][DRM_PROP_PLANE_DIRTY_H];
+	/* Clip before unioning rectangles; no addition of untrusted extents. */
+	if (dx >= g_state.width || dy >= g_state.height) {
+		dw = dh = 0;
+	} else {
+		if (dw > g_state.width - dx) {
+			dw = g_state.width - dx;
+		}
+		if (dh > g_state.height - dy) {
+			dh = g_state.height - dy;
+		}
+	}
 
 	cursor = NULL;
 	cursor_id = DRM_ID_NONE;

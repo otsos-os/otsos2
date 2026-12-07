@@ -30,40 +30,34 @@
 #include <kernel/useraddr.h>
 #include <mlibc/mlibc.h>
 
-int api_proc_list(struct api_proc_info *buf, u32 max_entries) {
-  if (!buf || max_entries == 0) {
-    return -API_ERR_BAD_VALUE;
-  }
-  if (!is_user_address(buf, max_entries * sizeof(struct api_proc_info))) {
-    return -API_ERR_BAD_ADDR;
-  }
+int
+api_proc_list(struct api_proc_info *buf, u32 max_entries)
+{
+	struct api_proc_info info;
+	process_t *proc;
+	thread_t *td;
+	u32 count;
+	int i;
 
-  u32 count = 0;
-  for (int i = 0; i < MAX_PROCESSES && count < max_entries; i++) {
-    process_t *proc = &process_table[i];
-    if (proc->pid == 0) {
-      continue;
-    }
-
-    thread_t *td = proc->main_thread;
-    if (!td) {
-      continue;
-    }
-
-    buf[count].pid = proc->pid;
-    buf[count].ppid = proc->ppid;
-    buf[count].state = (u32)td->state;
-
-    memset(buf[count].name, 0, sizeof(buf[count].name));
-    int j = 0;
-    while (j < 31 && proc->name[j] != '\0') {
-      buf[count].name[j] = proc->name[j];
-      j++;
-    }
-    buf[count].name[j] = '\0';
-
-    count++;
-  }
-
-  return (int)count;
+	if (buf == NULL || max_entries == 0) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	count = 0;
+	for (i = 0; i < MAX_PROCESSES && count < max_entries; i++) {
+		proc = &process_table[i];
+		td = proc->main_thread;
+		if (proc->pid == 0 || td == NULL || td->proc != proc) {
+			continue;
+		}
+		memset(&info, 0, sizeof(info));
+		info.pid = proc->pid;
+		info.ppid = proc->ppid;
+		info.state = (u32)thread_state_get(td);
+		memcpy(info.name, proc->name, sizeof(info.name) - 1);
+		if (copyout(&info, &buf[count], sizeof(info)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
+		count++;
+	}
+	return ((int)count);
 }

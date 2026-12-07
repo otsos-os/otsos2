@@ -138,6 +138,9 @@ nsfs_memory_limit(void)
 		if (e->base_addr > NSFS_LOAD_BASE) {
 			continue;
 		}
+		if (e->length > ~0ULL - e->base_addr) {
+			continue;
+		}
 		end = e->base_addr + e->length;
 		if (end <= (u64)NSFS_LOAD_BASE) {
 			continue;
@@ -149,13 +152,24 @@ nsfs_memory_limit(void)
 		}
 		break;
 	}
-	if (limit == 0) {
-		if (bios_boot_info.mem_upper_kb > (NSFS_LOAD_BASE / 1024U)) {
-			limit = 0x00100000U +
-			    bios_boot_info.mem_upper_kb * 1024U;
-			if (limit > NSFS_LOAD_LIMIT) {
-				limit = NSFS_LOAD_LIMIT;
+	if (limit == 0 && bios_mmap_count == 0) {
+		end = 0x00100000ULL +
+		    (u64)bios_boot_info.mem_upper_kb * 1024;
+		if (end > NSFS_LOAD_BASE) {
+			limit = end > NSFS_LOAD_LIMIT ? NSFS_LOAD_LIMIT : (u32)end;
+		}
+	}
+	for (i = 0; i < bios_mmap_count && i < BIOS_E820_MAX; i++) {
+		e = &bios_mmap_entries[i];
+		if (e->type == 1 || e->length == 0 || e->base_addr >= limit) {
+			continue;
+		}
+		if (e->base_addr <= NSFS_LOAD_BASE) {
+			if (e->length > NSFS_LOAD_BASE - e->base_addr) {
+				return (0);
 			}
+		} else {
+			limit = (u32)e->base_addr;
 		}
 	}
 	return (limit);
@@ -166,7 +180,8 @@ nsfs_alloc(u32 size)
 {
 	u32	addr, next;
 
-	if (size == 0 || nsfs_load_ptr < NSFS_LOAD_BASE) {
+	if (size == 0 || nsfs_load_ptr < NSFS_LOAD_BASE ||
+	    nsfs_load_ptr > nsfs_load_end) {
 		return (0);
 	}
 	addr = nsfs_load_ptr;
@@ -328,7 +343,7 @@ live_load_kernel(u64 *entry)
 	bootpack_file_t	kernel;
 	u64		kernel_end;
 	bios_layout_t	*layout;
-	u32		pack_sectors;
+	u32		pack_sectors, limit;
 
 	bios_disk_select(bios_boot_info.boot_drive);
 	layout = (bios_layout_t *)0x00072000U;
@@ -341,6 +356,11 @@ live_load_kernel(u64 *entry)
 	}
 
 	pack_sectors = layout->bootpack_sectors;
+	limit = nsfs_memory_limit();
+	if (limit <= BOOTPACK_LOAD_ADDR ||
+	    pack_sectors > (limit - BOOTPACK_LOAD_ADDR) / BIOS_SECTOR_SIZE) {
+		return (-1);
+	}
 	bios_console_puts("[BIOS] reading bootpack sectors=");
 	bios_console_puthex(pack_sectors);
 	bios_console_puts("\n");

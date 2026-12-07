@@ -70,7 +70,7 @@ static int
 filt_user_event(knote_t *kn, u32 nevents)
 {
 	if (kn->fpriv & NOTE_TRIGGER) {
-		if (kn->flags & EV_CLEAR) {
+		if (nevents != 0 && (kn->flags & EV_CLEAR)) {
 			kn->fpriv &= ~NOTE_TRIGGER;
 		}
 		return (1);

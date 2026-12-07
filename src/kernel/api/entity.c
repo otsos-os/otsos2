@@ -123,35 +123,8 @@ entity_ns_kernel_reserved(const char *name)
 static int
 entity_copy_user_string(const char *user, char *buf, u32 bufsize)
 {
-	u32	len;
-
-	if (!user || !buf || bufsize == 0) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	if (!is_user_address(user, 1)) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	len = 0;
-	while (len < bufsize - 1) {
-		if (!is_user_address(user + len, 1)) {
-			return (-API_ERR_BAD_ADDR);
-		}
-		if (user[len] == '\0') {
-			break;
-		}
-		len++;
-	}
-	if (len == bufsize - 1) {
-		if (!is_user_address(user + len, 1)) {
-			return (-API_ERR_BAD_ADDR);
-		}
-		if (user[len] != '\0') {
-			return (-API_ERR_TOO_BIG);
-		}
-	}
-	memcpy(buf, user, len);
-	buf[len] = '\0';
-	return (0);
+	return (copyinstr(user, buf, bufsize) == 0 ?
+	    0 : -API_ERR_BAD_ADDR);
 }
 
 static int
@@ -232,7 +205,9 @@ api_entity_create(const struct api_entity_create_args *uargs)
 	if (!uargs || !is_user_address(uargs, sizeof(args))) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(&args, uargs, sizeof(args));
+	if (copyin(uargs, &args, sizeof(args)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (args.archetype == 0 || args.archetype > ENTITY_ARCH_MAX) {
 		return (-API_ERR_BAD_VALUE);
 	}
@@ -357,7 +332,9 @@ api_entity_stat(int handle, struct api_entity_stat *ustat)
 	if (ret != 0) {
 		return (ret);
 	}
-	memcpy(ustat, &out, sizeof(out));
+	if (copyout(&out, ustat, sizeof(out)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 }
 
@@ -366,6 +343,7 @@ api_entity_list(const struct api_entity_list *ulist)
 {
 	char			path[ENTITY_PATH_MAX];
 	struct api_entity_list	list;
+	struct api_entity_entry *entries;
 	size_t			bytes;
 	int			ret;
 
@@ -373,7 +351,9 @@ api_entity_list(const struct api_entity_list *ulist)
 		!user_range_fault_in(ulist, sizeof(list), 0)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(&list, ulist, sizeof(list));
+	if (copyin(ulist, &list, sizeof(list)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (list.max_entries == 0 ||
 		list.max_entries > API_ENTITY_LIST_MAX_ENTRIES) {
 		return (-API_ERR_BAD_VALUE);
@@ -394,8 +374,17 @@ api_entity_list(const struct api_entity_list *ulist)
 		return (-API_ERR_BAD_VALUE);
 	}
 	list.count = 0;
-	ret = entity_ns_list(path, list.entries, list.max_entries, &list.count);
-	memcpy((void *)ulist, &list, sizeof(list));
+	entries = kmem_calloc(list.max_entries, sizeof(*entries));
+	if (entries == NULL) {
+		return (-API_ERR_NO_MEMORY);
+	}
+	ret = entity_ns_list(path, entries, list.max_entries, &list.count);
+	if (list.count > list.max_entries ||
+	    copyout(entries, list.entries, list.count * sizeof(*entries)) != 0 ||
+	    copyout(&list, (void *)ulist, sizeof(list)) != 0) {
+		ret = -API_ERR_BAD_ADDR;
+	}
+	kmem_free(entries);
 	return (ret);
 }
 
@@ -411,7 +400,9 @@ api_entity_query(const struct api_entity_query *uquery)
 		!user_range_fault_in(uquery, sizeof(query), 0)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	memcpy(&query, uquery, sizeof(query));
+	if (copyin(uquery, &query, sizeof(query)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (query.archetype > ENTITY_ARCH_MAX) {
 		return (-API_ERR_BAD_VALUE);
 	}
@@ -427,15 +418,24 @@ api_entity_query(const struct api_entity_query *uquery)
 		!user_range_fault_in(query.entries, bytes, 1)) {
 		return (-API_ERR_BAD_ADDR);
 	}
-	qc.entries = query.entries;
+	qc.entries = kmem_calloc(query.max_entries, sizeof(*qc.entries));
+	if (qc.entries == NULL) {
+		return (-API_ERR_NO_MEMORY);
+	}
 	qc.max_entries = query.max_entries;
 	qc.count = &query.count;
 	query.count = 0;
 	ret = entity_foreach(query.archetype, query.start, entity_query_cb,
 		&qc);
 	(void)ret;
-	memcpy((void *)uquery, &query, sizeof(query));
-	return (0);
+	ret = 0;
+	if (copyout(qc.entries, query.entries,
+	    query.count * sizeof(*qc.entries)) != 0 ||
+	    copyout(&query, (void *)uquery, sizeof(query)) != 0) {
+		ret = -API_ERR_BAD_ADDR;
+	}
+	kmem_free(qc.entries);
+	return (ret);
 }
 
 int
@@ -506,13 +506,17 @@ api_entity_ctl_inner(int handle, u32 op, void *uarg)
 			!user_range_fault_in(uarg, sizeof(data), 1)) {
 			return (-API_ERR_BAD_ADDR);
 		}
-		memcpy(&data, uarg, sizeof(data));
+		if (copyin(uarg, &data, sizeof(data)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 		ret = entity_get_data(id, data.index, &value);
 		if (ret != 0) {
 			return (ret);
 		}
 		data.value = value;
-		memcpy(uarg, &data, sizeof(data));
+		if (copyout(&data, uarg, sizeof(data)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 		return (0);
 	}
 	case ENTITY_CTL_SET_DATA: {
@@ -529,7 +533,9 @@ api_entity_ctl_inner(int handle, u32 op, void *uarg)
 			!user_range_fault_in(uarg, sizeof(data), 0)) {
 			return (-API_ERR_BAD_ADDR);
 		}
-		memcpy(&data, uarg, sizeof(data));
+		if (copyin(uarg, &data, sizeof(data)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 		return (entity_set_data(id, data.index, data.value));
 	}
 	case ENTITY_CTL_GET_I32: {
@@ -547,13 +553,17 @@ api_entity_ctl_inner(int handle, u32 op, void *uarg)
 			!user_range_fault_in(uarg, sizeof(data), 1)) {
 			return (-API_ERR_BAD_ADDR);
 		}
-		memcpy(&data, uarg, sizeof(data));
+		if (copyin(uarg, &data, sizeof(data)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 		ret = entity_get_i32(id, data.index, &value);
 		if (ret != 0) {
 			return (ret);
 		}
 		data.value = (u64)(s64)value;
-		memcpy(uarg, &data, sizeof(data));
+		if (copyout(&data, uarg, sizeof(data)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 		return (0);
 	}
 	case ENTITY_CTL_SET_I32: {
@@ -570,7 +580,9 @@ api_entity_ctl_inner(int handle, u32 op, void *uarg)
 			!user_range_fault_in(uarg, sizeof(data), 0)) {
 			return (-API_ERR_BAD_ADDR);
 		}
-		memcpy(&data, uarg, sizeof(data));
+		if (copyin(uarg, &data, sizeof(data)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 		return (entity_set_i32(id, data.index, (s32)data.value));
 	}
 	case ENTITY_CTL_BIND: {
@@ -648,7 +660,9 @@ api_entity_ctl_inner(int handle, u32 op, void *uarg)
 		if (ret != 0) {
 			return (ret);
 		}
-		memcpy(uarg, &flags, sizeof(flags));
+		if (copyout(&flags, uarg, sizeof(flags)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 		return (0);
 	}
 	case ENTITY_CTL_SET_FLAGS: {
@@ -658,7 +672,9 @@ api_entity_ctl_inner(int handle, u32 op, void *uarg)
 			!user_range_fault_in(uarg, sizeof(flags), 0)) {
 			return (-API_ERR_BAD_ADDR);
 		}
-		memcpy(&flags, uarg, sizeof(flags));
+		if (copyin(uarg, &flags, sizeof(flags)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 		return (entity_handle_set_flags(proc, handle, flags));
 	}
 	case ENTITY_CTL_IOCTL: {
@@ -668,7 +684,9 @@ api_entity_ctl_inner(int handle, u32 op, void *uarg)
 			!user_range_fault_in(uarg, sizeof(io), 0)) {
 			return (-API_ERR_BAD_ADDR);
 		}
-		memcpy(&io, uarg, sizeof(io));
+		if (copyin(uarg, &io, sizeof(io)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
 		return (io_handle_control(proc, handle, io.cmd,
 			(void *)io.arg));
 	}

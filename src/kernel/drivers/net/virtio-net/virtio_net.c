@@ -75,6 +75,7 @@ $space %export virtio_net_pci_register
 #include <kernel/mm/dma/dma.h>
 #include <kernel/mm/kmem.h>
 #include <kernel/pci/pci.h>
+#include <kernel/panic.h>
 #include <kernel/net/net.h>
 #include <kernel/net/netdev/netdev.h>
 #include <mlibc/stdio.h>
@@ -277,8 +278,10 @@ virtio_net_destroy(virtio_net_state_t *st)
 	st->ready = 0;
 	if (st->irq_cookie != NULL && st->nb_dev != NULL &&
 	    st->irq_res != NULL) {
-		bus_teardown_intr(st->nb_dev, st->irq_res,
-		    st->irq_cookie);
+		if (bus_teardown_intr(st->nb_dev, st->irq_res,
+		    st->irq_cookie) != 0) {
+			panic("virtio-net: IRQ teardown failed");
+		}
 		st->irq_cookie = NULL;
 	}
 	if (st->irq_res != NULL && st->nb_dev != NULL) {
@@ -292,6 +295,7 @@ virtio_net_destroy(virtio_net_state_t *st)
 	if (st->ndev_registered) {
 		netdev_unregister(&st->ndev);
 	}
+	virtio_hw_quiesce(&st->hw);
 	virtio_vq_destroy(&st->rx_vq);
 	virtio_vq_destroy(&st->tx_vq);
 	dma_mem_free(&st->rx_mem);

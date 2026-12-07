@@ -249,10 +249,7 @@ blockdev_copyin(void *dst, const void *src, u64 len)
 		return (-1);
 	}
 	if (process_current() != NULL) {
-		if (!is_user_address(src, (size_t)len) ||
-		    !user_range_fault_in(src, (size_t)len, 0)) {
-			return (-1);
-		}
+		return (copyin(src, dst, (size_t)len));
 	}
 	memcpy(dst, src, (unsigned long)len);
 	return (0);
@@ -265,10 +262,7 @@ blockdev_copyout(void *dst, const void *src, u64 len)
 		return (-1);
 	}
 	if (process_current() != NULL) {
-		if (!is_user_address(dst, (size_t)len) ||
-		    !user_range_fault_in(dst, (size_t)len, 1)) {
-			return (-1);
-		}
+		return (copyout(src, dst, (size_t)len));
 	}
 	memcpy(dst, src, (unsigned long)len);
 	return (0);

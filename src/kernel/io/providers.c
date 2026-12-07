@@ -90,7 +90,8 @@ io_legacy_poll(entity_id_t id, event_watch_t *watch, struct api_io_info *info)
 		return (EVENT_ERR | EVENT_HUP);
 	}
 	/* Preserve the existing offset-addressed framebuffer vnode contract. */
-	if (info != NULL && vn->type != VREG && vn->type != VBLK &&
+	if (info != NULL && vn->type != VREG && vn->type != VDIR &&
+	    vn->type != VBLK &&
 	    strcmp(vn->name, "fb0") != 0) {
 		info->capabilities &= ~IO_CAP_SEEK;
 	}

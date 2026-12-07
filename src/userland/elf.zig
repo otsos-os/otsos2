@@ -28,7 +28,7 @@ const panic_mod = @import("panic");
 pub const panic = panic_mod.panic;
 
 const PAGE_SIZE: u64 = 4096;
-const KERNEL_VMA: u64 = 0xFFFFFFFF80000000;
+const USER_LIMIT: u64 = 0x0000800000000000;
 const DMAP_BASE: u64 = 0xFFFF800000000000;
 
 const PTE_PRESENT: u64 = 0x1;
@@ -101,6 +101,7 @@ pub const elf_result_t = enum(c_int) {
     ELF_ERR_INVALID_TYPE,
     ELF_ERR_INVALID_MACHINE,
     ELF_ERR_NO_SEGMENTS,
+    ELF_ERR_INVALID_LAYOUT,
 };
 
 pub const elf_info_t = extern struct {
@@ -126,7 +127,11 @@ pub const elf_loadinfo_t = extern struct {
 };
 
 extern fn printk(fmt: [*:0]const u8, ...) void;
+extern fn kmem_alloc(size: usize) ?*anyopaque;
+extern fn kmem_free(ptr: ?*anyopaque) void;
 extern fn vm_page_alloc_phys(flags: u32) u64;
+extern fn vm_page_free_phys(phys: u64) void;
+extern fn memcpy(dst: *anyopaque, src: *const anyopaque, n: usize) *anyopaque;
 extern fn memset(s: *anyopaque, c: c_int, n: usize) *anyopaque;
 extern fn pmap_enter(vaddr: u64, paddr: u64, flags: u64) void;
 extern fn pmap_extract(vaddr: u64) u64;
@@ -160,6 +165,7 @@ pub export fn elf_strerror(result: elf_result_t) [*:0]const u8 {
         .ELF_ERR_INVALID_TYPE => "Invalid ELF type (not executable)",
         .ELF_ERR_INVALID_MACHINE => "Invalid machine (not x86_64)",
         .ELF_ERR_NO_SEGMENTS => "No loadable segments",
+        .ELF_ERR_INVALID_LAYOUT => "Invalid ELF bounds or layout",
     };
 }
 
@@ -198,7 +204,40 @@ pub export fn elf_validate(data: *anyopaque, size: u64) elf_result_t {
     if (ehdr.e_phnum == 0) {
         return .ELF_ERR_NO_SEGMENTS;
     }
-
+    if (ehdr.e_ident[6] != 1 or ehdr.e_version != 1 or
+        ehdr.e_ehsize != @sizeOf(elf64_ehdr_t) or
+        ehdr.e_phentsize != @sizeOf(elf64_phdr_t) or
+        ehdr.e_phoff > size or
+        @as(u64, ehdr.e_phnum) >
+            (size - ehdr.e_phoff) / @sizeOf(elf64_phdr_t))
+    {
+        return .ELF_ERR_INVALID_LAYOUT;
+    }
+    const bytes = data_as_bytes(data);
+    const phdrs: [*]align(1) const elf64_phdr_t =
+        @ptrCast(bytes + u64_to_usize(ehdr.e_phoff));
+    var loads: u16 = 0;
+    var interp_seen = false;
+    for (phdrs[0..ehdr.e_phnum]) |phdr| {
+        if (phdr.p_offset > size or phdr.p_filesz > size - phdr.p_offset)
+            return .ELF_ERR_INVALID_LAYOUT;
+        if (phdr.p_type == PT_LOAD) {
+            if (phdr.p_filesz > phdr.p_memsz or
+                (phdr.p_align > 1 and
+                    (phdr.p_align & (phdr.p_align - 1) != 0 or
+                    phdr.p_vaddr % phdr.p_align !=
+                        phdr.p_offset % phdr.p_align)))
+                return .ELF_ERR_INVALID_LAYOUT;
+            if (phdr.p_memsz != 0) loads += 1;
+        } else if (phdr.p_type == PT_INTERP) {
+            if (interp_seen or phdr.p_filesz < 2 or
+                phdr.p_filesz > 4096 or
+                bytes[u64_to_usize(phdr.p_offset + phdr.p_filesz - 1)] != 0)
+                return .ELF_ERR_INVALID_LAYOUT;
+            interp_seen = true;
+        }
+    }
+    if (loads == 0) return .ELF_ERR_NO_SEGMENTS;
     return .ELF_OK;
 }
 
@@ -216,6 +255,8 @@ pub export fn elf_parse(data: *anyopaque, size: u64, info: *elf_info_t) elf_resu
     info.phdrs = phdrs;
 
     const load_base: u64 = if (ehdr.e_type == ET_DYN) 0x400000 else 0;
+    if (!validate_addresses(info, load_base))
+        return .ELF_ERR_INVALID_LAYOUT;
     info.entry_point = ehdr.e_entry + load_base;
     info.load_addr_min = ~@as(u64, 0);
     info.load_addr_max = 0;
@@ -224,11 +265,11 @@ pub export fn elf_parse(data: *anyopaque, size: u64, info: *elf_info_t) elf_resu
     while (i < ehdr.e_phnum) : (i += 1) {
         const phdr = &phdrs[i];
 
-        if (phdr.p_type != PT_LOAD) {
+        if (phdr.p_type != PT_LOAD or phdr.p_memsz == 0) {
             continue;
         }
 
-        if (phdr.p_vaddr < info.load_addr_min) {
+        if (phdr.p_vaddr + load_base < info.load_addr_min) {
             info.load_addr_min = phdr.p_vaddr + load_base;
         }
 
@@ -242,187 +283,236 @@ pub export fn elf_parse(data: *anyopaque, size: u64, info: *elf_info_t) elf_resu
 }
 
 
-fn page_is_exec(info: *const elf_info_t, load_base: u64, page: u64) bool {
-    var i: u16 = 0;
-    while (i < info.header.e_phnum) : (i += 1) {
-        const phdr = &info.phdrs[i];
-        if (phdr.p_type != PT_LOAD) {
-            continue;
-        }
-        if ((phdr.p_flags & PF_X) == 0) {
-            continue;
-        }
-        const seg_start = phdr.p_vaddr + load_base;
-        const seg_end = seg_start + phdr.p_memsz;
-        const page_mask: u64 = PAGE_SIZE - 1;
-        const p_start = seg_start & ~page_mask;
-        if (page >= p_start and page < seg_end) {
-            return true;
-        }
+fn validate_addresses(info: *const elf_info_t, load_base: u64) bool {
+    if (load_base >= USER_LIMIT or
+        info.header.e_entry >= USER_LIMIT - load_base) return false;
+    const entry = info.header.e_entry + load_base;
+    var executable_entry = false;
+    for (info.phdrs[0..info.header.e_phnum]) |phdr| {
+        if (phdr.p_type != PT_LOAD or phdr.p_memsz == 0) continue;
+        if (phdr.p_vaddr >= USER_LIMIT - load_base) return false;
+        const start = phdr.p_vaddr + load_base;
+        if (start < PAGE_SIZE or phdr.p_memsz > USER_LIMIT - start)
+            return false;
+        if ((phdr.p_flags & PF_X) != 0 and entry >= start and
+            entry - start < phdr.p_memsz) executable_entry = true;
     }
-    return false;
+    return executable_entry;
 }
 
-fn load_segments(data: *anyopaque, info: *const elf_info_t, load_base: u64) bool {
-    var i: u16 = 0;
-    while (i < info.header.e_phnum) : (i += 1) {
-        const phdr = &info.phdrs[i];
+const load_event_t = struct {
+	address: u64,
+	loads: i32,
+	writable: i32,
+	executable: i32,
+};
 
-        if (phdr.p_type != PT_LOAD) {
-            continue;
-        }
+fn load_events_sift_down(events: [*]load_event_t, count: usize,
+    start: usize) void
+{
+	if (start >= count) @panic("ELF permission heap root out of bounds");
+	var root = start;
+	const value = events[root];
 
-        const vaddr = phdr.p_vaddr + load_base;
-        const filesz = phdr.p_filesz;
-        const memsz = phdr.p_memsz;
-        const offset = phdr.p_offset;
+	// A parent below count / 2 always has a left child below count.
+	while (root < count / 2) {
+		var child = root * 2 + 1;
+		if (child + 1 < count and
+		    events[child].address < events[child + 1].address)
+		{
+			child += 1;
+		}
+		if (value.address >= events[child].address) break;
+		events[root] = events[child];
+		root = child;
+	}
+	events[root] = value;
+}
 
-        printk(
-            "[ELF] Loading segment: vaddr=%p filesz=%d memsz=%d flags=%x\n",
-            u64_to_ptr(vaddr),
-            @as(c_int, @intCast(filesz)),
-            @as(c_int, @intCast(memsz)),
-            phdr.p_flags,
-        );
+fn sort_load_events(events: [*]load_event_t, count: usize) void {
+	if (count < 2) return;
+	var index = count / 2;
+	while (index != 0) {
+		index -= 1;
+		load_events_sift_down(events, count, index);
+	}
+	var end = count;
+	while (end > 1) {
+		end -= 1;
+		const value = events[0];
+		events[0] = events[end];
+		events[end] = value;
+		load_events_sift_down(events, end, 0);
+	}
+}
 
-        const page_mask: u64 = PAGE_SIZE - 1;
-        const page_start = vaddr & ~page_mask;
-        const page_end = (vaddr + memsz + PAGE_SIZE - 1) & ~page_mask;
-
-        var page = page_start;
-        while (page < page_end) : (page += PAGE_SIZE) {
-            const existing_phys = pmap_extract(page);
-            if (existing_phys != 0) {
-                const existing_flags = pmap_extract_flags(page);
-                if ((existing_flags & PTE_USER) != 0) {
-                    continue;
-                }
-            }
-
-            const phys_page = vm_page_alloc_phys(0);
-            if (phys_page == 0) {
-                printk("[ELF] Error: Failed to allocate page at %p\n", u64_to_ptr(page));
-                return false;
-            }
-            _ = memset(phys_to_ptr(phys_page), 0, u64_to_usize(PAGE_SIZE));
-
-            pmap_enter(page, phys_page, PTE_PRESENT | PTE_USER | PTE_RW);
-        }
-
-        const base = data_as_bytes(data);
-        const src = base + u64_to_usize(offset);
-        var j: u64 = 0;
-        while (j < filesz) : (j += 1) {
-            const va = vaddr + j;
-            const phys = pmap_extract(va);
-            if (phys == 0) {
-                continue;
-            }
-            const dst: [*]u8 = @ptrCast(phys_to_ptr(phys));
-            dst[0] = src[u64_to_usize(j)];
-        }
-
-        j = filesz;
-        while (j < memsz) : (j += 1) {
-            const va = vaddr + j;
-            const phys = pmap_extract(va);
-            if (phys == 0) {
-                continue;
-            }
-            const dst: [*]u8 = @ptrCast(phys_to_ptr(phys));
-            dst[0] = 0;
-        }
-
-        page = page_start;
-        while (page < page_end) : (page += PAGE_SIZE) {
-            const phys = pmap_extract(page);
-            if (phys == 0) {
-                continue;
-            }
-
-            var combined_flags = PTE_PRESENT | PTE_USER | PTE_RW;
-            if (!page_is_exec(info, load_base, page)) {
-                combined_flags |= PTE_NX;
-            }
-            pmap_enter(page, phys, combined_flags);
-        }
+fn allocate_page(page: u64, flags: u64) bool {
+    if (pmap_extract(page) != 0)
+        return (pmap_extract_flags(page) & PTE_USER) != 0;
+    const phys = vm_page_alloc_phys(0);
+    if (phys == 0) return false;
+    _ = memset(phys_to_ptr(phys), 0, u64_to_usize(PAGE_SIZE));
+    pmap_enter(page, phys, flags);
+    if (pmap_extract(page) != phys) {
+        vm_page_free_phys(phys);
+        return false;
     }
     return true;
 }
 
+// Sweep aligned boundaries so each page is visited once per pass.
+fn prepare_load_pages(events: []const load_event_t, allocate: bool) bool {
+	var loads: i32 = 0;
+	var writable: i32 = 0;
+	var executable: i32 = 0;
+	var page: u64 = 0;
+
+	for (events) |event| {
+		if (loads > 0) {
+			var flags: u64 = PTE_PRESENT | PTE_USER | PTE_NX;
+			if (writable > 0) flags |= PTE_RW;
+			if (executable > 0) flags &= ~PTE_NX;
+			while (page < event.address) : (page += PAGE_SIZE) {
+				if (allocate) {
+					if (!allocate_page(page, flags)) {
+						return false;
+					}
+				} else if (pmap_extract(page) != 0) {
+					return false;
+				}
+			}
+		}
+		loads += event.loads;
+		writable += event.writable;
+		executable += event.executable;
+		page = event.address;
+	}
+	return true;
+}
+
+// All addresses and source extents are checked before changing page tables.
+// Direct-map copies let final read-only/executable permissions apply at once.
+fn copy_segment(data: *anyopaque, vaddr: u64, filesz: u64,
+    memsz: u64, offset: u64) bool
+{
+    var done: u64 = 0;
+    while (done < memsz) {
+        const va = vaddr + done;
+        const phys = pmap_extract(va);
+        if (phys == 0 or (pmap_extract_flags(va) & PTE_USER) == 0)
+            return false;
+        const count = @min(memsz - done, PAGE_SIZE - (va & (PAGE_SIZE - 1)));
+        const copied = if (done < filesz) @min(count, filesz - done) else 0;
+        if (copied != 0) {
+            _ = memcpy(phys_to_ptr(phys),
+                data_as_bytes(data) + u64_to_usize(offset + done),
+                u64_to_usize(copied));
+        }
+        if (count > copied) {
+            _ = memset(phys_to_ptr(phys + copied), 0,
+                u64_to_usize(count - copied));
+        }
+        done += count;
+    }
+    return true;
+}
+
+fn load_segments(data: *anyopaque, info: *const elf_info_t,
+    load_base: u64) bool
+{
+	if (!validate_addresses(info, load_base) or
+	    compute_phdr_vaddr(info, load_base) == 0) return false;
+
+	var count: usize = 0;
+	for (info.phdrs[0..info.header.e_phnum]) |phdr| {
+		if (phdr.p_type == PT_LOAD and phdr.p_memsz != 0) count += 2;
+	}
+	const storage = kmem_alloc(count * @sizeOf(load_event_t)) orelse
+		return false;
+	defer kmem_free(storage);
+	const events: [*]load_event_t = @ptrCast(@alignCast(storage));
+	var index: usize = 0;
+	for (info.phdrs[0..info.header.e_phnum]) |phdr| {
+		if (phdr.p_type != PT_LOAD or phdr.p_memsz == 0) continue;
+		const start = phdr.p_vaddr + load_base;
+		const end = start + phdr.p_memsz;
+		const writable: i32 = if ((phdr.p_flags & PF_W) != 0) 1 else 0;
+		const executable: i32 = if ((phdr.p_flags & PF_X) != 0) 1 else 0;
+		events[index] = .{
+			.address = start & ~(PAGE_SIZE - 1),
+			.loads = 1,
+			.writable = writable,
+			.executable = executable,
+		};
+		events[index + 1] = .{
+			.address = (end + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1),
+			.loads = -1,
+			.writable = -writable,
+			.executable = -executable,
+		};
+		index += 2;
+	}
+	sort_load_events(events, count);
+
+	// Preflight every page before allocating any part of the image.
+	if (!prepare_load_pages(events[0..count], false)) return false;
+	if (!prepare_load_pages(events[0..count], true)) return false;
+
+	// Preserve file/BSS copy order for overlapping PT_LOAD segments.
+	for (info.phdrs[0..info.header.e_phnum]) |phdr| {
+		if (phdr.p_type != PT_LOAD or phdr.p_memsz == 0) continue;
+		const start = phdr.p_vaddr + load_base;
+		if (!copy_segment(data, start, phdr.p_filesz,
+		    phdr.p_memsz, phdr.p_offset)) return false;
+	}
+	return true;
+}
 
 fn compute_phdr_vaddr(info: *const elf_info_t, load_base: u64) u64 {
     const ehdr = info.header;
-    var i: u16 = 0;
-    while (i < ehdr.e_phnum) : (i += 1) {
-        const phdr = &info.phdrs[i];
-        if (phdr.p_type == PT_PHDR) {
-            return phdr.p_vaddr + load_base;
-        }
+    const table_size = @as(u64, ehdr.e_phnum) * @sizeOf(elf64_phdr_t);
+    for (info.phdrs[0..ehdr.e_phnum]) |phdr| {
+        if (phdr.p_type != PT_LOAD or ehdr.e_phoff < phdr.p_offset)
+            continue;
+        const delta = ehdr.e_phoff - phdr.p_offset;
+        if (delta <= phdr.p_filesz and table_size <= phdr.p_filesz - delta)
+            return phdr.p_vaddr + load_base + delta;
     }
-    i = 0;
-    while (i < ehdr.e_phnum) : (i += 1) {
-        const phdr = &info.phdrs[i];
-        if (phdr.p_type != PT_LOAD) continue;
-        if (ehdr.e_phoff >= phdr.p_offset and
-            ehdr.e_phoff < phdr.p_offset + phdr.p_filesz)
-        {
-            return phdr.p_vaddr + load_base + (ehdr.e_phoff - phdr.p_offset);
-        }
-    }
-    i = 0;
-    while (i < ehdr.e_phnum) : (i += 1) {
-        const phdr = &info.phdrs[i];
-        if (phdr.p_type == PT_LOAD) {
-            return phdr.p_vaddr + load_base - phdr.p_offset + ehdr.e_phoff;
-        }
+    for (info.phdrs[0..ehdr.e_phnum]) |phdr| {
+        if (phdr.p_type != PT_LOAD or phdr.p_memsz == 0) continue;
+        const start = phdr.p_vaddr + load_base;
+        if (phdr.p_offset > start or start - phdr.p_offset < PAGE_SIZE or
+            ehdr.e_phoff + table_size > phdr.p_offset) return 0;
+        return start - phdr.p_offset + ehdr.e_phoff;
     }
     return 0;
 }
 
-fn map_elf_headers(data: *anyopaque, info: *const elf_info_t, load_base: u64) bool {
+fn map_elf_headers(data: *anyopaque, info: *const elf_info_t,
+    load_base: u64) bool
+{
     const ehdr = info.header;
-    var first_load: ?*align(1) const elf64_phdr_t = null;
-    var i: u16 = 0;
-    while (i < ehdr.e_phnum) : (i += 1) {
-        const phdr = &info.phdrs[i];
-        if (phdr.p_type == PT_LOAD) {
-            first_load = phdr;
-            break;
-        }
-    }
-    if (first_load == null) return false;
-    const fl = first_load.?;
-    if (fl.p_offset == 0) return true;
-
-    const header_vaddr = fl.p_vaddr + load_base - fl.p_offset;
-    const page_mask: u64 = PAGE_SIZE - 1;
-    const map_start = header_vaddr & ~page_mask;
-    const map_end = (fl.p_vaddr + load_base + page_mask) & ~page_mask;
-
-    var page = map_start;
-    while (page < map_end) : (page += PAGE_SIZE) {
-        const phys = vm_page_alloc_phys(0);
-        if (phys == 0) {
-            printk("[ELF] Failed to allocate header page at %p\n", u64_to_ptr(page));
-            return false;
-        }
-        _ = memset(phys_to_ptr(phys), 0, u64_to_usize(PAGE_SIZE));
-        pmap_enter(page, phys, PTE_PRESENT | PTE_USER | PTE_RW);
-    }
-
-    const base = data_as_bytes(data);
-    var j: u64 = 0;
-    while (j < fl.p_offset) : (j += 1) {
-        const va = header_vaddr + j;
-        const phys = pmap_extract(va);
-        if (phys == 0) {
+    const phaddr = compute_phdr_vaddr(info, load_base);
+    if (phaddr == 0) return false;
+    const table_size = @as(u64, ehdr.e_phnum) * @sizeOf(elf64_phdr_t);
+    // The complete table may already belong to a PT_LOAD segment.
+    for (info.phdrs[0..ehdr.e_phnum]) |phdr| {
+        if (phdr.p_type != PT_LOAD or ehdr.e_phoff < phdr.p_offset)
             continue;
-        }
-        const dst: [*]u8 = @ptrCast(phys_to_ptr(phys));
-        dst[0] = base[u64_to_usize(j)];
+        const delta = ehdr.e_phoff - phdr.p_offset;
+        if (delta <= phdr.p_filesz and table_size <= phdr.p_filesz - delta)
+            return true;
     }
-    return true;
+    const start = phaddr - ehdr.e_phoff;
+    const size = ehdr.e_phoff + table_size;
+    if (start < PAGE_SIZE or start >= USER_LIMIT or size > USER_LIMIT - start)
+        return false;
+    var page = start & ~(PAGE_SIZE - 1);
+    while (page < start + size) : (page += PAGE_SIZE) {
+        if (!allocate_page(page, PTE_PRESENT | PTE_USER | PTE_NX))
+            return false;
+    }
+    return copy_segment(data, start, size, size, 0);
 }
 
 fn find_interp(info: *const elf_info_t, off: *u64, len: *u64) void {
@@ -512,7 +602,8 @@ pub export fn elf_load_full(data: *anyopaque, size: u64, out: *elf_loadinfo_t) u
     var phdr_i: u16 = 0;
     while (phdr_i < info.header.e_phnum) : (phdr_i += 1) {
         const phdr = &info.phdrs[phdr_i];
-        if (phdr.p_type == PT_LOAD and (phdr.p_flags & PF_W) != 0) {
+        if (phdr.p_type == PT_LOAD and phdr.p_memsz != 0 and
+            (phdr.p_flags & PF_W) != 0) {
             const vaddr = phdr.p_vaddr + load_base;
             const seg_start = vaddr & ~page_mask;
             const seg_end = (vaddr + phdr.p_memsz + page_mask) & ~page_mask;

@@ -32,6 +32,8 @@
 int
 api_fs_getcwd(char *buf, u32 size)
 {
+	char	kpath[API_FS_PATH_MAX];
+	u32	length;
 	int	ret;
 
 	if (!buf || size == 0) {
@@ -41,10 +43,15 @@ api_fs_getcwd(char *buf, u32 size)
 		return (-API_ERR_BAD_ADDR);
 	}
 
-	ret = vfs_getcwd(buf, size);
+	ret = vfs_getcwd(kpath, sizeof(kpath));
 	if (ret != 0) {
 		return (ret);
 	}
 
-	return (0);
+	length = (u32)strlen(kpath) + 1;
+	if (length > size) {
+		return (-API_ERR_TOO_BIG);
+	}
+	return (copyout(kpath, buf, length) == 0 ? 0 :
+	    -API_ERR_BAD_ADDR);
 }

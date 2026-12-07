@@ -370,7 +370,9 @@ posix_epoll_ctl(u64 epfd, u64 operation, u64 fd_u, u64 event_u, u64 a5, u64 a6,
 				0)) {
 			return (-POSIX_EFAULT);
 		}
-		memcpy(&event, (void *)event_u, sizeof(event));
+		if (copyin((void *)event_u, &event, sizeof(event)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 	}
 	ret = posix_fd_pin(process_current(), (int)epfd, &holder);
 	if (ret) {
@@ -518,7 +520,9 @@ epoll_wait(int fd, u64 events_u, int maxevents, s64 timeout_ms, u64 sigmask_u,
 			!user_range_fault_in((void *)sigmask_u, 8, 0)) {
 			return (-POSIX_EFAULT);
 		}
-		memcpy(&newmask, (void *)sigmask_u, 8);
+		if (copyin((void *)sigmask_u, &newmask, 8) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		newmask &= ~((1ULL << (SIGKILL - 1)) | (1ULL << (SIGSTOP - 1)));
 	}
 	proc = process_current();
@@ -569,7 +573,10 @@ epoll_wait(int fd, u64 events_u, int maxevents, s64 timeout_ms, u64 sigmask_u,
 			ret = i ? i : -POSIX_EFAULT;
 			break;
 		}
-		memcpy((void *)(events_u + (u64)i * 12), &out, 12);
+		if (copyout(&out, (void *)(events_u + (u64)i * 12), 12) != 0) {
+			ret = i != 0 ? i : -POSIX_EFAULT;
+			break;
+		}
 	}
 	kmem_free(events);
 	posix_fd_unpin(&holder);
@@ -637,7 +644,9 @@ posix_epoll_pwait2(u64 fd, u64 events, u64 count, u64 timeout, u64 mask,
 				0)) {
 			return (-POSIX_EFAULT);
 		}
-		memcpy(&value, (void *)timeout, sizeof(value));
+		if (copyin((void *)timeout, &value, sizeof(value)) != 0) {
+			return (-POSIX_EFAULT);
+		}
 		if ((s64)value.tv_sec < 0 || (s64)value.tv_nsec < 0 ||
 			value.tv_nsec >= 1000000000) {
 			return (-POSIX_EINVAL);

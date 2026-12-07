@@ -106,6 +106,10 @@
 #define PCI_CLASS_BRIDGE 0x06
 #define PCI_SUBCLASS_PCI_TO_PCI 0x04
 
+#define PCI_CAP_ID_EXPRESS 0x10
+#define PCI_EXP_DEVICE_STATUS 0x0a
+#define PCI_EXP_TRANSACTION_PENDING 0x0020
+
 #define PCI_COMMAND_IO 0x1
 #define PCI_COMMAND_MEMORY 0x2
 #define PCI_COMMAND_BUS_MASTER 0x4
@@ -206,6 +210,7 @@ void pci_write_command(const pci_device_t *dev, u16 command);
 void pci_enable_io_space(const pci_device_t *dev);
 void pci_enable_memory_space(const pci_device_t *dev);
 void pci_enable_bus_mastering(const pci_device_t *dev);
+int pci_dma_quiesce(const pci_device_t *dev);
 
 u8	pci_find_capability(const pci_device_t *dev, u8 cap_id);
 int	pci_msi_supported(const pci_device_t *dev);

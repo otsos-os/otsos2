@@ -103,8 +103,9 @@ io_user_buffer(void *buffer, u64 count, int write)
 	if (count == 0) {
 		return (0);
 	}
+	/* copyin validates inputs; prefault outputs before provider effects. */
 	if (buffer == NULL || !is_user_address(buffer, count) ||
-		!user_range_fault_in(buffer, count, write)) {
+	    (write && !user_range_fault_in(buffer, count, 1))) {
 		return (-API_ERR_BAD_ADDR);
 	}
 	return (0);
@@ -145,7 +146,10 @@ io_user_control(struct process *proc, entity_id_t id, u32 access, u64 command,
 	}
 	if (bytes != 0) {
 		if ((direction & IO_CONTROL_IN) != 0) {
-			memcpy(buffer, argument, bytes);
+			if (copyin(argument, buffer, bytes) != 0) {
+				kmem_free(buffer);
+				return (-API_ERR_BAD_ADDR);
+			}
 		} else {
 			memset(buffer, 0, bytes);
 		}
@@ -170,8 +174,11 @@ io_user_control(struct process *proc, entity_id_t id, u32 access, u64 command,
 							bytes, 1);
 					}
 					if (error == 0 && bytes != 0) {
-						memcpy(argument, buffer, bytes);
-					} else if (error != 0) {
+						if (copyout(buffer, argument, bytes) != 0) {
+							error = -API_ERR_BAD_ADDR;
+						}
+					}
+					if (error != 0) {
 						result = error;
 						committed = 0;
 					}
@@ -180,12 +187,13 @@ io_user_control(struct process *proc, entity_id_t id, u32 access, u64 command,
 					reply->args->result = result;
 					error = io_user_buffer(reply->user,
 						sizeof(*reply->args), 1);
+					if (error == 0 && copyout(reply->args,
+					    reply->user, sizeof(*reply->args)) != 0) {
+						error = -API_ERR_BAD_ADDR;
+					}
 					reply->status = error;
 					reply->done = 1;
-					if (error == 0) {
-						memcpy(reply->user, reply->args,
-							sizeof(*reply->args));
-					} else {
+					if (error != 0) {
 						result = error;
 						committed = 0;
 					}
@@ -272,7 +280,10 @@ io_user_transfer_body(io_request_t *request, int handle, void *user_buffer,
 		return (-API_ERR_NO_MEMORY);
 	}
 	if (bytes != 0 && !reading) {
-		memcpy(buffer, user_buffer, bytes);
+		if (copyin(user_buffer, buffer, bytes) != 0) {
+			kmem_free(buffer);
+			return (-API_ERR_BAD_ADDR);
+		}
 	}
 	request->buffer = buffer;
 	error = io_request_check(request);
@@ -292,7 +303,9 @@ io_user_transfer_body(io_request_t *request, int handle, void *user_buffer,
 	if (result > 0 && reading) {
 		error = io_user_buffer(user_buffer, (u64)result, 1);
 		if (error == 0) {
-			memcpy(user_buffer, buffer, (u64)result);
+			if (copyout(buffer, user_buffer, (u64)result) != 0) {
+				result = -API_ERR_BAD_ADDR;
+			}
 		} else {
 			result = error;
 		}
@@ -336,7 +349,10 @@ io_user_vector(io_request_t *request, int handle,
 	if (vectors == NULL) {
 		return (-API_ERR_NO_MEMORY);
 	}
-	memcpy(vectors, user, bytes);
+	if (copyin(user, vectors, bytes) != 0) {
+		kmem_free(vectors);
+		return (-API_ERR_BAD_ADDR);
+	}
 	total = 0;
 	reading = request->operation == IO_OP_READ ||
 		  request->operation == IO_OP_READV;
@@ -365,9 +381,13 @@ io_user_vector(io_request_t *request, int handle,
 	if (!reading && total != 0) {
 		for (i = 0; i < vector_count; i++) {
 			if (vectors[i].length != 0) {
-				memcpy((u8 *)buffer + offset,
-					(void *)vectors[i].buffer,
-					vectors[i].length);
+				if (copyin((void *)vectors[i].buffer,
+				    (u8 *)buffer + offset,
+				    vectors[i].length) != 0) {
+					kmem_free(buffer);
+					kmem_free(vectors);
+					return (-API_ERR_BAD_ADDR);
+				}
 			}
 			offset += vectors[i].length;
 		}
@@ -403,7 +423,10 @@ io_user_vector(io_request_t *request, int handle,
 					result = error;
 					break;
 				}
-				memcpy(user, (u8 *)buffer + offset, copy);
+				if (copyout((u8 *)buffer + offset, user, copy) != 0) {
+					result = -API_ERR_BAD_ADDR;
+					break;
+				}
 			}
 			offset += copy;
 		}
@@ -432,7 +455,9 @@ api_io_request_body(struct api_io_request *user_request)
 	if (error != 0) {
 		return (error);
 	}
-	memcpy(&args, user_request, sizeof(args));
+	if (copyin(user_request, &args, sizeof(args)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (args.size != sizeof(args) ||
 		(args.target_kind != IO_TARGET_HANDLE &&
 		    args.target_kind != IO_TARGET_STANDARD) ||
@@ -520,7 +545,11 @@ api_io_request_body(struct api_io_request *user_request)
 			goto out;
 		}
 		if (bytes != 0 && !reading) {
-			memcpy(buffer, user, bytes);
+			if (copyin(user, buffer, bytes) != 0) {
+				kmem_free(buffer);
+				error = -API_ERR_BAD_ADDR;
+				goto out;
+			}
 		}
 		request.buffer = buffer;
 		request.count = bytes;
@@ -536,7 +565,9 @@ api_io_request_body(struct api_io_request *user_request)
 			if (bytes != 0) {
 				error = io_user_buffer(user, bytes, 1);
 				if (error == 0) {
-					memcpy(user, buffer, bytes);
+					if (copyout(buffer, user, bytes) != 0) {
+						result = -API_ERR_BAD_ADDR;
+					}
 				} else {
 					result = error;
 				}
@@ -553,7 +584,9 @@ finish:
 	if (error != 0) {
 		return (error);
 	}
-	memcpy(user_request, &args, sizeof(args));
+	if (copyout(&args, user_request, sizeof(args)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	return (0);
 out:
 	entity_release(id);
@@ -570,7 +603,9 @@ api_io_standard_body(struct api_io_standard *user_standard)
 	if (error != 0) {
 		return (error);
 	}
-	memcpy(&args, user_standard, sizeof(args));
+	if (copyin(user_standard, &args, sizeof(args)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
 	if (args.size != sizeof(args) || args.reserved != 0) {
 		return (-API_ERR_BAD_VALUE);
 	}
@@ -584,7 +619,9 @@ api_io_standard_body(struct api_io_standard *user_standard)
 	if (error == 0) {
 		error = io_user_buffer(user_standard, sizeof(args), 1);
 		if (error == 0) {
-			memcpy(user_standard, &args, sizeof(args));
+			if (copyout(&args, user_standard, sizeof(args)) != 0) {
+				error = -API_ERR_BAD_ADDR;
+			}
 		}
 	}
 	return (error);

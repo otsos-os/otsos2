@@ -113,6 +113,8 @@ $define %func posix_access as function with args u64 path_u, u64 mode, u64 a3,
 	u64 a4, u64 a5, u64 a6, registers_t *regs
 $define %func posix_creat as function with args u64 path_u, u64 mode, u64 a3,
 	u64 a4, u64 a5, u64 a6, registers_t *regs
+$define %func posix_getdents_position as function with args void *, u64 *,
+	io_request_t *
 $define %func posix_getdents64 as function with args u64 fd_u, u64 buf_u, u64
 	count, u64 a4, u64 a5, u64 a6, registers_t *regs
 $define %func posix_flock as function with args u64 fd, u64 op, u64 a3, u64 a4,
@@ -170,6 +172,7 @@ $space %export posix_fcntl
 $space %export posix_ioctl
 $space %export posix_access
 $space %export posix_creat
+$space %internal posix_getdents_position
 $space %export posix_getdents64
 $space %export posix_flock
 
@@ -322,31 +325,7 @@ posix_dtype_from_vtype(int type)
 int
 posix_check_perm(vnode_t *vn, int access)
 {
-	posix_stat_t	stat;
-	process_t	*proc;
-	int		error, mode;
-
-	if (access == 0) {
-		return (0);
-	}
-	proc = process_current();
-	if (proc == NULL) {
-		return (-POSIX_EACCES);
-	}
-	if (proc->euid == 0) {
-		return (0);
-	}
-	error = vnode_stat(vn, &stat);
-	if (error != 0) {
-		return (posix_vfs_ret(error));
-	}
-	mode = stat.st_mode;
-	if (proc->euid == stat.st_uid) {
-		mode >>= 6;
-	} else if (proc->egid == stat.st_gid) {
-		mode >>= 3;
-	}
-	return (((mode & 7) & access) == access ? 0 : -POSIX_EACCES);
+	return ((int)posix_vfs_ret(vnode_access(vn, (u32)access)));
 }
 
 static s64
@@ -561,7 +540,9 @@ posix_readlinkat(u64 dirfd_u, u64 path_u, u64 buf_u, u64 size_u, u64 a5, u64 a6,
 	} else if (!user_range_fault_in((void *)buf_u, result, 1)) {
 		result = -POSIX_EFAULT;
 	} else {
-		memcpy((void *)buf_u, buffer, result);
+		if (copyout(buffer, (void *)buf_u, result) != 0) {
+			result = -POSIX_EFAULT;
+		}
 	}
 out:
 	kmem_free(buffer);
@@ -868,7 +849,10 @@ posix_poll(u64 fds_u, u64 nfds_u, u64 timeout_u, u64 a4, u64 a5, u64 a6,
 		return (-POSIX_ENOMEM);
 	}
 	if (nfds) {
-		memcpy(fds, (void *)fds_u, nfds * sizeof(*fds));
+		if (copyin((void *)fds_u, fds, nfds * sizeof(*fds)) != 0) {
+			kmem_free(fds);
+			return (-POSIX_EFAULT);
+		}
 	}
 	ret = posix_waitset(fds, nfds, (int)timeout_u, EVENT_ALWAYS);
 	if (ret >= 0 && nfds) {
@@ -876,7 +860,10 @@ posix_poll(u64 fds_u, u64 nfds_u, u64 timeout_u, u64 a4, u64 a5, u64 a6,
 			    1)) {
 			ret = -POSIX_EFAULT;
 		} else {
-			memcpy((void *)fds_u, fds, nfds * sizeof(*fds));
+			if (copyout(fds, (void *)fds_u,
+			    nfds * sizeof(*fds)) != 0) {
+				ret = -POSIX_EFAULT;
+			}
 		}
 	}
 	kmem_free(fds);
@@ -942,7 +929,9 @@ posix_fdset_copyin(u64 set_u, posix_fdset_t *set, int nfds)
 		!user_range_fault_in((void *)set_u, (size_t)bytes, 0)) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(set->bits, (void *)set_u, (size_t)bytes);
+	if (copyin((void *)set_u, set->bits, (size_t)bytes) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	return (0);
 }
 
@@ -959,7 +948,9 @@ posix_fdset_copyout(u64 set_u, posix_fdset_t *set, int nfds)
 		!user_range_fault_in((void *)set_u, (size_t)bytes, 1)) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy((void *)set_u, set->bits, (size_t)bytes);
+	if (copyout(set->bits, (void *)set_u, (size_t)bytes) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	return (0);
 }
 
@@ -1001,7 +992,9 @@ posix_select_timeval_timeout(u64 timeout_u, int *has_timeout, u64 *ticks)
 		!user_range_fault_in((void *)timeout_u, sizeof(tv), 0)) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&tv, (void *)timeout_u, sizeof(tv));
+	if (copyin((void *)timeout_u, &tv, sizeof(tv)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	if (tv.tv_sec < 0 || tv.tv_usec < 0 || tv.tv_usec >= 1000000) {
 		return (-POSIX_EINVAL);
 	}
@@ -1029,7 +1022,9 @@ posix_select_timespec_timeout(u64 timeout_u, int *has_timeout, u64 *ticks)
 		!user_range_fault_in((void *)timeout_u, sizeof(ts), 0)) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&ts, (void *)timeout_u, sizeof(ts));
+	if (copyin((void *)timeout_u, &ts, sizeof(ts)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	if (ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000) {
 		return (-POSIX_EINVAL);
 	}
@@ -1149,7 +1144,9 @@ posix_pselect_apply_mask(struct process *proc, u64 sigmask_u, u64 *oldmask,
 		!user_range_fault_in((void *)sigmask_u, sizeof(data), 0)) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&data, (void *)sigmask_u, sizeof(data));
+	if (copyin((void *)sigmask_u, &data, sizeof(data)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	if (data.sigmask == 0) {
 		return (0);
 	}
@@ -1161,7 +1158,9 @@ posix_pselect_apply_mask(struct process *proc, u64 sigmask_u, u64 *oldmask,
 			0)) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy(&newmask, (void *)data.sigmask, sizeof(newmask));
+	if (copyin((void *)data.sigmask, &newmask, sizeof(newmask)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 
 	event_lock();
 	*oldmask = proc->sigmask;
@@ -1294,8 +1293,6 @@ posix_lseek(u64 fd_u, u64 offset_u, u64 whence_u, u64 a4, u64 a5, u64 a6,
 	io_request_t request;
 	posix_fd_t snapshot;
 	process_t *process;
-	posix_fd_t *slot;
-	u64 base, displacement;
 	s64 offset, result;
 	int error, fd, whence;
 
@@ -1319,50 +1316,11 @@ posix_lseek(u64 fd_u, u64 offset_u, u64 whence_u, u64 a4, u64 a5, u64 a6,
 	whence = (int)whence_u;
 	if (posix_io_vnode_is(snapshot.vnode)) {
 		result = posix_io_vnode_seek(snapshot.vnode, offset, whence);
-	} else if (snapshot.vnode->type != VDIR) {
+	} else {
 		request.offset = offset_u;
 		request.command = whence_u;
 		request.access = ENTITY_ACCESS_DEFAULT;
 		result = io_entity_request(snapshot.entity, &request);
-	} else {
-		event_lock();
-		slot = posix_get_fd(process, fd);
-		result = -POSIX_EBADF;
-		if (slot != NULL && slot->entity == snapshot.entity &&
-			slot->vnode == snapshot.vnode) {
-			base = 0;
-			result = 0;
-			switch (whence) {
-			case POSIX_SEEK_SET:
-				break;
-			case POSIX_SEEK_CUR:
-				base = slot->offset;
-				break;
-			case POSIX_SEEK_END:
-				base = snapshot.vnode->size;
-				break;
-			default:
-				result = -POSIX_EINVAL;
-				break;
-			}
-			displacement = offset < 0 ? (u64)(-(offset + 1)) + 1
-						  : (u64)offset;
-			if (result == 0 &&
-				(base > 0x7FFFFFFFFFFFFFFFULL ||
-					(offset < 0 && displacement > base) ||
-					(offset >= 0 &&
-						displacement >
-							0x7FFFFFFFFFFFFFFFULL -
-								base))) {
-				result = -POSIX_EINVAL;
-			}
-			if (result == 0) {
-				slot->offset = offset < 0 ? base - displacement
-							  : base + displacement;
-				result = (s64)slot->offset;
-			}
-		}
-		event_unlock();
 	}
 	posix_fd_unpin(&snapshot);
 	io_request_end(&request);
@@ -1402,7 +1360,9 @@ posix_copy_stat(vnode_t *vn, u64 buffer)
 	if (!user_range_fault_in((void *)buffer, sizeof(stat), 1)) {
 		return (-POSIX_EFAULT);
 	}
-	memcpy((void *)buffer, &stat, sizeof(stat));
+	if (copyout(&stat, (void *)buffer, sizeof(stat)) != 0) {
+		return (-POSIX_EFAULT);
+	}
 	return (0);
 }
 
@@ -1656,7 +1616,12 @@ posix_pipe2(u64 pipefd_u, u64 flags_u, u64 a3, u64 a4, u64 a5, u64 a6,
 	if (error != 0) {
 		return (error);
 	}
-	memcpy(user_descriptors, descriptors, sizeof(descriptors));
+	if (copyout(descriptors, user_descriptors,
+	    sizeof(descriptors)) != 0) {
+		(void)posix_fd_close(proc, descriptors[0]);
+		(void)posix_fd_close(proc, descriptors[1]);
+		return (-POSIX_EFAULT);
+	}
 	return (0);
 }
 
@@ -1767,7 +1732,7 @@ posix_fcntl(u64 fd_u, u64 cmd_u, u64 arg_u, u64 a4, u64 a5, u64 a6,
 		}
 		result = 0;
 		if (slot->vnode != NULL && slot->vnode->type == VSOCK) {
-			result = posix_fd_pin(proc, fd, &snapshot);
+			result = posix_fd_pin_locked(proc, fd, &snapshot);
 			socket_update = result == 0;
 		}
 		break;
@@ -1893,80 +1858,52 @@ posix_creat(u64 path_u, u64 mode, u64 a3, u64 a4, u64 a5, u64 a6,
 		a6, regs));
 }
 
-s64
-posix_getdents64(u64 fd_u, u64 buf_u, u64 count, u64 a4, u64 a5, u64 a6,
-    registers_t *regs)
+static s64
+posix_getdents_position(void *context, u64 *offset, io_request_t *request)
 {
-	posix_fd_t snapshot;
-	struct process *proc;
+	u64 packed[(POSIX_DIRENT64_NAME_OFF + VFS_NAME_MAX + 15) / 8];
 	vfs_dirent_t *entries;
 	posix_dirent64_t *entry;
-	posix_fd_t *slot;
-	u8 *buffer;
+	vnode_t *vnode;
 	u64 position, start;
 	u32 idx, received, name_len;
 	int error;
 	u16 length;
 
-	(void)a4;
-	(void)a5;
-	(void)a6;
-	(void)regs;
-	proc = process_current();
-	error = posix_fd_pin(proc, (int)fd_u, &snapshot);
-	if (error != 0) {
-		return (error);
-	}
-	if (snapshot.vnode->type != VDIR) {
-		error = -POSIX_ENOTDIR;
-		goto out;
+	vnode = context;
+	start = *offset;
+	if (start > 0xffffffffU) {
+		return (0);
 	}
 	entries = kmem_alloc(POSIX_GETDENTS_BATCH * sizeof(*entries));
 	if (entries == NULL) {
-		error = -POSIX_ENOMEM;
-		goto out;
+		return (-API_ERR_NO_MEMORY);
 	}
-	buffer = (void *)buf_u;
-	start = snapshot.offset;
-	position = 0;
-	error = posix_vfs_ret(vnode_listdir(snapshot.vnode, (u32)start,
-	    entries, POSIX_GETDENTS_BATCH, &received));
+	error = vnode_listdir(vnode, (u32)start, entries,
+	    POSIX_GETDENTS_BATCH, &received);
 	if (error != 0) {
-		goto done;
+		kmem_free(entries);
+		return (error);
 	}
+	position = 0;
 	for (idx = 0; idx < received; idx++) {
-		name_len = strlen(entries[idx].name);
-		length = (POSIX_DIRENT64_NAME_OFF + name_len + 8) & ~7;
-		if (length > count - position) {
+		error = io_request_check(request);
+		if (error != 0) {
 			break;
 		}
-		position += length;
-	}
-	if (position == 0 && received != 0) {
-		error = -POSIX_EINVAL;
-		goto done;
-	}
-	if (position != 0 && !user_range_fault_in(buffer, position, 1)) {
-		error = -POSIX_EFAULT;
-		goto done;
-	}
-	slot = posix_get_fd(proc, (int)fd_u);
-	if (slot == NULL || slot->entity != snapshot.entity ||
-	    slot->vnode != snapshot.vnode) {
-		error = -POSIX_EBADF;
-		goto done;
-	}
-	if (slot->offset != start) {
-		error = -POSIX_EAGAIN;
-		goto done;
-	}
-	slot->offset = start + idx;
-	received = idx;
-	position = 0;
-	for (idx = 0; idx < received; idx++) {
-		name_len = strlen(entries[idx].name);
+		for (name_len = 0; name_len < VFS_NAME_MAX &&
+		    entries[idx].name[name_len] != '\0'; name_len++) {
+		}
+		if (name_len == VFS_NAME_MAX) {
+			error = -API_ERR_IO;
+			break;
+		}
 		length = (POSIX_DIRENT64_NAME_OFF + name_len + 8) & ~7;
-		entry = (void *)(buffer + position);
+		if (length > request->count - position) {
+			error = -API_ERR_INVAL;
+			break;
+		}
+		entry = (void *)packed;
 		memset(entry, 0, length);
 		entry->d_off = start + idx + 1;
 		entry->d_ino = entries[idx].inode != 0 ? entries[idx].inode :
@@ -1974,14 +1911,53 @@ posix_getdents64(u64 fd_u, u64 buf_u, u64 count, u64 a4, u64 a5, u64 a6,
 		entry->d_reclen = length;
 		entry->d_type = posix_dtype_from_vtype(entries[idx].type);
 		memcpy(entry->d_name, entries[idx].name, name_len);
+		if (copyout(entry, (u8 *)request->buffer + position, length) != 0) {
+			error = -API_ERR_BAD_ADDR;
+			break;
+		}
 		position += length;
 	}
-	error = (int)position;
-done:
+	*offset = start + idx;
 	kmem_free(entries);
-out:
+	return (position != 0 ? (s64)position : error);
+}
+
+s64
+posix_getdents64(u64 fd_u, u64 buf_u, u64 count, u64 a4, u64 a5, u64 a6,
+    registers_t *regs)
+{
+	io_request_t request;
+	posix_fd_t snapshot;
+	s64 result;
+	int error;
+
+	(void)a4;
+	(void)a5;
+	(void)a6;
+	(void)regs;
+	(void)io_request_init(&request, IO_OP_CONTROL, (void *)buf_u,
+	    count, 0, -1);
+	error = io_request_begin(&request);
+	if (error != 0) {
+		return (posix_vfs_ret(error));
+	}
+	error = posix_fd_pin(process_current(), (int)fd_u, &snapshot);
+	if (error != 0) {
+		io_request_end(&request);
+		return (error);
+	}
+	if (snapshot.vnode->type != VDIR) {
+		result = -POSIX_ENOTDIR;
+	} else {
+		result = io_position_transaction(snapshot.entity, &request,
+		    posix_getdents_position, snapshot.vnode);
+		if (result < 0) {
+			result = posix_vfs_ret((int)result);
+		}
+	}
 	posix_fd_unpin(&snapshot);
-	return (error);
+	io_request_end(&request);
+	return (result);
 }
 
 s64
