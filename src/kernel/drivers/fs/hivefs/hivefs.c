@@ -28,201 +28,175 @@ $define %type struct hivefs_hive as fields name, base, size, flags, raw_header,
 	node_cap, value_count, value_cap, dirty, generation
 $define %type hivefs_hive_t as struct hivefs_hive
 $define %type struct hivefs_state as fields pack, header, entries, hives, size,
-	hive_count, loaded, pack_owned, syncing, store_path
+	hive_count, loaded, pack_owned, store_loaded, store_path
 $define %type hivefs_state_t as struct hivefs_state
-$define %type struct hivefs_vnode_data as fields kind, hive, node, value
-$define %type hivefs_vnode_data_t as struct hivefs_vnode_data
-$define %func hivefs_back_init as function with args void
-$define %func hivefs_lookup_node as function with args const char *, vnode_t **
-$define %func hivefs_back_lookup as function with args void *, void *,
-	const char *, vnode_t **
-$define %func hivefs_back_change as function with args void *, void *,
-	const struct vfs_change *
-$define %func hivefs_back_create_file as function with args const char *
-$define %func hivefs_back_mkdir as function with args const char *
-$define %func hivefs_back_rmdir as function with args const char *
-$define %func hivefs_back_unlink as function with args const char *
-$define %func hivefs_back_truncate as function with args const char *, u64
-$define %func hivefs_back_write_file as function with args const char *, const
-	u8 *, u32
-$define %func hivefs_vnode_read as function with args vnode_t *, void *, u64,
-	u64
-$define %func hivefs_vnode_write as function with args vnode_t *, const void *,
-	u64, u64
-$define %func hivefs_vnode_stat as function with args vnode_t *, posix_stat_t *
-$define %func hivefs_vnode_readdir as function with args vnode_t *, u32, char *,
-	int *
-$define %func hivefs_vnode_listdir as function with args vnode_t *, u32,
-	vfs_dirent_t *, u32, u32 *
-$define %func hivefs_commit as function with args u32
-$define %func hivefs_pack_load as function with args u32, const void *, u32, int
-$define %func hivefs_mem_eq as function with args const void *, const void *,
-	u32
-$define %func hivefs_range_ok as function with args u32, u32, u32
-$define %func hivefs_mul_size_ok as function with args u32, u32, u32 *
-$define %func hivefs_crc32 as function with args const u8 *, u32
-$define %func hivefs_string_ok as function with args hivefs_hive_t *, u32
-$define %func hivefs_fixed_name_ok as function with args const char *
-$define %func hivefs_string_at as function with args hivefs_hive_t *, u32
-$define %func hivefs_name_copy as procedure with args const char *, char *
-$define %func hivefs_name_from_part as function with args const char *, u32,
-	char *
-$define %func hivefs_name_eq as function with args const char *, const char *,
-	u32
-$define %func hivefs_strip_prefix as function with args const char *
-$define %func hivefs_next_component as function with args const char *, const
-	char **, u32 *
-$define %func hivefs_next_key_component as function with args const char *,
-	const char **, u32 *
-$define %func hivefs_find_hive as function with args hivefs_state_t *, const
-	char *, u32
-$define %func hivefs_find_hive_name as function with args hivefs_state_t *,
-	const char *
-$define %func hivefs_find_child as function with args hivefs_hive_t *, u32,
-	const char *, u32
-$define %func hivefs_find_value as function with args hivefs_hive_t *, u32,
-	const char *, u32
-$define %func hivefs_access_get as function with args u32, u32
-$define %func hivefs_access_merge_one as procedure with args u32, u32, u32 *
-$define %func hivefs_access_merge as procedure with args u32, u32 *, u32 *, u32
-	*
-$define %func hivefs_access_pack as function with args u32, u32, u32
-$define %func hivefs_free_hive as procedure with args hivefs_hive_t *
-$define %func hivefs_free_state as procedure with args hivefs_state_t *
-$define %func hivefs_reserve_nodes as function with args hivefs_hive_t *, u32
-$define %func hivefs_reserve_values as function with args hivefs_hive_t *, u32
-$define %func hivefs_import_hive as function with args hivefs_hive_t *
-$define %func hivefs_find_node_path as function with args hivefs_hive_t *, const
-	char *, int, u32 *
-$define %func hivefs_path_append_key as function with args char *, u32, const
-	char *, u32
-$define %func hivefs_path_split_key as function with args const char *, char *,
-	char *
-$define %func hivefs_path_split_value as function with args const char *, char
-	*, char *, char *
-$define %func hivefs_set_value_memory as function with args hivefs_hive_t *,
-	u32, u32, const void *, u32
-$define %func hivefs_string_store_add as function with args char *, u32 *, u32,
-	const char *, u32 *
-$define %func hivefs_build_hive_blob as function with args hivefs_hive_t *,
-	hivefs_hive_blob_t *
+$define %type struct hivefs_write as execution scope, private state and store
+$define %type hivefs_write_t as one serialized registry writer
+$define %func hivefs_mem_eq as function with args const void *a, const void *b,
+	u32 size
+$define %func hivefs_range_ok as function with args u32 off, u32 len, u32 total
+$define %func hivefs_mul_size_ok as function with args u32 count, u32 size, u32
+	*out
+$define %func hivefs_crc32 as function with args const u8 *data, u32 size
+$define %func hivefs_string_ok as function with args hivefs_hive_t *hive, u32
+	off
+$define %func hivefs_fixed_name_ok as function with args const char *name
+$define %func hivefs_string_at as function with args hivefs_hive_t *hive, u32
+	off
+$define %func hivefs_name_copy as procedure with args const char *src, char *dst
+$define %func hivefs_name_from_part as function with args const char *part, u32
+	part_len, char *out
+$define %func hivefs_name_eq as function with args const char *name, const char
+	*part, u32 part_len
+$define %func hivefs_next_key_component as function with args const char *path,
+	const char **next, u32 *len
+$define %func hivefs_find_hive as function with args hivefs_state_t *state,
+	const char *part, u32 part_len
+$define %func hivefs_find_hive_name as function with args hivefs_state_t *state,
+	const char *name
+$define %func hivefs_find_child as function with args hivefs_hive_t *hive, u32
+	parent, const char *part, u32 part_len
+$define %func hivefs_find_value as function with args hivefs_hive_t *hive, u32
+	node, const char *part, u32 part_len
+$define %func hivefs_access_get as function with args u32 flags, u32 shift
+$define %func hivefs_access_merge_one as procedure with args u32 flags, u32
+	shift, u32 *level
+$define %func hivefs_access_merge as procedure with args u32 flags, u32 *read,
+	u32 *add, u32 *edit
+$define %func hivefs_access_pack as function with args u32 read, u32 add, u32
+	edit
+$define %func hivefs_free_hive as procedure with args hivefs_hive_t *hive
+$define %func hivefs_free_state as procedure with args hivefs_state_t *state
+$define %func hivefs_reserve_nodes as function with args hivefs_hive_t *hive,
+	u32 needed
+$define %func hivefs_reserve_values as function with args hivefs_hive_t *hive,
+	u32 needed
+$define %func hivefs_import_hive as function with args hivefs_hive_t *hive
+$define %func hivefs_find_node_path as function with args hivefs_hive_t *hive,
+	const char *key, int create, u32 *out
+$define %func hivefs_set_value_memory as function with args hivefs_hive_t *hive,
+	u32 idx, u32 type, const void *data, u32 size
+$define %func hivefs_string_store_add as function with args char *strings, u32
+	*pos, u32 max, const char *name, u32 *out
+$define %func hivefs_build_hive_blob as function with args hivefs_hive_t *hive,
+	hivefs_hive_blob_t *blob
 $define %func hivefs_free_hive_blobs as procedure with args hivefs_hive_blob_t
-	*, u32
-$define %func hivefs_pack_align as function with args u32
-$define %func hivefs_build_pack as function with args hivefs_state_t *, u8 **,
-	u32 *
-$define %func hivefs_validate_hive as function with args const u8 *, u32,
-	hivefs_hive_t *
-$define %func hivefs_make_vnode as function with args int, u32, u32, u32, const
-	char *, u64
-$define %func hivefs_vnode_read_locked as function with args vnode_t *, void *,
-	u64, u64
-$define %func hivefs_vnode_write_locked as function with args vnode_t *, const
-	void *, u64, u64
-$define %func hivefs_vnode_stat_locked as function with args vnode_t *,
-	posix_stat_t *
-$define %func hivefs_vnode_listdir_locked as function with args vnode_t *, u32,
-	vfs_dirent_t *, u32, u32 *
-$define %func hivefs_back_lookup_locked as function with args const char *
-$define %func hivefs_create_key_locked as function with args u32, const char *,
-	const char *
-$define %func hivefs_delete_key_locked as function with args u32, const char *,
-	const char *
-$define %func hivefs_set_value_locked as function with args u32, const char *,
-	const char *, const char *, u32, const void *, u32
-$define %func hivefs_delete_value_locked as function with args u32, const char
-	*, const char *, const char *
-$define %func hivefs_value_info_locked as function with args u32, const char *,
-	const char *, const char *, u32 *, u32 *
-$define %func hivefs_access_info_locked as function with args u32, const char *,
-	const char *, const char *, u32 *
-$define %func hivefs_hive_name_locked as function with args u32, u32, char *,
-	u32
-$define %func hivefs_key_exists_locked as function with args u32, const char *,
-	const char *
-$define %func hivefs_read_value_locked as function with args u32, const char *,
-	const char *, const char *, void *, u32, u32 *
-$define %func hivefs_enum_entry_locked as function with args u32, const char *,
-	const char *, u32, u32 *, u32 *, u32 *, char *, u32
-$define %func hivefs_foreach_key as function with args u32, const char *, const
-	char *, int (*)(const char *, void *), void *
-$define %func hivefs_back_create_file_locked as function with args const char *
-$define %func hivefs_back_truncate_locked as function with args const char *,
-	u64
-$define %func hivefs_pack_load_into as function with args const void *, u32,
-	hivefs_state_t *
-$define %func hivefs_seed_missing as function with args hivefs_state_t *,
-	hivefs_state_t *
-$define %func __atomic_add_fetch as procedure with args void
-$define %func hivefs_reset as procedure with args u32
-$define %func hivefs_load_pack as function with args u32, const void *, u32
-$define %func hivefs_is_loaded as function with args u32
-$define %func hivefs_set_store_path as function with args u32, const char *
-$define %func hivefs_load_store_locked as function with args u32, const char *
-$define %func hivefs_sync_locked as function with args u32
-$define %func hivefs_back_ops as function with args void
-$define %func hivefs_cmseed_identify as procedure with args driver_t *, device_t
-$define %func hivefs_cmseed_probe as function with args device_t
-$define %func hivefs_cmseed_attach as function with args device_t
-$define %func hivefs_ucmseed_identify as procedure with args driver_t *,
-	device_t
-$define %func hivefs_ucmseed_probe as function with args device_t
-$define %func hivefs_ucmseed_attach as function with args device_t
-$define %func hivefs_backend_identify as procedure with args driver_t *,
-	device_t
-$define %func hivefs_backend_attach as function with args device_t
-$define %func hivefs_generation_locked as function with args u32, const char *,
-	u64 *
-$define %func __atomic_load_n as procedure with args void
-$define %func hivefs_set_values_locked as function with args u32, const char *,
-	const char *, const struct cm_update *, u32, int
-$define %func hivefs_create_key as function with args u32, const char *, const
-	char *
-$define %func hivefs_delete_key as function with args u32, const char *, const
-	char *
-$define %func hivefs_set_value as function with args u32, const char *, const
-	char *, const char *, u32, const void *, u32
-$define %func hivefs_set_values as function with args u32, const char *, const
-	char *, const struct cm_update *, u32
-$define %func hivefs_create_values as function with args u32, const char *,
-	const char *, const struct cm_update *, u32
-$define %func hivefs_delete_value as function with args u32, const char *, const
-	char *, const char *
-$define %func hivefs_value_info as function with args u32, const char *, const
-	char *, const char *, u32 *, u32 *
-$define %func hivefs_access_info as function with args u32, const char *, const
-	char *, const char *, u32 *
-$define %func hivefs_hive_name as function with args u32, u32, char *, u32
-$define %func hivefs_key_exists as function with args u32, const char *, const
-	char *
-$define %func hivefs_read_value as function with args u32, const char *, const
-	char *, const char *, void *, u32, u32 *
-$define %func hivefs_enum_entry as function with args u32, const char *, const
-	char *, u32, u32 *, u32 *, u32 *, char *, u32
-$define %func hivefs_generation as function with args u32, const char *, u64 *
-$define %func hivefs_load_store as function with args u32, const char *
-$define %func hivefs_sync as function with args u32
+	*blobs, u32 count
+$define %func hivefs_pack_align as function with args u32 value
+$define %func hivefs_build_pack as function with args hivefs_state_t *state, u8
+	**out, u32 *out_size
+$define %func hivefs_validate_hive as function with args const u8 *base, u32
+	size, hivefs_hive_t *out
+$define %func hivefs_create_key_apply as function with args hivefs_state_t
+	*state, const char *hive_name, const char *key
+$define %func hivefs_delete_key_apply as function with args hivefs_state_t
+	*state, const char *hive_name, const char *key
+$define %func hivefs_delete_value_apply as function with args hivefs_state_t
+	*state, const char *hive_name, const char *key, const char *value_name
+$define %func hivefs_value_info_locked as function with args u32 which, const
+	char *hive_name, const char *key, const char *value_name, u32 *type, u32
+	*size
+$define %func hivefs_access_info_locked as function with args u32 which, const
+	char *hive_name, const char *key, const char *value_name, u32 *flags
+$define %func hivefs_hive_name_locked as function with args u32 which, u32
+	index, char *out, u32 out_size
+$define %func hivefs_key_exists_locked as function with args u32 which, const
+	char *hive_name, const char *key
+$define %func hivefs_read_value_locked as function with args u32 which, const
+	char *hive_name, const char *key, const char *value_name, void *buf, u32
+	bufsize, u32 *bytes_read
+$define %func hivefs_enum_entry_locked as function with args u32 which, const
+	char *hive_name, const char *key, u32 index, u32 *kind, u32 *type, u32
+	*size, char *name, u32 name_size
+$define %func hivefs_foreach_key as function with args u32 which, const char
+	*hive, const char *key, int (*callback)(const char *name, void *ctx),
+	void *ctx
+$define %func hivefs_pack_load_into as function with args const void *data, u32
+	size, hivefs_state_t *state
+$define %func hivefs_seed_missing as function with args hivefs_state_t *state,
+	hivefs_state_t *seed
+$define %func hivefs_init as procedure with args void
+$define %func hivefs_writer_enter as function with args u32 which,
+	hivefs_write_t *write
+$define %func hivefs_writer_leave as function with args hivefs_write_t *write,
+	int error
+$define %func hivefs_snapshot as function with args u32 which, hivefs_state_t
+	**out
+$define %func hivefs_begin as function with args u32 which, hivefs_write_t
+	*write
+$define %func hivefs_prepare as function with args hivefs_state_t *state
+$define %func hivefs_publish as procedure with args u32 which, hivefs_state_t
+	*next
+$define %func hivefs_write_store as function with args hivefs_state_t *state
+$define %func hivefs_finish as function with args hivefs_write_t *write, int
+	error
+$define %func hivefs_store_path as function with args hivefs_state_t *state,
+	const char *path
+$define %func hivefs_load_prepare as function with args u32 which,
+	hivefs_state_t *next, const char *path
+$define %func hivefs_reset as procedure with args u32 which
+$define %func hivefs_load_pack as function with args u32 which, const void
+	*data, u32 size
+$define %func hivefs_is_loaded as function with args u32 which
+$define %func hivefs_set_store_path as function with args u32 which, const char
+	*path
+$define %func hivefs_read_store as function with args const char *path,
+	hivefs_state_t *next
+$define %func hivefs_load_store_locked as function with args hivefs_write_t
+	*write, const char *path, int create
+$define %func hivefs_cmseed_identify as procedure with args driver_t *driver,
+	device_t parent
+$define %func hivefs_cmseed_probe as function with args device_t dev
+$define %func hivefs_cmseed_attach as function with args device_t dev
+$define %func hivefs_ucmseed_identify as procedure with args driver_t *driver,
+	device_t parent
+$define %func hivefs_ucmseed_probe as function with args device_t dev
+$define %func hivefs_ucmseed_attach as function with args device_t dev
+$define %func hivefs_generation_locked as function with args u32 which, const
+	char *name, u64 *generation
+$define %func hivefs_set_values_apply as function with args hivefs_state_t
+	*state, const char *hive_name, const char *key, const struct cm_update
+	*updates, u32 count, int exclusive
+$define %func hivefs_create_key as function with args u32 which, const char
+	*hive_name, const char *key
+$define %func hivefs_delete_key as function with args u32 which, const char
+	*hive_name, const char *key
+$define %func hivefs_set_value as function with args u32 which, const char
+	*hive_name, const char *key, const char *value_name, u32 type, const
+	void *data, u32 size
+$define %func hivefs_set_values as function with args u32 which, const char
+	*hive_name, const char *key, const struct cm_update *updates, u32 count
+$define %func hivefs_create_values as function with args u32 which, const char
+	*hive_name, const char *key, const struct cm_update *updates, u32 count
+$define %func hivefs_delete_value as function with args u32 which, const char
+	*hive_name, const char *key, const char *value_name
+$define %func hivefs_value_info as function with args u32 which, const char
+	*hive_name, const char *key, const char *value_name, u32 *type, u32
+	*size
+$define %func hivefs_access_info as function with args u32 which, const char
+	*hive_name, const char *key, const char *value_name, u32 *flags
+$define %func hivefs_hive_name as function with args u32 which, u32 index, char
+	*out, u32 out_size
+$define %func hivefs_key_exists as function with args u32 which, const char
+	*hive_name, const char *key
+$define %func hivefs_read_value as function with args u32 which, const char
+	*hive_name, const char *key, const char *value_name, void *buf, u32
+	bufsize, u32 *bytes_read
+$define %func hivefs_enum_entry as function with args u32 which, const char
+	*hive_name, const char *key, u32 index, u32 *kind, u32 *type, u32 *size,
+	char *name, u32 name_size
+$define %func hivefs_generation as function with args u32 which, const char
+	*name, u64 *generation
+$define %func hivefs_load_store as function with args u32 which, const char
+	*path
+$define %func hivefs_ensure_store as function with args u32 which, const char
+	*path
+$define %func hivefs_sync as function with args u32 which
 
 */
 
 /* !SPACE!
 
-$space %internal hivefs_back_init
-$space %internal hivefs_back_lookup, hivefs_back_change
-$space %export hivefs_lookup_node
-$space %internal hivefs_back_create_file
-$space %internal hivefs_back_mkdir
-$space %internal hivefs_back_rmdir
-$space %internal hivefs_back_unlink
-$space %internal hivefs_back_truncate
-$space %internal hivefs_back_write_file
-$space %internal hivefs_vnode_read
-$space %internal hivefs_vnode_write
-$space %internal hivefs_vnode_stat
-$space %internal hivefs_vnode_readdir
-$space %internal hivefs_vnode_listdir
-$space %internal hivefs_commit
-$space %internal hivefs_pack_load
 $space %internal hivefs_mem_eq
 $space %internal hivefs_range_ok
 $space %internal hivefs_mul_size_ok
@@ -233,8 +207,6 @@ $space %internal hivefs_string_at
 $space %internal hivefs_name_copy
 $space %internal hivefs_name_from_part
 $space %internal hivefs_name_eq
-$space %internal hivefs_strip_prefix
-$space %internal hivefs_next_component
 $space %internal hivefs_next_key_component
 $space %internal hivefs_find_hive
 $space %internal hivefs_find_hive_name
@@ -250,9 +222,6 @@ $space %internal hivefs_reserve_nodes
 $space %internal hivefs_reserve_values
 $space %internal hivefs_import_hive
 $space %internal hivefs_find_node_path
-$space %internal hivefs_path_append_key
-$space %internal hivefs_path_split_key
-$space %internal hivefs_path_split_value
 $space %internal hivefs_set_value_memory
 $space %internal hivefs_string_store_add
 $space %internal hivefs_build_hive_blob
@@ -260,16 +229,9 @@ $space %internal hivefs_free_hive_blobs
 $space %internal hivefs_pack_align
 $space %internal hivefs_build_pack
 $space %internal hivefs_validate_hive
-$space %internal hivefs_make_vnode
-$space %internal hivefs_vnode_read_locked
-$space %internal hivefs_vnode_write_locked
-$space %internal hivefs_vnode_stat_locked
-$space %internal hivefs_vnode_listdir_locked
-$space %internal hivefs_back_lookup_locked
-$space %internal hivefs_create_key_locked
-$space %internal hivefs_delete_key_locked
-$space %internal hivefs_set_value_locked
-$space %internal hivefs_delete_value_locked
+$space %internal hivefs_create_key_apply
+$space %internal hivefs_delete_key_apply
+$space %internal hivefs_delete_value_apply
 $space %internal hivefs_value_info_locked
 $space %internal hivefs_access_info_locked
 $space %internal hivefs_hive_name_locked
@@ -277,29 +239,33 @@ $space %internal hivefs_key_exists_locked
 $space %internal hivefs_read_value_locked
 $space %internal hivefs_enum_entry_locked
 $space %export hivefs_foreach_key
-$space %internal hivefs_back_create_file_locked
-$space %internal hivefs_back_truncate_locked
 $space %internal hivefs_pack_load_into
 $space %internal hivefs_seed_missing
-$space %export __atomic_add_fetch
+$space %internal hivefs_init
+$space %internal hivefs_writer_enter
+$space %internal hivefs_writer_leave
+$space %internal hivefs_snapshot
+$space %internal hivefs_begin
+$space %internal hivefs_prepare
+$space %internal hivefs_publish
+$space %internal hivefs_write_store
+$space %internal hivefs_finish
+$space %internal hivefs_store_path
+$space %internal hivefs_load_prepare
 $space %export hivefs_reset
 $space %export hivefs_load_pack
 $space %export hivefs_is_loaded
 $space %export hivefs_set_store_path
+$space %internal hivefs_read_store
 $space %internal hivefs_load_store_locked
-$space %internal hivefs_sync_locked
-$space %export hivefs_back_ops
 $space %internal hivefs_cmseed_identify
 $space %internal hivefs_cmseed_probe
 $space %internal hivefs_cmseed_attach
 $space %internal hivefs_ucmseed_identify
 $space %internal hivefs_ucmseed_probe
 $space %internal hivefs_ucmseed_attach
-$space %internal hivefs_backend_identify
-$space %internal hivefs_backend_attach
 $space %internal hivefs_generation_locked
-$space %export __atomic_load_n
-$space %internal hivefs_set_values_locked
+$space %internal hivefs_set_values_apply
 $space %export hivefs_create_key
 $space %export hivefs_delete_key
 $space %export hivefs_set_value
@@ -314,6 +280,7 @@ $space %export hivefs_read_value
 $space %export hivefs_enum_entry
 $space %export hivefs_generation
 $space %export hivefs_load_store
+$space %export hivefs_ensure_store
 $space %export hivefs_sync
 
 */
@@ -348,6 +315,10 @@ $space %export hivefs_sync
 #include <kernel/cm/cm.h>
 #include <kernel/sync/sync.h>
 #include <kernel/drivers/fs/hivefs/hivefs.h>
+#include <kernel/drivers/fs/vfs/vfs.h>
+#include <kernel/drivers/fs/vfs/back/vfs_back.h>
+#include <kernel/io/io.h>
+#include <kernel/smp/smp.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/multiboot2.h>
 #include <mlibc/mlibc.h>
@@ -359,11 +330,6 @@ $space %export hivefs_sync
 #define HIVEFS_NO_INDEX 0xFFFFFFFFU
 #define HIVEFS_NAME_SIZE 32
 #define HIVEFS_PATH_SIZE 256
-
-#define HIVEFS_KIND_ROOT 1
-#define HIVEFS_KIND_HIVE 2
-#define HIVEFS_KIND_NODE 3
-#define HIVEFS_KIND_VALUE 4
 
 typedef struct hivefs_pack_header {
 	u8 magic[8];
@@ -472,68 +438,26 @@ typedef struct hivefs_state {
 	u32 hive_count;
 	int loaded;
 	int pack_owned;
-	int syncing;
+	int store_loaded;
 	char store_path[HIVEFS_PATH_SIZE];
 } hivefs_state_t;
 
-typedef struct hivefs_vnode_data {
-	int kind;
-	u32 hive;
-	u32 node;
-	u32 value;
-} hivefs_vnode_data_t;
-
 static hivefs_state_t g_hivefs[2];
-static rw_t g_hivefs_lock;
-static int g_hivefs_lock_ready;
+/* Writer ownership pins a published state even without its reader lock. */
+typedef struct hivefs_write {
+	struct io_execution execution;
+	hivefs_state_t *next;
+	u32 which;
+} hivefs_write_t;
 
-#define HIVEFS_SYS (&g_hivefs[0])
+static rw_t g_hivefs_lock[2];
+static mtx_t g_hivefs_writer[2];
+static int g_hivefs_lock_ready;
 
 static const u8 hivefs_pack_magic[8] = {'O', 'T', 'S', 'H',
 					'P', 'K', '1', '\0'};
 static const u8 hivefs_hive_magic[8] = {'O', 'T', 'S', 'H',
 					'I', 'V', '1', '\0'};
-
-static int
-hivefs_back_init(void);
-static int
-hivefs_back_lookup(void *, void *, const char *, vnode_t **);
-static int
-hivefs_back_change(void *, void *, const struct vfs_change *);
-static int
-hivefs_back_create_file(const char *path);
-static int
-hivefs_back_mkdir(const char *path);
-static int
-hivefs_back_rmdir(const char *path);
-static int
-hivefs_back_unlink(const char *path);
-static int
-hivefs_back_truncate(const char *path, u64 length);
-static int
-hivefs_back_write_file(const char *path, const u8 *data, u32 size);
-static int
-hivefs_vnode_read(vnode_t *vn, void *buf, u64 count, u64 offset);
-static int
-hivefs_vnode_write(vnode_t *vn, const void *buf, u64 count, u64 offset);
-static int
-hivefs_vnode_stat(vnode_t *vn, posix_stat_t *st);
-static int
-hivefs_vnode_readdir(vnode_t *vn, u32 index, char *name, int *type);
-static int
-hivefs_vnode_listdir(vnode_t *vn, u32 start, vfs_dirent_t *entries,
-		     u32 max_entries, u32 *count);
-static int
-hivefs_commit(u32 which);
-static int
-hivefs_pack_load(u32 which, const void *data, u32 size, int owned);
-
-static const vfs_back_ops_t hivefs_ops = {
-    .name = "hivefs",
-    .init = hivefs_back_init,
-    .lookup = hivefs_back_lookup,
-    .change = hivefs_back_change,
-};
 
 static int
 hivefs_mem_eq(const void *a, const void *b, u32 size)
@@ -687,73 +611,6 @@ hivefs_name_eq(const char *name, const char *part, u32 part_len)
 		}
 	}
 	return (name[part_len] == '\0');
-}
-
-static const char *
-hivefs_strip_prefix(const char *path)
-{
-	const char *p, *start;
-	u32 len, i;
-
-	if (!path || path[0] == '\0') {
-		return ("");
-	}
-	if (path[0] != '/') {
-		return (path);
-	}
-
-	p = path + 1;
-	while (*p != '\0') {
-		while (*p == '/') {
-			p++;
-		}
-		start = p;
-		while (*p != '\0' && *p != '/') {
-			p++;
-		}
-		len = (u32)(p - start);
-		for (i = 0; i < HIVEFS_SYS->hive_count; i++) {
-			if (hivefs_name_eq(HIVEFS_SYS->hives[i].name, start,
-					   len)) {
-				return (start);
-			}
-		}
-	}
-	return ("");
-}
-
-static const char *
-hivefs_next_component(const char *path, const char **next, u32 *len)
-{
-	const char *start;
-
-	if (!path) {
-		if (next) {
-			*next = "";
-		}
-		if (len) {
-			*len = 0;
-		}
-		return ("");
-	}
-
-	while (*path == '/') {
-		path++;
-	}
-	start = path;
-	while (*path != '\0' && *path != '/') {
-		path++;
-	}
-	if (len) {
-		*len = (u32)(path - start);
-	}
-	while (*path == '/') {
-		path++;
-	}
-	if (next) {
-		*next = path;
-	}
-	return (start);
 }
 
 static const char *
@@ -1118,109 +975,6 @@ hivefs_find_node_path(hivefs_hive_t *hive, const char *key, int create,
 	}
 
 	*out = node;
-	return (0);
-}
-
-static int
-hivefs_path_append_key(char *key, u32 size, const char *part, u32 part_len)
-{
-	u32 pos;
-
-	if (!key || !part || part_len == 0 || size == 0) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	pos = (u32)strlen(key);
-	if (pos != 0) {
-		if (pos + 1 >= size) {
-			return (-API_ERR_TOO_BIG);
-		}
-		key[pos++] = '.';
-		key[pos] = '\0';
-	}
-	if (pos + part_len >= size) {
-		return (-API_ERR_TOO_BIG);
-	}
-	memcpy(key + pos, part, part_len);
-	key[pos + part_len] = '\0';
-	return (0);
-}
-
-static int
-hivefs_path_split_key(const char *path, char *hive_name, char *key)
-{
-	const char *inner, *part, *next;
-	u32 part_len;
-	int ret;
-
-	if (!hive_name || !key) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	hive_name[0] = '\0';
-	key[0] = '\0';
-	inner = hivefs_strip_prefix(path);
-	part = hivefs_next_component(inner, &next, &part_len);
-	if (hivefs_name_from_part(part, part_len, hive_name) != 0) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	while (next[0] != '\0') {
-		part = hivefs_next_component(next, &next, &part_len);
-		if (part_len == 0) {
-			return (-API_ERR_BAD_VALUE);
-		}
-		ret = hivefs_path_append_key(key, HIVEFS_PATH_SIZE, part,
-					     part_len);
-		if (ret != 0) {
-			return (ret);
-		}
-	}
-	return (0);
-}
-
-static int
-hivefs_path_split_value(const char *path, char *hive_name, char *key,
-			char *value_name)
-{
-	char last[32];
-	const char *inner, *part, *next;
-	u32 part_len;
-	int ret, have_last;
-
-	if (!hive_name || !key || !value_name) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	hive_name[0] = '\0';
-	key[0] = '\0';
-	value_name[0] = '\0';
-	last[0] = '\0';
-	have_last = 0;
-
-	inner = hivefs_strip_prefix(path);
-	part = hivefs_next_component(inner, &next, &part_len);
-	if (hivefs_name_from_part(part, part_len, hive_name) != 0) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	while (next[0] != '\0') {
-		part = hivefs_next_component(next, &next, &part_len);
-		if (part_len == 0) {
-			return (-API_ERR_BAD_VALUE);
-		}
-		if (have_last) {
-			ret = hivefs_path_append_key(key, HIVEFS_PATH_SIZE,
-						     last, (u32)strlen(last));
-			if (ret != 0) {
-				return (ret);
-			}
-		}
-		ret = hivefs_name_from_part(part, part_len, last);
-		if (ret != 0) {
-			return (ret);
-		}
-		have_last = 1;
-	}
-	if (!have_last) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	hivefs_name_copy(last, value_name);
 	return (0);
 }
 
@@ -1659,636 +1413,106 @@ hivefs_validate_hive(const u8 *base, u32 size, hivefs_hive_t *out)
 	return (0);
 }
 
-static vnode_t *
-hivefs_make_vnode(int kind, u32 hive, u32 node, u32 value, const char *name,
-		  u64 size)
-{
-	hivefs_vnode_data_t *data;
-	vnode_t *vn;
-	int type;
-
-	type = (kind == HIVEFS_KIND_VALUE) ? VREG : VDIR;
-	vn = vnode_alloc(type, name);
-	if (!vn) {
-		return (NULL);
-	}
-
-	data =
-	    (hivefs_vnode_data_t *)kmem_calloc(1, sizeof(hivefs_vnode_data_t));
-	if (!data) {
-		vnode_release(vn);
-		return (NULL);
-	}
-	data->kind = kind;
-	data->hive = hive;
-	data->node = node;
-	data->value = value;
-
-	vn->data = data;
-	vn->data_owned = 1;
-	vn->size = size;
-	vn->mode =
-	    (type == VDIR) ? (POSIX_S_IFDIR | 0755) : (POSIX_S_IFREG | 0644);
-	vn->read_fn = (type == VREG) ? hivefs_vnode_read : NULL;
-	vn->write_fn = (type == VREG) ? hivefs_vnode_write : NULL;
-	vn->stat_fn = hivefs_vnode_stat;
-	vn->readdir_fn = (type == VDIR) ? hivefs_vnode_readdir : NULL;
-	vn->listdir_fn = (type == VDIR) ? hivefs_vnode_listdir : NULL;
-	return (vn);
-}
-
+/* Mutators operate only on a private state owned by one writer. */
 static int
-hivefs_vnode_read_locked(vnode_t *vn, void *buf, u64 count, u64 offset)
+hivefs_create_key_apply(hivefs_state_t *state, const char *hive_name,
+    const char *key)
 {
-	hivefs_vnode_data_t *data;
 	hivefs_hive_t *hive;
-	hivefs_value_t *value;
-	u32 available, to_read;
+	u32 node;
+	int index, error;
 
-	if (!vn || !buf || !vn->data) {
+	if (!state->loaded || key == NULL || key[0] == '\0') {
 		return (-API_ERR_BAD_VALUE);
 	}
-	data = (hivefs_vnode_data_t *)vn->data;
-	if (data->kind != HIVEFS_KIND_VALUE ||
-	    data->hive >= HIVEFS_SYS->hive_count) {
-		return (-API_ERR_IS_DIR);
-	}
-
-	hive = &HIVEFS_SYS->hives[data->hive];
-	if (data->value >= hive->value_count) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	value = &hive->values[data->value];
-	if (value->deleted) {
+	index = hivefs_find_hive_name(state, hive_name);
+	if (index < 0) {
 		return (-API_ERR_NOT_FOUND);
 	}
-	if (offset >= value->size) {
-		return (0);
-	}
-
-	available = value->size - (u32)offset;
-	to_read = (count > 0x7FFFFFFFULL) ? 0x7FFFFFFFU : (u32)count;
-	if (to_read > available) {
-		to_read = available;
-	}
-	if (to_read != 0) {
-		memcpy(buf, value->data + (u32)offset, to_read);
-	}
-	return ((int)to_read);
-}
-
-static int
-hivefs_vnode_write_locked(vnode_t *vn, const void *buf, u64 count, u64 offset)
-{
-	hivefs_value_t old_value;
-	hivefs_vnode_data_t *data;
-	hivefs_hive_t *hive;
-	u8 *new_data;
-	u32 old_size, new_size, write_off;
-	int ret;
-
-	if (!vn || !buf || !vn->data || offset > 0xFFFFFFFFULL ||
-	    count > 0x7FFFFFFFULL) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	data = (hivefs_vnode_data_t *)vn->data;
-	if (data->kind != HIVEFS_KIND_VALUE ||
-	    data->hive >= HIVEFS_SYS->hive_count) {
-		return (-API_ERR_IS_DIR);
-	}
-	hive = &HIVEFS_SYS->hives[data->hive];
-	if (data->value >= hive->value_count ||
-	    hive->values[data->value].deleted) {
-		return (-API_ERR_NOT_FOUND);
-	}
-
-	write_off = (u32)offset;
-	if ((u32)count > 0xFFFFFFFFU - write_off) {
-		return (-API_ERR_FILE_TOO_BIG);
-	}
-	old_value = hive->values[data->value];
-	old_size = old_value.size;
-	new_size = write_off + (u32)count;
-	if (new_size < old_size) {
-		new_size = old_size;
-	}
-
-	new_data = NULL;
-	if (new_size != 0) {
-		new_data = (u8 *)kmem_calloc(new_size, 1);
-		if (!new_data) {
-			return (-API_ERR_NO_MEMORY);
-		}
-		if (old_value.data && old_size != 0) {
-			memcpy(new_data, old_value.data, old_size);
-		}
-		memcpy(new_data + write_off, buf, (u32)count);
-	}
-
-	hive->values[data->value].data = new_data;
-	hive->values[data->value].size = new_size;
-	hive->values[data->value].type = HIVEFS_TYPE_BYTES;
-	hive->values[data->value].deleted = 0;
-	hive->dirty = 1;
-	ret = hivefs_commit(0);
-	if (ret != 0) {
-		if (new_data) {
-			kmem_free(new_data);
-		}
-		hive->values[data->value] = old_value;
-		return (ret);
-	}
-
-	if (old_value.data) {
-		kmem_free(old_value.data);
-	}
-	vn->size = new_size;
-	return ((int)count);
-}
-
-static int
-hivefs_vnode_stat_locked(vnode_t *vn, posix_stat_t *st)
-{
-	hivefs_vnode_data_t *data;
-	hivefs_hive_t *hive;
-	u64 size, ino;
-
-	if (!vn || !st || !vn->data) {
-		return (-API_ERR_BAD_VALUE);
-	}
-
-	data = (hivefs_vnode_data_t *)vn->data;
-	size = vn->size;
-	if (data->kind == HIVEFS_KIND_VALUE &&
-	    data->hive < HIVEFS_SYS->hive_count) {
-		hive = &HIVEFS_SYS->hives[data->hive];
-		if (data->value >= hive->value_count ||
-		    hive->values[data->value].deleted) {
-			return (-API_ERR_NOT_FOUND);
-		}
-		size = hive->values[data->value].size;
-		vn->size = size;
-	}
-	ino = ((u64)data->kind << 56) | ((u64)data->hive << 40) |
-	      ((u64)data->node << 16) | data->value;
-
-	memset(st, 0, sizeof(posix_stat_t));
-	st->st_mode = vn->mode;
-	st->st_size = (s64)size;
-	st->st_blksize = 512;
-	st->st_blocks = (s64)((size + 511) / 512);
-	st->st_nlink = 1;
-	st->st_uid = 0;
-	st->st_gid = 0;
-	st->st_ino = ino;
-	return (0);
-}
-
-static int
-hivefs_vnode_readdir(vnode_t *vn, u32 index, char *name, int *type)
-{
-	vfs_dirent_t entry;
-	u32 count;
-	int ret;
-
-	count = 0;
-	ret = hivefs_vnode_listdir(vn, index, &entry, 1, &count);
-	if (ret != 0) {
-		return (ret);
-	}
-	if (count == 0) {
-		return (0);
-	}
-	hivefs_name_copy(entry.name, name);
-	if (type) {
-		*type = entry.type;
-	}
-	return (1);
-}
-
-static int
-hivefs_vnode_listdir_locked(vnode_t *vn, u32 start, vfs_dirent_t *entries,
-			    u32 max_entries, u32 *count)
-{
-	hivefs_vnode_data_t *data;
-	hivefs_hive_t *hive;
-	u32 node, seen, copied, value_start, i;
-
-	if (!vn || !entries || !count || !vn->data) {
-		return (-API_ERR_BAD_VALUE);
-	}
-
-	*count = 0;
-	if (max_entries == 0) {
-		return (0);
-	}
-
-	data = (hivefs_vnode_data_t *)vn->data;
-	if (data->kind == HIVEFS_KIND_ROOT) {
-		copied = 0;
-		for (i = start;
-		     i < HIVEFS_SYS->hive_count && copied < max_entries; i++) {
-			memset(&entries[copied], 0, sizeof(entries[copied]));
-			hivefs_name_copy(HIVEFS_SYS->hives[i].name,
-					 entries[copied].name);
-			entries[copied].type = VDIR;
-			copied++;
-		}
-		*count = copied;
-		return (0);
-	}
-	if (data->hive >= HIVEFS_SYS->hive_count ||
-	    (data->kind != HIVEFS_KIND_HIVE &&
-	     data->kind != HIVEFS_KIND_NODE)) {
-		return (-API_ERR_BAD_VALUE);
-	}
-
-	hive = &HIVEFS_SYS->hives[data->hive];
-	node = data->node;
-	if (node >= hive->node_count || hive->nodes[node].deleted) {
-		return (-API_ERR_BAD_VALUE);
-	}
-
-	seen = 0;
-	copied = 0;
-	for (i = 0; i < hive->node_count; i++) {
-		if (hive->nodes[i].deleted || hive->nodes[i].parent != node) {
-			continue;
-		}
-		if (seen >= start && copied < max_entries) {
-			memset(&entries[copied], 0, sizeof(entries[copied]));
-			hivefs_name_copy(hive->nodes[i].name,
-					 entries[copied].name);
-			entries[copied].type = VDIR;
-			copied++;
-		}
-		seen++;
-	}
-
-	if (copied >= max_entries) {
-		*count = copied;
-		return (0);
-	}
-
-	value_start = (start > seen) ? start - seen : 0;
-	seen = 0;
-	for (i = 0; i < hive->value_count; i++) {
-		if (hive->values[i].deleted || hive->values[i].node != node) {
-			continue;
-		}
-		if (seen >= value_start && copied < max_entries) {
-			memset(&entries[copied], 0, sizeof(entries[copied]));
-			hivefs_name_copy(hive->values[i].name,
-					 entries[copied].name);
-			entries[copied].type = VREG;
-			copied++;
-		}
-		seen++;
-	}
-
-	*count = copied;
-	return (0);
-}
-
-static int
-hivefs_back_init(void)
-{
-	return (0);
-}
-
-static vnode_t *
-hivefs_back_lookup_locked(const char *path)
-{
-	hivefs_hive_t *hive;
-	hivefs_value_t *value;
-	const char *inner, *part, *next, *name;
-	u32 part_len, hive_idx, node_idx;
-	int idx;
-
-	if (!HIVEFS_SYS->loaded) {
-		return (NULL);
-	}
-
-	inner = hivefs_strip_prefix(path);
-	part = hivefs_next_component(inner, &next, &part_len);
-	if (part_len == 0) {
-		return (
-		    hivefs_make_vnode(HIVEFS_KIND_ROOT, 0, 0, 0, "hivefs", 0));
-	}
-
-	idx = hivefs_find_hive(HIVEFS_SYS, part, part_len);
-	if (idx < 0) {
-		return (NULL);
-	}
-	hive_idx = (u32)idx;
-	hive = &HIVEFS_SYS->hives[hive_idx];
-	if (next[0] == '\0') {
-		return (hivefs_make_vnode(HIVEFS_KIND_HIVE, hive_idx, 0, 0,
-					  hive->name, 0));
-	}
-
-	node_idx = 0;
-	while (next[0] != '\0') {
-		part = hivefs_next_component(next, &next, &part_len);
-		if (part_len == 0) {
-			break;
-		}
-
-		idx = hivefs_find_child(hive, node_idx, part, part_len);
-		if (idx >= 0) {
-			node_idx = (u32)idx;
-			if (next[0] == '\0') {
-				name = hive->nodes[node_idx].name;
-				return (hivefs_make_vnode(HIVEFS_KIND_NODE,
-							  hive_idx, node_idx, 0,
-							  name, 0));
-			}
-			continue;
-		}
-
-		idx = hivefs_find_value(hive, node_idx, part, part_len);
-		if (idx < 0 || next[0] != '\0') {
-			return (NULL);
-		}
-		value = &hive->values[idx];
-		name = value->name;
-		return (hivefs_make_vnode(HIVEFS_KIND_VALUE, hive_idx, node_idx,
-					  (u32)idx, name, value->size));
-	}
-
-	return (hivefs_make_vnode(HIVEFS_KIND_NODE, hive_idx, node_idx, 0,
-				  hive->nodes[node_idx].name, 0));
-}
-
-static int
-hivefs_create_key_locked(u32 which, const char *hive_name, const char *key)
-{
-	hivefs_state_t *state;
-	hivefs_hive_t *hive;
-	u32 old_node_count, node_idx;
-	int idx, old_dirty, ret;
-
-	state = &g_hivefs[which];
-	if (!state->loaded || !key || key[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
-	}
-	idx = hivefs_find_hive_name(state, hive_name);
-	if (idx < 0) {
-		return (-API_ERR_NOT_FOUND);
-	}
-	hive = &state->hives[idx];
-	ret = hivefs_find_node_path(hive, key, 0, &node_idx);
-	if (ret == 0) {
+	hive = &state->hives[index];
+	error = hivefs_find_node_path(hive, key, 0, &node);
+	if (error == 0) {
 		return (-API_ERR_EXISTS);
 	}
-	if (ret != -API_ERR_NOT_FOUND) {
-		return (ret);
+	if (error != -API_ERR_NOT_FOUND) {
+		return (error);
 	}
-
-	old_dirty = hive->dirty;
-	old_node_count = hive->node_count;
-	ret = hivefs_find_node_path(hive, key, 1, &node_idx);
-	if (ret != 0) {
-		hive->node_count = old_node_count;
-		hive->dirty = old_dirty;
-		return (ret);
-	}
-	ret = hivefs_commit(which);
-	if (ret != 0) {
-		hive->node_count = old_node_count;
-		hive->dirty = old_dirty;
-		return (ret);
-	}
-	return (0);
+	return (hivefs_find_node_path(hive, key, 1, &node));
 }
 
 static int
-hivefs_delete_key_locked(u32 which, const char *hive_name, const char *key)
+hivefs_delete_key_apply(hivefs_state_t *state, const char *hive_name,
+    const char *key)
 {
-	hivefs_state_t *state;
 	hivefs_hive_t *hive;
-	u32 *values;
-	u32 node_idx, i, count;
-	int idx, old_dirty, ret;
+	u32 node, i;
+	int index, error;
 
-	state = &g_hivefs[which];
-	if (!state->loaded || !key || key[0] == '\0') {
+	if (!state->loaded || key == NULL || key[0] == '\0') {
 		return (-API_ERR_BAD_VALUE);
 	}
-	idx = hivefs_find_hive_name(state, hive_name);
-	if (idx < 0) {
+	index = hivefs_find_hive_name(state, hive_name);
+	if (index < 0) {
 		return (-API_ERR_NOT_FOUND);
 	}
-	hive = &state->hives[idx];
-	ret = hivefs_find_node_path(hive, key, 0, &node_idx);
-	if (ret != 0) {
-		return (ret);
+	hive = &state->hives[index];
+	error = hivefs_find_node_path(hive, key, 0, &node);
+	if (error != 0) {
+		return (error);
 	}
-	if (node_idx == 0) {
+	if (node == 0) {
 		return (-API_ERR_BAD_VALUE);
 	}
 	for (i = 0; i < hive->node_count; i++) {
-		if (!hive->nodes[i].deleted &&
-		    hive->nodes[i].parent == node_idx) {
+		if (!hive->nodes[i].deleted && hive->nodes[i].parent == node) {
 			return (-API_ERR_NOT_EMPTY);
 		}
 	}
-	count = 0;
 	for (i = 0; i < hive->value_count; i++) {
-		if (!hive->values[i].deleted &&
-		    hive->values[i].node == node_idx) {
-			count++;
-		}
-	}
-	values = count != 0 ? kmem_calloc(count, sizeof(*values)) : NULL;
-	if (count != 0 && values == NULL) {
-		return (-API_ERR_NO_MEMORY);
-	}
-	count = 0;
-	for (i = 0; i < hive->value_count; i++) {
-		if (!hive->values[i].deleted &&
-		    hive->values[i].node == node_idx) {
-			values[count++] = i;
+		if (!hive->values[i].deleted && hive->values[i].node == node) {
+			kmem_free(hive->values[i].data);
+			hive->values[i].data = NULL;
+			hive->values[i].size = 0;
 			hive->values[i].deleted = 1;
 		}
 	}
-
-	old_dirty = hive->dirty;
-	hive->nodes[node_idx].deleted = 1;
+	hive->nodes[node].deleted = 1;
 	hive->dirty = 1;
-	ret = hivefs_commit(which);
-	if (ret != 0) {
-		hive->nodes[node_idx].deleted = 0;
-		hive->dirty = old_dirty;
-	}
-	for (i = 0; i < count; i++) {
-		if (ret != 0) {
-			hive->values[values[i]].deleted = 0;
-		} else {
-			kmem_free(hive->values[values[i]].data);
-			hive->values[values[i]].data = NULL;
-			hive->values[values[i]].size = 0;
-		}
-	}
-	kmem_free(values);
-	return (ret);
-}
-
-static int
-hivefs_set_value_locked(u32 which, const char *hive_name, const char *key,
-			const char *value_name, u32 type, const void *data,
-			u32 size)
-{
-	hivefs_value_t old_value;
-	char value_tmp[32];
-	hivefs_state_t *state;
-	hivefs_hive_t *hive;
-	u8 *buf;
-	u32 old_node_count, old_value_count, node_idx, value_idx, name_len;
-	int idx, value_found, old_dirty, ret;
-
-	state = &g_hivefs[which];
-	if (!state->loaded || !value_name || value_name[0] == '\0' ||
-	    (!data && size != 0) || type < HIVEFS_TYPE_STRING ||
-	    type > HIVEFS_TYPE_MULTI_STRING) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	idx = hivefs_find_hive_name(state, hive_name);
-	if (idx < 0) {
-		return (-API_ERR_NOT_FOUND);
-	}
-	name_len = (u32)strlen(value_name);
-	if (hivefs_name_from_part(value_name, name_len, value_tmp) != 0) {
-		return (-API_ERR_BAD_VALUE);
-	}
-
-	hive = &state->hives[idx];
-	old_dirty = hive->dirty;
-	old_node_count = hive->node_count;
-	old_value_count = hive->value_count;
-	ret = hivefs_find_node_path(hive, key, 1, &node_idx);
-	if (ret != 0) {
-		hive->node_count = old_node_count;
-		hive->dirty = old_dirty;
-		return (ret);
-	}
-	if (hivefs_find_child(hive, node_idx, value_name, name_len) >= 0) {
-		hive->node_count = old_node_count;
-		hive->dirty = old_dirty;
-		return (-API_ERR_EXISTS);
-	}
-
-	buf = NULL;
-	if (size != 0) {
-		buf = (u8 *)kmem_alloc(size);
-		if (!buf) {
-			hive->node_count = old_node_count;
-			hive->dirty = old_dirty;
-			return (-API_ERR_NO_MEMORY);
-		}
-		memcpy(buf, data, size);
-	}
-
-	value_found = hivefs_find_value(hive, node_idx, value_name, name_len);
-	if (value_found >= 0) {
-		value_idx = (u32)value_found;
-		old_value = hive->values[value_idx];
-		hive->values[value_idx].data = buf;
-		hive->values[value_idx].type = type;
-		hive->values[value_idx].size = size;
-		hive->values[value_idx].deleted = 0;
-		hive->dirty = 1;
-		ret = hivefs_commit(which);
-		if (ret != 0) {
-			if (buf) {
-				kmem_free(buf);
-			}
-			hive->values[value_idx] = old_value;
-			hive->node_count = old_node_count;
-			hive->dirty = old_dirty;
-			return (ret);
-		}
-		if (old_value.data) {
-			kmem_free(old_value.data);
-		}
-		return (0);
-	}
-
-	ret = hivefs_reserve_values(hive, hive->value_count + 1);
-	if (ret != 0) {
-		if (buf) {
-			kmem_free(buf);
-		}
-		hive->node_count = old_node_count;
-		hive->dirty = old_dirty;
-		return (ret);
-	}
-	value_idx = hive->value_count++;
-	memset(&hive->values[value_idx], 0, sizeof(hive->values[value_idx]));
-	hivefs_name_copy(value_name, hive->values[value_idx].name);
-	hive->values[value_idx].data = buf;
-	hive->values[value_idx].node = node_idx;
-	hive->values[value_idx].type = type;
-	hive->values[value_idx].flags = 0;
-	hive->values[value_idx].size = size;
-	hive->values[value_idx].deleted = 0;
-	hive->dirty = 1;
-	ret = hivefs_commit(which);
-	if (ret != 0) {
-		if (buf) {
-			kmem_free(buf);
-		}
-		hive->node_count = old_node_count;
-		hive->value_count = old_value_count;
-		hive->dirty = old_dirty;
-		return (ret);
-	}
 	return (0);
 }
 
 static int
-hivefs_delete_value_locked(u32 which, const char *hive_name, const char *key,
-			   const char *value_name)
+hivefs_delete_value_apply(hivefs_state_t *state, const char *hive_name,
+    const char *key, const char *value_name)
 {
-	hivefs_state_t *state;
 	hivefs_hive_t *hive;
-	u32 node_idx, value_idx, name_len;
-	int idx, old_dirty, ret;
+	hivefs_value_t *value;
+	u32 node;
+	int index, error;
 
-	state = &g_hivefs[which];
-	if (!state->loaded || !value_name || value_name[0] == '\0') {
+	if (!state->loaded || value_name == NULL || value_name[0] == '\0') {
 		return (-API_ERR_BAD_VALUE);
 	}
-	idx = hivefs_find_hive_name(state, hive_name);
-	if (idx < 0) {
+	index = hivefs_find_hive_name(state, hive_name);
+	if (index < 0) {
 		return (-API_ERR_NOT_FOUND);
 	}
-	name_len = (u32)strlen(value_name);
-	hive = &state->hives[idx];
-	ret = hivefs_find_node_path(hive, key, 0, &node_idx);
-	if (ret != 0) {
-		return (ret);
+	hive = &state->hives[index];
+	error = hivefs_find_node_path(hive, key, 0, &node);
+	if (error != 0) {
+		return (error);
 	}
-	idx = hivefs_find_value(hive, node_idx, value_name, name_len);
-	if (idx < 0) {
+	index = hivefs_find_value(hive, node, value_name,
+	    (u32)strlen(value_name));
+	if (index < 0) {
 		return (-API_ERR_NOT_FOUND);
 	}
-
-	value_idx = (u32)idx;
-	old_dirty = hive->dirty;
-	hive->values[value_idx].deleted = 1;
+	value = &hive->values[index];
+	kmem_free(value->data);
+	value->data = NULL;
+	value->size = 0;
+	value->deleted = 1;
 	hive->dirty = 1;
-	ret = hivefs_commit(which);
-	if (ret != 0) {
-		hive->values[value_idx].deleted = 0;
-		hive->dirty = old_dirty;
-		return (ret);
-	}
-	if (hive->values[value_idx].data) {
-		kmem_free(hive->values[value_idx].data);
-		hive->values[value_idx].data = NULL;
-	}
-	hive->values[value_idx].size = 0;
 	return (0);
 }
 
@@ -2446,7 +1670,7 @@ hivefs_read_value_locked(u32 which, const char *hive_name, const char *key,
 	u32 node_idx, name_len;
 	int idx, ret;
 
-	if (!bytes_read) {
+	if (!bytes_read || (!buf && bufsize != 0)) {
 		return (-API_ERR_BAD_VALUE);
 	}
 	*bytes_read = 0;
@@ -2499,6 +1723,10 @@ hivefs_enum_entry_locked(u32 which, const char *hive_name, const char *key,
 	if (!kind || !type || !size || !name || name_size == 0) {
 		return (-API_ERR_BAD_VALUE);
 	}
+	*kind = 0;
+	*type = 0;
+	*size = 0;
+	name[0] = '\0';
 	state = &g_hivefs[which];
 	if (!state->loaded) {
 		return (-API_ERR_NOT_FOUND);
@@ -2575,150 +1803,6 @@ hivefs_foreach_key(u32 which, const char *hive, const char *key,
 			}
 		}
 	}
-}
-
-static int
-hivefs_back_create_file_locked(const char *path)
-{
-	char key[256];
-	char hive_name[32], value_name[32];
-	u32 node_idx, value_len;
-	int hive_idx, ret;
-
-	ret = hivefs_path_split_value(path, hive_name, key, value_name);
-	if (ret != 0) {
-		return (ret);
-	}
-	hive_idx = hivefs_find_hive_name(HIVEFS_SYS, hive_name);
-	if (hive_idx < 0) {
-		return (-API_ERR_NOT_FOUND);
-	}
-	ret = hivefs_find_node_path(&HIVEFS_SYS->hives[hive_idx], key, 0,
-				    &node_idx);
-	if (ret != 0) {
-		return (ret);
-	}
-	value_len = (u32)strlen(value_name);
-	if (hivefs_find_child(&HIVEFS_SYS->hives[hive_idx], node_idx,
-			      value_name, value_len) >= 0 ||
-	    hivefs_find_value(&HIVEFS_SYS->hives[hive_idx], node_idx,
-			      value_name, value_len) >= 0) {
-		return (-API_ERR_EXISTS);
-	}
-	return (hivefs_set_value_locked(0, hive_name, key, value_name,
-					HIVEFS_TYPE_BYTES, NULL, 0));
-}
-
-static int
-hivefs_back_mkdir(const char *path)
-{
-	char key[256];
-	char hive_name[32];
-	int ret;
-
-	ret = hivefs_path_split_key(path, hive_name, key);
-	if (ret != 0) {
-		return (ret);
-	}
-	return (hivefs_create_key(0, hive_name, key));
-}
-
-static int
-hivefs_back_rmdir(const char *path)
-{
-	char key[256];
-	char hive_name[32];
-	int ret;
-
-	ret = hivefs_path_split_key(path, hive_name, key);
-	if (ret != 0) {
-		return (ret);
-	}
-	return (hivefs_delete_key(0, hive_name, key));
-}
-
-static int
-hivefs_back_unlink(const char *path)
-{
-	char key[256];
-	char hive_name[32], value_name[32];
-	int ret;
-
-	ret = hivefs_path_split_value(path, hive_name, key, value_name);
-	if (ret != 0) {
-		return (ret);
-	}
-	return (hivefs_delete_value(0, hive_name, key, value_name));
-}
-
-static int
-hivefs_back_truncate_locked(const char *path, u64 length)
-{
-	char key[256];
-	char hive_name[32], value_name[32];
-	hivefs_hive_t *hive;
-	hivefs_value_t *value;
-	u8 *buf;
-	u32 node_idx, value_idx, copy_size;
-	int hive_idx, ret;
-
-	if (length > 0xFFFFFFFFULL) {
-		return (-API_ERR_FILE_TOO_BIG);
-	}
-	ret = hivefs_path_split_value(path, hive_name, key, value_name);
-	if (ret != 0) {
-		return (ret);
-	}
-	hive_idx = hivefs_find_hive_name(HIVEFS_SYS, hive_name);
-	if (hive_idx < 0) {
-		return (-API_ERR_NOT_FOUND);
-	}
-	hive = &HIVEFS_SYS->hives[hive_idx];
-	ret = hivefs_find_node_path(hive, key, 0, &node_idx);
-	if (ret != 0) {
-		return (ret);
-	}
-	ret = hivefs_find_value(hive, node_idx, value_name,
-				(u32)strlen(value_name));
-	if (ret < 0) {
-		return (-API_ERR_NOT_FOUND);
-	}
-	value_idx = (u32)ret;
-	value = &hive->values[value_idx];
-
-	buf = NULL;
-	if (length != 0) {
-		buf = (u8 *)kmem_calloc((u32)length, 1);
-		if (!buf) {
-			return (-API_ERR_NO_MEMORY);
-		}
-		copy_size =
-		    value->size < (u32)length ? value->size : (u32)length;
-		if (copy_size != 0 && value->data) {
-			memcpy(buf, value->data, copy_size);
-		}
-	}
-	ret = hivefs_set_value_locked(0, hive_name, key, value_name,
-				      value->type, buf, (u32)length);
-	if (buf) {
-		kmem_free(buf);
-	}
-	return (ret);
-}
-
-static int
-hivefs_back_write_file(const char *path, const u8 *data, u32 size)
-{
-	char key[256];
-	char hive_name[32], value_name[32];
-	int ret;
-
-	ret = hivefs_path_split_value(path, hive_name, key, value_name);
-	if (ret != 0) {
-		return (ret);
-	}
-	return (hivefs_set_value(0, hive_name, key, value_name,
-				 HIVEFS_TYPE_BYTES, data, size));
 }
 
 static int
@@ -2851,253 +1935,445 @@ hivefs_seed_missing(hivefs_state_t *state, hivefs_state_t *seed)
 	return (added);
 }
 
-static int
-hivefs_pack_load(u32 which, const void *data, u32 size, int owned)
+static void
+hivefs_init(void)
 {
-	hivefs_state_t next;
-	char store_path[256];
-	hivefs_state_t *state;
-	u8 *merged;
-	u32 merged_size;
-	int syncing, added, ret;
-
-	state = &g_hivefs[which];
-	memset(store_path, 0, sizeof(store_path));
-	memcpy(store_path, state->store_path, sizeof(store_path));
-	syncing = state->syncing;
-
-	ret = hivefs_pack_load_into(data, size, &next);
-	if (ret != 0) {
-		if (owned && data) {
-			kmem_free((void *)data);
-		}
-		return (ret);
+	if (g_hivefs_lock_ready) {
+		return;
 	}
-	next.pack_owned = owned ? 1 : 0;
-	if (which == 1 && state->loaded) {
-		added = hivefs_seed_missing(&next, state);
-		if (added < 0) {
-			hivefs_free_state(&next);
-			return (added);
-		}
-		if (added != 0) {
-			ret = hivefs_build_pack(&next, &merged, &merged_size);
-			hivefs_free_state(&next);
-			if (ret != 0) {
-				return (ret);
-			}
-			ret = hivefs_pack_load_into(merged, merged_size, &next);
-			if (ret != 0) {
-				kmem_free(merged);
-				return (ret);
-			}
-			next.pack_owned = 1;
-			ret = vfs_write_file(store_path, merged, merged_size);
-			if (ret != 0) {
-				hivefs_free_state(&next);
-				return (ret);
-			}
-			drivers_log("[HIVEFS] added %d new user hives\n",
-				    added);
-		}
+	/* Both boot seeds attach before userspace can access these stores. */
+	rw_init(&g_hivefs_lock[0], "hivefs system", LO_HIVEFS);
+	rw_init(&g_hivefs_lock[1], "hivefs user", LO_HIVEFS);
+	mtx_init(&g_hivefs_writer[0], "hivefs system writer", LO_HIVEFS_WRITER);
+	mtx_init(&g_hivefs_writer[1], "hivefs user writer", LO_HIVEFS_WRITER);
+	g_hivefs_lock_ready = 1;
+}
+
+static int
+hivefs_writer_enter(u32 which, hivefs_write_t *write)
+{
+	int error;
+
+	if (which > 1 || !g_hivefs_lock_ready) {
+		return (-API_ERR_BAD_VALUE);
 	}
-	memcpy(next.store_path, store_path, sizeof(next.store_path));
-	next.syncing = syncing;
-
-	hivefs_free_state(state);
-	*state = next;
-
-	drivers_log("[HIVEFS] loaded cmseed: %u hives, %u bytes\n",
-		    state->hive_count, state->size);
+	memset(write, 0, sizeof(*write));
+	write->which = which;
+	/* Keep cancellation from retiring the owner while its mutex is held. */
+	error = io_execution_enter(&write->execution);
+	if (error != 0) {
+		return (error);
+	}
+	mtx_lock(&g_hivefs_writer[which]);
 	return (0);
 }
 
 static int
-hivefs_commit(u32 which)
+hivefs_writer_leave(hivefs_write_t *write, int error)
 {
-	hivefs_state_t verify;
-	hivefs_state_t *state;
-	const u8 *old_pack;
-	u8 *pack;
-	u32 size, i;
-	int old_owned, ret;
+	if (write->next != NULL) {
+		hivefs_free_state(write->next);
+		kmem_free(write->next);
+	}
+	mtx_unlock(&g_hivefs_writer[write->which]);
+	io_execution_leave(&write->execution);
+	return (error);
+}
 
+static int
+hivefs_snapshot(u32 which, hivefs_state_t **out)
+{
+	hivefs_state_t *state, *next;
+	u8 *pack;
+	u32 i;
+	int error;
+
+	mtx_assert_owned(&g_hivefs_writer[which], "hivefs_snapshot");
 	state = &g_hivefs[which];
+	*out = NULL;
 	if (!state->loaded) {
 		return (-API_ERR_NOT_FOUND);
 	}
-	if (state->syncing) {
-		return (0);
+	next = kmem_calloc(1, sizeof(*next));
+	if (next == NULL) {
+		return (-API_ERR_NO_MEMORY);
 	}
+	pack = kmem_alloc(state->size);
+	if (pack == NULL) {
+		kmem_free(next);
+		return (-API_ERR_NO_MEMORY);
+	}
+	/* The writer pins the pack; copying does not block readers. */
+	memcpy(pack, state->pack, state->size);
+	error = hivefs_pack_load_into(pack, state->size, next);
+	if (error != 0) {
+		kmem_free(pack);
+		kmem_free(next);
+		return (error);
+	}
+	next->pack_owned = 1;
+	next->store_loaded = state->store_loaded;
+	memcpy(next->store_path, state->store_path, sizeof(next->store_path));
+	for (i = 0; i < next->hive_count; i++) {
+		next->hives[i].generation = state->hives[i].generation;
+	}
+	*out = next;
+	return (0);
+}
+
+static int
+hivefs_begin(u32 which, hivefs_write_t *write)
+{
+	int error;
+
+	error = hivefs_writer_enter(which, write);
+	if (error != 0) {
+		return (error);
+	}
+	error = hivefs_snapshot(which, &write->next);
+	if (error != 0) {
+		return (hivefs_writer_leave(write, error));
+	}
+	return (0);
+}
+
+/* All allocation, validation and compaction finish before disk publication. */
+static int
+hivefs_prepare(hivefs_state_t *state)
+{
+	hivefs_state_t *ready;
+	u8 *pack;
+	u32 size, i;
+	int error;
+
+	ready = kmem_calloc(1, sizeof(*ready));
+	if (ready == NULL) {
+		return (-API_ERR_NO_MEMORY);
+	}
+	pack = NULL;
+	error = hivefs_build_pack(state, &pack, &size);
+	if (error == 0) {
+		error = hivefs_pack_load_into(pack, size, ready);
+	}
+	if (error != 0) {
+		kmem_free(pack);
+		kmem_free(ready);
+		return (error);
+	}
+	ready->pack_owned = 1;
+	ready->store_loaded = state->store_loaded;
+	memcpy(ready->store_path, state->store_path, sizeof(ready->store_path));
+	for (i = 0; i < ready->hive_count; i++) {
+		ready->hives[i].generation = state->hives[i].generation +
+		    (state->hives[i].dirty != 0);
+	}
+	hivefs_free_state(state);
+	*state = *ready;
+	kmem_free(ready);
+	return (0);
+}
+
+static void
+hivefs_publish(u32 which, hivefs_state_t *next)
+{
+	hivefs_state_t old;
+
+	mtx_assert_owned(&g_hivefs_writer[which], "hivefs_publish");
+	rw_wlock(&g_hivefs_lock[which]);
+	old = g_hivefs[which];
+	g_hivefs[which] = *next;
+	memset(next, 0, sizeof(*next));
+	rw_wunlock(&g_hivefs_lock[which]);
+	/* The exclusive state lock drained every reader of the old state. */
+	hivefs_free_state(&old);
+}
+
+static int
+hivefs_write_store(hivefs_state_t *state)
+{
+	struct vfs_change change;
+
 	if (state->store_path[0] == '\0' || !vfs_is_initialized()) {
 		return (-API_ERR_IO);
 	}
+	memset(&change, 0, sizeof(change));
+	change.path = state->store_path;
+	change.data = state->pack;
+	change.length = state->size;
+	change.kind = VFS_REPLACE;
+	/* Registry success must not depend on a later caller-owned commit. */
+	change.flags = VFS_CHANGE_IMMEDIATE;
+	return (vfs_back_change(&change));
+}
 
-	pack = NULL;
-	size = 0;
-	ret = hivefs_build_pack(state, &pack, &size);
-	if (ret != 0) {
-		return (ret);
+static int
+hivefs_finish(hivefs_write_t *write, int error)
+{
+	if (error == 0 && __atomic_load_n(
+	    &write->execution.request.cancelled, __ATOMIC_ACQUIRE)) {
+		error = -API_ERR_INTR;
 	}
-	ret = hivefs_pack_load_into(pack, size, &verify);
-	if (ret != 0) {
-		kmem_free(pack);
-		return (ret);
+	if (error == 0) {
+		error = hivefs_prepare(write->next);
 	}
-	hivefs_free_state(&verify);
+	if (error == 0) {
+		error = hivefs_write_store(write->next);
+	}
+	if (error == 0) {
+		hivefs_publish(write->which, write->next);
+	}
+	return (hivefs_writer_leave(write, error));
+}
 
-	state->syncing = 1;
-	ret = vfs_write_file(state->store_path, pack, size);
-	state->syncing = 0;
-	if (ret != 0) {
-		kmem_free(pack);
-		return (ret);
-	}
+static int
+hivefs_store_path(hivefs_state_t *state, const char *path)
+{
+	u32 length;
 
-	old_pack = state->pack;
-	old_owned = state->pack_owned;
-	state->pack = pack;
-	state->header = (const hivefs_pack_header_t *)pack;
-	state->entries =
-	    (const hivefs_pack_entry_t *)(pack + sizeof(hivefs_pack_header_t));
-	state->size = size;
-	state->pack_owned = 1;
-	for (i = 0; i < state->hive_count; i++) {
-		hivefs_validate_hive(pack + state->entries[i].offset,
-				     state->entries[i].size, &state->hives[i]);
-		if (state->hives[i].dirty) {
-			__atomic_add_fetch(&state->hives[i].generation, 1,
-					   __ATOMIC_RELEASE);
-		}
-		state->hives[i].dirty = 0;
+	if (path == NULL || path[0] != '/') {
+		return (-API_ERR_BAD_VALUE);
 	}
-	if (old_owned && old_pack) {
-		kmem_free((void *)old_pack);
+	length = (u32)strlen(path);
+	if (length >= sizeof(state->store_path)) {
+		return (-API_ERR_TOO_BIG);
 	}
+	memmove(state->store_path, path, length + 1);
 	return (0);
+}
+
+static int
+hivefs_load_prepare(u32 which, hivefs_state_t *next, const char *path)
+{
+	hivefs_state_t *state;
+	u32 i;
+	int added, index, error;
+
+	state = &g_hivefs[which];
+	added = 0;
+	if (which == 1 && state->loaded) {
+		added = hivefs_seed_missing(next, state);
+		if (added < 0) {
+			return (added);
+		}
+	}
+	if (path != NULL && path[0] != '\0') {
+		error = hivefs_store_path(next, path);
+		if (error != 0) {
+			return (error);
+		}
+	}
+	for (i = 0; i < next->hive_count; i++) {
+		index = hivefs_find_hive_name(state, next->hives[i].name);
+		if (index >= 0) {
+			next->hives[i].generation =
+			    state->hives[index].generation + 1;
+		}
+	}
+	error = hivefs_prepare(next);
+	return (error != 0 ? error : added);
 }
 
 void
 hivefs_reset(u32 which)
 {
-	hivefs_free_state(&g_hivefs[which]);
+	hivefs_state_t empty;
+	hivefs_write_t write;
+
+	if (hivefs_writer_enter(which, &write) != 0) {
+		return;
+	}
+	memset(&empty, 0, sizeof(empty));
+	hivefs_publish(which, &empty);
+	(void)hivefs_writer_leave(&write, 0);
 }
 
 int
 hivefs_load_pack(u32 which, const void *data, u32 size)
 {
-	int result;
+	hivefs_write_t write;
+	int error;
 
 	if (which > 1) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	if (!g_hivefs_lock_ready) {
-		rw_init(&g_hivefs_lock, "hivefs", LO_HIVEFS);
-		g_hivefs_lock_ready = 1;
+	hivefs_init();
+	error = hivefs_writer_enter(which, &write);
+	if (error != 0) {
+		return (error);
 	}
-	rw_wlock(&g_hivefs_lock);
-	result = hivefs_pack_load(which, data, size, 0);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
+	write.next = kmem_calloc(1, sizeof(*write.next));
+	if (write.next == NULL) {
+		return (hivefs_writer_leave(&write, -API_ERR_NO_MEMORY));
+	}
+	error = hivefs_pack_load_into(data, size, write.next);
+	if (error == 0) {
+		error = hivefs_load_prepare(which, write.next,
+		    g_hivefs[which].store_path);
+		if (error > 0) {
+			error = 0;
+		}
+	}
+	if (error == 0) {
+		drivers_log("[HIVEFS] loaded cmseed: %u hives, %u bytes\n",
+		    write.next->hive_count, write.next->size);
+		hivefs_publish(which, write.next);
+	}
+	return (hivefs_writer_leave(&write, error));
 }
 
 int
 hivefs_is_loaded(u32 which)
 {
-	return (g_hivefs[which].loaded);
+	int loaded;
+
+	if (which > 1 || !g_hivefs_lock_ready) {
+		return (0);
+	}
+	rw_rlock(&g_hivefs_lock[which]);
+	loaded = g_hivefs[which].loaded;
+	rw_runlock(&g_hivefs_lock[which]);
+	return (loaded);
 }
 
 int
 hivefs_set_store_path(u32 which, const char *path)
 {
-	hivefs_state_t *state;
-	u32 len;
+	hivefs_write_t write;
+	int error;
 
-	if (which > 1 || !path || path[0] != '/') {
+	if (path == NULL || path[0] != '/') {
 		return (-API_ERR_BAD_VALUE);
 	}
-	state = &g_hivefs[which];
-	len = (u32)strlen(path);
-	if (len == 0 || len >= HIVEFS_PATH_SIZE) {
+	if (strlen(path) >= HIVEFS_PATH_SIZE) {
 		return (-API_ERR_TOO_BIG);
 	}
-	memset(state->store_path, 0, sizeof(state->store_path));
-	memcpy(state->store_path, path, len);
-	state->store_path[len] = '\0';
-	return (0);
+	error = hivefs_writer_enter(which, &write);
+	if (error != 0) {
+		return (error);
+	}
+	rw_wlock(&g_hivefs_lock[which]);
+	if (strcmp(g_hivefs[which].store_path, path) != 0) {
+		(void)hivefs_store_path(&g_hivefs[which], path);
+		g_hivefs[which].store_loaded = 0;
+	}
+	rw_wunlock(&g_hivefs_lock[which]);
+	return (hivefs_writer_leave(&write, 0));
 }
 
 static int
-hivefs_load_store_locked(u32 which, const char *path)
+hivefs_read_store(const char *path, hivefs_state_t *next)
 {
-	posix_stat_t st;
-	hivefs_state_t *state;
-	vnode_t *vn;
-	u8 *buf;
+	posix_stat_t stat;
+	struct vfs_transaction *bound;
+	vnode_t *vnode;
+	entity_id_t pin;
+	u8 *pack;
 	u32 size;
-	int n, ret;
+	int count, error;
 
-	state = &g_hivefs[which];
-	if (!path) {
-		path = state->store_path;
+	/* Do not publish a view which the caller can subsequently roll back. */
+	smp_lock();
+	pin = vfs_back_tx_pin(&bound);
+	error = bound != NULL ? -API_ERR_BUSY : 0;
+	if (pin != 0) {
+		entity_release(pin);
 	}
-	if (!path || path[0] == '\0' || !vfs_is_initialized()) {
-		return (-API_ERR_BAD_VALUE);
+	smp_unlock();
+	if (error != 0) {
+		return (error);
 	}
-
-	ret = vfs_resolve(path, &vn);
-	if (ret != 0) {
-		return (ret);
+	error = vfs_resolve(path, &vnode);
+	if (error != 0) {
+		return (error);
 	}
-	if (!vn) {
-		return (-API_ERR_NOT_FOUND);
+	error = vnode_stat(vnode, &stat);
+	if (error != 0 || stat.st_size <= 0 || stat.st_size > 0xFFFFFFFFLL) {
+		vnode_release(vnode);
+		return (error != 0 ? error : -API_ERR_BAD_IMAGE);
 	}
-	ret = vnode_stat(vn, &st);
-	if (ret != 0) {
-		vnode_release(vn);
-		return (ret);
-	}
-	if (st.st_size <= 0 || st.st_size > 0xFFFFFFFFLL) {
-		vnode_release(vn);
-		return (-API_ERR_BAD_IMAGE);
-	}
-
-	size = (u32)st.st_size;
-	buf = (u8 *)kmem_alloc(size);
-	if (!buf) {
-		vnode_release(vn);
+	size = (u32)stat.st_size;
+	pack = kmem_alloc(size);
+	if (pack == NULL) {
+		vnode_release(vnode);
 		return (-API_ERR_NO_MEMORY);
 	}
-	n = vnode_read(vn, buf, size, 0);
-	vnode_release(vn);
-	if (n < 0) {
-		kmem_free(buf);
-		return (n);
+	count = vnode_read(vnode, pack, size, 0);
+	vnode_release(vnode);
+	if (count < 0 || (u32)count != size) {
+		kmem_free(pack);
+		return (count < 0 ? count : -API_ERR_IO);
 	}
-	if ((u32)n != size) {
-		kmem_free(buf);
-		return (-API_ERR_IO);
+	error = hivefs_pack_load_into(pack, size, next);
+	if (error != 0) {
+		kmem_free(pack);
+		return (error);
 	}
-
-	ret = hivefs_pack_load(which, buf, size, 1);
-	if (ret != 0) {
-		return (ret);
-	}
-	hivefs_set_store_path(which, path);
-	drivers_log("[HIVEFS] loaded persistent store %s\n", path);
+	next->pack_owned = 1;
 	return (0);
 }
 
 static int
-hivefs_sync_locked(u32 which)
+hivefs_load_store_locked(hivefs_write_t *write, const char *path, int create)
 {
-	return (hivefs_commit(which));
-}
+	hivefs_state_t *state;
+	int error, added;
 
-const vfs_back_ops_t *
-hivefs_back_ops(void)
-{
-	return (&hivefs_ops);
+	state = &g_hivefs[write->which];
+	if (path == NULL) {
+		path = state->store_path;
+	}
+	if (path == NULL || path[0] != '/' || !vfs_is_initialized()) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	write->next = kmem_calloc(1, sizeof(*write->next));
+	if (write->next == NULL) {
+		return (-API_ERR_NO_MEMORY);
+	}
+	error = hivefs_read_store(path, write->next);
+	if (__atomic_load_n(&write->execution.request.cancelled,
+	    __ATOMIC_ACQUIRE)) {
+		return (-API_ERR_INTR);
+	}
+	if (error == -API_ERR_NOT_FOUND && create && state->loaded) {
+		kmem_free(write->next);
+		write->next = NULL;
+		error = hivefs_snapshot(write->which, &write->next);
+		if (error == 0) {
+			error = hivefs_store_path(write->next, path);
+		}
+		if (error == 0) {
+			write->next->store_loaded = 1;
+			error = hivefs_prepare(write->next);
+		}
+		if (error == 0) {
+			error = hivefs_write_store(write->next);
+		}
+		if (error == 0) {
+			drivers_log("[HIVEFS] registry store created at %s\n",
+			    write->next->store_path);
+			hivefs_publish(write->which, write->next);
+		}
+		return (error);
+	}
+	if (error != 0) {
+		return (error);
+	}
+	added = hivefs_load_prepare(write->which, write->next, path);
+	if (added < 0) {
+		return (added);
+	}
+	write->next->store_loaded = 1;
+	if (added != 0) {
+		error = hivefs_write_store(write->next);
+		if (error != 0) {
+			return (error);
+		}
+		drivers_log("[HIVEFS] added %d new user hives\n", added);
+	}
+	drivers_log("[HIVEFS] loaded persistent store %s\n",
+	    write->next->store_path);
+	hivefs_publish(write->which, write->next);
+	return (0);
 }
 
 static void
@@ -3234,38 +2510,6 @@ FIRMWARE_DRIVER_MODULE(hivefs_ucmseed, hivefs_ucmseed_driver,
 		       hivefs_ucmseed_devclass, NEWBUS_PASS_FIRMWARE,
 		       NEWBUS_ORDER_EARLY);
 
-static void
-hivefs_backend_identify(driver_t *driver, device_t parent)
-{
-	(void)driver;
-	if (device_find_child(parent, "hivefs_backend", 0) == NULL) {
-		device_add_child(parent, "hivefs_backend", 0);
-	}
-}
-
-static int
-hivefs_backend_attach(device_t dev)
-{
-	(void)dev;
-	return (vfs_back_register_ops(&hivefs_ops));
-}
-
-static devclass_t hivefs_backend_devclass = {
-    .name = "hivefs",
-    .maxunit = 1,
-};
-
-static driver_t hivefs_backend_driver = {
-    .name = "hivefs_backend",
-    .identify = hivefs_backend_identify,
-    .probe = NULL,
-    .attach = hivefs_backend_attach,
-};
-
-PSEUDO_DRIVER_MODULE(hivefs_backend, hivefs_backend_driver,
-		     hivefs_backend_devclass, NEWBUS_PASS_FILESYSTEM,
-		     NEWBUS_ORDER_MIDDLE);
-
 static int
 hivefs_generation_locked(u32 which, const char *name, u64 *generation)
 {
@@ -3285,45 +2529,44 @@ hivefs_generation_locked(u32 which, const char *name, u64 *generation)
 	return (0);
 }
 
-/* A record is committed once, with all old value ownership kept for rollback. */
 static int
-hivefs_set_values_locked(u32 which, const char *hive_name, const char *key,
-			 const struct cm_update *updates, u32 count,
-			 int exclusive)
+hivefs_set_values_apply(hivefs_state_t *state, const char *hive_name,
+    const char *key, const struct cm_update *updates, u32 count, int exclusive)
 {
-	hivefs_value_t *backup, *value;
-	hivefs_state_t *state;
+	char name[HIVEFS_NAME_SIZE];
 	hivefs_hive_t *hive;
-	u32 *indices;
-	u8 *data;
-	u32 old_nodes, old_values, node, i, j, done, length;
-	int index, found, old_dirty, ret;
+	hivefs_value_t *value;
+	u32 node, i, j, length;
+	int index, found, error;
 
-	if (which > 1 || updates == NULL || count == 0 || count > 32) {
+	if (updates == NULL || count == 0 || count > 32) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	state = &g_hivefs[which];
 	index = hivefs_find_hive_name(state, hive_name);
 	if (!state->loaded || index < 0) {
 		return (-API_ERR_NOT_FOUND);
 	}
 	hive = &state->hives[index];
 	if (exclusive) {
-		ret = hivefs_find_node_path(hive, key, 0, &node);
-		if (ret == 0) {
+		error = hivefs_find_node_path(hive, key, 0, &node);
+		if (error == 0) {
 			return (-API_ERR_EXISTS);
 		}
-		if (ret != -API_ERR_NOT_FOUND) {
-			return (ret);
+		if (error != -API_ERR_NOT_FOUND) {
+			return (error);
 		}
 	}
 	for (i = 0; i < count; i++) {
 		if (updates[i].name == NULL || updates[i].name[0] == '\0' ||
-		    strlen(updates[i].name) >= HIVEFS_NAME_SIZE ||
 		    updates[i].type < HIVEFS_TYPE_STRING ||
 		    updates[i].type > HIVEFS_TYPE_MULTI_STRING ||
 		    (updates[i].size != 0 && updates[i].data == NULL)) {
 			return (-API_ERR_BAD_VALUE);
+		}
+		length = (u32)strlen(updates[i].name);
+		error = hivefs_name_from_part(updates[i].name, length, name);
+		if (error != 0) {
+			return (error);
 		}
 		for (j = 0; j < i; j++) {
 			if (strcmp(updates[i].name, updates[j].name) == 0) {
@@ -3331,165 +2574,128 @@ hivefs_set_values_locked(u32 which, const char *hive_name, const char *key,
 			}
 		}
 	}
-	backup = kmem_calloc(count, sizeof(*backup));
-	indices = kmem_calloc(count, sizeof(*indices));
-	if (backup == NULL || indices == NULL) {
-		kmem_free(backup);
-		kmem_free(indices);
-		return (-API_ERR_NO_MEMORY);
+	error = hivefs_find_node_path(hive, key, 1, &node);
+	if (error != 0) {
+		return (error);
 	}
-	old_nodes = hive->node_count;
-	old_values = hive->value_count;
-	old_dirty = hive->dirty;
-	done = 0;
-	ret = hivefs_find_node_path(hive, key, 1, &node);
-	if (ret == 0) {
-		ret = hivefs_reserve_values(hive, old_values + count);
-	}
-	for (i = 0; ret == 0 && i < count; i++) {
+	for (i = 0; i < count; i++) {
 		length = (u32)strlen(updates[i].name);
-		if (hivefs_find_child(hive, node, updates[i].name, length) >=
-		    0) {
-			ret = -API_ERR_EXISTS;
-			break;
-		}
-		data = NULL;
-		if (updates[i].size != 0) {
-			data = kmem_alloc(updates[i].size);
-			if (data == NULL) {
-				ret = -API_ERR_NO_MEMORY;
-				break;
-			}
-			memcpy(data, updates[i].data, updates[i].size);
+		if (hivefs_find_child(hive, node, updates[i].name,
+		    length) >= 0) {
+			return (-API_ERR_EXISTS);
 		}
 		found = hivefs_find_value(hive, node, updates[i].name, length);
-		indices[i] = found < 0 ? hive->value_count++ : (u32)found;
-		value = &hive->values[indices[i]];
-		if (found >= 0) {
-			backup[i] = *value;
-		} else {
+		if (found < 0) {
+			error = hivefs_reserve_values(hive,
+			    hive->value_count + 1);
+			if (error != 0) {
+				return (error);
+			}
+			found = (int)hive->value_count++;
+			value = &hive->values[found];
 			memset(value, 0, sizeof(*value));
 			hivefs_name_copy(updates[i].name, value->name);
 			value->node = node;
 		}
-		value->data = data;
-		value->size = updates[i].size;
-		value->type = updates[i].type;
-		value->deleted = 0;
-		done++;
-	}
-	if (ret == 0) {
-		hive->dirty = 1;
-		ret = hivefs_commit(which);
-	}
-	for (i = 0; i < done; i++) {
-		if (ret == 0) {
-			kmem_free(backup[i].data);
-		} else {
-			value = &hive->values[indices[i]];
-			kmem_free(value->data);
-			*value = backup[i];
+		error = hivefs_set_value_memory(hive, (u32)found,
+		    updates[i].type, updates[i].data, updates[i].size);
+		if (error != 0) {
+			return (error);
 		}
 	}
-	if (ret != 0) {
-		hive->node_count = old_nodes;
-		hive->value_count = old_values;
-		hive->dirty = old_dirty;
-	}
-	kmem_free(backup);
-	kmem_free(indices);
-	return (ret);
+	return (0);
 }
 
 int
 hivefs_create_key(u32 which, const char *hive_name, const char *key)
 {
-	int result;
+	hivefs_write_t write;
+	int error;
 
-	if (which > 1) {
-		return (-API_ERR_BAD_VALUE);
+	error = hivefs_begin(which, &write);
+	if (error != 0) {
+		return (error);
 	}
-	rw_wlock(&g_hivefs_lock);
-	result = hivefs_create_key_locked(which, hive_name, key);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
+	error = hivefs_create_key_apply(write.next, hive_name, key);
+	return (hivefs_finish(&write, error));
 }
 
 int
 hivefs_delete_key(u32 which, const char *hive_name, const char *key)
 {
-	int result;
+	hivefs_write_t write;
+	int error;
 
-	if (which > 1) {
-		return (-API_ERR_BAD_VALUE);
+	error = hivefs_begin(which, &write);
+	if (error != 0) {
+		return (error);
 	}
-	rw_wlock(&g_hivefs_lock);
-	result = hivefs_delete_key_locked(which, hive_name, key);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
+	error = hivefs_delete_key_apply(write.next, hive_name, key);
+	return (hivefs_finish(&write, error));
 }
 
 int
 hivefs_set_value(u32 which, const char *hive_name, const char *key,
-		 const char *value_name, u32 type, const void *data, u32 size)
+    const char *value_name, u32 type, const void *data, u32 size)
 {
-	int result;
+	struct cm_update update;
 
-	if (which > 1) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	rw_wlock(&g_hivefs_lock);
-	result = hivefs_set_value_locked(which, hive_name, key, value_name,
-					 type, data, size);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
+	update.name = value_name;
+	update.data = data;
+	update.type = type;
+	update.size = size;
+	return (hivefs_set_values(which, hive_name, key, &update, 1));
 }
 
 int
 hivefs_set_values(u32 which, const char *hive_name, const char *key,
-		  const struct cm_update *updates, u32 count)
+    const struct cm_update *updates, u32 count)
 {
-	int result;
+	hivefs_write_t write;
+	int error;
 
-	if (which > 1) {
-		return (-API_ERR_BAD_VALUE);
+	error = hivefs_begin(which, &write);
+	if (error != 0) {
+		return (error);
 	}
-	rw_wlock(&g_hivefs_lock);
-	result =
-	    hivefs_set_values_locked(which, hive_name, key, updates, count, 0);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
+	error = hivefs_set_values_apply(write.next, hive_name, key, updates,
+	    count, 0);
+	return (hivefs_finish(&write, error));
 }
 
 int
 hivefs_create_values(u32 which, const char *hive_name, const char *key,
-		     const struct cm_update *updates, u32 count)
+    const struct cm_update *updates, u32 count)
 {
-	int result;
+	hivefs_write_t write;
+	int error;
 
-	if (which > 1 || key == NULL || key[0] == '\0') {
+	if (key == NULL || key[0] == '\0') {
 		return (-API_ERR_BAD_VALUE);
 	}
-	rw_wlock(&g_hivefs_lock);
-	result =
-	    hivefs_set_values_locked(which, hive_name, key, updates, count, 1);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
+	error = hivefs_begin(which, &write);
+	if (error != 0) {
+		return (error);
+	}
+	error = hivefs_set_values_apply(write.next, hive_name, key, updates,
+	    count, 1);
+	return (hivefs_finish(&write, error));
 }
 
 int
 hivefs_delete_value(u32 which, const char *hive_name, const char *key,
-		    const char *value_name)
+    const char *value_name)
 {
-	int result;
+	hivefs_write_t write;
+	int error;
 
-	if (which > 1) {
-		return (-API_ERR_BAD_VALUE);
+	error = hivefs_begin(which, &write);
+	if (error != 0) {
+		return (error);
 	}
-	rw_wlock(&g_hivefs_lock);
-	result = hivefs_delete_value_locked(which, hive_name, key, value_name);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
+	error = hivefs_delete_value_apply(write.next, hive_name, key,
+	    value_name);
+	return (hivefs_finish(&write, error));
 }
 
 int
@@ -3498,13 +2704,13 @@ hivefs_value_info(u32 which, const char *hive_name, const char *key,
 {
 	int result;
 
-	if (which > 1) {
+	if (which > 1 || !g_hivefs_lock_ready) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	rw_rlock(&g_hivefs_lock);
+	rw_rlock(&g_hivefs_lock[which]);
 	result = hivefs_value_info_locked(which, hive_name, key, value_name,
 					  type, size);
-	rw_runlock(&g_hivefs_lock);
+	rw_runlock(&g_hivefs_lock[which]);
 	return (result);
 }
 
@@ -3514,13 +2720,13 @@ hivefs_access_info(u32 which, const char *hive_name, const char *key,
 {
 	int result;
 
-	if (which > 1) {
+	if (which > 1 || !g_hivefs_lock_ready) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	rw_rlock(&g_hivefs_lock);
+	rw_rlock(&g_hivefs_lock[which]);
 	result =
 	    hivefs_access_info_locked(which, hive_name, key, value_name, flags);
-	rw_runlock(&g_hivefs_lock);
+	rw_runlock(&g_hivefs_lock[which]);
 	return (result);
 }
 
@@ -3529,12 +2735,12 @@ hivefs_hive_name(u32 which, u32 index, char *out, u32 out_size)
 {
 	int result;
 
-	if (which > 1) {
+	if (which > 1 || !g_hivefs_lock_ready) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	rw_rlock(&g_hivefs_lock);
+	rw_rlock(&g_hivefs_lock[which]);
 	result = hivefs_hive_name_locked(which, index, out, out_size);
-	rw_runlock(&g_hivefs_lock);
+	rw_runlock(&g_hivefs_lock[which]);
 	return (result);
 }
 
@@ -3543,12 +2749,12 @@ hivefs_key_exists(u32 which, const char *hive_name, const char *key)
 {
 	int result;
 
-	if (which > 1) {
+	if (which > 1 || !g_hivefs_lock_ready) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	rw_rlock(&g_hivefs_lock);
+	rw_rlock(&g_hivefs_lock[which]);
 	result = hivefs_key_exists_locked(which, hive_name, key);
-	rw_runlock(&g_hivefs_lock);
+	rw_runlock(&g_hivefs_lock[which]);
 	return (result);
 }
 
@@ -3559,13 +2765,13 @@ hivefs_read_value(u32 which, const char *hive_name, const char *key,
 {
 	int result;
 
-	if (which > 1) {
+	if (which > 1 || !g_hivefs_lock_ready) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	rw_rlock(&g_hivefs_lock);
+	rw_rlock(&g_hivefs_lock[which]);
 	result = hivefs_read_value_locked(which, hive_name, key, value_name,
 					  buf, bufsize, bytes_read);
-	rw_runlock(&g_hivefs_lock);
+	rw_runlock(&g_hivefs_lock[which]);
 	return (result);
 }
 
@@ -3575,13 +2781,13 @@ hivefs_enum_entry(u32 which, const char *hive_name, const char *key, u32 index,
 {
 	int result;
 
-	if (which > 1) {
+	if (which > 1 || !g_hivefs_lock_ready) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	rw_rlock(&g_hivefs_lock);
+	rw_rlock(&g_hivefs_lock[which]);
 	result = hivefs_enum_entry_locked(which, hive_name, key, index, kind,
 					  type, size, name, name_size);
-	rw_runlock(&g_hivefs_lock);
+	rw_runlock(&g_hivefs_lock[which]);
 	return (result);
 }
 
@@ -3590,148 +2796,69 @@ hivefs_generation(u32 which, const char *name, u64 *generation)
 {
 	int result;
 
-	if (which > 1) {
+	if (which > 1 || !g_hivefs_lock_ready) {
 		return (-API_ERR_BAD_VALUE);
 	}
-	rw_rlock(&g_hivefs_lock);
+	rw_rlock(&g_hivefs_lock[which]);
 	result = hivefs_generation_locked(which, name, generation);
-	rw_runlock(&g_hivefs_lock);
+	rw_runlock(&g_hivefs_lock[which]);
 	return (result);
 }
 
 int
 hivefs_load_store(u32 which, const char *path)
 {
-	int result;
+	hivefs_write_t write;
+	int error;
 
-	if (which > 1) {
+	error = hivefs_writer_enter(which, &write);
+	if (error != 0) {
+		return (error);
+	}
+	error = hivefs_load_store_locked(&write, path, 0);
+	return (hivefs_writer_leave(&write, error));
+}
+
+int
+hivefs_ensure_store(u32 which, const char *path)
+{
+	hivefs_write_t write;
+	int error, loaded;
+
+	if (which > 1 || !g_hivefs_lock_ready ||
+	    path == NULL || path[0] != '/') {
 		return (-API_ERR_BAD_VALUE);
 	}
-	rw_wlock(&g_hivefs_lock);
-	result = hivefs_load_store_locked(which, path);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
+	/* Opening an initialized store must not wait for a disk writer. */
+	rw_rlock(&g_hivefs_lock[which]);
+	loaded = g_hivefs[which].store_loaded &&
+	    strcmp(g_hivefs[which].store_path, path) == 0;
+	rw_runlock(&g_hivefs_lock[which]);
+	if (loaded) {
+		return (0);
+	}
+	error = hivefs_writer_enter(which, &write);
+	if (error != 0) {
+		return (error);
+	}
+	if (g_hivefs[which].store_loaded &&
+	    strcmp(g_hivefs[which].store_path, path) == 0) {
+		return (hivefs_writer_leave(&write, 0));
+	}
+	error = hivefs_load_store_locked(&write, path, 1);
+	return (hivefs_writer_leave(&write, error));
 }
+
 
 int
 hivefs_sync(u32 which)
 {
-	int result;
+	hivefs_write_t write;
+	int error;
 
-	if (which > 1) {
-		return (-API_ERR_BAD_VALUE);
+	error = hivefs_begin(which, &write);
+	if (error != 0) {
+		return (error);
 	}
-	rw_wlock(&g_hivefs_lock);
-	result = hivefs_sync_locked(which);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
-}
-
-static int
-hivefs_vnode_read(vnode_t *vn, void *buf, u64 count, u64 offset)
-{
-	int result;
-
-	rw_rlock(&g_hivefs_lock);
-	result = hivefs_vnode_read_locked(vn, buf, count, offset);
-	rw_runlock(&g_hivefs_lock);
-	return (result);
-}
-
-static int
-hivefs_vnode_write(vnode_t *vn, const void *buf, u64 count, u64 offset)
-{
-	int result;
-
-	rw_wlock(&g_hivefs_lock);
-	result = hivefs_vnode_write_locked(vn, buf, count, offset);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
-}
-
-static int
-hivefs_vnode_stat(vnode_t *vn, posix_stat_t *st)
-{
-	int result;
-
-	rw_rlock(&g_hivefs_lock);
-	result = hivefs_vnode_stat_locked(vn, st);
-	rw_runlock(&g_hivefs_lock);
-	return (result);
-}
-
-static int
-hivefs_vnode_listdir(vnode_t *vn, u32 start, vfs_dirent_t *entries,
-		     u32 max_entries, u32 *count)
-{
-	int result;
-
-	rw_rlock(&g_hivefs_lock);
-	result =
-	    hivefs_vnode_listdir_locked(vn, start, entries, max_entries, count);
-	rw_runlock(&g_hivefs_lock);
-	return (result);
-}
-
-static int
-hivefs_back_lookup(void *context, void *view, const char *path, vnode_t **out)
-{
-	(void)context;
-	(void)view;
-	return (hivefs_lookup_node(path, out));
-}
-
-int
-hivefs_lookup_node(const char *path, vnode_t **out)
-{
-	rw_rlock(&g_hivefs_lock);
-	*out = hivefs_back_lookup_locked(path);
-	rw_runlock(&g_hivefs_lock);
-	return (*out != NULL ? 0 : -API_ERR_NOT_FOUND);
-}
-
-static int
-hivefs_back_change(void *context, void *view, const struct vfs_change *change)
-{
-	(void)context;
-	(void)view;
-	switch (change->kind) {
-	case VFS_CREATE:
-		return (hivefs_back_create_file(change->path));
-	case VFS_MKDIR:
-		return (hivefs_back_mkdir(change->path));
-	case VFS_RMDIR:
-		return (hivefs_back_rmdir(change->path));
-	case VFS_UNLINK:
-		return (hivefs_back_unlink(change->path));
-	case VFS_TRUNCATE:
-		return (hivefs_back_truncate(change->path, change->length));
-	case VFS_REPLACE:
-		return (hivefs_back_write_file(change->path, change->data,
-		    change->length));
-	default:
-		return (-API_ERR_NOT_SUPPORTED);
-	}
-}
-
-static int
-hivefs_back_create_file(const char *path)
-{
-	int result;
-
-	rw_wlock(&g_hivefs_lock);
-	result = hivefs_back_create_file_locked(path);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
-}
-
-static int
-hivefs_back_truncate(const char *path, u64 length)
-{
-	int result;
-
-	rw_wlock(&g_hivefs_lock);
-	result = hivefs_back_truncate_locked(path, length);
-	rw_wunlock(&g_hivefs_lock);
-	return (result);
+	return (hivefs_finish(&write, 0));
 }

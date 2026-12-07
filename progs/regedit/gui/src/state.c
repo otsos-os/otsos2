@@ -174,9 +174,9 @@ rg_choice_hint(int kind, int index)
 	}
 	if (kind == RG_CHOICE_STORE) {
 		if (index == 0) {
-			return ("/conf/registry.hpk");
+			return ("System registry via API");
 		}
-		return ("/usr/conf/registry.hpk");
+		return ("Userspace registry via API");
 	}
 	return (re_type_hint(re_type_id(rg_type_names[index])));
 }

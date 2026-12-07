@@ -85,7 +85,7 @@ $const LO_NSFS_STATE as lock order level for volume reservations and views
 $const LO_NSFS_CACHE as lock order level for metadata cache replacement
 $const LO_NSFS_OPEN as lock order level for open inode accounting
 $const LO_PATA_CHANNEL as lock order level for ATA command ownership
-$const LO_CM as lock order level of userspace registry initialization
+$const LO_HIVEFS_WRITER as registry writer serialization before VFS I/O
 $const LO_HIVEFS as lock order level of the registry hive store lock
 $const LO_APC as lock order level of the APC pool lock
 $const LO_TIMER as lock order level of the system tick lock
@@ -141,10 +141,10 @@ $space %export sync_init, sync_configure
 #include <kernel/smp/pcpu.h>
 #include <mlibc/mlibc.h>
 
+#define	LO_HIVEFS_WRITER	1
 #define	LO_VFS_NAMESPACE	2
 #define	LO_NSFS_COLLECT	3
 #define	LO_NSFS_COMMIT	4
-#define	LO_CM		8
 #define	LO_HIVEFS	16
 #define	LO_NSFS_STATE	18
 #define	LO_NSFS_CACHE	19

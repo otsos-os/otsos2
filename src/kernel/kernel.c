@@ -836,11 +836,6 @@ kmain(u64 magic, u64 addr, u64 boot_option, u64 boot_flags)
 		(void)cm_update_consumer(CM_CONSUMER_INPUT, 0);
 		(void)cm_update_consumer(CM_CONSUMER_NET, 0);
 		(void)cm_update_consumer(CM_CONSUMER_DMA, 0);
-		/*
-		 * Display policy lives in SYSTEM\Drm.Screen.  DRM came up long
-		 * before the registry was mounted, so the stored mode is
-		 * applied here, before userspace starts.
-		 */
 		(void)cm_update_consumer(CM_CONSUMER_DRM, 0);
 	}
 

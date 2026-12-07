@@ -2,117 +2,98 @@
 
 $define %type struct cm_consumer as fields used, id, update, name
 $define %type cm_consumer_t as struct cm_consumer
-$define %type mtx_t as sleep mutex serializing userspace store loading
-$define %func cm_str_copy as procedure with args char *, u32, const char *
-$define %func cm_path_put as function with args char *, u32 *, u32, char
-$define %func cm_path_put_name as function with args char *, u32 *, u32, const
-	char *
-$define %func cm_path_put_key as function with args char *, u32 *, u32, const
-	char *
-$define %func cm_build_node_path as function with args const char *, const char
-	*, char *, u32
-$define %func cm_build_value_path as function with args const char *, const char
-	*, const char *, char *, u32
-$define %func cm_lookup_node as function with args const char *, const char *,
-	vnode_t **
-$define %func cm_lookup_value as function with args const char *, const char *,
-	const char *, vnode_t **
-$define %func cm_read_exact as function with args u32, const char *, const char
-	*, const char *, u8 *, u32
-$define %func cm_access_get as function with args u32, u32
-$define %func cm_access_allowed as function with args u32, int
-$define %func cm_mount_registry as function with args void
-$define %func cm_load_user_store_locked as function with args void
+$define %func cm_str_copy as procedure with args char *dst, u32 size, const char
+	*src
+$define %func cm_read_exact as function with args u32 which, const char *hive,
+	const char *key, const char *value, u8 *buf, u32 size
+$define %func cm_access_get as function with args u32 flags, u32 op
+$define %func cm_access_allowed as function with args u32 level, int is_kusr
+$define %func cm_load_system_store as function with args void
 $define %func cm_load_user_store as function with args void
 $define %func cm_init as function with args void
 $define %func cm_is_initialized as function with args void
-$define %func cm_mount_path as function with args void
-$define %func cm_key_exists as function with args u32, const char *, const char
-	*
-$define %func cm_value_info as function with args u32, const char *, const char
-	*, const char *, u32 *, u32 *
-$define %func cm_enum_entry as function with args u32, const char *, const char
-	*, u32, cm_entry_t *
-$define %func cm_enum_hive as function with args u32, u32, cm_hive_t *, int
-$define %func cm_check_access as function with args u32, const char *, const
-	char *, const char *, u32, int
-$define %func cm_register_consumer as function with args u32, const char *,
-	cm_consumer_update_t
-$define %func cm_update_consumer as function with args u32, u32
-$define %func cm_update_consumer_user as function with args u32, u32, int
-$define %func cm_foreach_key as function with args u32, const char *, const char
-	*, cm_key_cb, void *
-$define %func cm_read_value as function with args u32, const char *, const char
-	*, const char *, void *, u32, u32 *
-$define %func cm_get_bool as function with args u32, const char *, const char *,
-	const char *, int *
-$define %func cm_get_i32 as function with args u32, const char *, const char *,
-	const char *, s32 *
-$define %func cm_get_u32 as function with args u32, const char *, const char *,
-	const char *, u32 *
-$define %func cm_get_u64 as function with args u32, const char *, const char *,
-	const char *, u64 *
-$define %func cm_get_ipv4 as function with args u32, const char *, const char *,
-	const char *, u32 *
-$define %func cm_get_string as function with args u32, const char *, const char
-	*, const char *, char *, u32
-$define %func cm_create_key as function with args u32, const char *, const char
-	*
-$define %func cm_delete_key as function with args u32, const char *, const char
-	*
-$define %func cm_set_value as function with args u32, const char *, const char
-	*, const char *, u32, const void *, u32
-$define %func cm_delete_value as function with args u32, const char *, const
-	char *, const char *
-$define %func cm_set_bool as function with args u32, const char *, const char *,
-	const char *, int
-$define %func cm_set_i32 as function with args u32, const char *, const char *,
-	const char *, s32
-$define %func cm_set_u32 as function with args u32, const char *, const char *,
-	const char *, u32
-$define %func cm_set_u64 as function with args u32, const char *, const char *,
-	const char *, u64
-$define %func cm_set_ipv4 as function with args u32, const char *, const char *,
-	const char *, u32
-$define %func cm_set_string as function with args u32, const char *, const char
-	*, const char *, const char *
-$define %func cm_get_bool_default as function with args u32, const char *, const
-	char *, const char *, int
-$define %func cm_get_i32_default as function with args u32, const char *, const
-	char *, const char *, s32
-$define %func cm_get_u32_default as function with args u32, const char *, const
-	char *, const char *, u32
-$define %func cm_get_ipv4_default as function with args u32, const char *, const
-	char *, const char *, u32
-$define %func cm_get_string_default as function with args u32, const char *,
-	const char *, const char *, char *, u32, const char *
-$define %func cm_generation as function with args u32, const char *, u64 *
-$define %func cm_set_values as function with args u32, const char *, const char
-	*, const cm_update_t *, u32
-$define %func cm_create_values as function with args u32, const char *, const
-	char *, const cm_update_t *, u32
+$define %func cm_key_exists as function with args u32 which, const char *hive,
+	const char *key
+$define %func cm_value_info as function with args u32 which, const char *hive,
+	const char *key, const char *value, u32 *type, u32 *size
+$define %func cm_enum_entry as function with args u32 which, const char *hive,
+	const char *key, u32 index, cm_entry_t *entry
+$define %func cm_enum_hive as function with args u32 which, u32 index, cm_hive_t
+	*hive, int is_kusr
+$define %func cm_check_access as function with args u32 which, const char *hive,
+	const char *key, const char *value, u32 op, int is_kusr
+$define %func cm_register_consumer as function with args u32 id, const char
+	*name, cm_consumer_update_t update
+$define %func cm_update_consumer as function with args u32 id, u32 flags
+$define %func cm_update_consumer_user as function with args u32 id, u32 flags,
+	int is_kusr
+$define %func cm_foreach_key as function with args u32 which, const char *hive,
+	const char *key, cm_key_cb cb, void *ctx
+$define %func cm_read_value as function with args u32 which, const char *hive,
+	const char *key, const char *value, void *buf, u32 bufsize, u32
+	*bytes_read
+$define %func cm_get_bool as function with args u32 which, const char *hive,
+	const char *key, const char *value, int *out
+$define %func cm_get_i32 as function with args u32 which, const char *hive,
+	const char *key, const char *value, s32 *out
+$define %func cm_get_u32 as function with args u32 which, const char *hive,
+	const char *key, const char *value, u32 *out
+$define %func cm_get_u64 as function with args u32 which, const char *hive,
+	const char *key, const char *value, u64 *out
+$define %func cm_get_ipv4 as function with args u32 which, const char *hive,
+	const char *key, const char *value, u32 *out
+$define %func cm_get_string as function with args u32 which, const char *hive,
+	const char *key, const char *value, char *out, u32 out_size
+$define %func cm_create_key as function with args u32 which, const char *hive,
+	const char *key
+$define %func cm_delete_key as function with args u32 which, const char *hive,
+	const char *key
+$define %func cm_set_value as function with args u32 which, const char *hive,
+	const char *key, const char *value, u32 type, const void *data, u32 size
+$define %func cm_delete_value as function with args u32 which, const char *hive,
+	const char *key, const char *value
+$define %func cm_set_bool as function with args u32 which, const char *hive,
+	const char *key, const char *value, int val
+$define %func cm_set_i32 as function with args u32 which, const char *hive,
+	const char *key, const char *value, s32 val
+$define %func cm_set_u32 as function with args u32 which, const char *hive,
+	const char *key, const char *value, u32 val
+$define %func cm_set_u64 as function with args u32 which, const char *hive,
+	const char *key, const char *value, u64 val
+$define %func cm_set_ipv4 as function with args u32 which, const char *hive,
+	const char *key, const char *value, u32 val
+$define %func cm_set_string as function with args u32 which, const char *hive,
+	const char *key, const char *value, const char *val
+$define %func cm_get_bool_default as function with args u32 which, const char
+	*hive, const char *key, const char *value, int default_val
+$define %func cm_get_i32_default as function with args u32 which, const char
+	*hive, const char *key, const char *value, s32 default_val
+$define %func cm_get_u32_default as function with args u32 which, const char
+	*hive, const char *key, const char *value, u32 default_val
+$define %func cm_get_ipv4_default as function with args u32 which, const char
+	*hive, const char *key, const char *value, u32 default_val
+$define %func cm_get_string_default as function with args u32 which, const char
+	*hive, const char *key, const char *value, char *out, u32 out_size,
+	const char *default_val
+$define %func cm_generation as function with args u32 which, const char *hive,
+	u64 *generation
+$define %func cm_set_values as function with args u32 which, const char *hive,
+	const char *key, const cm_update_t *updates, u32 count
+$define %func cm_create_values as function with args u32 which, const char
+	*hive, const char *key, const cm_update_t *updates, u32 count
 
 */
 
 /* !SPACE!
 
 $space %internal cm_str_copy
-$space %internal cm_path_put
-$space %internal cm_path_put_name
-$space %internal cm_path_put_key
-$space %internal cm_build_node_path
-$space %internal cm_build_value_path
-$space %internal cm_lookup_node
-$space %internal cm_lookup_value
 $space %internal cm_read_exact
 $space %internal cm_access_get
 $space %internal cm_access_allowed
-$space %internal cm_mount_registry
-$space %internal cm_load_user_store_locked
+$space %internal cm_load_system_store
 $space %export cm_load_user_store
 $space %export cm_init
 $space %export cm_is_initialized
-$space %export cm_mount_path
 $space %export cm_key_exists
 $space %export cm_value_info
 $space %export cm_enum_entry
@@ -181,11 +162,9 @@ $space %export cm_create_values
 #include <kernel/cm/cm.h>
 #include <kernel/drivers/fs/hivefs/hivefs.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
-#include <kernel/sync/sync.h>
 #include <mlibc/mlibc.h>
 #include <mlibc/stdio.h>
 
-#define CM_MAX_PATH 256
 #define CM_STORE_PATH "/conf/registry.hpk"
 #define CM_USER_STORE_PATH "/usr/conf/registry.hpk"
 #define CM_MAX_CONSUMERS 16
@@ -198,9 +177,6 @@ typedef struct cm_consumer {
 } cm_consumer_t;
 
 static int g_cm_initialized;
-static int g_cm_mounted;
-static int g_cm_user_loaded;
-static mtx_t g_cm_user_lock;
 static cm_consumer_t g_cm_consumers[CM_MAX_CONSUMERS];
 
 static void
@@ -218,194 +194,6 @@ cm_str_copy(char *dst, u32 size, const char *src)
 		dst[i] = src[i];
 	}
 	dst[i] = '\0';
-}
-
-static int
-cm_path_put(char *path, u32 *pos, u32 size, char c)
-{
-	if (!path || !pos || size == 0) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	if (*pos + 1 >= size) {
-		return (-API_ERR_TOO_BIG);
-	}
-	path[*pos] = c;
-	*pos = *pos + 1;
-	path[*pos] = '\0';
-	return (0);
-}
-
-static int
-cm_path_put_name(char *path, u32 *pos, u32 size, const char *text)
-{
-	int i, ret;
-
-	if (!text || text[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
-	}
-	for (i = 0; text[i] != '\0'; i++) {
-		if (text[i] == '/' || text[i] == '\\') {
-			return (-API_ERR_BAD_VALUE);
-		}
-		ret = cm_path_put(path, pos, size, text[i]);
-		if (ret != 0) {
-			return (ret);
-		}
-	}
-	return (0);
-}
-
-static int
-cm_path_put_key(char *path, u32 *pos, u32 size, const char *key)
-{
-	int i, last_sep, ret;
-	char c;
-
-	if (!key || key[0] == '\0') {
-		return (-API_ERR_BAD_VALUE);
-	}
-
-	last_sep = 1;
-	for (i = 0; key[i] != '\0'; i++) {
-		c = key[i];
-		if (c == '.' || c == '/' || c == '\\') {
-			if (last_sep) {
-				return (-API_ERR_BAD_VALUE);
-			}
-			ret = cm_path_put(path, pos, size, '/');
-			if (ret != 0) {
-				return (ret);
-			}
-			last_sep = 1;
-			continue;
-		}
-		ret = cm_path_put(path, pos, size, c);
-		if (ret != 0) {
-			return (ret);
-		}
-		last_sep = 0;
-	}
-	if (last_sep) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	return (0);
-}
-
-static int
-cm_build_node_path(const char *hive, const char *key, char *out, u32 out_size)
-{
-	u32 pos;
-	int ret;
-
-	if (!out || out_size == 0) {
-		return (-API_ERR_BAD_VALUE);
-	}
-
-	memset(out, 0, out_size);
-	pos = (u32)strlen(CM_MOUNT_PATH);
-	if (pos + 1 >= out_size) {
-		return (-API_ERR_TOO_BIG);
-	}
-	memcpy(out, CM_MOUNT_PATH, pos);
-	out[pos] = '\0';
-	ret = cm_path_put(out, &pos, out_size, '/');
-	if (ret != 0) {
-		return (ret);
-	}
-	ret = cm_path_put_name(out, &pos, out_size, hive);
-	if (ret != 0) {
-		return (ret);
-	}
-	if (key && key[0] != '\0') {
-		ret = cm_path_put(out, &pos, out_size, '/');
-		if (ret != 0) {
-			return (ret);
-		}
-		ret = cm_path_put_key(out, &pos, out_size, key);
-		if (ret != 0) {
-			return (ret);
-		}
-	}
-
-	return (0);
-}
-
-static int
-cm_build_value_path(const char *hive, const char *key, const char *value,
-		    char *out, u32 out_size)
-{
-	u32 pos;
-	int ret;
-
-	ret = cm_build_node_path(hive, key, out, out_size);
-	if (ret != 0) {
-		return (ret);
-	}
-	pos = (u32)strlen(out);
-	ret = cm_path_put(out, &pos, out_size, '/');
-	if (ret != 0) {
-		return (ret);
-	}
-	return (cm_path_put_name(out, &pos, out_size, value));
-}
-
-static int
-cm_lookup_node(const char *hive, const char *key, vnode_t **out)
-{
-	char path[256];
-	vnode_t *vn;
-	int ret;
-
-	if (!out) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	*out = NULL;
-	ret = cm_build_node_path(hive, key, path, sizeof(path));
-	if (ret != 0) {
-		return (ret);
-	}
-
-	ret = hivefs_lookup_node(path, &vn);
-	if (ret != 0) {
-		return (ret);
-	}
-	if (vn->type != VDIR) {
-		vnode_release(vn);
-		return (-API_ERR_NOT_DIR);
-	}
-
-	*out = vn;
-	return (0);
-}
-
-static int
-cm_lookup_value(const char *hive, const char *key, const char *value,
-		vnode_t **out)
-{
-	char path[256];
-	vnode_t *vn;
-	int ret;
-
-	if (!out) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	*out = NULL;
-	ret = cm_build_value_path(hive, key, value, path, sizeof(path));
-	if (ret != 0) {
-		return (ret);
-	}
-
-	ret = hivefs_lookup_node(path, &vn);
-	if (ret != 0) {
-		return (ret);
-	}
-	if (vn->type == VDIR) {
-		vnode_release(vn);
-		return (-API_ERR_IS_DIR);
-	}
-
-	*out = vn;
-	return (0);
 }
 
 static int
@@ -460,88 +248,27 @@ cm_access_allowed(u32 level, int is_kusr)
 }
 
 static int
-cm_mount_registry(void)
+cm_load_system_store(void)
 {
-	u64 flags;
-	int ret;
+	int error;
 
-	if (g_cm_mounted || !vfs_is_initialized()) {
+	if (!vfs_is_initialized()) {
 		return (0);
 	}
-
-	ret = vfs_mkdir("/conf");
-	if (ret != 0 && ret != -API_ERR_EXISTS) {
-		return (ret);
+	error = vfs_mkdir("/conf");
+	if (error != 0 && error != -API_ERR_EXISTS) {
+		return (error);
 	}
-	ret = hivefs_set_store_path(0, CM_STORE_PATH);
-	if (ret != 0) {
-		return (ret);
-	}
-	ret = hivefs_load_store(0, CM_STORE_PATH);
-	if (ret == -API_ERR_NOT_FOUND) {
-		ret = hivefs_sync(0);
-		if (ret != 0) {
-			return (ret);
-		}
-		drivers_log("[CM] registry store created at %s\n",
-			    CM_STORE_PATH);
-	} else if (ret != 0) {
-		return (ret);
-	}
-	ret = vfs_mkdir(CM_MOUNT_PATH);
-	if (ret != 0 && ret != -API_ERR_EXISTS) {
-		return (ret);
-	}
-	flags = VFS_MNT_NOEXEC | VFS_MNT_NODEV | VFS_MNT_KUSR_ONLY;
-	ret = vfs_mount_named(CM_MOUNT_PATH, "hivefs", flags);
-	if (ret != 0 && ret != -API_ERR_EXISTS) {
-		return (ret);
-	}
-
-	g_cm_mounted = 1;
-	drivers_log("[CM] registry mounted at %s\n", CM_MOUNT_PATH);
-	return (0);
-}
-
-static int
-cm_load_user_store_locked(void)
-{
-	int ret;
-
-	if (g_cm_user_loaded) {
-		return (0);
-	}
-	ret = hivefs_set_store_path(1, CM_USER_STORE_PATH);
-	if (ret != 0) {
-		return (ret);
-	}
-	ret = hivefs_load_store(1, CM_USER_STORE_PATH);
-	if (ret == -API_ERR_NOT_FOUND && hivefs_is_loaded(1)) {
-		ret = hivefs_sync(1);
-		if (ret != 0) {
-			return (ret);
-		}
-		drivers_log("[CM] userspace registry store created at %s\n",
-			    CM_USER_STORE_PATH);
-	} else if (ret != 0) {
-		return (ret);
-	}
-	g_cm_user_loaded = 1;
-	return (0);
+	return (hivefs_ensure_store(0, CM_STORE_PATH));
 }
 
 int
 cm_load_user_store(void)
 {
-	int ret;
-
 	if (!g_cm_initialized || !vfs_is_initialized()) {
 		return (-API_ERR_NOT_FOUND);
 	}
-	mtx_lock(&g_cm_user_lock);
-	ret = cm_load_user_store_locked();
-	mtx_unlock(&g_cm_user_lock);
-	return (ret);
+	return (hivefs_ensure_store(1, CM_USER_STORE_PATH));
 }
 
 int
@@ -554,12 +281,9 @@ cm_init(void)
 	}
 
 	was_initialized = g_cm_initialized;
-	if (!was_initialized) {
-		mtx_init(&g_cm_user_lock, "cm_user_store", LO_CM);
-	}
 	g_cm_initialized = 1;
 
-	ret = cm_mount_registry();
+	ret = cm_load_system_store();
 	if (ret != 0) {
 		return (ret);
 	}
@@ -576,31 +300,13 @@ cm_is_initialized(void)
 	return (g_cm_initialized);
 }
 
-const char *
-cm_mount_path(void)
-{
-	return (CM_MOUNT_PATH);
-}
-
 int
 cm_key_exists(u32 which, const char *hive, const char *key)
 {
-	vnode_t *vn;
-	int ret;
-
 	if (!g_cm_initialized) {
 		return (-API_ERR_NOT_FOUND);
 	}
-	if (which != 0) {
-		return (hivefs_key_exists(which, hive, key));
-	}
-
-	ret = cm_lookup_node(hive, key, &vn);
-	if (ret != 0) {
-		return (ret);
-	}
-	vnode_release(vn);
-	return (0);
+	return (hivefs_key_exists(which, hive, key));
 }
 
 int
@@ -618,9 +324,8 @@ cm_enum_entry(u32 which, const char *hive, const char *key, u32 index,
 	      cm_entry_t *entry)
 {
 	char name[32];
-	vnode_t *vn;
-	u32 type, size, kind;
-	int vtype, ret;
+	u32 kind, type, size;
+	int ret;
 
 	if (!g_cm_initialized) {
 		return (-API_ERR_NOT_FOUND);
@@ -629,53 +334,19 @@ cm_enum_entry(u32 which, const char *hive, const char *key, u32 index,
 		return (-API_ERR_BAD_VALUE);
 	}
 
-	if (which != 0) {
-		memset(name, 0, sizeof(name));
-		kind = 0;
-		type = 0;
-		size = 0;
-		ret = hivefs_enum_entry(which, hive, key, index, &kind, &type,
-					&size, name, sizeof(name));
-		if (ret <= 0) {
-			return (ret);
-		}
-		memset(entry, 0, sizeof(*entry));
-		cm_str_copy(entry->name, sizeof(entry->name), name);
-		entry->kind = kind;
-		entry->type = type;
-		entry->size = size;
-		return (1);
-	}
-
-	ret = cm_lookup_node(hive, key, &vn);
-	if (ret != 0) {
-		return (ret);
-	}
 	memset(name, 0, sizeof(name));
-	vtype = 0;
-	ret = vnode_readdir(vn, index, name, &vtype);
-	vnode_release(vn);
+	kind = 0;
+	type = 0;
+	size = 0;
+	ret = hivefs_enum_entry(which, hive, key, index, &kind, &type, &size,
+				name, sizeof(name));
 	if (ret <= 0) {
 		return (ret);
 	}
 
 	memset(entry, 0, sizeof(*entry));
 	cm_str_copy(entry->name, sizeof(entry->name), name);
-	if (vtype == VDIR) {
-		entry->kind = CM_ENTRY_KEY;
-		return (1);
-	}
-	if (vtype != VREG) {
-		return (-API_ERR_BAD_VALUE);
-	}
-
-	type = 0;
-	size = 0;
-	ret = cm_value_info(which, hive, key, name, &type, &size);
-	if (ret != 0) {
-		return (ret);
-	}
-	entry->kind = CM_ENTRY_VALUE;
+	entry->kind = kind;
 	entry->type = type;
 	entry->size = size;
 	return (1);
@@ -817,62 +488,19 @@ int
 cm_foreach_key(u32 which, const char *hive, const char *key, cm_key_cb cb,
 	       void *ctx)
 {
-	char name[64];
-	vnode_t *vn;
-	u32 index;
-	int type, ret;
-
 	if (!g_cm_initialized) {
 		return (-API_ERR_NOT_FOUND);
 	}
 	if (!cb) {
 		return (-API_ERR_BAD_VALUE);
 	}
-
-	if (which != 0) {
-		return (hivefs_foreach_key(which, hive, key, cb, ctx));
-	}
-
-	ret = cm_lookup_node(hive, key, &vn);
-	if (ret != 0) {
-		return (ret);
-	}
-
-	index = 0;
-	while (1) {
-		memset(name, 0, sizeof(name));
-		type = 0;
-		ret = vnode_readdir(vn, index, name, &type);
-		if (ret <= 0) {
-			break;
-		}
-		index++;
-		if (type != VDIR) {
-			continue;
-		}
-		ret = cb(name, ctx);
-		if (ret != 0) {
-			vnode_release(vn);
-			return (ret);
-		}
-	}
-
-	vnode_release(vn);
-	if (ret < 0) {
-		return (ret);
-	}
-	return (0);
+	return (hivefs_foreach_key(which, hive, key, cb, ctx));
 }
 
 int
 cm_read_value(u32 which, const char *hive, const char *key, const char *value,
 	      void *buf, u32 bufsize, u32 *bytes_read)
 {
-	posix_stat_t st;
-	vnode_t *vn;
-	u32 file_size;
-	int n, ret;
-
 	if (!g_cm_initialized) {
 		return (-API_ERR_NOT_FOUND);
 	}
@@ -880,46 +508,8 @@ cm_read_value(u32 which, const char *hive, const char *key, const char *value,
 		return (-API_ERR_BAD_VALUE);
 	}
 	*bytes_read = 0;
-
-	if (which != 0) {
-		return (hivefs_read_value(which, hive, key, value, buf, bufsize,
-					  bytes_read));
-	}
-
-	ret = cm_lookup_value(hive, key, value, &vn);
-	if (ret != 0) {
-		return (ret);
-	}
-	ret = vnode_stat(vn, &st);
-	if (ret != 0) {
-		vnode_release(vn);
-		return (ret);
-	}
-	if (st.st_size < 0 || st.st_size > 0xFFFFFFFFLL) {
-		vnode_release(vn);
-		return (-API_ERR_FILE_TOO_BIG);
-	}
-
-	file_size = (u32)st.st_size;
-	*bytes_read = file_size;
-	if (!buf && bufsize == 0) {
-		vnode_release(vn);
-		return (0);
-	}
-	if (file_size > bufsize) {
-		vnode_release(vn);
-		return (-API_ERR_TOO_BIG);
-	}
-
-	n = vnode_read(vn, buf, file_size, 0);
-	if (n < 0) {
-		vnode_release(vn);
-		return (n);
-	}
-
-	vnode_release(vn);
-	*bytes_read = (u32)n;
-	return (0);
+	return (hivefs_read_value(which, hive, key, value, buf, bufsize,
+				  bytes_read));
 }
 
 int

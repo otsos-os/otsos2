@@ -155,8 +155,8 @@ Monolithic kernel with the following rough layers:
   checkpoint, stage private changes and publish through alternating
   checkpoints. The disk format is documented in `drivers/fs/nsfs/FORMAT.md`.
   BIOS and UEFI have a read-only protocol implementation in the bootloader.
-- `drivers/fs/hivefs/` — read-only registry hive filesystem. It validates the
-  `cmseed` boot module and exposes hives/keys/values as VFS nodes.
+- `drivers/fs/hivefs/` — registry hive store and pack validator. It validates
+  `cmseed` and exposes hives, keys, and values only through registry APIs.
 - `drivers/fs/vfs/` — tiny vnode-based VFS; used by POSIX personality and devfs.
 - `drivers/fs/posix/devfs.c` — device nodes: `/dev/null`, `/dev/zero`, `/dev/random`,
   `/dev/urandom`, `/dev/tty`, `/dev/console`, `/dev/fb0`, `/dev/ptmx`,
@@ -543,11 +543,10 @@ Rendering uses Sprot, LibG and LibTTF; SWM starts the daemon through autostart.
 
 - `src/config.toml` — build-time Makefile input for feature toggles and the
   version bump prompt. The kernel does not load it as runtime config.
-- `config/hives/*.hive` — source DSL for initial registry hives.  These files
+- `config/hives/*.hive` — source DSL for initial registry hives. These files
   are compiled by `tools/hivec.py` into `../bin/cmseed`, which is copied into
-  the bootpack as module `cmseed`.  The kernel loads this module into the
-  read-only `hivefs` backend. `kernel/cm/` mounts a kusr-only debug view at
-  `/conf/registry` and reads runtime settings through `hivefs` vnodes.
+  the bootpack as module `cmseed`. The kernel loads it into the registry
+  store, and `kernel/cm/` reads runtime settings through registry APIs.
 - `BOOT.Modules.*.Dest` in `config/hives/BOOT.hive` maps Multiboot module
   names to filesystem destinations. The Makefile asks `tools/hivec.py` for the
   module names when building the bootpack, and the kernel reads the same keys
@@ -571,7 +570,7 @@ Rendering uses Sprot, LibG and LibTTF; SWM starts the daemon through autostart.
 ## Repository Structure
 
 - `src/` — kernel, bootloader, mlibc, userland ELF loader.
-- `src/kernel/cm/` — configuration manager over `hivefs`.
+- `src/kernel/cm/` — configuration manager API over the registry hive store.
 - `config/hives/` — source registry hive DSL used to build the initial
   `cmseed` boot module.
 - `init/` — first userspace process (`init`) and `hello` test.
@@ -727,7 +726,7 @@ changes and dirty Lua/CPython submodules.
   from EDID, or the largest mode inside the system default bound when the
   display states none.  With `AutoResize` off, `Width`/`Height` (u32) are
   used, and an unsupported size keeps the current mode.  The consumer
-  (`CM_CONSUMER_DRM`) is refreshed after CM is mounted and on demand.  A
+  (`CM_CONSUMER_DRM`) is refreshed after CM initializes and on demand. A
   mode change bumps the mode generation, wakes `EVFILT_DRM`, and makes RAPI
   refresh its rendering target and layout. Mode changes must go
   through `drm_mode_set()`; never write CRTC/plane properties directly to
@@ -828,9 +827,8 @@ changes and dirty Lua/CPython submodules.
   filesystem before starting `init`. These are not on disk; they come from the
   ISO.
 - The bootpack also carries `cmseed`, generated from `config/hives/*.hive`.
-  The `hivefs_cmseed` newbus firmware module validates it, initializes
-  `kernel/cm/` early, and later mounts `/conf/registry` as read-only, noexec,
-  nodev, kusr-only.
+  The `hivefs_cmseed` newbus firmware module validates it and initializes
+  `kernel/cm/` early. Registry keys and values are accessed through the CM API.
 - `config.toml` changes can affect build-time feature flags, but not runtime
   kernel settings or bootpack module destinations.
 - `libc/musl` is vendored and pre-built. Do not run its `configure` again unless

@@ -10,6 +10,7 @@ $define %func hivefs_load_pack as function with args u32, const void *, u32
 $define %func hivefs_is_loaded as function with args u32
 $define %func hivefs_set_store_path as function with args u32, const char *
 $define %func hivefs_load_store as function with args u32, const char *
+$define %func hivefs_ensure_store as function with args u32, const char *
 $define %func hivefs_sync as function with args u32
 $define %func hivefs_create_key as function with args u32, const char *, const
 	char *
@@ -32,7 +33,6 @@ $define %func hivefs_enum_entry as function with args u32, const char *, const
 	char *, u32, u32 *, u32 *, u32 *, char *, u32
 $define %func hivefs_foreach_key as function with args u32, const char *, const
 	char *, int (*)(const char *, void *), void *
-$define %func hivefs_back_ops as function with args void
 $define %func hivefs_generation as function with args u32, const char *, u64 *
 
 */
@@ -46,6 +46,7 @@ $space %export hivefs_load_pack
 $space %export hivefs_is_loaded
 $space %export hivefs_set_store_path
 $space %export hivefs_load_store
+$space %export hivefs_ensure_store
 $space %export hivefs_sync
 $space %export hivefs_create_key
 $space %export hivefs_delete_key
@@ -58,7 +59,6 @@ $space %export hivefs_key_exists
 $space %export hivefs_read_value
 $space %export hivefs_enum_entry
 $space %export hivefs_foreach_key
-$space %export hivefs_back_ops
 $space %export hivefs_generation
 
 */
@@ -92,7 +92,7 @@ $space %export hivefs_generation
 #ifndef KERNEL_DRIVERS_FS_HIVEFS_HIVEFS_H
 #define KERNEL_DRIVERS_FS_HIVEFS_HIVEFS_H
 
-#include <kernel/drivers/fs/vfs/back/vfs_back.h>
+#include <mlibc/mlibc.h>
 
 struct cm_update;
 int
@@ -133,6 +133,9 @@ int
 hivefs_set_store_path(u32 which, const char *path);
 int
 hivefs_load_store(u32 which, const char *path);
+/* Load or create once, serialized with every writer of this store. */
+int
+hivefs_ensure_store(u32 which, const char *path);
 int
 hivefs_sync(u32 which);
 int
@@ -164,11 +167,6 @@ hivefs_enum_entry(u32 which, const char *hive, const char *key, u32 index,
 int
 hivefs_foreach_key(u32 which, const char *hive, const char *key,
 		   int (*cb)(const char *name, void *ctx), void *ctx);
-const vfs_back_ops_t *
-hivefs_back_ops(void);
-int
-hivefs_lookup_node(const char *path, vnode_t **out);
-
 int
 hivefs_generation(u32 which, const char *hive, u64 *generation);
 

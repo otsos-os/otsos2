@@ -114,8 +114,8 @@ rt_store_select_screen(rt_state_t *st)
 	if (re_store_decided()) {
 		return (0);
 	}
-	items[0] = "System    /conf/registry.hpk";
-	items[1] = "Userspace /usr/conf/registry.hpk";
+	items[0] = "System registry";
+	items[1] = "Userspace registry";
 	sel = 0;
 	row = 0;
 	rt_screen_clear();

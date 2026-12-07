@@ -15,7 +15,6 @@ $define %func cm_create_values as function with args u32, const char *, const
 	char *, const cm_update_t *, u32
 $define %func cm_init as function with args void
 $define %func cm_is_initialized as function with args void
-$define %func cm_mount_path as function with args void
 $define %func cm_load_user_store as function with args void
 $define %func cm_foreach_key as function with args u32, const char *, const char
 	*, cm_key_cb, void *
@@ -86,7 +85,6 @@ $space %export cm_set_values
 $space %export cm_create_values
 $space %export cm_init
 $space %export cm_is_initialized
-$space %export cm_mount_path
 $space %export cm_load_user_store
 $space %export cm_foreach_key
 $space %export cm_key_exists
@@ -153,8 +151,6 @@ $space %export cm_get_string_default
 
 #include <mlibc/mlibc.h>
 
-#define CM_MOUNT_PATH "/conf/registry"
-
 #define CM_TYPE_STRING 1
 #define CM_TYPE_BOOL 2
 #define CM_TYPE_I32 3
@@ -220,8 +216,6 @@ int
 cm_init(void);
 int
 cm_is_initialized(void);
-const char *
-cm_mount_path(void);
 int
 cm_load_user_store(void);
 int

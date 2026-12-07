@@ -58,8 +58,8 @@ re_usage(void)
 	    "%s,\n", "system.gui.swm");
 	printf("       otherwise it falls back to tui. 'gui' and 'tui' "
 	    "force one.\n");
-	printf("store: --system edits /conf/registry (default), --user "
-	    "edits /usr/conf/registry.\n");
+	printf("store: --system edits the system registry (default), --user\n");
+	printf("       edits the userspace registry.\n");
 	printf("path separators: '.', '/' and '\\\\' are accepted.\n");
 }
 
