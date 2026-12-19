@@ -24,109 +24,109 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include <mlibc/stdio.h>
+#include <kernel/interrupts/pic.h>
 #include <mlibc/mlibc.h>
-#define PIC1 0x20 /* IO base address for master PIC */
-#define PIC2 0xA0 /* IO base address for slave PIC */
-#define PIC1_COMMAND PIC1
-#define PIC1_DATA (PIC1 + 1)
-#define PIC2_COMMAND PIC2
-#define PIC2_DATA (PIC2 + 1)
-#define PIC_READ_ISR 0x0B
 
-#define ICW1_ICW4 0x01      /* ICW4 (not) needed */
-#define ICW1_SINGLE 0x02    /* Single (cascade) mode */
-#define ICW1_INTERVAL4 0x04 /* Call address interval 4 (8) */
-#define ICW1_LEVEL 0x08     /* Level triggered (edge) mode */
-#define ICW1_INIT 0x10      /* Initialization - required! */
+#define PIC_MASTER_COMMAND	0x20
+#define PIC_MASTER_DATA		0x21
+#define PIC_SLAVE_COMMAND	0xA0
+#define PIC_SLAVE_DATA		0xA1
+#define PIC_READ_ISR		0x0B
+#define PIC_EOI		0x20
+#define PIC_IRQ_COUNT		16
+#define PIC_SLAVE_IRQ_BASE	8
+#define PIC_MASTER_CASCADE_IRQ	0x04
+#define PIC_MASTER_MASK		0xF8
+#define PIC_SLAVE_MASK		0xEF
+#define ICW1_ICW4		0x01
+#define ICW1_INIT		0x10
+#define ICW4_8086		0x01
 
-#define ICW4_8086 0x01       /* 8086/88 (MCS-80/85) mode */
-#define ICW4_AUTO 0x02       /* Auto (normal) EOI */
-#define ICW4_BUF_SLAVE 0x08  /* Buffered mode/slave */
-#define ICW4_BUF_MASTER 0x0C /* Buffered mode/master */
-#define ICW4_SFNM 0x10       /* Special fully nested (not) */
-
-void pic_remap(int offset1, int offset2) {
-  unsigned char a1, a2;
-
-  a1 = inb(PIC1_DATA); // save masks
-  a2 = inb(PIC2_DATA);
-
-  outb(PIC1_COMMAND,
-       ICW1_INIT |
-           ICW1_ICW4); // starts the initialization sequence (in cascade mode)
-  outb(PIC2_COMMAND, ICW1_INIT | ICW1_ICW4);
-  outb(PIC1_DATA, offset1); // ICW2: Master PIC vector offset
-  outb(PIC2_DATA, offset2); // ICW2: Slave PIC vector offset
-  outb(PIC1_DATA,
-       4); // ICW3: tell Master PIC that there is a slave PIC at IRQ2 (00000100)
-  outb(PIC2_DATA, 2); // ICW3: tell Slave PIC its cascade identity (00000010)
-
-  outb(PIC1_DATA, ICW4_8086);
-  outb(PIC2_DATA, ICW4_8086);
-
-  // outb(PIC1_DATA, a1);
-  // outb(PIC2_DATA, a2);
-
-  outb(PIC1_DATA, 0b11111000);
-  outb(PIC2_DATA, 0b11101111);
-
-  outb(0x22, 0x70);
-  (void)inb(0x23);
-  outb(0x23, 0x00);
-  outb(0x22, 0x70);
-  (void)inb(0x23);
+static u16
+pic_data_port(u8 irq)
+{
+	return (irq < PIC_SLAVE_IRQ_BASE) ? PIC_MASTER_DATA : PIC_SLAVE_DATA;
 }
 
-void pic_send_eoi(unsigned char irq) {
-  if (irq >= 8)
-    outb(PIC2_COMMAND, 0x20);
-
-  outb(PIC1_COMMAND, 0x20);
+void
+pic_remap(int master_offset, int slave_offset)
+{
+	outb(PIC_MASTER_COMMAND, ICW1_INIT | ICW1_ICW4);
+	outb(PIC_SLAVE_COMMAND, ICW1_INIT | ICW1_ICW4);
+	outb(PIC_MASTER_DATA, (u8)master_offset);
+	outb(PIC_SLAVE_DATA, (u8)slave_offset);
+	outb(PIC_MASTER_DATA, PIC_MASTER_CASCADE_IRQ);
+	outb(PIC_SLAVE_DATA, 2);
+	outb(PIC_MASTER_DATA, ICW4_8086);
+	outb(PIC_SLAVE_DATA, ICW4_8086);
+	outb(PIC_MASTER_DATA, PIC_MASTER_MASK);
+	outb(PIC_SLAVE_DATA, PIC_SLAVE_MASK);
 }
 
-void pic_unmask_irq(unsigned char irq) {
-  unsigned short port;
-  unsigned char value;
-
-  if (irq < 8) {
-    port = PIC1_DATA;
-  } else {
-    port = PIC2_DATA;
-    irq -= 8;
-  }
-  value = inb(port) & ~(1 << irq);
-  outb(port, value);
+void
+pic_send_eoi(u8 irq)
+{
+	if (irq >= PIC_IRQ_COUNT) {
+		return;
+	}
+	if (irq >= PIC_SLAVE_IRQ_BASE) {
+		outb(PIC_SLAVE_COMMAND, PIC_EOI);
+	}
+	outb(PIC_MASTER_COMMAND, PIC_EOI);
 }
 
-void pic_mask_irq(unsigned char irq) {
-  unsigned short port;
-  unsigned char value;
+void
+pic_unmask_irq(u8 irq)
+{
+	u16	port;
+	u8	value;
 
-  if (irq < 8) {
-    port = PIC1_DATA;
-  } else {
-    port = PIC2_DATA;
-    irq -= 8;
-  }
-  value = inb(port) | (1 << irq);
-  outb(port, value);
+	if (irq >= PIC_IRQ_COUNT) {
+		return;
+	}
+	port = pic_data_port(irq);
+	if (irq >= PIC_SLAVE_IRQ_BASE) {
+		irq -= PIC_SLAVE_IRQ_BASE;
+	}
+	value = inb(port) & (u8)~(1U << irq);
+	outb(port, value);
 }
 
-int pic_is_spurious(unsigned char irq) {
-  unsigned char isr;
+void
+pic_mask_irq(u8 irq)
+{
+	u16	port;
+	u8	value;
 
-  if (irq != 7 && irq != 15)
-    return (0);
-  if (irq == 7) {
-    outb(PIC1_COMMAND, PIC_READ_ISR);
-    isr = inb(PIC1_COMMAND);
-    return ((isr & 0x80) == 0);
-  }
-  outb(PIC2_COMMAND, PIC_READ_ISR);
-  isr = inb(PIC2_COMMAND);
-  if ((isr & 0x80) != 0)
-    return (0);
-  outb(PIC1_COMMAND, 0x20);
-  return (1);
+	if (irq >= PIC_IRQ_COUNT) {
+		return;
+	}
+	port = pic_data_port(irq);
+	if (irq >= PIC_SLAVE_IRQ_BASE) {
+		irq -= PIC_SLAVE_IRQ_BASE;
+	}
+	value = inb(port) | (u8)(1U << irq);
+	outb(port, value);
+}
+
+int
+pic_is_spurious(u8 irq)
+{
+	u8	isr;
+
+	if (irq != 7 && irq != 15) {
+		return (0);
+	}
+	if (irq == 7) {
+		outb(PIC_MASTER_COMMAND, PIC_READ_ISR);
+		isr = inb(PIC_MASTER_COMMAND);
+		return ((isr & 0x80) == 0);
+	}
+	outb(PIC_SLAVE_COMMAND, PIC_READ_ISR);
+	isr = inb(PIC_SLAVE_COMMAND);
+	if ((isr & 0x80) != 0) {
+		return (0);
+	}
+	outb(PIC_MASTER_COMMAND, PIC_EOI);
+	return (1);
 }

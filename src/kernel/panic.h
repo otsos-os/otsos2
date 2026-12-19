@@ -48,7 +48,7 @@ $space %export print_stack_trace
 #ifndef PANIC_H
 #define PANIC_H
 
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <mlibc/mlibc.h>
 
 void

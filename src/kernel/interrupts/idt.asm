@@ -1,7 +1,7 @@
 
 [bits 64]
-extern isr_handler
-extern irq_handler
+extern interrupt_exception_entry
+extern interrupt_irq_entry
 
 %macro isr_no_err_stub 1
 global isr_stub_%1
@@ -24,14 +24,6 @@ isr_stub_128:
     push qword 128
     jmp isr_common
 
-%macro irq_stub 1
-global irq_stub_%1
-irq_stub_%1:
-    push qword 0 ; Dummy error code
-    push qword %1 + 32 ; Interrupt number
-    jmp irq_common
-%endmacro
-
 %macro irq_vector_stub 1
 global irq_vector_stub_%1
 irq_vector_stub_%1:
@@ -39,12 +31,6 @@ irq_vector_stub_%1:
     push qword %1
     jmp irq_common
 %endmacro
-
-global irq_stub_spurious
-irq_stub_spurious:
-    push qword 0
-    push qword 255
-    jmp irq_common
 
 extern smp_lock
 extern smp_unlock
@@ -91,6 +77,25 @@ extern tlb_ipi
 %endmacro
 
 
+%macro PUSH_SAVED_REGS 0
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rbp
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+%endmacro
+
+
 %macro RETURN_TO_INTERRUPTED 0
     cli
     POP_SAVED_REGS
@@ -106,21 +111,7 @@ extern tlb_ipi
 
 isr_common:
     SWAPGS_IF_USER_ENTRY
-    push rax
-    push rbx
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    push rbp
-    push r8
-    push r9
-    push r10
-    push r11
-    push r12
-    push r13
-    push r14
-    push r15
+    PUSH_SAVED_REGS
     ; The CPU aligns the long-mode interrupt stack to 16 bytes. After
     ; the five-word frame, two stub words and 15 registers, RSP is aligned
     ; for a SysV call. Do not add another eight-byte push here.
@@ -136,7 +127,7 @@ isr_common:
     call smp_lock
 
     mov rdi, rsp
-    call isr_handler
+    call interrupt_exception_entry
 
     PREPARE_RETURN_STACK
     call smp_unlock
@@ -145,27 +136,13 @@ isr_common:
 
 .unlocked_exception:
     mov rdi, rsp
-    call isr_handler
+    call interrupt_exception_entry
     ; A defensive return must restore this frame without scheduler/BKL work.
     RETURN_TO_INTERRUPTED
 
 irq_common:
     SWAPGS_IF_USER_ENTRY
-    push rax
-    push rbx
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    push rbp
-    push r8
-    push r9
-    push r10
-    push r11
-    push r12
-    push r13
-    push r14
-    push r15
+    PUSH_SAVED_REGS
     mov eax, [rel tlb_ipi_vector]
     cmp [rsp + SAVED_INT_NO], rax
     je .tlb_interrupt
@@ -173,7 +150,7 @@ irq_common:
     call smp_lock
 
     mov rdi, rsp
-    call irq_handler
+    call interrupt_irq_entry
 
     PREPARE_RETURN_STACK
     call smp_unlock
@@ -219,38 +196,27 @@ isr_no_err_stub 29
 isr_err_stub    30
 isr_no_err_stub 31
 
-; IRQs 0-15
-irq_stub 0
-irq_stub 1
-irq_stub 2
-irq_stub 3
-irq_stub 4
-irq_stub 5
-irq_stub 6
-irq_stub 7
-irq_stub 8
-irq_stub 9
-irq_stub 10
-irq_stub 11
-irq_stub 12
-irq_stub 13
-irq_stub 14
-irq_stub 15
-irq_stub 16
-
 %assign vector 32
-%rep 223
-%if vector != 128 && vector != 255
-irq_vector_stub vector
+%rep 224
+%if vector != 128
+    irq_vector_stub vector
 %endif
 %assign vector vector + 1
 %endrep
 
 section .rodata
+global isr_vector_stubs
+isr_vector_stubs:
+%assign vector 0
+%rep 32
+    dq isr_stub_%+vector
+%assign vector vector + 1
+%endrep
+
 global irq_vector_stubs
 irq_vector_stubs:
 %assign vector 32
-%rep 223
+%rep 224
 %if vector == 128
     dq 0
 %else

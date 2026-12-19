@@ -36,7 +36,7 @@ $space %export irq_vector_info, irq_vector_is_software
 #ifndef KERNEL_INTERRUPTS_IRQ_H
 #define KERNEL_INTERRUPTS_IRQ_H
 
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <mlibc/mlibc.h>
 
 #define	IRQ_VECTOR_FIRST	32

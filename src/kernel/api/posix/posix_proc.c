@@ -223,7 +223,7 @@ $space %export posix_times
 #include <kernel/thread.h>
 #include <kernel/signal.h>
 #include <kernel/useraddr.h>
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 #include <mm/kmem.h>

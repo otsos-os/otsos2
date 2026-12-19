@@ -26,20 +26,15 @@
 #ifndef INTERRUPTS_IDT_H
 #define INTERRUPTS_IDT_H
 
-void init_idt();
-int idt_is_loaded(void);
+#include <kernel/interrupts/trap.h>
 
-typedef struct {
-  unsigned long long r15, r14, r13, r12, r11, r10, r9, r8;
-  unsigned long long rbp, rdi, rsi, rdx, rcx, rbx, rax;
-  unsigned long long int_no, err_code;
-  unsigned long long rip, cs, rflags, rsp, ss;
-} registers_t;
-typedef struct {
-  unsigned short limit;
-  unsigned long long base;
+void	init_idt(void);
+int	idt_is_loaded(void);
+typedef struct idt_ptr {
+	u16	limit;
+	u64	base;
 } __attribute__((packed)) idt_ptr_t;
-void load_idt(idt_ptr_t *idt_ptr_addr);
+void	load_idt(idt_ptr_t *idt_ptr_addr);
 extern idt_ptr_t idt_ptr;
 
 #endif

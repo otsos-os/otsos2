@@ -43,7 +43,7 @@ $space %export syscall_is_initialized
 #ifndef SYSCALL_H
 #define SYSCALL_H
 
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <mlibc/mlibc.h>
 #include <kernel/api/io_abi.h>
 

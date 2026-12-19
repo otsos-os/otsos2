@@ -137,7 +137,7 @@ $space %export thread_wake_sleeping
 #ifndef THREAD_H
 #define THREAD_H
 
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <kernel/entity/entity.h>
 #include <mlibc/mlibc.h>
 

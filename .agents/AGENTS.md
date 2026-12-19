@@ -808,7 +808,7 @@ changes and dirty Lua/CPython submodules.
   newbus passes instead of direct boot calls.
 - `syscall.c` → `api/*` handlers; for `PERSONALITY_POSIX` it delegates to
   `posix_syscall_handler()`.
-- `process.c`/`thread.c`/`scheduler.c` → each other, `mm/vm/pmap.h`, `idt.h`.
+- `process.c`/`thread.c`/`scheduler.c` → each other, `mm/vm/pmap.h`, `interrupts/trap.h`.
 - `userspace.c` → `elf.zig`, `pmap`, `vm_page`, `vm_map`, `vm_object`,
   `process`, `thread`, `gdt`.
 - `api` layer → Entity I/O, VFS/devfs, Con/PTY, DRM, process/thread,
@@ -869,6 +869,9 @@ changes and dirty Lua/CPython submodules.
 - There is no CI. LibPkg has explicit host test targets, but the native package
   manager is unfinished. The build is Makefile-based.
 
+
+- The interrupt subsystem now separates the ABI-stable trap frame (`interrupts/trap.h`), exception policy (`interrupts/exception.c`), IDT gate/stub installation (`interrupts/idt.*`), and IRQ controller adapter (`interrupts/controller.c`). IRQ source selection uses registered IOAPIC GSI ranges; PIC/IOAPIC/LAPIC EOI and masking stay behind the controller adapter.
+- The interrupt assembly exports generated exception and IRQ stub tables. Vector 48 remains LAPIC timer, 49 yield, 128 syscall, and 255 spurious; dynamic vectors are allocated by `interrupts/irq.c`.
 
 If someone changes in otsos please update this file.
 Follow the existing codebase, do not redesign it. 

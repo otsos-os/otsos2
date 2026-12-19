@@ -75,7 +75,7 @@ $space %export api_apc_queue
 #ifndef KERNEL_APC_H
 #define KERNEL_APC_H
 
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <mlibc/mlibc.h>
 
 struct thread;

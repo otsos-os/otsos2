@@ -28,7 +28,7 @@
 #define USERADDR_H
 
 #include <mlibc/mlibc.h>
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 
 struct process;
 

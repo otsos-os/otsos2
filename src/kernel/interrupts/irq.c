@@ -14,7 +14,6 @@ $define %func irq_request as function with args irq_source_t, irq_handler_t *, v
 $define %func irq_release as function with args void *
 $define %func irq_dispatch as function with args u32, registers_t *
 $define %func irq_vector_is_software as function with args u32
-$define %func irq_eoi_source as procedure with args irq_source_t *
 $define %func irq_eoi_orphan as procedure with args u32
 
 */
@@ -34,8 +33,8 @@ $space %export irq_vector_is_software
 */
 
 #include <kernel/drivers/acpi/acpi.h>
-#include <kernel/interrupts/apic/ioapic.h>
 #include <kernel/interrupts/apic/lapic.h>
+#include <kernel/interrupts/controller.h>
 #include <kernel/interrupts/irq.h>
 #include <mlibc/mlibc.h>
 #include <mlibc/stdio.h>
@@ -44,13 +43,12 @@ $space %export irq_vector_is_software
 #define	IRQ_MAX_ACTIONS		128
 #define	IRQ_STORM_THRESHOLD	100000
 #define	IRQ_UNHANDLED_LOG_INTERVAL	1024
-#define	IRQ_PIC_VECTOR_BASE	32
-#define	IRQ_PIC_VECTOR_COUNT	16
+#define	IRQ_MAX_IOAPIC_RANGES	8
 
-extern void	pic_mask_irq(unsigned char irq);
-extern int	pic_is_spurious(unsigned char irq);
-extern void	pic_send_eoi(unsigned char irq);
-extern void	pic_unmask_irq(unsigned char irq);
+typedef struct irq_ioapic_range {
+	u32	base;
+	u32	count;
+} irq_ioapic_range_t;
 
 typedef struct irq_desc irq_desc_t;
 
@@ -81,7 +79,23 @@ static irq_action_t	irq_actions[IRQ_MAX_ACTIONS];
 static u8		irq_vector_used[256];
 static irq_source_t	irq_vector_sources[256];
 static u8		irq_vector_source_valid[256];
-static int		irq_ioapic_ready;
+static irq_ioapic_range_t	irq_ioapic_ranges[IRQ_MAX_IOAPIC_RANGES];
+static u32		irq_ioapic_range_count;
+
+static int
+irq_ioapic_gsi_online(u32 gsi)
+{
+	u32	i;
+
+	for (i = 0; i < irq_ioapic_range_count; i++) {
+		if (gsi >= irq_ioapic_ranges[i].base &&
+		    gsi - irq_ioapic_ranges[i].base <
+		    irq_ioapic_ranges[i].count) {
+			return (1);
+		}
+	}
+	return (0);
+}
 
 static int
 irq_vector_alloc(void)
@@ -168,69 +182,35 @@ irq_desc_alloc(irq_source_t source)
 static int
 irq_route(irq_desc_t *desc)
 {
-	irq_source_t	*source;
-
-	source = &desc->source;
-	if (source->domain == IRQ_DOMAIN_IOAPIC) {
-		return (ioapic_route_gsi(source->hwirq, source->vector,
-		    lapic_get_id(), (source->flags & IRQF_LEVEL) != 0,
-		    (source->flags & IRQF_ACTIVE_LOW) != 0));
-	}
-	return (0);
+	return (irq_controller_route(&desc->source));
 }
 
 static void
 irq_mask(irq_desc_t *desc)
 {
-	if (desc->source.domain == IRQ_DOMAIN_IOAPIC) {
-		(void)ioapic_mask_gsi(desc->source.hwirq);
-	} else if (desc->source.domain == IRQ_DOMAIN_PIC) {
-		pic_mask_irq((u8)desc->source.hwirq);
-	}
+	irq_controller_mask(&desc->source);
 }
 
 static void
 irq_unmask(irq_desc_t *desc)
 {
-	if (desc->source.domain == IRQ_DOMAIN_IOAPIC) {
-		(void)ioapic_unmask_gsi(desc->source.hwirq);
-	} else if (desc->source.domain == IRQ_DOMAIN_PIC) {
-		pic_unmask_irq((u8)desc->source.hwirq);
-	}
-}
-
-static void
-irq_eoi_source(irq_source_t *source)
-{
-	if (source->domain == IRQ_DOMAIN_IOAPIC ||
-	    source->domain == IRQ_DOMAIN_LOCAL ||
-	    source->domain == IRQ_DOMAIN_MSI) {
-		lapic_eoi();
-	} else if (source->domain == IRQ_DOMAIN_PIC) {
-		pic_send_eoi((u8)source->hwirq);
-	}
+	irq_controller_unmask(&desc->source);
 }
 
 static void
 irq_eoi(irq_desc_t *desc)
 {
-	irq_eoi_source(&desc->source);
+	irq_controller_eoi(&desc->source);
 }
-
 
 static void
 irq_eoi_orphan(u32 vector)
 {
 	if (irq_vector_source_valid[vector]) {
-		irq_eoi_source(&irq_vector_sources[vector]);
+		irq_controller_eoi(&irq_vector_sources[vector]);
 		return;
 	}
-	if (lapic_is_enabled()) {
-		lapic_eoi();
-	} else if (vector >= IRQ_PIC_VECTOR_BASE &&
-	    vector < IRQ_PIC_VECTOR_BASE + IRQ_PIC_VECTOR_COUNT) {
-		pic_send_eoi((u8)(vector - IRQ_PIC_VECTOR_BASE));
-	}
+	irq_controller_eoi_vector(vector);
 }
 
 void
@@ -242,6 +222,8 @@ irq_init(void)
 	memset(irq_vector_used, 0, sizeof(irq_vector_used));
 	memset(irq_vector_sources, 0, sizeof(irq_vector_sources));
 	memset(irq_vector_source_valid, 0, sizeof(irq_vector_source_valid));
+	memset(irq_ioapic_ranges, 0, sizeof(irq_ioapic_ranges));
+	irq_ioapic_range_count = 0;
 	irq_vector_used[IRQ_VECTOR_SYSCALL] = 1;
 	irq_vector_used[IRQ_VECTOR_LAPIC_TIMER] = 1;
 	irq_vector_used[IRQ_VECTOR_YIELD] = 1;
@@ -272,11 +254,23 @@ irq_reserve_ipi(void)
 int
 irq_ioapic_online(u32 gsi_base, u32 count)
 {
-	(void)gsi_base;
-	if (count == 0) {
+	u32	i;
+
+	if (count == 0 || gsi_base > ~0U - (count - 1)) {
 		return (-1);
 	}
-	irq_ioapic_ready = 1;
+	for (i = 0; i < irq_ioapic_range_count; i++) {
+		if (irq_ioapic_ranges[i].base == gsi_base &&
+		    irq_ioapic_ranges[i].count == count) {
+			return (0);
+		}
+	}
+	if (irq_ioapic_range_count >= IRQ_MAX_IOAPIC_RANGES) {
+		return (-1);
+	}
+	irq_ioapic_ranges[irq_ioapic_range_count].base = gsi_base;
+	irq_ioapic_ranges[irq_ioapic_range_count].count = count;
+	irq_ioapic_range_count++;
 	return (0);
 }
 
@@ -290,7 +284,7 @@ irq_source_isa(u32 isa_irq)
 	flags = 0;
 	(void)acpi_resolve_isa_irq(isa_irq, &gsi, &flags);
 	memset(&source, 0, sizeof(source));
-	if (irq_ioapic_ready) {
+	if (irq_ioapic_gsi_online(gsi)) {
 		source.domain = IRQ_DOMAIN_IOAPIC;
 		source.hwirq = gsi;
 		source.flags = flags;
@@ -487,8 +481,7 @@ irq_dispatch(u32 vector, registers_t *regs)
 		return (0);
 	}
 	desc->count++;
-	if (desc->source.domain == IRQ_DOMAIN_PIC &&
-	    pic_is_spurious((u8)desc->source.hwirq)) {
+	if (irq_controller_is_spurious(&desc->source)) {
 		desc->unhandled++;
 		return (0);
 	}

@@ -5,9 +5,14 @@ controllers, newbus resources, and device drivers.
 
 ## Entry And Vectors
 
-`idt.asm` generates hardware stubs for vectors 32 through 254. `idt.c` installs
-them from `irq_vector_stubs`; exceptions and the user `int 0x80` gate remain
-separate.
+`idt.asm` generates exception stubs for vectors 0 through 31 and IRQ stubs
+for vectors 32 through 255, leaving vector 128 for the user `int 0x80` gate.
+`idt.c` installs both generated tables and does not maintain a hand-written
+list of entry symbols.
+
+The ABI-stable trap frame lives in `trap.h`. Exception policy lives in
+`exception.c`, IRQ descriptor/action lifecycle lives in `irq.c`, and
+PIC/IOAPIC/LAPIC operations are isolated in `controller.c`.
 
 In 64-bit mode the CPU saves `SS:RSP` even when an interrupt stays at CPL 0.
 `registers_t` therefore always includes the full five-word return frame:
@@ -57,15 +62,18 @@ attributes, and allocated vector. Supported domains are:
 
 - PIC legacy IRQs;
 - IOAPIC GSIs;
-- LAPIC local interrupts.
+- LAPIC local interrupts;
+- MSI interrupts.
 
 ISA sources pass through ACPI MADT Interrupt Source Override resolution before
 registration. Overrides supply the GSI, polarity, and trigger mode. All MADT
 IOAPIC entries are discovered and mapped, so routing is selected by GSI range
 rather than by a fixed 24-entry controller.
 
-PIC is used when IOAPIC is unavailable. IRQ7 and IRQ15 use PIC ISR checks for
-correct spurious interrupt handling.
+PIC is used for ISA sources whose resolved GSI is outside all registered IOAPIC
+ranges. IRQ7 and IRQ15 use PIC ISR checks for correct spurious interrupt
+handling. Controller-specific route, mask, unmask, and EOI operations are
+implemented behind the interrupt controller adapter.
 
 ## Actions And Lifecycle
 

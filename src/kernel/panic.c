@@ -65,7 +65,7 @@ $space %export panic
 
 */
 
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <kernel/panic.h>
 #include <drm/rapi/rapi.h>
 #include <kernel/smp/smp.h>

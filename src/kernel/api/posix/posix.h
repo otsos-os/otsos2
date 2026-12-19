@@ -206,7 +206,7 @@ $space %export posix_errno_from_api
 #ifndef POSIX_H
 #define POSIX_H
 
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <kernel/thread.h>
 #include <kernel/time.h>

@@ -53,7 +53,7 @@ $space %export SIG_DFL_IGNORE, SIG_DFL_TERMINATE, SIG_DFL_STOP
 
 #ifndef KERNEL_API_SIGNAL_H
 #define KERNEL_API_SIGNAL_H
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <mlibc/mlibc.h>
 
 struct process;

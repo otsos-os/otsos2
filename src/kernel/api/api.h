@@ -361,7 +361,7 @@ $space %export api_trace_entity_release
 #ifndef API_H
 #define API_H
 
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <kernel/api/errno.h>
 #include <kernel/api/input_abi.h>
 #include <kernel/api/session.h>

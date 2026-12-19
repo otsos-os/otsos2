@@ -55,7 +55,9 @@ $space %export pit_delay_us_checked
 
 #include <kernel/drivers/eventtimer.h>
 #include <kernel/drivers/newbus/newbus.h>
+#include <kernel/interrupts/entry.h>
 #include <kernel/interrupts/irq.h>
+#include <kernel/interrupts/pic.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
@@ -74,8 +76,6 @@ $space %export pit_delay_us_checked
 static struct eventtimer	pit_et;
 static void			*pit_irq_cookie;
 
-extern irq_result_t irq_system_tick(registers_t *regs, void *arg);
-extern void	pic_mask_irq(unsigned char irq);
 static int	pit_stop(struct eventtimer *et);
 
 void

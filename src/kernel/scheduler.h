@@ -58,7 +58,7 @@ $space %export scheduler_time_snapshot
 #ifndef SCHEDULER_H
 #define SCHEDULER_H
 
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <kernel/time.h>
 #include <mlibc/mlibc.h>
 

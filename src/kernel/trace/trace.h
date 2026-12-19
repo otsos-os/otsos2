@@ -117,7 +117,7 @@ $space %export trace_pmu_counter_name, trace_pmu_counter_active
 #ifndef KERNEL_TRACE_TRACE_H
 #define KERNEL_TRACE_TRACE_H
 
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <mlibc/mlibc.h>
 
 #define	TRACE_MAX_CPUS			32

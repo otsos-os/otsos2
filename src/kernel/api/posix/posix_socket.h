@@ -115,7 +115,7 @@ $space %export posix_socket_fd_writable
 #ifndef KERNEL_API_POSIX_SOCKET_H
 #define KERNEL_API_POSIX_SOCKET_H
 
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <kernel/drivers/net/unix_sock.h>
 #include <kernel/io/io.h>

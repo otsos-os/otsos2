@@ -165,7 +165,6 @@ $space %export filter_io_event
 
 #include <kernel/event/poll.h>
 #include <kernel/api/input_abi.h>
-#include <kernel/interrupts/idt.h>
 #include <mlibc/mlibc.h>
 
 #define	EVFILT_READ	(-1)

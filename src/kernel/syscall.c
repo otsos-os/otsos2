@@ -49,7 +49,7 @@ $space %export syscall_handler
  */
 
 #include <kernel/gdt.h>
-#include <kernel/interrupts/idt.h>
+#include <kernel/interrupts/trap.h>
 #include <kernel/api/api.h>
 #include <kernel/io/io.h>
 #include <kernel/api/session.h>
