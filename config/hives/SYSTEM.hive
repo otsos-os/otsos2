@@ -25,18 +25,18 @@ hive SYSTEM @access(read=user, add=kusr, edit=kusr) {
 	key Newbus {
 		bool PolicyEnabled = true
 		bool Verbose = false
-	}
 
-	key Newbus.Drivers {
-		bool DefaultEnabled = true
-	}
+		key Drivers {
+			bool DefaultEnabled = true
+		}
 
-	key Newbus.Devices {
-		bool DefaultEnabled = true
-	}
+		key Devices {
+			bool DefaultEnabled = true
+		}
 
-	key Newbus.Buses {
-		bool DefaultEnabled = true
+		key Buses {
+			bool DefaultEnabled = true
+		}
 	}
 
 	key Time {
@@ -50,10 +50,12 @@ hive SYSTEM @access(read=user, add=kusr, edit=kusr) {
 		bool ApScheduling = true
 	}
 
-	key Drm.Screen {
-		bool AutoResize = true
-		u32 Width = 1024
-		u32 Height = 768
+	key Drm {
+		key Screen {
+			bool AutoResize = true
+			u32 Width = 1024
+			u32 Height = 768
+		}
 	}
 
 	key Sync {
@@ -72,83 +74,91 @@ hive SYSTEM @access(read=user, add=kusr, edit=kusr) {
 		u32 RingRecords = 1024
 		u32 SampleEveryTicks = 10
 		u32 StackDepth = 4
-	}
 
-	key Trace.Providers {
-		bool Core = true
-		bool Profile = true
-		bool Pmu = true
-		bool Syscall = true
-		bool Irq = true
-		bool Sched = true
-		bool Event = true
-		bool User = true
-		bool Entity = true
-	}
+		key Providers {
+			bool Core = true
+			bool Profile = true
+			bool Pmu = true
+			bool Syscall = true
+			bool Irq = true
+			bool Sched = true
+			bool Event = true
+			bool User = true
+			bool Entity = true
+		}
 
-	key Trace.Pmu {
-		bool Enabled = true
-		bool Cycles = true
-		bool Instructions = true
-		bool CacheReferences = true
-		bool CacheMisses = true
-		bool BranchInstructions = true
-		bool BranchMisses = true
+		key Pmu {
+			bool Enabled = true
+			bool Cycles = true
+			bool Instructions = true
+			bool CacheReferences = true
+			bool CacheMisses = true
+			bool BranchInstructions = true
+			bool BranchMisses = true
+		}
 	}
 
 	key Kshell {
 		bool Enabled = true
 		string Prompt = "kshell> "
+
+		key Commands {
+			key help {
+				bool Enabled = true
+				string Description = "show command list or detailed help"
+				string Usage = "help [command]"
+			}
+			key clear {
+				bool Enabled = true
+				string Description = "clear kshell screen"
+				string Usage = "clear"
+			}
+			key echo {
+				bool Enabled = true
+				string Description = "prints text or kernel debug values"
+				string Usage = "echo <text>"
+			}
+			key drm_switch {
+				bool Enabled = true
+				string Description = "switch active DRM driver"
+				string Usage = "drm_switch <id>"
+			}
+			key exit {
+				bool Enabled = true
+				string Description = "close kshell"
+				string Usage = "exit"
+			}
+		}
 	}
 
-	key Input.Keyboard {
-		string PreferredDriver = "auto"
+	key Input {
+		key Keyboard {
+			string PreferredDriver = "auto"
+		}
 	}
 
-	key Kshell.Commands.help {
-		bool Enabled = true
-		string Description = "show command list or detailed help"
-		string Usage = "help [command]"
-	}
-
-	key Kshell.Commands.clear {
-		bool Enabled = true
-		string Description = "clear kshell screen"
-		string Usage = "clear"
-	}
-
-	key Kshell.Commands.echo {
-		bool Enabled = true
-		string Description = "prints text or kernel debug values"
-		string Usage = "echo <text>"
-	}
-
-	key Kshell.Commands.drm_switch {
-		bool Enabled = true
-		string Description = "switch active DRM driver"
-		string Usage = "drm_switch <id>"
-	}
-
-	key Kshell.Commands.exit {
-		bool Enabled = true
-		string Description = "close kshell"
-		string Usage = "exit"
-	}
-
-	key Disk.Pata {
-		bool Enabled = false
+	key Disk {
+		key Pata {
+			bool Enabled = false
+		}
 	}
 
 	key Log {
 		bool Enabled = true
 		bool Drivers = true
 		u32 BufferSize = 64
+
+		key Exception {
+			bool UserExceptionDetails = true
+		}
 	}
 
-	key RuntimeConfig.Sync {
-		bool Enabled = false
-		bool Autosave = false
-		u32 Seconds = 5
+	key RuntimeConfig {
+		key Sync {
+			bool Enabled = false
+			bool Autosave = false
+			u32 Seconds = 5
+		}
 	}
 
 	key Libc {

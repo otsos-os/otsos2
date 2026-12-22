@@ -369,20 +369,27 @@ class Parser:
         data = self.encode_value(type_name)
         return Value(name, type_name, flags, data)
 
-    def parse_key(self) -> Key:
+    def parse_key(self, parent_path: str = "") -> list[Key]:
         self.expect_id("key")
-        path = self.expect_id()
+        name = self.expect_id()
+        path = ".".join(
+            component for component in (parent_path, name) if component
+        )
         flags = self.parse_attrs()
         key = Key(path, flags)
+        keys = [key]
         seen = set()
         self.expect("{")
         while not self.accept("}"):
+            if self.cur().kind == "ID" and self.cur().text == "key":
+                keys.extend(self.parse_key(path))
+                continue
             value = self.parse_value()
             if value.name in seen:
                 raise self.error(self.cur(), f"duplicate value {value.name}")
             seen.add(value.name)
             key.values.append(value)
-        return key
+        return keys
 
     def parse(self) -> Hive:
         self.expect_id("hive")
@@ -394,11 +401,11 @@ class Parser:
         seen = set()
         self.expect("{")
         while not self.accept("}"):
-            key = self.parse_key()
-            if key.path in seen:
-                raise self.error(self.cur(), f"duplicate key {key.path}")
-            seen.add(key.path)
-            hive.keys.append(key)
+            for key in self.parse_key():
+                if key.path in seen:
+                    raise self.error(self.cur(), f"duplicate key {key.path}")
+                seen.add(key.path)
+                hive.keys.append(key)
         self.expect("EOF")
         return hive
 

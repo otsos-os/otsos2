@@ -7,13 +7,15 @@ hive NETWORK @access(read=user, add=kusr, edit=kusr) {
 		u32 DefaultTtl = 64
 	}
 
-	key Interfaces.eth0 {
-		bool Enabled = true
-		bool Dhcp = false
-		ipv4 Address = 10.0.2.15
-		ipv4 Netmask = 255.255.255.0
-		ipv4 Gateway = 10.0.2.2
-		u32 Mtu = 1500
+	key Interfaces {
+		key eth0 {
+			bool Enabled = true
+			bool Dhcp = false
+			ipv4 Address = 10.0.2.15
+			ipv4 Netmask = 255.255.255.0
+			ipv4 Gateway = 10.0.2.2
+			u32 Mtu = 1500
+		}
 	}
 
 	key DNS {
@@ -21,9 +23,11 @@ hive NETWORK @access(read=user, add=kusr, edit=kusr) {
 		multi_string Search = []
 	}
 
-	key Dhcp.Client {
-		bool Enabled = false
-		u32 TimeoutMs = 4000
-		u32 RetryCount = 3
+	key Dhcp {
+		key Client {
+			bool Enabled = false
+			u32 TimeoutMs = 4000
+			u32 RetryCount = 3
+		}
 	}
 }

@@ -46,6 +46,7 @@ $space %export exception_dispatch
  */
 
 #include <kernel/interrupts/exception.h>
+#include <kernel/cm/cm.h>
 #include <mm/vm/vm_map.h>
 #include <kernel/panic.h>
 #include <kernel/process.h>
@@ -96,7 +97,10 @@ exception_report_user(const registers_t *regs, const process_t *proc, u64 cr2)
 			regs->int_no, proc != NULL ? (int)proc->pid : -1,
 			proc != NULL ? proc->name : "???", (void *)regs->rip);
 	}
-	exception_log_user_registers(regs);
+	if (cm_get_bool_default(0, "SYSTEM", "Log.Exception",
+	    "UserExceptionDetails", 1)) {
+		exception_log_user_registers(regs);
+	}
 }
 
 void

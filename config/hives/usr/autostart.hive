@@ -1,15 +1,15 @@
 # Programs started once after SWM publishes its window service.
 hive autostart @access(read=user, add=user, edit=user) {
 	key programs {
-	}
-	key programs.x4sprotd {
-		string Name = "X11 compatibility"
-		string Path = "/usr/bin/x4sprotd"
-		string Arguments = ""
-		string Ico = ""
-		string Ext = ""
-		bool Enabled = true
-		u32 Order = 0
-		u32 Abi = 1
+		key x4sprotd {
+			string Name = "X11 compatibility"
+			string Path = "/usr/bin/x4sprotd"
+			string Arguments = ""
+			string Ico = ""
+			string Ext = ""
+			bool Enabled = true
+			u32 Order = 0
+			u32 Abi = 1
+		}
 	}
 }

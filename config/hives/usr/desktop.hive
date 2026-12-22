@@ -13,83 +13,78 @@ hive desktop @access(read=user, add=user, edit=user) {
 		bytes SwitchKeys = hex "0000000000000000000000000000000000000000000000000000000006000000"
 	}
 
-	key programs.fm {
-		string Name = "Files"
-		string Path = "/usr/bin/fm"
-		string Ico = "/usr/icons/programs/fm.svg"
-		string Arguments = ""
-		bool Enabled = true
-		u32 Order = 0
-		u32 Abi = 1
-	}
-
-	key programs.pv {
-		string Name = "Photo"
-		string Path = "/usr/bin/pv"
-		string Ico = "/usr/icons/programs/pv.svg"
-		string Arguments = ""
-		bool Enabled = true
-		u32 Order = 1
-		u32 Abi = 1
-	}
-
-	key programs.notepad {
-		string Name = "Notepad"
-		string Path = "/usr/bin/notepad"
-		string Ico = "/usr/icons/programs/notepad.svg"
-		string Arguments = ""
-		bool Enabled = true
-		u32 Order = 2
-		u32 Abi = 1
-	}
-
-	key programs.term {
-		string Name = "Terminal"
-		string Path = "/usr/bin/term"
-		string Ico = "/usr/icons/programs/term.svg"
-		string Arguments = ""
-		bool Enabled = true
-		u32 Order = 3
-		u32 Abi = 1
-	}
-
-	key programs.regedit {
-		string Name = "Registry"
-		string Path = "/usr/bin/regedit"
-		string Ico = "/usr/icons/programs/regedit.svg"
-		string Arguments = ""
-		bool Enabled = true
-		u32 Order = 4
-		u32 Abi = 1
-	}
-
-	key programs.browser {
-		string Name = "Browser"
-		string Path = "/usr/bin/browser"
-		string Ico = "/usr/icons/programs/browser.svg"
-		string Arguments = ""
-		bool Enabled = true
-		u32 Order = 5
-		u32 Abi = 1
-	}
-
-	key programs.tclient {
-		string Name = "Telegram"
-		string Path = "/usr/bin/tclient"
-		string Ico = "/usr/icons/programs/tclient.svg"
-		string Arguments = ""
-		bool Enabled = true
-		u32 Order = 6
-		u32 Abi = 1
-	}
-
-	key programs.install {
-		string Name = "Install otsos"
-		string Path = "/usr/bin/install"
-		string Ico = "/usr/icons/programs/install.svg"
-		string Arguments = ""
-		bool Enabled = true
-		u32 Order = 7
-		u32 Abi = 1
+	key programs {
+		key fm {
+			string Name = "Files"
+			string Path = "/usr/bin/fm"
+			string Ico = "/usr/icons/programs/fm.svg"
+			string Arguments = ""
+			bool Enabled = true
+			u32 Order = 0
+			u32 Abi = 1
+		}
+		key pv {
+			string Name = "Photo"
+			string Path = "/usr/bin/pv"
+			string Ico = "/usr/icons/programs/pv.svg"
+			string Arguments = ""
+			bool Enabled = true
+			u32 Order = 1
+			u32 Abi = 1
+		}
+		key notepad {
+			string Name = "Notepad"
+			string Path = "/usr/bin/notepad"
+			string Ico = "/usr/icons/programs/notepad.svg"
+			string Arguments = ""
+			bool Enabled = true
+			u32 Order = 2
+			u32 Abi = 1
+		}
+		key term {
+			string Name = "Terminal"
+			string Path = "/usr/bin/term"
+			string Ico = "/usr/icons/programs/term.svg"
+			string Arguments = ""
+			bool Enabled = true
+			u32 Order = 3
+			u32 Abi = 1
+		}
+		key regedit {
+			string Name = "Registry"
+			string Path = "/usr/bin/regedit"
+			string Ico = "/usr/icons/programs/regedit.svg"
+			string Arguments = ""
+			bool Enabled = true
+			u32 Order = 4
+			u32 Abi = 1
+		}
+		key browser {
+			string Name = "Browser"
+			string Path = "/usr/bin/browser"
+			string Ico = "/usr/icons/programs/browser.svg"
+			string Arguments = ""
+			bool Enabled = true
+			u32 Order = 5
+			u32 Abi = 1
+		}
+		key tclient {
+			string Name = "Telegram"
+			string Path = "/usr/bin/tclient"
+			string Ico = "/usr/icons/programs/tclient.svg"
+			string Arguments = ""
+			bool Enabled = true
+			u32 Order = 6
+			u32 Abi = 1
+		}
+		key install {
+			string Name = "Install otsos"
+			string Path = "/usr/bin/install"
+			string Ico = "/usr/icons/programs/install.svg"
+			string Arguments = ""
+			bool Enabled = true
+			u32 Order = 7
+			u32 Abi = 1
+		}
 	}
 }

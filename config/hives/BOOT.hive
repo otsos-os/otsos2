@@ -1,376 +1,377 @@
 # Initial boot registry hive.
 
 hive BOOT @access(read=user, add=kusr, edit=kusr) {
-	key Modules.kernel {
-		string Dest = "/system/init/kernel.bin"
-		string Role = "kernel"
-	}
-
-	key Modules.cmseed {
-		string Dest = "/system/init/cmseed"
-		string Role = "cmseed"
-	}
-
-
-	key Modules.stage1 {
-		string Dest = "/system/init/stage1.bin"
-		string Role = "bios-stage1"
-	}
-
-	key Modules.stage2 {
-		string Dest = "/system/init/stage2.bin"
-		string Role = "bios-stage2"
-	}
-
-	key Modules.bootx64 {
-		string Dest = "/system/init/BOOTX64.EFI"
-		string Role = "uefi-loader"
-	}
-
-	key Modules.init {
-		string Dest = "/usr/bin/init"
-	}
-
-	key Modules.yes {
-		string Dest = "/usr/bin/yes"
-	}
-
-	key Modules.fetch {
-		string Dest = "/usr/bin/fetch"
-	}
-
-	key Modules.dpkg-deb {
-		string Dest = "/usr/bin/dpkg-deb"
-	}
-	key Modules.apt-cache {
-		string Dest = "/usr/bin/apt-cache"
-	}
-	key Modules.apt {
-		string Dest = "/usr/bin/apt"
-	}
-	key Modules.dcerts {
-		string Dest = "/usr/bin/dcerts"
-	}
-
-	key Modules.sh {
-		string Dest = "/usr/bin/sh"
-	}
-
-	key Modules.ls {
-		string Dest = "/usr/bin/ls"
-	}
-
-	key Modules.cat {
-		string Dest = "/usr/bin/cat"
-	}
-
-	key Modules.touch {
-		string Dest = "/usr/bin/touch"
-	}
-
-	key Modules.pwd {
-		string Dest = "/usr/bin/pwd"
-	}
-
-	key Modules.whoami {
-		string Dest = "/usr/bin/whoami"
-	}
-
-	key Modules.rm {
-		string Dest = "/usr/bin/rm"
-	}
-
-	key Modules.mkdir {
-		string Dest = "/usr/bin/mkdir"
-	}
-
-	key Modules.rmdir {
-		string Dest = "/usr/bin/rmdir"
-	}
-
-	key Modules.cp {
-		string Dest = "/usr/bin/cp"
-	}
-
-	key Modules.mv {
-		string Dest = "/usr/bin/mv"
-	}
-
-	key Modules.mmod {
-		string Dest = "/usr/bin/mmod"
-	}
-
-	key Modules.unzip {
-		string Dest = "/usr/bin/unzip"
-	}
-
-	key Modules.profile {
-		string Dest = "/usr/bin/profile"
-	}
-
-	key Modules.lse {
-		string Dest = "/usr/bin/lse"
-	}
-
-	key Modules.ecat {
-		string Dest = "/usr/bin/ecat"
-	}
-
-	key Modules.wavplay {
-		string Dest = "/usr/bin/wavplay"
-	}
-
-	key Modules.oven {
-		string Dest = "/usr/bin/oven"
-	}
-
-	key Modules.regedit {
-		string Dest = "/usr/bin/regedit"
-	}
-
-	key Modules.install {
-		string Dest = "/usr/bin/install"
-	}
-
-	key Modules.install-ui {
-		string Dest = "/usr/share/install/install.xml"
-	}
-
-	key Modules.icon-install-svg {
-		string Dest = "/usr/icons/programs/install.svg"
-	}
-
-	key Modules.cursord {
-		string Dest = "/usr/bin/cursord"
-	}
-
-	key Modules.srapi_demo {
-		string Dest = "/usr/bin/srapi_demo"
-	}
-
-	key Modules.swm {
-		string Dest = "/usr/bin/swm"
-	}
-	key Modules.x4sprotd {
-		string Dest = "/usr/bin/x4sprotd"
-	}
-	key Modules.x4sprot-posix {
-		string Dest = "/usr/share/compat/posix/libx4sprotposix.so"
-	}
-
-	key Modules.de {
-		string Dest = "/usr/bin/de"
-	}
-
-	key Modules.term {
-		string Dest = "/usr/bin/term"
-	}
-
-	key Modules.browser {
-		string Dest = "/usr/bin/browser"
-	}
-
-	key Modules.fm {
-		string Dest = "/usr/bin/fm"
-	}
-
-	key Modules.fm-so {
-		string Dest = "/usr/lib/fm.so"
-	}
-
-	key Modules.pv {
-		string Dest = "/usr/bin/pv"
-	}
-
-	key Modules.notepad {
-		string Dest = "/usr/bin/notepad"
-	}
-
-	key Modules.notepad-ui {
-		string Dest = "/usr/share/notepad/notepad.xml"
-	}
-
-	key Modules.settings {
-		string Dest = "/usr/bin/settings"
-	}
-
-	key Modules.settings-ui {
-		string Dest = "/usr/share/settings/settings.xml"
-	}
-
-	key Modules.keymap-us {
-		string Dest = "/usr/share/keymaps/us.kmap"
-	}
-
-	key Modules.keymap-ru {
-		string Dest = "/usr/share/keymaps/ru.kmap"
-	}
-
-	key Modules.keymap-ua {
-		string Dest = "/usr/share/keymaps/ua.kmap"
-	}
-
-	key Modules.about {
-		string Dest = "/usr/bin/about"
-	}
-
-	key Modules.about-ui {
-		string Dest = "/usr/share/about/about.xml"
-	}
-
-	key Modules.icon-settings-svg {
-		string Dest = "/usr/icons/programs/settings.svg"
-	}
-
-	key Modules.icon-about-svg {
-		string Dest = "/usr/icons/programs/about.svg"
-	}
-
-	key Modules.tclient-ui {
-		string Dest = "/usr/share/tclient/tclient.xml"
-	}
-
-	key Modules.tclient {
-		string Dest = "/usr/bin/tclient"
-	}
-
-	key Modules.udp_echo {
-		string Dest = "/usr/bin/udp_echo"
-	}
-
-	key Modules.tcp_echo {
-		string Dest = "/usr/bin/tcp_echo"
-	}
-
-	key Modules.send {
-		string Dest = "/usr/bin/send"
-	}
-
-	key Modules.ssh {
-		string Dest = "/usr/bin/ssh"
-	}
-	
-	key Modules.dhcpc {
-		string Dest = "/usr/bin/dhcpc"
-	}
-
-	key Modules.dhcpd {
-		string Dest = "/usr/bin/dhcpd"
-	}
-
-	key Modules.powerd {
-		string Dest = "/usr/bin/powerd"
-	}
-
-	key Modules.posix_hello {
-		string Dest = "/usr/bin/posix_hello"
-	}
-
-	key Modules.as {
-		string Dest = "/usr/bin/as"
-	}
-
-	key Modules.ld {
-		string Dest = "/usr/bin/ld"
-	}
-
-	key Modules.musl_test {
-		string Dest = "/usr/bin/musl_test"
-	}
-
-	key Modules.lua {
-		string Dest = "/usr/bin/lua"
-	}
-
-	#key Modules.python {
-	#	string Dest = "/usr/bin/python"
-	#}
-
-	#key Modules.python-stdlib {
-	#	string Dest = "/usr/local/lib/python314.zip"
-	#}
-
-	key Modules.ld-musl {
-		string Dest = "/usr/lib/ld-musl-x86_64.so.1"
-	}
-
-	key Modules.drld {
-		string Dest = "/usr/lib/drld"
-	}
-
-	key Modules.native-so {
-		string Dest = "/usr/lib/native.so"
-	}
-
-	key Modules.hello-driver {
-		string Dest = "/usr/lib/modules/hello-driver.kofo"
-	}
-
-	key Modules.doom {
-		string Dest = "/usr/bin/doom"
-	}
-
-	key Modules.doom-wad {
-		string Dest = "/usr/share/games/doom/doom1.wad"
-	}
-
-	key Modules.test-wav {
-		string Dest = "/usr/share/music/test.wav"
-	}
-
-	key Modules.google-sans {
-		string Dest = "/usr/fonts/Google_Sans/Google_Sans/static/GoogleSans-Regular.ttf"
-	}
-	key Modules.noto-sans-mono {
-		string Dest = "/usr/fonts/Noto_Sans_Mono/static/NotoSansMono-Regular.ttf"
-	}
-
-	key Modules.ucmseed {
-		string Dest = "/usr/conf/registry.hpk"
-	}
-
-	key Modules.icon-term-svg {
-		string Dest = "/usr/icons/programs/term.svg"
-	}
-
-	key Modules.icon-term-png {
-		string Dest = "/usr/icons/programs/term.png"
-	}
-
-	key Modules.icon-regedit-svg {
-		string Dest = "/usr/icons/programs/regedit.svg"
-	}
-
-	key Modules.icon-regedit-png {
-		string Dest = "/usr/icons/programs/regedit.png"
-	}
-
-	key Modules.icon-browser-svg {
-		string Dest = "/usr/icons/programs/browser.svg"
-	}
-
-	key Modules.icon-browser-png {
-		string Dest = "/usr/icons/programs/browser.png"
-	}
-
-	key Modules.icon-tclient-svg {
-		string Dest = "/usr/icons/programs/tclient.svg"
-	}
-
-	key Modules.icon-tclient-png {
-		string Dest = "/usr/icons/programs/tclient.png"
-	}
-
-	key Modules.icon-fm-svg {
-		string Dest = "/usr/icons/programs/fm.svg"
-	}
-
-	key Modules.icon-pv-svg {
-		string Dest = "/usr/icons/programs/pv.svg"
-	}
-
-	key Modules.icon-notepad-svg {
-		string Dest = "/usr/icons/programs/notepad.svg"
+	key Modules {
+		key kernel {
+			string Dest = "/system/init/kernel.bin"
+			string Role = "kernel"
+		}
+
+		key cmseed {
+			string Dest = "/system/init/cmseed"
+			string Role = "cmseed"
+		}
+
+		key stage1 {
+			string Dest = "/system/init/stage1.bin"
+			string Role = "bios-stage1"
+		}
+
+		key stage2 {
+			string Dest = "/system/init/stage2.bin"
+			string Role = "bios-stage2"
+		}
+
+		key bootx64 {
+			string Dest = "/system/init/BOOTX64.EFI"
+			string Role = "uefi-loader"
+		}
+
+		key init {
+			string Dest = "/usr/bin/init"
+		}
+
+		key yes {
+			string Dest = "/usr/bin/yes"
+		}
+
+		key fetch {
+			string Dest = "/usr/bin/fetch"
+		}
+
+		key dpkg-deb {
+			string Dest = "/usr/bin/dpkg-deb"
+		}
+		key apt-cache {
+			string Dest = "/usr/bin/apt-cache"
+		}
+		key apt {
+			string Dest = "/usr/bin/apt"
+		}
+		key dcerts {
+			string Dest = "/usr/bin/dcerts"
+		}
+
+		key sh {
+			string Dest = "/usr/bin/sh"
+		}
+
+		key ls {
+			string Dest = "/usr/bin/ls"
+		}
+
+		key cat {
+			string Dest = "/usr/bin/cat"
+		}
+
+		key touch {
+			string Dest = "/usr/bin/touch"
+		}
+
+		key pwd {
+			string Dest = "/usr/bin/pwd"
+		}
+
+		key whoami {
+			string Dest = "/usr/bin/whoami"
+		}
+
+		key rm {
+			string Dest = "/usr/bin/rm"
+		}
+
+		key mkdir {
+			string Dest = "/usr/bin/mkdir"
+		}
+
+		key rmdir {
+			string Dest = "/usr/bin/rmdir"
+		}
+
+		key cp {
+			string Dest = "/usr/bin/cp"
+		}
+
+		key mv {
+			string Dest = "/usr/bin/mv"
+		}
+
+		key mmod {
+			string Dest = "/usr/bin/mmod"
+		}
+
+		key unzip {
+			string Dest = "/usr/bin/unzip"
+		}
+
+		key profile {
+			string Dest = "/usr/bin/profile"
+		}
+
+		key lse {
+			string Dest = "/usr/bin/lse"
+		}
+
+		key ecat {
+			string Dest = "/usr/bin/ecat"
+		}
+
+		key wavplay {
+			string Dest = "/usr/bin/wavplay"
+		}
+
+		key oven {
+			string Dest = "/usr/bin/oven"
+		}
+
+		key regedit {
+			string Dest = "/usr/bin/regedit"
+		}
+
+		key install {
+			string Dest = "/usr/bin/install"
+		}
+
+		key install-ui {
+			string Dest = "/usr/share/install/install.xml"
+		}
+
+		key icon-install-svg {
+			string Dest = "/usr/icons/programs/install.svg"
+		}
+
+		key cursord {
+			string Dest = "/usr/bin/cursord"
+		}
+
+		key srapi_demo {
+			string Dest = "/usr/bin/srapi_demo"
+		}
+
+		key swm {
+			string Dest = "/usr/bin/swm"
+		}
+		key x4sprotd {
+			string Dest = "/usr/bin/x4sprotd"
+		}
+		key x4sprot-posix {
+			string Dest = "/usr/share/compat/posix/libx4sprotposix.so"
+		}
+
+		key de {
+			string Dest = "/usr/bin/de"
+		}
+
+		key term {
+			string Dest = "/usr/bin/term"
+		}
+
+		key browser {
+			string Dest = "/usr/bin/browser"
+		}
+
+		key fm {
+			string Dest = "/usr/bin/fm"
+		}
+
+		key fm-so {
+			string Dest = "/usr/lib/fm.so"
+		}
+
+		key pv {
+			string Dest = "/usr/bin/pv"
+		}
+
+		key notepad {
+			string Dest = "/usr/bin/notepad"
+		}
+
+		key notepad-ui {
+			string Dest = "/usr/share/notepad/notepad.xml"
+		}
+
+		key settings {
+			string Dest = "/usr/bin/settings"
+		}
+
+		key settings-ui {
+			string Dest = "/usr/share/settings/settings.xml"
+		}
+
+		key keymap-us {
+			string Dest = "/usr/share/keymaps/us.kmap"
+		}
+
+		key keymap-ru {
+			string Dest = "/usr/share/keymaps/ru.kmap"
+		}
+
+		key keymap-ua {
+			string Dest = "/usr/share/keymaps/ua.kmap"
+		}
+
+		key about {
+			string Dest = "/usr/bin/about"
+		}
+
+		key about-ui {
+			string Dest = "/usr/share/about/about.xml"
+		}
+
+		key icon-settings-svg {
+			string Dest = "/usr/icons/programs/settings.svg"
+		}
+
+		key icon-about-svg {
+			string Dest = "/usr/icons/programs/about.svg"
+		}
+
+		key tclient-ui {
+			string Dest = "/usr/share/tclient/tclient.xml"
+		}
+
+		key tclient {
+			string Dest = "/usr/bin/tclient"
+		}
+
+		key udp_echo {
+			string Dest = "/usr/bin/udp_echo"
+		}
+
+		key tcp_echo {
+			string Dest = "/usr/bin/tcp_echo"
+		}
+
+		key send {
+			string Dest = "/usr/bin/send"
+		}
+
+		key ssh {
+			string Dest = "/usr/bin/ssh"
+		}
+
+		key dhcpc {
+			string Dest = "/usr/bin/dhcpc"
+		}
+
+		key dhcpd {
+			string Dest = "/usr/bin/dhcpd"
+		}
+
+		key powerd {
+			string Dest = "/usr/bin/powerd"
+		}
+
+		key posix_hello {
+			string Dest = "/usr/bin/posix_hello"
+		}
+
+		key as {
+			string Dest = "/usr/bin/as"
+		}
+
+		key ld {
+			string Dest = "/usr/bin/ld"
+		}
+
+		key musl_test {
+			string Dest = "/usr/bin/musl_test"
+		}
+
+		key lua {
+			string Dest = "/usr/bin/lua"
+		}
+
+		#key python {
+		#	string Dest = "/usr/bin/python"
+		#}
+
+		#key python-stdlib {
+		#	string Dest = "/usr/local/lib/python314.zip"
+		#}
+
+		key ld-musl {
+			string Dest = "/usr/lib/ld-musl-x86_64.so.1"
+		}
+
+		key drld {
+			string Dest = "/usr/lib/drld"
+		}
+
+		key native-so {
+			string Dest = "/usr/lib/native.so"
+		}
+
+		key hello-driver {
+			string Dest = "/usr/lib/modules/hello-driver.kofo"
+		}
+
+		key doom {
+			string Dest = "/usr/bin/doom"
+		}
+
+		key doom-wad {
+			string Dest = "/usr/share/games/doom/doom1.wad"
+		}
+
+		key test-wav {
+			string Dest = "/usr/share/music/test.wav"
+		}
+
+		key google-sans {
+			string Dest = "/usr/fonts/Google_Sans/Google_Sans/static/GoogleSans-Regular.ttf"
+		}
+		key noto-sans-mono {
+			string Dest = "/usr/fonts/Noto_Sans_Mono/static/NotoSansMono-Regular.ttf"
+		}
+
+		key ucmseed {
+			string Dest = "/usr/conf/registry.hpk"
+		}
+
+		key icon-term-svg {
+			string Dest = "/usr/icons/programs/term.svg"
+		}
+
+		key icon-term-png {
+			string Dest = "/usr/icons/programs/term.png"
+		}
+
+		key icon-regedit-svg {
+			string Dest = "/usr/icons/programs/regedit.svg"
+		}
+
+		key icon-regedit-png {
+			string Dest = "/usr/icons/programs/regedit.png"
+		}
+
+		key icon-browser-svg {
+			string Dest = "/usr/icons/programs/browser.svg"
+		}
+
+		key icon-browser-png {
+			string Dest = "/usr/icons/programs/browser.png"
+		}
+
+		key icon-tclient-svg {
+			string Dest = "/usr/icons/programs/tclient.svg"
+		}
+
+		key icon-tclient-png {
+			string Dest = "/usr/icons/programs/tclient.png"
+		}
+
+		key icon-fm-svg {
+			string Dest = "/usr/icons/programs/fm.svg"
+		}
+
+		key icon-pv-svg {
+			string Dest = "/usr/icons/programs/pv.svg"
+		}
+
+		key icon-notepad-svg {
+			string Dest = "/usr/icons/programs/notepad.svg"
+		}
 	}
 }
 
