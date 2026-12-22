@@ -103,7 +103,7 @@ X4SPROTD_BIN = $(PROGS_DIR)/demons/x4sprotd/x4sprotd
 X4SPROT_POSIX_SO = $(X4SPROT_DIR)/lib/libx4sprotposix.so
 X4SPROT_TRANSPORT = $(X4SPROT_DIR)/lib/libx4sprottransport.a
 YABOX_DIR = $(PROGS_DIR)/yabox
-YABOX_TOOLS = ls cat touch pwd whoami rm mkdir rmdir cp mv mmod unzip profile lse ecat wavplay
+YABOX_TOOLS = ls cat chmod touch pwd whoami rm mkdir rmdir cp mv mmod unzip profile lse ecat wavplay
 CMSEED_BIN = ../bin/cmseed
 UCMSEED_BIN = ../bin/ucmseed
 BOOT_HIVE = ../config/hives/BOOT.hive
@@ -993,7 +993,7 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 			yes) src=$(YES_BIN);; \
 			fetch) src=$(FETCH_BIN);; \
 			sh) src=$(SHELL_BIN);; \
-			ls|cat|touch|pwd|whoami|rm|mkdir|rmdir|cp|mv|mmod|unzip|profile|lse|ecat|wavplay) src=$(YABOX_DIR)/$$m;; \
+			ls|cat|chmod|touch|pwd|whoami|rm|mkdir|rmdir|cp|mv|mmod|unzip|profile|lse|ecat|wavplay) src=$(YABOX_DIR)/$$m;; \
 			oven) src=$(OVEN_BIN);; \
 			regedit) src=$(REGEDIT_BIN);; \
 			install) src=$(INSTALL_BIN);; \

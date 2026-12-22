@@ -64,6 +64,10 @@ hive BOOT @access(read=user, add=kusr, edit=kusr) {
 			string Dest = "/usr/bin/cat"
 		}
 
+		key chmod {
+			string Dest = "/usr/bin/chmod"
+		}
+
 		key touch {
 			string Dest = "/usr/bin/touch"
 		}

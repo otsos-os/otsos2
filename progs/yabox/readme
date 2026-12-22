@@ -8,6 +8,7 @@ program linked against libc/native and uses the native syscall API directly.
 
 Tools:
 - cat - print file data to stdout
+- chmod - set file permission bits using an octal mode
 - ls - list directory contents
 - mkdir - create directory
 - rmdir - remove directory
@@ -19,6 +20,15 @@ Tools:
 - profile - run a program under the native trace profiler
 - pwd - print current directory
 - whoami - print current process permission class
+
+chmod:
+- chmod MODE FILE ...
+- MODE is an octal value from 0 through 7777 (a leading zero is optional).
+- Example: chmod 755 a.out
+- Multiple files are supported; errors are reported per path and processing
+  continues. The exit status is 1 if any operation fails, otherwise 0.
+- Uses fsSetAttr(path, attr) with API_FS_ATTR_MODE; follows symbolic links.
+- Symbolic modes (such as +x) and recursive operation are not supported.
 
 Build:
 - make -C progs/yabox

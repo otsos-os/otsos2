@@ -19,7 +19,7 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 LDFLAGS ?= -m elf_x86_64 -pie --oformat=elf64-x86-64 \
 	-nostdlib -dynamic-linker /usr/lib/drld --export-dynamic
 
-TOOLS = ls cat touch pwd whoami rm mkdir rmdir cp mv mmod profile lse ecat
+TOOLS = ls cat chmod touch pwd whoami rm mkdir rmdir cp mv mmod profile lse ecat
 ARCHIVE_TOOLS = unzip
 AUDIO_TOOLS = wavplay
 COMMON = build/common.o
