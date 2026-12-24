@@ -33,6 +33,8 @@ $define %type s64 as 64 bit signed
 $define %type int as 32 bit signed
 $define %type sha256_ctx_t as struct with SHA-256 hashing state
 $define %type chacha20_ctx_t as struct with ChaCha20 stream cipher state
+$define %type spin_t as spin mutex with owner cpu and lock order level
+$define %type rng_cpu_t as per CPU DRBG state with chacha context and counters
 
 $define %func rdrand_available as function with args void
 $define %func rdseed_available as function with args void
@@ -42,8 +44,13 @@ $define %func collect_raw_entropy as function with args void
 $define %func entropy_pool_init as procedure with args void
 $define %func entropy_pool_add as procedure with args const u8 *, u32
 $define %func entropy_pool_extract as procedure with args u8 *, u32
-$define %func drbg_reseed as procedure with args void
-$define %func drbg_generate as procedure with args u8 *, u32
+$define %func drbg_keystream as procedure with args chacha20_ctx_t *, u8 *, u32
+$define %func drbg_rekey as procedure with args chacha20_ctx_t *
+$define %func drbg_reseed_root as procedure with args void
+$define %func drbg_generate as procedure with args chacha20_ctx_t *, u8 *, u32
+$define %func rng_seed_from_root as procedure with args u8 *, u32
+$define %func rng_cpu_generate as procedure with args u8 *, u32
+$define %func rng_init_locked as procedure with args void
 $define %func crypto_rng_init as procedure with args void
 $define %func crypto_rng_add_entropy as procedure with args const u8 *, u32
 $define %func crypto_rng_bytes as function with args u8 *, u32
@@ -59,7 +66,10 @@ $space %internal rdrand64, rdseed64
 $space %internal collect_raw_entropy
 $space %internal entropy_pool_init, entropy_pool_add
 $space %internal entropy_pool_extract
-$space %internal drbg_reseed, drbg_generate
+$space %internal drbg_keystream, drbg_rekey
+$space %internal drbg_reseed_root, drbg_generate
+$space %internal rng_seed_from_root, rng_cpu_generate
+$space %internal rng_init_locked
 $space %export crypto_rng_init, crypto_rng_add_entropy
 $space %export crypto_rng_bytes, crypto_rng_u64
 $space %export crypto_rng_tick
@@ -71,22 +81,36 @@ $space %export crypto_rng_tick
 #include <kernel/crypto/util/crypto_util.h>
 #include <kernel/drivers/timer.h>
 #include <kernel/event/event.h>
+#include <kernel/sync/sync.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
 #define ENTROPY_POOL_SIZE	256
 #define DRBG_RESEED_THRESHOLD	(1 << 20)
 #define MAX_ENTROPY_SAMPLES	32
+#define RNG_LOCK_CHUNK		256
+
+typedef struct rng_cpu {
+	chacha20_ctx_t	ctx;
+	u64		bytes_since_reseed;
+	u64		generation;
+	int		seeded;
+} __attribute__((aligned(PCPU_CACHELINE))) rng_cpu_t;
+
+static spin_t		g_rng_lock = SPIN_INITIALIZER("crypto_rng", LO_CRYPTO);
+static spin_t		g_rng_cpu_lock[PCPU_MAX_CPUS];
+static rng_cpu_t	g_rng_cpu[PCPU_MAX_CPUS];
 static u8		g_pool[ENTROPY_POOL_SIZE];
 static u32		g_pool_pos;
 static u64		g_pool_mix_count;
 static int		g_pool_initialized;
-static chacha20_ctx_t	g_drbg_ctx;
-static u8		g_drbg_key[CHACHA20_KEY_SIZE];
-static u8		g_drbg_nonce[CHACHA20_NONCE_SIZE];
-static u64		g_drbg_bytes_since_reseed;
-static int		g_drbg_seeded;
+static chacha20_ctx_t	g_root_ctx;
+static u64		g_root_bytes_since_reseed;
+static int		g_root_seeded;
+static u64		g_generation;
 static int		g_rng_ready;
+
+static void	rng_init_locked(void);
 
 static int
 rdrand_available(void)
@@ -249,7 +273,7 @@ entropy_pool_extract(u8 *out, u32 len)
 {
 	sha256_ctx_t	ctx;
 	u8		digest[SHA256_DIGEST_SIZE];
-	u32		done;
+	u32		done, copy_len, i;
 	u64		counter;
 
 	if (!out || len == 0) {
@@ -264,8 +288,6 @@ entropy_pool_extract(u8 *out, u32 len)
 		sha256_update(&ctx, g_pool, ENTROPY_POOL_SIZE);
 		sha256_update(&ctx, (u8 *)&counter, sizeof(counter));
 		sha256_final(&ctx, digest);
-
-		u32	copy_len;
 
 		copy_len = len - done;
 		if (copy_len > SHA256_DIGEST_SIZE) {
@@ -284,31 +306,17 @@ entropy_pool_extract(u8 *out, u32 len)
 	sha256_update(&ctx, out, len);
 	sha256_update(&ctx, (u8 *)&counter, sizeof(counter));
 	sha256_final(&ctx, digest);
-	memcpy(g_pool, digest, SHA256_DIGEST_SIZE);
-
-	sha256_hash(g_pool, SHA256_DIGEST_SIZE,
-	    g_pool + SHA256_DIGEST_SIZE);
-	sha256_hash(g_pool + SHA256_DIGEST_SIZE,
-	    SHA256_DIGEST_SIZE,
-	    g_pool + 2 * SHA256_DIGEST_SIZE);
-	sha256_hash(g_pool + 2 * SHA256_DIGEST_SIZE,
-	    SHA256_DIGEST_SIZE,
-	    g_pool + 3 * SHA256_DIGEST_SIZE);
-	sha256_hash(g_pool + 3 * SHA256_DIGEST_SIZE,
-	    SHA256_DIGEST_SIZE,
-	    g_pool + 4 * SHA256_DIGEST_SIZE);
-	sha256_hash(g_pool + 4 * SHA256_DIGEST_SIZE,
-	    SHA256_DIGEST_SIZE,
-	    g_pool + 5 * SHA256_DIGEST_SIZE);
-	sha256_hash(g_pool + 5 * SHA256_DIGEST_SIZE,
-	    SHA256_DIGEST_SIZE,
-	    g_pool + 6 * SHA256_DIGEST_SIZE);
-	sha256_hash(g_pool + 6 * SHA256_DIGEST_SIZE,
-	    SHA256_DIGEST_SIZE,
-	    g_pool + 7 * SHA256_DIGEST_SIZE);
-	sha256_hash(g_pool + 7 * SHA256_DIGEST_SIZE,
-	    SHA256_DIGEST_SIZE,
-	    g_pool + 8 * SHA256_DIGEST_SIZE);
+	for (i = 0; i < ENTROPY_POOL_SIZE / SHA256_DIGEST_SIZE; i++) {
+		sha256_init(&ctx);
+		sha256_update(&ctx, digest, SHA256_DIGEST_SIZE);
+		sha256_update(&ctx, g_pool + i * SHA256_DIGEST_SIZE,
+		    SHA256_DIGEST_SIZE);
+		sha256_update(&ctx, (u8 *)&counter, sizeof(counter));
+		sha256_final(&ctx, digest);
+		memcpy(g_pool + i * SHA256_DIGEST_SIZE, digest,
+		    SHA256_DIGEST_SIZE);
+		counter++;
+	}
 
 	g_pool_pos = 0;
 
@@ -316,92 +324,178 @@ entropy_pool_extract(u8 *out, u32 len)
 }
 
 static void
-drbg_reseed(void)
+drbg_keystream(chacha20_ctx_t *ctx, u8 *out, u32 len)
+{
+	u8	block[CHACHA20_BLOCK_SIZE];
+	u32	done, copy_len;
+
+	done = 0;
+	while (done < len) {
+		copy_len = len - done;
+		if (copy_len > CHACHA20_BLOCK_SIZE) {
+			copy_len = CHACHA20_BLOCK_SIZE;
+		}
+		memset(block, 0, CHACHA20_BLOCK_SIZE);
+		chacha20_xor(ctx, block, block, CHACHA20_BLOCK_SIZE);
+		memcpy(out + done, block, copy_len);
+		done += copy_len;
+	}
+
+	crypto_secure_wipe(block, sizeof(block));
+}
+
+static void
+drbg_rekey(chacha20_ctx_t *ctx)
+{
+	u8	seed_material[CHACHA20_KEY_SIZE + CHACHA20_NONCE_SIZE];
+
+	drbg_keystream(ctx, seed_material, sizeof(seed_material));
+	chacha20_wipe(ctx);
+	chacha20_init(ctx, seed_material,
+	    seed_material + CHACHA20_KEY_SIZE);
+	crypto_secure_wipe(seed_material, sizeof(seed_material));
+}
+
+static void
+drbg_reseed_root(void)
 {
 	u8	seed_material[CHACHA20_KEY_SIZE + CHACHA20_NONCE_SIZE];
 	u64	raw;
+	int	i;
 
-	/* Gather fresh entropy from all sources */
 	entropy_pool_extract(seed_material,
 	    CHACHA20_KEY_SIZE + CHACHA20_NONCE_SIZE);
 
 	raw = collect_raw_entropy();
-	for (int i = 0; i < 8; i++) {
+	for (i = 0; i < 8; i++) {
 		seed_material[i] ^= (u8)((raw >> (i * 8)) & 0xFF);
 	}
 
-	memcpy(g_drbg_key, seed_material, CHACHA20_KEY_SIZE);
-	memcpy(g_drbg_nonce, seed_material + CHACHA20_KEY_SIZE,
-	    CHACHA20_NONCE_SIZE);
+	chacha20_wipe(&g_root_ctx);
+	chacha20_init(&g_root_ctx, seed_material,
+	    seed_material + CHACHA20_KEY_SIZE);
 
-	chacha20_init(&g_drbg_ctx, g_drbg_key, g_drbg_nonce);
-
-	g_drbg_bytes_since_reseed = 0;
-	g_drbg_seeded = 1;
+	g_root_bytes_since_reseed = 0;
+	g_root_seeded = 1;
+	__atomic_add_fetch(&g_generation, 1, __ATOMIC_RELEASE);
 
 	crypto_secure_wipe(seed_material,
 	    sizeof(seed_material));
 }
 
 static void
-drbg_generate(u8 *out, u32 len)
+drbg_generate(chacha20_ctx_t *ctx, u8 *out, u32 len)
 {
-	u32	done;
-	u8	block[CHACHA20_BLOCK_SIZE];
-
-	if (!g_drbg_seeded) {
-		drbg_reseed();
-	}
-
-	done = 0;
-	while (done < len) {
-		u32	copy_len;
-
-		copy_len = len - done;
-		if (copy_len > CHACHA20_BLOCK_SIZE) {
-			copy_len = CHACHA20_BLOCK_SIZE;
-		}
-		memset(block, 0, CHACHA20_BLOCK_SIZE);
-		chacha20_xor(&g_drbg_ctx, block, block,
-		    CHACHA20_BLOCK_SIZE);
-		memcpy(out + done, block, copy_len);
-		done += copy_len;
-
-		crypto_secure_wipe(block, sizeof(block));
-	}
-
-	g_drbg_bytes_since_reseed += len;
-
-	if (g_drbg_bytes_since_reseed >= DRBG_RESEED_THRESHOLD) {
-		drbg_reseed();
-	}
+	drbg_keystream(ctx, out, len);
+	drbg_rekey(ctx);
 }
 
 
-void
-crypto_rng_init(void)
+static void
+rng_seed_from_root(u8 *seed, u32 len)
 {
-	if (g_rng_ready) {
+	if (!g_root_seeded) {
+		drbg_reseed_root();
+	}
+
+	drbg_generate(&g_root_ctx, seed, len);
+	g_root_bytes_since_reseed += len;
+	if (g_root_bytes_since_reseed >= DRBG_RESEED_THRESHOLD) {
+		drbg_reseed_root();
+	}
+}
+
+static void
+rng_cpu_generate(u8 *out, u32 len)
+{
+	u8	seed_material[CHACHA20_KEY_SIZE + CHACHA20_NONCE_SIZE];
+	rng_cpu_t *cpu_state;
+	u64	generation;
+	int	cpu;
+
+	cpu = (int)pcpu_current()->cpu_index;
+	if (cpu < 0 || cpu >= PCPU_MAX_CPUS) {
+		cpu = 0;
+	}
+	cpu_state = &g_rng_cpu[cpu];
+	generation = __atomic_load_n(&g_generation, __ATOMIC_ACQUIRE);
+
+	spin_lock(&g_rng_cpu_lock[cpu]);
+	if (cpu_state->seeded &&
+	    cpu_state->generation == generation &&
+	    cpu_state->bytes_since_reseed + len <
+	    DRBG_RESEED_THRESHOLD) {
+		drbg_generate(&cpu_state->ctx, out, len);
+		cpu_state->bytes_since_reseed += len;
+		spin_unlock(&g_rng_cpu_lock[cpu]);
+		return;
+	}
+	spin_unlock(&g_rng_cpu_lock[cpu]);
+
+	spin_lock(&g_rng_lock);
+	if (!__atomic_load_n(&g_rng_ready, __ATOMIC_ACQUIRE)) {
+		rng_init_locked();
+	}
+	rng_seed_from_root(seed_material, sizeof(seed_material));
+
+	spin_lock(&g_rng_cpu_lock[cpu]);
+	chacha20_wipe(&cpu_state->ctx);
+	chacha20_init(&cpu_state->ctx, seed_material,
+	    seed_material + CHACHA20_KEY_SIZE);
+	cpu_state->bytes_since_reseed = 0;
+	cpu_state->generation = __atomic_load_n(&g_generation,
+	    __ATOMIC_ACQUIRE);
+	cpu_state->seeded = 1;
+	drbg_generate(&cpu_state->ctx, out, len);
+	cpu_state->bytes_since_reseed += len;
+	spin_unlock(&g_rng_cpu_lock[cpu]);
+	spin_unlock(&g_rng_lock);
+
+	crypto_secure_wipe(seed_material, sizeof(seed_material));
+}
+
+static void
+rng_init_locked(void)
+{
+	u64	raw;
+	int	i;
+
+	if (__atomic_load_n(&g_rng_ready, __ATOMIC_ACQUIRE)) {
 		return;
 	}
 
 	printk("[RNG] initializing ChaCha20-DRBG...\n");
 
 	entropy_pool_init();
+	for (i = 0; i < PCPU_MAX_CPUS; i++) {
+		spin_init(&g_rng_cpu_lock[i], "crypto_rng_cpu",
+		    LO_CRYPTO_CPU);
+	}
 
-	for (int i = 0; i < 8; i++) {
-		u64	raw;
-
+	for (i = 0; i < 8; i++) {
 		raw = collect_raw_entropy();
 		entropy_pool_add((u8 *)&raw, sizeof(raw));
 	}
 
-	drbg_reseed();
-	g_rng_ready = 1;
+	g_generation = 0;
+	g_root_seeded = 0;
+	drbg_reseed_root();
+	__atomic_store_n(&g_rng_ready, 1, __ATOMIC_RELEASE);
 
 	printk("[RNG] CSPRNG ready (pool=%d bytes, "
 	    "reseed threshold=%d bytes)\n",
 	    ENTROPY_POOL_SIZE, DRBG_RESEED_THRESHOLD);
+}
+
+void
+crypto_rng_init(void)
+{
+	if (__atomic_load_n(&g_rng_ready, __ATOMIC_ACQUIRE)) {
+		return;
+	}
+	spin_lock(&g_rng_lock);
+	rng_init_locked();
+	spin_unlock(&g_rng_lock);
 }
 
 void
@@ -411,30 +505,40 @@ crypto_rng_add_entropy(const u8 *data, u32 len)
 		return;
 	}
 
-	if (!g_rng_ready) {
-		crypto_rng_init();
-		return;
+	spin_lock(&g_rng_lock);
+	if (!__atomic_load_n(&g_rng_ready, __ATOMIC_ACQUIRE)) {
+		rng_init_locked();
 	}
-
 	entropy_pool_add(data, len);
-
 	if ((g_pool_mix_count & 0xFF) == 0) {
-		drbg_reseed();
+		drbg_reseed_root();
 	}
+	spin_unlock(&g_rng_lock);
 }
 
 int
 crypto_rng_bytes(u8 *out, u32 len)
 {
+	u32	done, count;
+
 	if (!out || len == 0) {
 		return (-1);
 	}
 
-	if (!g_rng_ready) {
+	if (!__atomic_load_n(&g_rng_ready, __ATOMIC_ACQUIRE)) {
 		crypto_rng_init();
 	}
 
-	drbg_generate(out, len);
+	done = 0;
+	while (done < len) {
+		count = len - done;
+		if (count > RNG_LOCK_CHUNK) {
+			count = RNG_LOCK_CHUNK;
+		}
+		rng_cpu_generate(out + done, count);
+		done += count;
+	}
+
 	return (0);
 }
 
@@ -442,13 +546,9 @@ u64
 crypto_rng_u64(void)
 {
 	u8	buf[8];
-
-	if (!g_rng_ready) {
-		crypto_rng_init();
-	}
-
-	drbg_generate(buf, 8);
 	u64	val;
+
+	crypto_rng_bytes(buf, sizeof(buf));
 
 	val = ((u64)buf[0])       | ((u64)buf[1] <<  8) |
 	    ((u64)buf[2] << 16) | ((u64)buf[3] << 24) |
@@ -458,13 +558,14 @@ crypto_rng_u64(void)
 	return (val);
 }
 
-
 void
 crypto_rng_tick(void)
 {
 	u64	raw;
 
-	if (!g_rng_ready) {
+	spin_lock(&g_rng_lock);
+	if (!__atomic_load_n(&g_rng_ready, __ATOMIC_ACQUIRE)) {
+		spin_unlock(&g_rng_lock);
 		return;
 	}
 
@@ -480,6 +581,7 @@ crypto_rng_tick(void)
 	g_pool_pos = (g_pool_pos + 4) % ENTROPY_POOL_SIZE;
 	g_pool_mix_count++;
 	if ((g_pool_mix_count & 0x3FF) == 0) {
-		drbg_reseed();
+		drbg_reseed_root();
 	}
+	spin_unlock(&g_rng_lock);
 }

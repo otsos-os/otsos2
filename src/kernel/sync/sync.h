@@ -109,6 +109,8 @@ $const LO_KMEM as lock order level of the kernel heap lock
 $const LO_VM_PAGE as lock order level of the physical page allocator lock
 $const LO_BOOTMEM as lock order level of the boot memory lock
 $const LO_TIMEKEEPING as lock order level of the timekeeping lock
+$const LO_CRYPTO as lock order level of the crypto RNG state
+$const LO_CRYPTO_CPU as lock order level of one per-CPU RNG state
 $const SPIN_UNOWNED as owner value stored in an unheld spin mutex
 $const SPIN_INITIALIZER as static initializer for a spin mutex with name and level
 $const MTX_SPIN_TRIES as adaptive mutex spin budget before sleeping
@@ -172,6 +174,8 @@ $space %export sync_init, sync_configure
 #define	LO_VM_PAGE	96
 #define	LO_BOOTMEM	104
 #define	LO_TIMEKEEPING	4088
+#define	LO_CRYPTO	4080
+#define	LO_CRYPTO_CPU	4081
 #define	SPIN_UNOWNED	0xFFFFFFFFU
 #define	MTX_SPIN_TRIES	2048
 #define	SPIN_INITIALIZER(nm, lvl)	\
