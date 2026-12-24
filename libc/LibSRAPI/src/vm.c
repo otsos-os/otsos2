@@ -1,6 +1,7 @@
 /* !DEFINES!
 
 $define %type srapi_vm_inst as shader VM instruction
+$define %func fixed_div as function with args int32_t, int32_t
 $define %func srapi_vm_run as function with args shader, input, push, output
 
 */
@@ -34,7 +35,7 @@ fixed_div(int32_t a, int32_t b)
 	if (b == 0) {
 		return (0);
 	}
-	return ((int32_t)(((int64_t)a << 16) / (int64_t)b));
+	return ((int32_t)(((int64_t)a * SRAPI_FIXED_ONE) / b));
 }
 
 static int32_t

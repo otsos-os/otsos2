@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Border Height="*" Padding="16,3" Click="Select">
+  <Grid ColumnDefinitions="Auto,*,94" RowDefinitions="*" Spacing="0">
+    <Image Source="{Binding Artwork}" Width="58" Height="42"
+      Valign="Center" Margin="0,0,16,0" IsVisible="{Binding ShowArt}" />
+    <StackPanel Grid.Column="1" Valign="Center" Spacing="2" Margin="0,0,8,0">
+      <TextBlock Name="Title" Text="{Binding Title}" Style="Subtitle" />
+      <TextBlock Text="{Binding Description}" Style="Caption"
+        IsVisible="{Binding ShowDetails}" />
+    </StackPanel>
+    <Button Name="Play" Grid.Column="2" Text="Play" Click="Play" Height="34"
+      Valign="Center" IsVisible="{Binding !Running}" />
+    <TextBlock Grid.Column="2" Text="Running" Tone="Success"
+      Align="Center" Valign="Center" IsVisible="{Binding Running}" />
+  </Grid>
+</Border>

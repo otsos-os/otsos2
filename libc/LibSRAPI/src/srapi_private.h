@@ -1,6 +1,7 @@
 /* !DEFINES!
 
 $define %type srapi_rect as dirty rectangle
+$define %type srapi_image as color target with optional fixed point depth
 $define %type srapi_vertex_out as post vertex shader data
 $define %type srapi_cmd_record as recorded command
 $define %type srapi_surface as CPU pixel surface
@@ -17,14 +18,16 @@ $define %func srapiComputeShader as function with args shader
 $define %func srapi_vm_run as function with args shader, input, push, output
 $define %func srapi_raster_clear as function with args image, color
 $define %func srapi_raster_clear_rect as function with args image, rect, color
-$define %func srapi_raster_blit_surface as function with args image, surface, regions
-$define %func srapi_raster_draw as function with args draw state
+$define %func srapi_raster_blit_surface as function with args image, surface,
+	src_region, dst_region, flags
+$define %func srapi_raster_draw as function with args device, image, pipeline,
+	viewport, vertex_buffer, first_vertex, vertex_count
 
 */
 
 /* !SPACE!
 
-$space %internal srapi_rect, srapi_vertex_out, srapi_cmd_record
+$space %internal srapi_rect, srapi_image, srapi_vertex_out, srapi_cmd_record
 $space %internal srapi_shader_cpu_fn
 $space %internal srapi_surface_bytes_per_pixel
 $space %internal srapi_input_state_reset, srapi_input_state_begin_poll
@@ -79,6 +82,7 @@ struct srapi_instance {
 struct srapi_image {
 	srapi_device_t	*device;
 	void		*pixels;
+	int32_t		*depth;
 	size_t		size;
 	uint32_t	gem;
 	uint32_t	fb;
@@ -192,8 +196,7 @@ struct srapi_cmd_buffer {
 
 struct srapi_vertex_out {
 	int32_t		io[SRAPI_VM_IO_SLOTS];
-	int32_t		sx;
-	int32_t		sy;
+	int32_t		sx, sy;
 };
 
 void	srapi_image_mark_dirty(srapi_image_t *image, uint32_t x,

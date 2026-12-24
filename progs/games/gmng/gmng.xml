@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Window MinWidth="330" MinHeight="324" Padding="16,10">
+  <DockPanel Width="784" Height="514" Align="Center" Valign="Center">
+    <Grid Dock="Top" Height="40" Margin="0,0,0,8"
+      ColumnDefinitions="*,Auto" RowDefinitions="*">
+      <TextBlock Text="Games" Style="Title" Valign="Center" />
+      <TextBlock Grid.Column="1" Text="OTSOS   /   ARCADE" Tone="Accent"
+        Style="Caption" Valign="Center" />
+    </Grid>
+    <StackPanel Dock="Bottom" Orientation="Horizontal" Spacing="20"
+      Margin="4,8,4,0" IsVisible="{Binding !HasError}">
+      <TextBlock Text="Up / Down   Select" Style="Caption"
+        IsVisible="{Binding Wide}" />
+      <TextBlock Text="Enter   Play" Style="Caption" />
+      <TextBlock Text="1-5   Quick launch" Style="Caption" />
+      <TextBlock Text="Esc   Close" Style="Caption" />
+    </StackPanel>
+    <TextBlock Dock="Bottom" Text="{Binding Error}" Tone="Danger"
+      Style="Caption" Margin="4,8,4,0" IsVisible="{Binding HasError}" />
+    <StackPanel Name="Games" Dock="Fill" Spacing="6" />
+  </DockPanel>
+</Window>

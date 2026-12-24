@@ -86,5 +86,14 @@ hive desktop @access(read=user, add=user, edit=user) {
 			u32 Order = 7
 			u32 Abi = 1
 		}
+		key gmng {
+			string Name = "Games"
+			string Path = "/usr/bin/gmng"
+			string Ico = "/usr/icons/programs/gmng.svg"
+			string Arguments = ""
+			bool Enabled = true
+			u32 Order = 8
+			u32 Abi = 1
+		}
 	}
 }

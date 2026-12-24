@@ -13,26 +13,34 @@ $define %type srapi_input_state as cached SRAPI input state
 $define %type srapi_region as rectangular pixel region
 $define %type srapi_surface_desc as CPU pixel surface descriptor
 $define %type srapi_vm_inst as one shader VM instruction
+$define %type srapi_pipeline_flags as optional raster operations
 $define %func srapiCreateInstance as function with args desc, out instance
 $define %func srapiCreateDevice as function with args instance, desc, out device
+$define %func srapiCreateMemoryDevice as function with args instance,
+	width, height, out device
 $define %func srapiCreateBuffer as function with args device, desc, out buffer
 $define %func srapiCreateSurface as function with args device, desc, out surface
 $define %func srapiDestroySurface as procedure with args surface
 $define %func srapiMapSurface as function with args surface, out, out pitch
 $define %func srapiUnmapSurface as procedure with args surface
-$define %func srapiSurfaceWrite as function with args surface, region, pixels, pitch
-$define %func srapiSurfaceSetPalette as function with args surface, first, colors, count
+$define %func srapiSurfaceWrite as function with args surface, region, pixels,
+	pitch
+$define %func srapiSurfaceSetPalette as function with args surface, first,
+	colors, count
 $define %func srapiImagePixels as function with args image
 $define %func srapiImageDamage as function with args image, region
 $define %func srapiCreateShader as function with args device, desc, out shader
 $define %func srapiComputeShader as function with args shader
-$define %func srapiCreatePipeline as function with args device, desc, out pipeline
-$define %func srapiCreateCommandBuffer as function with args device, out command buffer
+$define %func srapiCreatePipeline as function with args device, desc,
+	out pipeline
+$define %func srapiCreateCommandBuffer as function with args device,
+	out command buffer
 $define %func srapiPollInput as function with args device, events, max events
 $define %func srapiFlushInput as function with args device
 $define %func srapiGetInputState as function with args device, out state
 $define %func srapiInputKeyDown as function with args state, key
-$define %func srapiCmdBlitSurface as function with args command buffer, surface, regions
+$define %func srapiCmdBlitSurface as function with args command buffer,
+	surface, src, dst, flags
 $define %func srapiSubmit as function with args command buffer
 
 */
@@ -43,6 +51,7 @@ $space %export srapi_instance, srapi_device, srapi_buffer, srapi_image
 $space %export srapi_surface, srapi_shader, srapi_pipeline
 $space %export srapi_cmd_buffer, srapi_input_event, srapi_input_state
 $space %export srapi_region, srapi_surface_desc, srapi_vm_inst
+$space %export srapi_pipeline_flags, srapiCreateMemoryDevice
 $space %export srapiCreateInstance, srapiDestroyInstance
 $space %export srapiCreateDevice, srapiDestroyDevice, srapiDeviceInfo
 $space %export srapiDeviceBackbuffer, srapiCreateBuffer, srapiDestroyBuffer
@@ -152,6 +161,10 @@ enum srapi_blit_flags {
 enum srapi_shader_stage {
 	SRAPI_SHADER_VERTEX = 1,
 	SRAPI_SHADER_FRAGMENT = 2
+};
+
+enum srapi_pipeline_flags {
+	SRAPI_PIPELINE_DEPTH_GREATER = 0x00000001
 };
 
 enum srapi_input_type {
@@ -373,6 +386,8 @@ void	srapiDestroyInstance(srapi_instance_t *instance);
 
 int	srapiCreateDevice(srapi_instance_t *instance,
 	    const struct srapi_device_desc *desc, srapi_device_t **out);
+int	srapiCreateMemoryDevice(srapi_instance_t *instance, uint32_t width,
+	    uint32_t height, srapi_device_t **out);
 void	srapiDestroyDevice(srapi_device_t *device);
 int	srapiDeviceInfo(srapi_device_t *device, struct srapi_device_info *out);
 srapi_image_t	*srapiDeviceBackbuffer(srapi_device_t *device);

@@ -1,10 +1,13 @@
 /* !DEFINES!
 
 $define %type srapi_instance as SRAPI loader object
-$define %type srapi_device as DRM backed SRAPI device
+$define %type srapi_device as DRM or memory backed SRAPI device
+$define %func image_release as procedure with args image
 $define %func srapiCreateInstance as function with args desc, out instance
 $define %func srapiDestroyInstance as procedure with args instance
 $define %func srapiCreateDevice as function with args instance, desc, out
+$define %func srapiCreateMemoryDevice as function with args instance,
+	width, height, out
 $define %func srapiDestroyDevice as procedure with args device
 $define %func srapiCreateBuffer as function with args device, desc, out
 $define %func srapiCreateShader as function with args device, desc, out
@@ -18,6 +21,7 @@ $define %func srapiCreateCommandBuffer as function with args device, out
 $space %internal image_release, image_init_backbuffer
 $space %export srapiCreateInstance, srapiDestroyInstance
 $space %export srapiCreateDevice, srapiDestroyDevice, srapiDeviceInfo
+$space %export srapiCreateMemoryDevice
 $space %export srapiDeviceBackbuffer, srapiCreateBuffer, srapiDestroyBuffer
 $space %export srapiMapBuffer, srapiUnmapBuffer, srapiBufferWrite
 $space %export srapiCreateShader, srapiDestroyShader, srapiCreatePipeline
@@ -45,6 +49,8 @@ image_release(struct srapi_image *image)
 	if (!image) {
 		return;
 	}
+	free(image->depth);
+	image->depth = NULL;
 	if (image->fb != 0) {
 		(void)srapi_backend_unbind(image->device, image);
 		(void)drmFbDestroy(image->fb);
@@ -176,6 +182,49 @@ srapiCreateDevice(srapi_instance_t *instance,
 	return (SRAPI_OK);
 }
 
+int
+srapiCreateMemoryDevice(srapi_instance_t *instance, uint32_t width,
+    uint32_t height, srapi_device_t **out)
+{
+	struct mem_map_args	map;
+	srapi_device_t		*device;
+	srapi_image_t		*image;
+
+	if (!instance || !out || !width || !height) {
+		return (SRAPI_ERR_INVALID);
+	}
+	if (width > INT16_MAX || height > INT16_MAX) {
+		return (SRAPI_ERR_RANGE);
+	}
+	device = calloc(1, sizeof(*device));
+	if (!device) {
+		return (SRAPI_ERR_NO_MEMORY);
+	}
+	device->instance = instance;
+	device->input_kq = -1;
+	srapi_input_state_reset(&device->input_state);
+	image = &device->backbuffer;
+	image->device = device;
+	image->width = device->info.width = width;
+	image->height = device->info.height = height;
+	image->pitch = device->info.pitch = width * sizeof(uint32_t);
+	image->bpp = device->info.bpp = 32;
+	image->size = (size_t)image->pitch * height;
+	memcpy(device->info.driver_name, "memory", sizeof("memory"));
+
+	memset(&map, 0, sizeof(map));
+	map.length = image->size;
+	map.prot = API_MAP_READ | API_MAP_WRITE;
+	map.flags = API_MAP_ANON | API_MAP_PRIVATE;
+	image->pixels = memMap(&map);
+	if (!image->pixels) {
+		free(device);
+		return (SRAPI_ERR_NO_MEMORY);
+	}
+	*out = device;
+	return (SRAPI_OK);
+}
+
 void
 srapiDestroyDevice(srapi_device_t *device)
 {
@@ -249,7 +298,8 @@ srapiImageDamage(srapi_image_t *image, const struct srapi_region *region)
 		return (SRAPI_ERR_INVALID);
 	}
 	if (region == NULL) {
-		srapi_image_mark_dirty(image, 0, 0, image->width, image->height);
+		srapi_image_mark_dirty(image, 0, 0, image->width,
+		    image->height);
 		return (SRAPI_OK);
 	}
 	if (region->width == 0 || region->height == 0) {
@@ -374,19 +424,31 @@ srapiCreatePipeline(srapi_device_t *device,
     const struct srapi_pipeline_desc *desc, srapi_pipeline_t **out)
 {
 	srapi_pipeline_t	*pipeline;
+	srapi_image_t		*image;
 
 	if (!device || !desc || !out || !desc->vertex_shader ||
 	    !desc->fragment_shader || desc->vertex_layout.stride == 0 ||
 	    desc->vertex_layout.attr_count > SRAPI_MAX_VERTEX_ATTRS) {
 		return (SRAPI_ERR_INVALID);
 	}
-	if (desc->vertex_shader->stage != SRAPI_SHADER_VERTEX ||
+	if (desc->vertex_shader->device != device ||
+	    desc->fragment_shader->device != device ||
+	    desc->vertex_shader->stage != SRAPI_SHADER_VERTEX ||
 	    desc->fragment_shader->stage != SRAPI_SHADER_FRAGMENT) {
 		return (SRAPI_ERR_INVALID);
 	}
 	pipeline = calloc(1, sizeof(*pipeline));
 	if (!pipeline) {
 		return (SRAPI_ERR_NO_MEMORY);
+	}
+	image = &device->backbuffer;
+	if ((desc->flags & SRAPI_PIPELINE_DEPTH_GREATER) && !image->depth) {
+		image->depth = calloc((size_t)image->width * image->height,
+		    sizeof(*image->depth));
+		if (!image->depth) {
+			free(pipeline);
+			return (SRAPI_ERR_NO_MEMORY);
+		}
 	}
 	pipeline->device = device;
 	pipeline->vertex_shader = desc->vertex_shader;

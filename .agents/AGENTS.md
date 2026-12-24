@@ -360,6 +360,12 @@ Monolithic kernel with the following rough layers:
   for documents and styles, LibG for rendering, LibTLS for HTTPS and LibJS
   for JavaScript. Browser-specific DOM, events, timers and other Web API
   bindings live in `progs/GUI/browser/web_api/`, separately from LibJS.
+- `progs/games/` builds `/usr/bin/gmng` and games in `/usr/games/bin/`.
+  LibG loads `gmng.xml`, `card.xml` and SVG artwork from `/usr/share/gmng/`.
+  LibGame (`/usr/lib/game.so`) saves under `/usr/games/saves/<game>/`.
+  Simple Race uses SRAPI's new offscreen device, FIXED4 positions and
+  optional reciprocal depth test.
+  prots/games it`s a mini games for otsos, gmng it`s a games launcher
 - `progs/GUI/settings/` and `progs/GUI/about/` are native GUI applications.
 - `progs/GUI/fm/` is the native graphical file manager (`/bin/fm`).
 - `ports/lua/` — Lua interpreter port, uses musl's `Scrt1.o` and is dynamically

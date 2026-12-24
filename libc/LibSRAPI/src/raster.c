@@ -1,10 +1,19 @@
 /* !DEFINES!
 
 $define %type srapi_vertex_out as transformed vertex data
+$define %func setup_vertex_input as function with args pipeline, vertex, input
+$define %func fetch_vertex as function with args image, pipeline, viewport,
+	buffer, index, out
+$define %func edge_fn as function with args ax, ay, bx, by, px, py
+$define %func interp_slot as function with args v0, v1, v2, slot, a, b, c
+$define %func raster_triangle as procedure with args image, pipeline, v0,
+	v1, v2
 $define %func srapi_raster_clear as function with args image, color
 $define %func srapi_raster_clear_rect as function with args image, rect, color
-$define %func srapi_raster_blit_surface as function with args image, surface, regions
-$define %func srapi_raster_draw as function with args draw state
+$define %func srapi_raster_blit_surface as function with args image, surface,
+	src, dst, flags
+$define %func srapi_raster_draw as function with args device, image, pipeline,
+	viewport, vertex_buffer, first_vertex, vertex_count
 
 */
 
@@ -13,8 +22,8 @@ $define %func srapi_raster_draw as function with args draw state
 $space %internal clamp_i32, clamp_i64_to_i32, store_color_ptr
 $space %internal store_pixel, surface_fetch_pixel
 $space %internal fixed_to_u8, pack_color
-$space %internal setup_vertex_input, fetch_vertex, edge_fn, choose_shift
-$space %internal interp_slot, interp_delta_slot, shade_fragment
+$space %internal setup_vertex_input, fetch_vertex, edge_fn
+$space %internal interp_slot, shade_fragment
 $space %internal clear_row_16, clear_row_24, clear_row_32
 $space %internal raster_triangle
 $space %export srapi_raster_clear, srapi_raster_clear_rect
@@ -33,6 +42,11 @@ $space %export srapi_raster_draw
 #include <string.h>
 
 #include "srapi_private.h"
+
+/* Eight subpixel bits keep signed edge products within 64 bits. */
+#define SUBPIXEL_BITS	8
+#define SUBPIXEL_ONE	(1 << SUBPIXEL_BITS)
+#define SUBPIXEL_HALF	(SUBPIXEL_ONE / 2)
 
 static int32_t
 clamp_i32(int32_t v, int32_t lo, int32_t hi)
@@ -138,7 +152,6 @@ setup_vertex_input(const srapi_pipeline_t *pipeline, const uint8_t *vertex,
     int32_t *input)
 {
 	const struct srapi_vertex_attr	*attr;
-	const int32_t			*fixed;
 	uint32_t			color, i, need;
 
 	memset(input, 0, sizeof(int32_t) * SRAPI_VM_IO_SLOTS);
@@ -147,17 +160,17 @@ setup_vertex_input(const srapi_pipeline_t *pipeline, const uint8_t *vertex,
 	for (i = 0; i < pipeline->vertex_layout.attr_count; i++) {
 		attr = &pipeline->vertex_layout.attrs[i];
 		if (attr->location == SRAPI_VERTEX_LOCATION_POSITION &&
-		    attr->format == SRAPI_VERTEX_FORMAT_FIXED2) {
-			need = sizeof(int32_t) * 2;
+		    (attr->format == SRAPI_VERTEX_FORMAT_FIXED2 ||
+		    attr->format == SRAPI_VERTEX_FORMAT_FIXED4)) {
+			need = attr->format == SRAPI_VERTEX_FORMAT_FIXED4 ?
+			    4 * sizeof(int32_t) : 2 * sizeof(int32_t);
 			if (attr->offset > pipeline->vertex_layout.stride ||
 			    need > pipeline->vertex_layout.stride -
 			    attr->offset) {
 				return (SRAPI_ERR_RANGE);
 			}
-			fixed = (const int32_t *)(const void *)(vertex +
-			    attr->offset);
-			input[SRAPI_IO_X] = fixed[0];
-			input[SRAPI_IO_Y] = fixed[1];
+			memcpy(&input[SRAPI_IO_X], vertex + attr->offset,
+			    need);
 		} else if (attr->location == SRAPI_VERTEX_LOCATION_COLOR &&
 		    attr->format == SRAPI_VERTEX_FORMAT_UNORM8_4) {
 			need = sizeof(uint32_t);
@@ -166,8 +179,7 @@ setup_vertex_input(const srapi_pipeline_t *pipeline, const uint8_t *vertex,
 			    attr->offset) {
 				return (SRAPI_ERR_RANGE);
 			}
-			color = *(const uint32_t *)(const void *)(vertex +
-			    attr->offset);
+			memcpy(&color, vertex + attr->offset, sizeof(color));
 			input[SRAPI_IO_A] = SRAPI_FIXED_FROM_RATIO(
 			    (color >> 24) & 0xff, 255);
 			input[SRAPI_IO_R] = SRAPI_FIXED_FROM_RATIO(
@@ -186,12 +198,12 @@ fetch_vertex(srapi_image_t *image, srapi_pipeline_t *pipeline,
     const struct srapi_viewport *viewport, srapi_buffer_t *buffer,
     uint32_t index, struct srapi_vertex_out *out)
 {
-	int32_t	input[SRAPI_VM_IO_SLOTS];
-	int32_t	output[SRAPI_VM_IO_SLOTS];
-	uint8_t	*vertex;
-	uint64_t offset;
-	uint32_t vx, vy, vw, vh;
-	int	ret;
+	int32_t		input[SRAPI_VM_IO_SLOTS], output[SRAPI_VM_IO_SLOTS];
+	uint8_t		*vertex;
+	uint64_t	offset;
+	int64_t		sx, sy;
+	uint32_t	vx, vy, vw, vh;
+	int		ret;
 
 	offset = (uint64_t)index * pipeline->vertex_layout.stride;
 	if (offset + pipeline->vertex_layout.stride > buffer->size) {
@@ -213,7 +225,7 @@ fetch_vertex(srapi_image_t *image, srapi_pipeline_t *pipeline,
 	vx = viewport && viewport->width != 0 ? viewport->x : 0;
 	vy = viewport && viewport->height != 0 ? viewport->y : 0;
 	vw = viewport && viewport->width != 0 ? viewport->width : image->width;
-	vh = viewport && viewport->height != 0 ? viewport->height : image->height;
+	vh = viewport && viewport->height ? viewport->height : image->height;
 	if (vx >= image->width || vy >= image->height) {
 		return (SRAPI_ERR_RANGE);
 	}
@@ -226,12 +238,12 @@ fetch_vertex(srapi_image_t *image, srapi_pipeline_t *pipeline,
 	if (vw == 0 || vh == 0) {
 		return (SRAPI_ERR_RANGE);
 	}
-	out->sx = (int32_t)(((int64_t)(output[SRAPI_IO_X] +
-	    SRAPI_FIXED_ONE) * (int64_t)(vw - 1)) / 2) +
-	    (int32_t)(vx << 16);
-	out->sy = (int32_t)(((int64_t)(SRAPI_FIXED_ONE -
-	    output[SRAPI_IO_Y]) * (int64_t)(vh - 1)) / 2) +
-	    (int32_t)(vy << 16);
+	sx = (int64_t)output[SRAPI_IO_X] + SRAPI_FIXED_ONE;
+	sy = SRAPI_FIXED_ONE - (int64_t)output[SRAPI_IO_Y];
+	sx = sx * (vw - 1) / 2 + (int64_t)vx * SRAPI_FIXED_ONE;
+	sy = sy * (vh - 1) / 2 + (int64_t)vy * SRAPI_FIXED_ONE;
+	out->sx = clamp_i64_to_i32(sx) >> (16 - SUBPIXEL_BITS);
+	out->sy = clamp_i64_to_i32(sy) >> (16 - SUBPIXEL_BITS);
 	return (SRAPI_OK);
 }
 
@@ -243,56 +255,15 @@ edge_fn(int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t px,
 	    (int64_t)(py - ay) * (int64_t)(bx - ax));
 }
 
-static uint32_t
-choose_shift(int64_t area)
-{
-	uint64_t	a;
-	uint32_t	shift;
-
-	a = area < 0 ? (uint64_t)-area : (uint64_t)area;
-	shift = 16;
-	while (shift > 0 && (a >> shift) == 0) {
-		shift--;
-	}
-	while (shift < 30 && (a >> shift) > 0x3fffffffULL) {
-		shift++;
-	}
-	return (shift);
-}
-
 static int32_t
 interp_slot(const struct srapi_vertex_out *v0,
     const struct srapi_vertex_out *v1, const struct srapi_vertex_out *v2,
-    uint32_t slot, int64_t w0, int64_t w1, int64_t w2, int64_t area,
-    uint32_t shift)
+    uint32_t slot, int64_t a, int64_t b, int64_t c)
 {
-	int64_t	a, r;
+	int64_t	sum;
 
-	a = area >> shift;
-	if (a == 0) {
-		return (v0->io[slot]);
-	}
-	w0 >>= shift;
-	w1 >>= shift;
-	w2 >>= shift;
-	r = (int64_t)v0->io[slot] * w0 + (int64_t)v1->io[slot] * w1 +
-	    (int64_t)v2->io[slot] * w2;
-	return ((int32_t)(r / a));
-}
-
-static int32_t
-interp_delta_slot(const struct srapi_vertex_out *v0,
-    const struct srapi_vertex_out *v1, const struct srapi_vertex_out *v2,
-    uint32_t slot, int64_t dw0, int64_t dw1, int64_t dw2, int64_t area)
-{
-	int64_t	r;
-
-	if (area == 0) {
-		return (0);
-	}
-	r = (int64_t)v0->io[slot] * dw0 + (int64_t)v1->io[slot] * dw1 +
-	    (int64_t)v2->io[slot] * dw2;
-	return (clamp_i64_to_i32(r / area));
+	sum = v0->io[slot] * a + v1->io[slot] * b + v2->io[slot] * c;
+	return ((int32_t)((sum + (1LL << 31)) >> 32));
 }
 
 static uint32_t
@@ -316,15 +287,14 @@ raster_triangle(srapi_image_t *image, srapi_pipeline_t *pipeline,
     const struct srapi_vertex_out *v0, const struct srapi_vertex_out *v1,
     const struct srapi_vertex_out *v2)
 {
-	int32_t	input[SRAPI_VM_IO_SLOTS];
-	int32_t	row_io[SRAPI_VM_IO_SLOTS];
-	int32_t	dx_io[SRAPI_VM_IO_SLOTS];
-	int32_t	dy_io[SRAPI_VM_IO_SLOTS];
-	int64_t	area, w0, w1, w2, row_w0, row_w1, row_w2;
-	int64_t	w0dx, w1dx, w2dx, w0dy, w1dy, w2dy;
-	int32_t	minx, miny, maxx, maxy, px, py;
-	int32_t	x, y;
-	uint32_t shift, slot, color;
+	int32_t		input[SRAPI_VM_IO_SLOTS];
+	uint32_t	varying[SRAPI_VM_IO_SLOTS];
+	int32_t		*depth;
+	uint64_t	inverse;
+	int64_t		area, w0, w1, w2, row_w0, row_w1, row_w2;
+	int64_t		w0dx, w1dx, w2dx, w0dy, w1dy, w2dy, a, b, c;
+	int32_t		minx, miny, maxx, maxy, px, py, x, y, z;
+	uint32_t	count, i, slot, color;
 
 	area = edge_fn(v0->sx, v0->sy, v1->sx, v1->sy, v2->sx, v2->sy);
 	if (area == 0) {
@@ -338,23 +308,33 @@ raster_triangle(srapi_image_t *image, srapi_pipeline_t *pipeline,
 	maxx = maxx > v2->sx ? maxx : v2->sx;
 	maxy = v0->sy > v1->sy ? v0->sy : v1->sy;
 	maxy = maxy > v2->sy ? maxy : v2->sy;
-	minx = clamp_i32(minx >> 16, 0, (int32_t)image->width - 1);
-	miny = clamp_i32(miny >> 16, 0, (int32_t)image->height - 1);
-	maxx = clamp_i32((maxx + SRAPI_FIXED_ONE - 1) >> 16, 0,
-	    (int32_t)image->width - 1);
-	maxy = clamp_i32((maxy + SRAPI_FIXED_ONE - 1) >> 16, 0,
-	    (int32_t)image->height - 1);
-	px = (minx << 16) + (SRAPI_FIXED_ONE / 2);
-	py = (miny << 16) + (SRAPI_FIXED_ONE / 2);
+	/* Include only pixel centers inside the projected bounds. */
+	minx = (minx + SUBPIXEL_HALF - 1) >> SUBPIXEL_BITS;
+	miny = (miny + SUBPIXEL_HALF - 1) >> SUBPIXEL_BITS;
+	maxx = (maxx - SUBPIXEL_HALF) >> SUBPIXEL_BITS;
+	maxy = (maxy - SUBPIXEL_HALF) >> SUBPIXEL_BITS;
+	minx = minx < 0 ? 0 : minx;
+	miny = miny < 0 ? 0 : miny;
+	if (maxx >= (int32_t)image->width) {
+		maxx = (int32_t)image->width - 1;
+	}
+	if (maxy >= (int32_t)image->height) {
+		maxy = (int32_t)image->height - 1;
+	}
+	if (minx > maxx || miny > maxy) {
+		return;
+	}
+	px = minx * SUBPIXEL_ONE + SUBPIXEL_HALF;
+	py = miny * SUBPIXEL_ONE + SUBPIXEL_HALF;
 	w0 = edge_fn(v1->sx, v1->sy, v2->sx, v2->sy, px, py);
 	w1 = edge_fn(v2->sx, v2->sy, v0->sx, v0->sy, px, py);
 	w2 = edge_fn(v0->sx, v0->sy, v1->sx, v1->sy, px, py);
-	w0dx = (int64_t)(v2->sy - v1->sy) * SRAPI_FIXED_ONE;
-	w1dx = (int64_t)(v0->sy - v2->sy) * SRAPI_FIXED_ONE;
-	w2dx = (int64_t)(v1->sy - v0->sy) * SRAPI_FIXED_ONE;
-	w0dy = -(int64_t)(v2->sx - v1->sx) * SRAPI_FIXED_ONE;
-	w1dy = -(int64_t)(v0->sx - v2->sx) * SRAPI_FIXED_ONE;
-	w2dy = -(int64_t)(v1->sx - v0->sx) * SRAPI_FIXED_ONE;
+	w0dx = (int64_t)(v2->sy - v1->sy) * SUBPIXEL_ONE;
+	w1dx = (int64_t)(v0->sy - v2->sy) * SUBPIXEL_ONE;
+	w2dx = (int64_t)(v1->sy - v0->sy) * SUBPIXEL_ONE;
+	w0dy = -(int64_t)(v2->sx - v1->sx) * SUBPIXEL_ONE;
+	w1dy = -(int64_t)(v0->sx - v2->sx) * SUBPIXEL_ONE;
+	w2dy = -(int64_t)(v1->sx - v0->sx) * SUBPIXEL_ONE;
 	if (area < 0) {
 		area = -area;
 		w0 = -w0;
@@ -367,44 +347,64 @@ raster_triangle(srapi_image_t *image, srapi_pipeline_t *pipeline,
 		w1dy = -w1dy;
 		w2dy = -w2dy;
 	}
-	shift = choose_shift(area);
+	depth = NULL;
+	if (pipeline->flags & SRAPI_PIPELINE_DEPTH_GREATER) {
+		depth = image->depth + (size_t)miny * image->width;
+	}
+	count = 0;
 	for (slot = 0; slot < SRAPI_VM_IO_SLOTS; slot++) {
-		row_io[slot] = interp_slot(v0, v1, v2, slot, w0, w1, w2,
-		    area, shift);
-		dx_io[slot] = interp_delta_slot(v0, v1, v2, slot, w0dx,
-		    w1dx, w2dx, area);
-		dy_io[slot] = interp_delta_slot(v0, v1, v2, slot, w0dy,
-		    w1dy, w2dy, area);
+		input[slot] = v0->io[slot];
+		if ((depth && slot == SRAPI_IO_Z) ||
+		    slot == SRAPI_IO_PIXEL_X || slot == SRAPI_IO_PIXEL_Y) {
+			continue;
+		}
+		if (input[slot] != v1->io[slot] ||
+		    input[slot] != v2->io[slot]) {
+			varying[count++] = slot;
+		}
 	}
 
+	inverse = UINT64_MAX / (uint64_t)area;
 	row_w0 = w0;
 	row_w1 = w1;
 	row_w2 = w2;
 	for (y = miny; y <= maxy; y++) {
-		memcpy(input, row_io, sizeof(input));
-		w0 = row_w0;
-		w1 = row_w1;
-		w2 = row_w2;
+		w0 = row_w0 - w0dx;
+		w1 = row_w1 - w1dx;
+		w2 = row_w2 - w2dx;
 		for (x = minx; x <= maxx; x++) {
-			if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
-				input[SRAPI_IO_PIXEL_X] = x << 16;
-				input[SRAPI_IO_PIXEL_Y] = y << 16;
-				color = shade_fragment(pipeline, input);
-				store_pixel(image, (uint32_t)x, (uint32_t)y,
-				    color);
-			}
 			w0 += w0dx;
 			w1 += w1dx;
 			w2 += w2dx;
-			for (slot = 0; slot < SRAPI_VM_IO_SLOTS; slot++) {
-				input[slot] += dx_io[slot];
+			if (w0 < 0 || w1 < 0 || w2 < 0) {
+				continue;
 			}
+			b = ((uint64_t)w1 * inverse) >> 32;
+			c = ((uint64_t)w2 * inverse) >> 32;
+			a = (1LL << 32) - b - c;
+			if (depth) {
+				z = interp_slot(v0, v1, v2, SRAPI_IO_Z,
+				    a, b, c);
+				if (z <= depth[x]) {
+					continue;
+				}
+				input[SRAPI_IO_Z] = depth[x] = z;
+			}
+			for (i = 0; i < count; i++) {
+				slot = varying[i];
+				input[slot] = interp_slot(v0, v1, v2, slot,
+				    a, b, c);
+			}
+			input[SRAPI_IO_PIXEL_X] = x << 16;
+			input[SRAPI_IO_PIXEL_Y] = y << 16;
+			color = shade_fragment(pipeline, input);
+			store_pixel(image, x, y, color);
 		}
 		row_w0 += w0dy;
 		row_w1 += w1dy;
 		row_w2 += w2dy;
-		for (slot = 0; slot < SRAPI_VM_IO_SLOTS; slot++) {
-			row_io[slot] += dy_io[slot];
+		if (depth) {
+			depth += image->width;
 		}
 	}
 	srapi_image_mark_dirty(image, (uint32_t)minx, (uint32_t)miny,
@@ -476,6 +476,12 @@ srapi_raster_clear_rect(srapi_image_t *image, uint32_t x, uint32_t y,
 	}
 	width = endx - x;
 	height = endy - y;
+	if (image->depth) {
+		for (yy = y; yy < endy; yy++) {
+			memset(image->depth + (size_t)yy * image->width + x,
+			    0, (size_t)width * sizeof(*image->depth));
+		}
+	}
 	bytes_pp = image->bpp / 8;
 	row_bytes = width * bytes_pp;
 	offset = (uint64_t)y * image->pitch + (uint64_t)x * bytes_pp;
@@ -602,7 +608,8 @@ srapi_raster_blit_surface(srapi_image_t *image, srapi_surface_t *surface,
 			dst_row32 = (uint32_t *)(void *)(base +
 			    (size_t)(dst.y + y) * image->pitch +
 			    (size_t)dst.x * bytes_pp);
-			memcpy(dst_row32, src_row, (size_t)dst.width * bytes_pp);
+			memcpy(dst_row32, src_row,
+			    (size_t)dst.width * bytes_pp);
 		}
 		srapi_image_mark_dirty(image, dst.x, dst.y, dst.width,
 		    dst.height);
@@ -652,15 +659,18 @@ srapi_raster_draw(srapi_device_t *device, srapi_image_t *image,
 	uint32_t		i;
 	int			ret;
 
-	(void)device;
-	(void)viewport;
-	if (!image || !pipeline || !vertex_buffer || !vertex_buffer->data) {
+	if (!image || !pipeline || !vertex_buffer || !vertex_buffer->data ||
+	    image->device != device || pipeline->device != device ||
+	    vertex_buffer->device != device) {
 		return (SRAPI_ERR_INVALID);
 	}
 	if (vertex_count < 3) {
 		return (SRAPI_OK);
 	}
-	for (i = 0; i + 2 < vertex_count; i += 3) {
+	if (first_vertex > UINT32_MAX - (vertex_count - 1)) {
+		return (SRAPI_ERR_RANGE);
+	}
+	for (i = 0; i <= vertex_count - 3; i += 3) {
 		ret = fetch_vertex(image, pipeline, viewport, vertex_buffer,
 		    first_vertex + i, &v[0]);
 		if (ret != SRAPI_OK) {

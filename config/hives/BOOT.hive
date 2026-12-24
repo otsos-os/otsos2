@@ -152,6 +152,66 @@ hive BOOT @access(read=user, add=kusr, edit=kusr) {
 			string Dest = "/usr/bin/srapi_demo"
 		}
 
+		key game-so {
+			string Dest = "/usr/lib/game.so"
+		}
+
+		key gmng {
+			string Dest = "/usr/bin/gmng"
+		}
+
+		key gmng-ui {
+			string Dest = "/usr/share/gmng/gmng.xml"
+		}
+
+		key gmng-card {
+			string Dest = "/usr/share/gmng/card.xml"
+		}
+
+		key gmng-art-pingpong {
+			string Dest = "/usr/share/gmng/art/pingpong.svg"
+		}
+
+		key gmng-art-tetris {
+			string Dest = "/usr/share/gmng/art/tetris.svg"
+		}
+
+		key gmng-art-snake {
+			string Dest = "/usr/share/gmng/art/snake.svg"
+		}
+
+		key gmng-art-minesweeper {
+			string Dest = "/usr/share/gmng/art/minesweeper.svg"
+		}
+
+		key gmng-art-srace {
+			string Dest = "/usr/share/gmng/art/srace.svg"
+		}
+
+		key icon-gmng-svg {
+			string Dest = "/usr/icons/programs/gmng.svg"
+		}
+
+		key pingpong {
+			string Dest = "/usr/games/bin/pingpong"
+		}
+
+		key tetris {
+			string Dest = "/usr/games/bin/tetris"
+		}
+
+		key snake {
+			string Dest = "/usr/games/bin/snake"
+		}
+
+		key minesweeper {
+			string Dest = "/usr/games/bin/minesweeper"
+		}
+
+		key srace {
+			string Dest = "/usr/games/bin/srace"
+		}
+
 		key swm {
 			string Dest = "/usr/bin/swm"
 		}

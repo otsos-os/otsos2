@@ -8,6 +8,9 @@ isodir/
 libc/native/lib/
 libc/native/obj/
 libc/native/obj-pic/
+libc/LibGame/build/
+libc/LibGame/lib/
+progs/games/build/
 libc/LibPkg/build/
 libc/LibPkg/lib/
 libc/LibPkg/tests/build/

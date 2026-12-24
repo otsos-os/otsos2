@@ -54,6 +54,11 @@ APT_BIN = $(PROGS_DIR)/packages/apt
 DCERTS_BIN = $(PROGS_DIR)/dcerts
 CURSORD_BIN = $(PROGS_DIR)/demons/cursord
 SRAPI_DEMO_BIN = $(PROGS_DIR)/srapi_demo
+GAME_BINS = $(PROGS_DIR)/games/build
+GMNG_DIR = $(PROGS_DIR)/games/gmng
+GMNG_ART = $(patsubst gmng-art-%,$(GMNG_DIR)/art/%.svg,\
+	$(filter gmng-art-%,$(MULTIBOOT_MODULES)))
+LIBGAME_SO = ../libc/LibGame/lib/game.so
 SWM_BIN = $(PROGS_DIR)/GUI/swm/swm
 DE_BIN = $(PROGS_DIR)/GUI/swm/de
 TERM_BIN = $(PROGS_DIR)/GUI/term
@@ -708,6 +713,11 @@ $(SRAPI_DEMO_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
 	@echo "  MAKE    progs/srapi_demo"
 	@$(MAKE) -C $(PROGS_DIR) srapi_demo LIBC_ENABLED=$(LIBC_ENABLED)
 
+.PHONY: games
+games: $(NATIVE_CRT0) $(NATIVE_SO)
+	@echo "  MAKE    games"
+	@$(MAKE) -C $(PROGS_DIR) games LIBC_ENABLED=$(LIBC_ENABLED)
+
 .PHONY: $(SWM_BIN)
 $(SWM_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
 	@echo "  MAKE    progs/GUI/swm"
@@ -873,10 +883,12 @@ $(DLD_BIN):
 	@echo "  MAKE    libc/LibExec/dld"
 	@$(MAKE) -C ../libc/LibExec/dld
 
-.PHONY: $(NATIVE_SO)
-$(NATIVE_SO):
-	@echo "  MAKE    native libc shared"
-	@$(MAKE) -C $(NATIVE_DIR) lib/native.so
+.PHONY: native-runtime
+$(NATIVE_LIBC) $(NATIVE_SO) $(NATIVE_CRT0): native-runtime
+
+native-runtime:
+	@echo "  MAKE    native libc"
+	@$(MAKE) -C $(NATIVE_DIR)
 
 $(MUSL_LIBC):
 	@echo "  MAKE    musl libc"
@@ -1004,6 +1016,13 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 			dcerts) src=$(DCERTS_BIN);; \
 			cursord) src=$(CURSORD_BIN);; \
 			srapi_demo) src=$(SRAPI_DEMO_BIN);; \
+			game-so) src=$(LIBGAME_SO);; \
+			gmng|pingpong|tetris|snake|minesweeper|srace) \
+				src=$(GAME_BINS)/$$m;; \
+			gmng-ui) src=$(GMNG_DIR)/gmng.xml;; \
+			gmng-card) src=$(GMNG_DIR)/card.xml;; \
+			gmng-art-*) src=$(GMNG_DIR)/art/$${m#gmng-art-}.svg;; \
+			icon-gmng-svg) src=../user/icons/programs/gmng.svg;; \
 			swm) src=$(SWM_BIN);; \
 			x4sprotd) src=$(X4SPROTD_BIN);; \
 			x4sprot-posix) src=$(X4SPROT_POSIX_SO);; \
@@ -1069,6 +1088,7 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 	@tar -cf $(BIOS_BOOTPACK) -C $(BIOS_PAYLOAD_DIR) .
 
 $(BIOS_BOOTPACK): $(TERM_BIN)
+$(BIOS_BOOTPACK): games $(GMNG_DIR)/gmng.xml $(GMNG_DIR)/card.xml $(GMNG_ART)
 $(BIOS_BOOTPACK): $(INSTALL_XML)
 $(BIOS_BOOTPACK): $(X4SPROTD_BIN) $(X4SPROT_POSIX_SO)
 

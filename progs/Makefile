@@ -74,6 +74,7 @@ NATIVE_DIR = ../libc/native
 LIBSRAPI_DIR = ../libc/LibSRAPI
 LIBHTML_DIR = ../libc/LibHtml
 LIBG_DIR = ../libc/LibG
+LIBGAME_DIR = ../libc/LibGame
 LIBDESKTOP_DIR = ../libc/LibDesktop
 LIBFM_DIR = ../libc/LibFM
 LIBSVG_DIR = ../libc/LibSVG
@@ -114,6 +115,7 @@ NATIVE_HDR = $(wildcard $(NATIVE_DIR)/include/*.h) \
              ../src/kernel/api/io_abi.h ../src/kernel/api/con_abi.h
 LIBSRAPI = $(LIBSRAPI_DIR)/lib/libsrapi.a
 LIBG = $(LIBG_DIR)/lib/libg.a
+LIBGAME = $(LIBGAME_DIR)/lib/game.so
 LIBDESKTOP = $(LIBDESKTOP_DIR)/lib/libdesktop.a
 LIBFM = $(LIBFM_DIR)/lib/fm.so
 LIBSVG = $(LIBSVG_DIR)/lib/libsvg.a
@@ -151,7 +153,20 @@ ALL_TARGETS = $(YES_BIN) $(FETCH_BIN) $(SHELL_BIN) $(OVEN_BIN) $(CURSORD_BIN) $(
 endif
 
 all: $(ALL_TARGETS) $(X4SPROTD_BIN) $(DCERTS_BIN) $(SETTINGS_BIN) $(ABOUT_BIN) $(DPKG_DEB_BIN) \
-	$(APT_CACHE_BIN) $(APT_BIN)
+	$(APT_CACHE_BIN) $(APT_BIN) games
+
+.PHONY: games game-libraries
+game-libraries: export CC := $(CC)
+game-libraries: export LD := $(LD)
+game-libraries: $(NATIVE_CRT0) $(NATIVE_SO) $(LIBG) $(LIBTTF) $(LIBSVG) \
+    $(LIBIMAGE) $(LIBARCHIVE) $(LIBSPROT) $(LIBSRAPI) $(LIBAS) \
+    $(LIBELF) $(LIBEMIT)
+
+$(LIBGAME): game-libraries
+	@$(MAKE) -C $(LIBGAME_DIR) lib/game.so
+
+games: $(LIBGAME)
+	@$(MAKE) -C games binaries
 
 .PHONY: $(X4SPROTD_BIN)
 $(X4SPROTD_BIN): $(LIBG) $(LIBTTF) $(LIBSVG) $(LIBIMAGE) $(LIBSRAPI)
@@ -183,7 +198,10 @@ $(FETCH_BIN): $(NATIVE_CRT0) $(FETCH_OBJS) $(NATIVE_LIBC)
 	@echo "  SIZE    $@"
 	@$(SIZE) $@
 
-$(NATIVE_LIBC) $(NATIVE_SO) $(NATIVE_CRT0): FORCE
+.PHONY: native-runtime
+$(NATIVE_LIBC) $(NATIVE_SO) $(NATIVE_CRT0): native-runtime
+
+native-runtime:
 	@echo "  MAKE    native libc"
 	@$(MAKE) -C $(NATIVE_DIR)
 
@@ -229,7 +247,7 @@ $(LIBSPROT): FORCE
 
 $(LIBAS): FORCE
 	@echo "  MAKE    progs/toolchain/as"
-	@$(MAKE) -C $(TOOLCHAIN_AS_DIR)
+	@$(MAKE) -C $(TOOLCHAIN_AS_DIR) lib/libas.a
 
 $(LIBELF): FORCE
 	@echo "  MAKE    LibELF"
@@ -555,6 +573,8 @@ clean:
 	$(MAKE) -C $(LIBIMAGE_DIR) clean
 	$(MAKE) -C $(LIBARCHIVE_DIR) clean
 	$(MAKE) -C $(LIBG_DIR) clean
+	$(MAKE) -C $(LIBGAME_DIR) clean
+	$(MAKE) -C games clean
 	$(MAKE) -C $(LIBHTML_DIR) clean
 	$(MAKE) -C $(LIBTLS_DIR) clean
 	$(MAKE) -C $(SWM_DIR) clean
