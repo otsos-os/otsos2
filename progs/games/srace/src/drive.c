@@ -60,6 +60,7 @@ $space %internal accelerate, steer, traffic_step, race_drive
 #define SPACING		32.0f
 #define REAR		(-14.0f)
 #define LOOP		(TRAFFIC * SPACING)
+#define BOOST_DRAIN	0.8f
 
 static float
 limit(float value, float low, float high)
@@ -124,13 +125,14 @@ accelerate(struct run *r, const struct car *car, const struct game_input *in)
 	int	brake;
 
 	brake = in->down[GAME_KEY_DOWN] || in->down[GAME_KEY_S];
-	r->boost = in->down[GAME_KEY_SPACE] && r->charge >= 0.8f && !brake;
+	r->boost = in->down[GAME_KEY_SPACE] &&
+	    r->charge >= BOOST_DRAIN && !brake;
 	top = car->top;
 	acceleration = car->acceleration;
 	if (r->boost) {
 		top += 18.0f;
 		acceleration += 18.0f;
-		r->charge -= 0.8f;
+		r->charge -= BOOST_DRAIN;
 	}
 	if (brake) {
 		r->speed -= 28.0f * DT;
@@ -211,7 +213,7 @@ traffic_step(struct run *r, const struct car *car, struct traffic *bot,
 	} else if (bot->ahead <= -length) {
 		bot->passed = 1;
 		r->passes++;
-		r->charge = limit(r->charge + (gap < width + 0.75f ?
+		r->recharge = limit(r->recharge + (gap < width + 0.75f ?
 		    30.0f : 12.0f), 0, 100);
 	}
 }
@@ -221,7 +223,7 @@ race_drive(struct race *race, const struct game_input *in)
 {
 	const struct car	*car;
 	struct run		*r;
-	float			delta;
+	float			delta, add, room;
 	uint32_t		km;
 	int			i;
 
@@ -233,6 +235,15 @@ race_drive(struct race *race, const struct game_input *in)
 	}
 	if (r->flash) {
 		r->flash--;
+	}
+	if (r->recharge > 0.0f && r->charge < 100.0f) {
+		add = limit(r->recharge, 0.0f, BOOST_DRAIN);
+		room = 100.0f - r->charge;
+		if (add > room) {
+			add = room;
+		}
+		r->charge += add;
+		r->recharge -= add;
 	}
 	accelerate(r, car, in);
 	steer(r, car, in);

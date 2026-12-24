@@ -96,7 +96,7 @@ struct traffic {
 struct run {
 	struct traffic	traffic[TRAFFIC];
 	uint64_t	millimetres;
-	float		x, lateral, speed, charge;
+	float		x, lateral, speed, charge, recharge;
 	int		armor, flash, boost, countdown, scrape;
 	unsigned	passes;
 };
