@@ -34,6 +34,9 @@ $define %type hda_bdl_entry_t as one buffer descriptor list entry
 
 $const HDAC_GCTL as global control register offset
 $const HDAC_GCAP as global capabilities register offset
+$const HDAC_GCAP_64OK as support for 64 bit DMA addresses
+$const HDAC_GCAP_ISS as input stream descriptor count
+$const HDAC_GCAP_OSS as output stream descriptor count
 $const HDAC_INTCTL as interrupt control register offset
 $const HDAC_INTSTS as interrupt status register offset
 $const HDAC_CORB* as CORB register offsets
@@ -63,6 +66,9 @@ $space %none
 #include <mlibc/mlibc.h>
 
 #define	HDAC_GCAP		0x00
+#define	HDAC_GCAP_64OK		0x0001U
+#define	HDAC_GCAP_ISS(cap)	(((cap) >> 8) & 0xFU)
+#define	HDAC_GCAP_OSS(cap)	(((cap) >> 12) & 0xFU)
 #define	HDAC_VMIN		0x02
 #define	HDAC_VMAJ		0x03
 #define	HDAC_GCTL		0x08
@@ -104,6 +110,8 @@ $space %none
 #define	HDAC_INTSTS_CIS		0x40000000U
 #define	HDAC_INTSTS_SIS_MASK	0x3FFFFFFFU
 #define	HDAC_CORBCTL_RUN	0x02
+#define	HDAC_CORBRP_RST		0x8000U
+#define	HDAC_RIRBWP_RST		0x8000U
 #define	HDAC_CORBCTL_CMEIE	0x01
 #define	HDAC_CORBSTS_CMEI	0x01
 #define	HDAC_CORBSIZE_CAP_SHIFT	4
@@ -120,10 +128,8 @@ $space %none
 #define	HDAC_RIRBSIZE_ENTRIES_2	0x00
 #define	HDAC_RIRBSIZE_ENTRIES_16	0x01
 #define	HDAC_RIRBSIZE_ENTRIES_256	0x02
-#define	HDAC_RIRB_RESPONSE_EX_MASK	0x0000003FU
-#define	HDAC_RIRB_RESPONSE_EX_SOL	0x00000010U
-#define	HDAC_RIRB_RESPONSE_EX_UNSOL	0x00000020U
-#define	HDAC_RIRB_RESPONSE_EX_MASKED	0x00000030U
+#define	HDAC_RIRB_RESPONSE_EX_ADDR	0x0FU
+#define	HDAC_RIRB_RESPONSE_EX_UNSOL	0x10U
 #define	HDAC_SD_BASE		0x80
 #define	HDAC_SD_STRIDE		0x20
 #define	HDAC_MAX_STREAMS	30
@@ -156,7 +162,8 @@ $space %none
 #define	HDAC_SDSTS_FIFOE	0x08
 #define	HDAC_SDSTS_DESE		0x10
 #define	HDAC_SDSTS_FIFOR	0x20
-#define	HDAC_SDSTS_MASK		(HDAC_SDSTS_BCIS | HDAC_SDSTS_FIFOE | 				    HDAC_SDSTS_DESE | HDAC_SDSTS_FIFOR)
+#define	HDAC_SDSTS_MASK		(HDAC_SDSTS_BCIS | HDAC_SDSTS_FIFOE | \
+				    HDAC_SDSTS_DESE)
 #define	HDAC_SDFMT_BASE_MASK	0x000FU
 #define	HDAC_SDFMT_BASE_44K	0x0000U
 #define	HDAC_SDFMT_BASE_48K	0x0001U

@@ -42,7 +42,8 @@ $const HDA_MAX_CONN as connections one widget may list
 $define %func hda_widget_parse_caps as procedure with args hda_widget_t *, u32
 $define %func hda_widget_parse_pcm as procedure with args hda_pcm_caps_t *, u32
 $define %func hda_widget_parse_amp as procedure with args hda_amp_caps_t *, u32
-$define %func hda_widget_parse_conns as procedure with args hda_widget_t *, u32, u32
+$define %func hda_widget_parse_conns as procedure with args
+	hda_widget_t *, u32, u32, u32
 $define %func hda_pin_sense_present as function with args u32
 $define %func hda_pcm_caps_has as function with args const hda_pcm_caps_t *, uint, uint, uint
 */
@@ -165,7 +166,8 @@ void
 hda_widget_parse_amp(hda_amp_caps_t *amp, u32 response);
 
 void
-hda_widget_parse_conns(hda_widget_t *widget, u32 response, u32 extra);
+hda_widget_parse_conns(hda_widget_t *widget, u32 response, u32 long_form,
+    u32 remaining);
 
 int
 hda_pin_sense_present(u32 sense);

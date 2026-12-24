@@ -27,33 +27,47 @@
 /* !DEFINES!
 
 $define %type hda_bus_t as one Intel HDA controller bus instance
-$define %type u32 as 32 bit unsigned
-$define %type u16 as 16 bit unsigned
-$define %type u8 as 8 bit unsigned
-$define %type u64 as 64 bit unsigned
 
+$define %func hda_bus_reg_read8 as function with args hda_bus_t *, u32
+$define %func hda_bus_reg_read16 as function with args hda_bus_t *, u32
 $define %func hda_bus_reg_read32 as function with args hda_bus_t *, u32
+$define %func hda_bus_reg_write8 as procedure with args hda_bus_t *, u32, u8
+$define %func hda_bus_reg_write16 as procedure with args hda_bus_t *, u32, u16
 $define %func hda_bus_reg_write32 as procedure with args hda_bus_t *, u32, u32
-$define %func hda_bus_init as function with args hda_bus_t *, void *, u32
-$define %func hda_bus_reset as function with args hda_bus_t *
+$define %func hda_now_us as function with args void
+$define %func hda_bus_wait_us as function with args u32
+$define %func hda_bus_set_crst as function with args hda_bus_t *, u32
+$define %func hda_bus_control8 as function with args hda_bus_t *, u32, u8, u8
+$define %func hda_bus_reset_pointer as function with args hda_bus_t *, u32, u16
+$define %func hda_bus_ring_size as function with args hda_bus_t *, u32
+$define %func hda_bus_init as function with args hda_bus_t *, void *, u64
+$define %func hda_bus_start as function with args hda_bus_t *
+$define %func hda_bus_stop as function with args hda_bus_t *
 $define %func hda_bus_command as function with args hda_bus_t *, u32, u32 *
-$define %func hda_bus_scan_codecs as function with args hda_bus_t *
-$define %func hda_bus_codec_attach as function with args hda_bus_t *, u8
-$define %func hda_bus_wait_us as procedure with args u64
+
 */
 
 /* !SPACE!
 
-$space %internal hda_bus_wait_us, hda_bus_corb_start, hda_bus_rirb_start
-$space %internal verb_is_silent
+$space %internal hda_now_us, hda_bus_wait_us, hda_bus_set_crst
+$space %internal hda_bus_reset_pointer, hda_bus_ring_size
+$space %export hda_bus_control8
+$space %export hda_bus_reg_read8, hda_bus_reg_write8
+$space %export hda_bus_reg_read16, hda_bus_reg_write16
 $space %export hda_bus_reg_read32, hda_bus_reg_write32
-$space %export hda_bus_init, hda_bus_reset, hda_bus_command
-$space %export hda_bus_scan_codecs, hda_bus_codec_attach
+$space %export hda_bus_init, hda_bus_start, hda_bus_stop, hda_bus_command
 
 */
 
 #include <kernel/audio/hdaudio/hdabus.h>
+#include <kernel/drivers/timer.h>
+#include <kernel/time.h>
+#include <mlibc/stdio.h>
 
+#define	HDA_CONTROL_TIMEOUT_US	10000U
+#define	HDA_RESET_HOLD_US	100U
+#define	HDA_CODEC_SETTLE_US	1000U
+#define	HDA_POLL_LIMIT		1000000U
 
 u32
 hda_bus_reg_read32(hda_bus_t *bus, u32 off)
@@ -106,321 +120,292 @@ hda_bus_reg_write8(hda_bus_t *bus, u32 off, u8 val)
 	}
 }
 
-static void
-hda_bus_wait_us(u64 us)
+static u64
+hda_now_us(void)
 {
-	volatile u64	i;
+	struct timeval tv;
 
-	for (i = 0; i < us; i++) {
-		__asm__ volatile("pause");
-	}
+	microuptime(&tv);
+	return (tv.tv_sec * USEC_PER_SEC + (u64)tv.tv_usec);
 }
 
 static int
-hda_bus_corb_start(hda_bus_t *bus)
+hda_bus_wait_us(u32 us)
 {
-	u32	i;
+	u64 start, interval;
+	u32 i, hz;
 
-	hda_bus_reg_write8(bus, HDAC_CORBCTL, 0);
-	hda_bus_reg_write32(bus, HDAC_CORBLBASE, (u32)bus->corb_phys);
-	hda_bus_reg_write32(bus, HDAC_CORBUBASE,
-	    (u32)(bus->corb_phys >> 32));
-	hda_bus_reg_write8(bus, HDAC_CORBSIZE, bus->corb_size_code);
-	hda_bus_reg_write16(bus, HDAC_CORBWP, 0);
-	hda_bus_reg_write16(bus, HDAC_CORBRP, 0);
-	bus->corb_wp = 0;
-	bus->corb_rp = 0;
-	bus->corb_last_wp = 0;
-	hda_bus_reg_write8(bus, HDAC_CORBSTS,
-	    HDAC_CORBSTS_CMEI);
-	hda_bus_reg_write8(bus, HDAC_CORBCTL, HDAC_CORBCTL_RUN);
-	for (i = 0; i < 1000; i++) {
-		if ((hda_bus_reg_read8(bus, HDAC_CORBCTL) &
-		    HDAC_CORBCTL_RUN) != 0) {
-			return (0);
-		}
-		hda_bus_wait_us(10);
+	/* Allow a full count of uncertainty on a tick-only clock. */
+	interval = us + 1;
+	hz = timer_get_frequency();
+	if (time_uptime_is_tick() && hz != 0) {
+		interval += USEC_PER_SEC / hz;
 	}
-	return (-1);
-}
-
-int
-hda_bus_rirb_start(hda_bus_t *bus)
-{
-	u32	i;
-
-	hda_bus_reg_write8(bus, HDAC_RIRBCTL, 0);
-	hda_bus_reg_write32(bus, HDAC_RIRBLBASE, (u32)bus->rirb_phys);
-	hda_bus_reg_write32(bus, HDAC_RIRBUBASE,
-	    (u32)(bus->rirb_phys >> 32));
-	hda_bus_reg_write8(bus, HDAC_RIRBSIZE, bus->rirb_size_code);
-	hda_bus_reg_write16(bus, HDAC_RIRBWP, 0);
-	bus->rirb_rp = 0;
-	bus->rirb_last_wp = 0;
-	hda_bus_reg_write16(bus, HDAC_RINTCNT, 0xFF);
-	hda_bus_reg_write8(bus, HDAC_RIRBSTS, HDAC_RIRBSTS_MASK);
-	hda_bus_reg_write8(bus, HDAC_RIRBCTL,
-	    HDAC_RIRBCTL_RIRBDMAEN);
-	for (i = 0; i < 1000; i++) {
-		if ((hda_bus_reg_read8(bus, HDAC_RIRBCTL) &
-		    HDAC_RIRBCTL_RIRBDMAEN) != 0) {
+	start = hda_now_us();
+	for (i = 0; i < HDA_POLL_LIMIT; i++) {
+		if (hda_now_us() - start >= interval) {
 			return (0);
 		}
-		hda_bus_wait_us(10);
+		__asm__ volatile("pause" ::: "memory");
 	}
 	return (-1);
 }
 
 static int
-hda_bus_rirb_init(hda_bus_t *bus)
+hda_bus_set_crst(hda_bus_t *bus, u32 crst)
 {
-	if (bus->rirb != NULL) {
-		memset((void *)bus->rirb, 0,
-		    (size_t)bus->rirb_entries * 8);
+	u64 start;
+	u32 i, ctl;
+
+	start = hda_now_us();
+	hda_bus_reg_write32(bus, HDAC_GCTL, crst);
+	for (i = 0; i < HDA_POLL_LIMIT; i++) {
+		ctl = hda_bus_reg_read32(bus, HDAC_GCTL);
+		if (ctl == 0xFFFFFFFFU) {
+			break;
+		}
+		if ((ctl & HDAC_GCTL_CRST) == crst) {
+			return (0);
+		}
+		if (hda_now_us() - start >= HDA_CONTROL_TIMEOUT_US) {
+			break;
+		}
+		__asm__ volatile("pause" ::: "memory");
 	}
-	return (hda_bus_rirb_start(bus));
+	return (-1);
 }
 
 int
-hda_bus_init(hda_bus_t *bus, void *mmio, u32 bar_size)
+hda_bus_control8(hda_bus_t *bus, u32 reg, u8 ctl, u8 mask)
 {
-	void		*corb;
-	volatile u32	*rirb;
-	u64		corb_phys;
-	u64		rirb_phys;
-	u32		gcap;
+	u64 start;
+	u32 i;
+	u8 current;
 
-	if (bus == NULL || mmio == NULL) {
-		return (-1);
+	start = hda_now_us();
+	hda_bus_reg_write8(bus, reg, ctl);
+	for (i = 0; i < HDA_POLL_LIMIT; i++) {
+		current = hda_bus_reg_read8(bus, reg);
+		if (current == 0xFF) {
+			break;
+		}
+		if ((current & mask) == (ctl & mask)) {
+			return (0);
+		}
+		if (hda_now_us() - start >= HDA_CONTROL_TIMEOUT_US) {
+			break;
+		}
+		__asm__ volatile("pause" ::: "memory");
 	}
-
-	corb = bus->corb;
-	rirb = bus->rirb;
-	corb_phys = bus->corb_phys;
-	rirb_phys = bus->rirb_phys;
-	memset(bus, 0, sizeof(*bus));
-	bus->corb = corb;
-	bus->rirb = rirb;
-	bus->corb_phys = corb_phys;
-	bus->rirb_phys = rirb_phys;
-	bus->regs = (volatile u8 *)mmio;
-	(void)bar_size;
-
-	if (hda_bus_reset(bus) != 0) {
-		return (-1);
-	}
-	gcap = hda_bus_reg_read32(bus, HDAC_GCAP);
-	bus->gcap = gcap;
-	drivers_log("[HDA] GCAP=0x%08x\n", gcap);
-	bus->corb_size_code = HDAC_CORBSIZE_ENTRIES_256;
-	bus->corb_entries = 256;
-	bus->rirb_size_code = HDAC_RIRBSIZE_ENTRIES_256;
-	bus->rirb_entries = 256;
-	if (hda_bus_corb_start(bus) != 0) {
-		return (-1);
-	}
-	if (hda_bus_rirb_init(bus) != 0) {
-		return (-1);
-	}
-
-	hda_bus_reg_write32(bus, HDAC_WAKEEN, 0xFFFFFFFFU);
-	hda_bus_reg_write32(bus, HDAC_INTCTL,
-	    HDAC_INTCTL_GIE | HDAC_INTCTL_CIE | 0x3FFFFFFFU);
-
-	drivers_log("[HDA] init: corblbase=0x%08x(phys 0x%llx) "
-	    "corbsize=0x%02x corbctl=0x%02x corbwp=0x%04x | "
-	    "rirblbase=0x%08x(phys 0x%llx) rirbsize=0x%02x "
-	    "rirbctl=0x%02x rirbwp=0x%04x\n",
-	    hda_bus_reg_read32(bus, HDAC_CORBLBASE),
-	    (unsigned long long)bus->corb_phys,
-	    hda_bus_reg_read8(bus, HDAC_CORBSIZE),
-	    hda_bus_reg_read8(bus, HDAC_CORBCTL),
-	    hda_bus_reg_read16(bus, HDAC_CORBWP),
-	    hda_bus_reg_read32(bus, HDAC_RIRBLBASE),
-	    (unsigned long long)bus->rirb_phys,
-	    hda_bus_reg_read8(bus, HDAC_RIRBSIZE),
-	    hda_bus_reg_read8(bus, HDAC_RIRBCTL),
-	    hda_bus_reg_read16(bus, HDAC_RIRBWP));
-	return (0);
+	drivers_log("[HDA] control 0x%x: wrote 0x%02x, read 0x%02x\n",
+	    reg, ctl, current);
+	return (-1);
 }
 
 int
-hda_bus_reset(hda_bus_t *bus)
+hda_bus_stop(hda_bus_t *bus)
 {
-	u32	i, ctl;
+	int corb, rirb;
 
-	if (bus == NULL) {
-		return (-1);
-	}
-	ctl = hda_bus_reg_read32(bus, HDAC_GCTL);
-	ctl &= ~HDAC_GCTL_CRST;
-	hda_bus_reg_write32(bus, HDAC_GCTL, ctl);
-	for (i = 0; i < 100; i++) {
-		if ((hda_bus_reg_read32(bus, HDAC_GCTL) &
-		    HDAC_GCTL_CRST) == 0) {
-			break;
-		}
-		hda_bus_wait_us(10);
-	}
-	hda_bus_wait_us(100);
-	ctl = hda_bus_reg_read32(bus, HDAC_GCTL);
-	ctl |= HDAC_GCTL_CRST;
-	hda_bus_reg_write32(bus, HDAC_GCTL, ctl);
-	for (i = 0; i < 1000; i++) {
-		if ((hda_bus_reg_read32(bus, HDAC_GCTL) &
-		    HDAC_GCTL_CRST) != 0) {
-			break;
-		}
-		hda_bus_wait_us(10);
-	}
-	return ((hda_bus_reg_read32(bus, HDAC_GCTL) &
-	    HDAC_GCTL_CRST) != 0 ? 0 : (-1));
+	hda_bus_reg_write32(bus, HDAC_INTCTL, 0);
+	hda_bus_reg_write16(bus, HDAC_WAKEEN, 0);
+	corb = hda_bus_control8(bus, HDAC_CORBCTL, 0, HDAC_CORBCTL_RUN);
+	rirb = hda_bus_control8(bus, HDAC_RIRBCTL, 0, HDAC_RIRBCTL_RIRBDMAEN);
+	return (corb == 0 && rirb == 0 ? 0 : -1);
 }
 
-static int
-verb_is_silent(u32 verb)
+static u32
+hda_bus_ring_size(hda_bus_t *bus, u32 reg)
 {
-	u32	cmd;
+	static const u32 sizes[] = { 2, 16, 256 };
+	u8 value, caps, code;
 
-	cmd = (verb >> 8) & 0xFFF;
-	switch (cmd) {
-	case HDAC_VERB_SET_CONNSEL:
-	case HDAC_VERB_SET_STREAM:
-	case HDAC_VERB_SET_AMP_GAIN_MUTE:
-	case HDAC_VERB_SET_PIN_WIDGET_CTRL:
-	case HDAC_VERB_SET_EAPD_BTLENABLE:
-	case HDAC_VERB_SET_POWER:
-	case HDAC_VERB_SET_PROC_STATE:
-	case HDAC_VERB_SET_CONFIG_DEFAULT:
-		return (1);
-	default:
+	/* Both size registers encode the same three supported depths. */
+	value = hda_bus_reg_read8(bus, reg);
+	if (value == 0xFF) {
 		return (0);
 	}
+	caps = (value >> HDAC_CORBSIZE_CAP_SHIFT) & 7;
+	code = value & 3;
+	if (caps != 0) {
+		code = (caps & 4) ? HDAC_CORBSIZE_ENTRIES_256 :
+		    (caps & 2) ? HDAC_CORBSIZE_ENTRIES_16 :
+		    HDAC_CORBSIZE_ENTRIES_2;
+		hda_bus_reg_write8(bus, reg, code);
+	}
+	if (code >= 3 || (hda_bus_reg_read8(bus, reg) & 3) != code) {
+		return (0);
+	}
+	return (sizes[code]);
+}
+
+int
+hda_bus_init(hda_bus_t *bus, void *mmio, u64 bar_size)
+{
+	u32 streams, ctl;
+	u16 status;
+
+	if (bus == NULL || mmio == NULL || bar_size < HDAC_SD_BASE) {
+		return (-1);
+	}
+	memset(bus, 0, sizeof(*bus));
+	bus->regs = mmio;
+	bus->gcap = hda_bus_reg_read16(bus, HDAC_GCAP);
+	streams = HDAC_GCAP_ISS(bus->gcap) + HDAC_GCAP_OSS(bus->gcap);
+	if (bus->gcap == 0xFFFF || streams == 0 ||
+	    bar_size < HDAC_SD_BASE + streams * HDAC_SD_STRIDE ||
+	    hda_bus_reg_read8(bus, HDAC_VMAJ) != HDAC_MAJORVER) {
+		drivers_log("[HDA] invalid capabilities (GCAP=0x%04x)\n",
+		    bus->gcap);
+		return (-1);
+	}
+	ctl = hda_bus_reg_read32(bus, HDAC_GCTL);
+	if (ctl == 0xFFFFFFFFU) {
+		return (-1);
+	}
+	if ((ctl & HDAC_GCTL_CRST) != 0) {
+		if (hda_bus_stop(bus) != 0) {
+			return (-1);
+		}
+		hda_bus_reg_write16(bus, HDAC_STATESTS, 0x7FFF);
+	}
+
+	/* Hold reset for at least 100 us. Allow 25 link frames for codecs
+	 * to signal presence after the controller acknowledges link up. */
+	if (hda_bus_set_crst(bus, 0) != 0 ||
+	    hda_bus_wait_us(HDA_RESET_HOLD_US) != 0 ||
+	    hda_bus_set_crst(bus, HDAC_GCTL_CRST) != 0 ||
+	    hda_bus_wait_us(HDA_CODEC_SETTLE_US) != 0) {
+		drivers_log("[HDA] controller reset failed\n");
+		return (-1);
+	}
+	hda_bus_reg_write32(bus, HDAC_INTCTL, 0);
+	hda_bus_reg_write16(bus, HDAC_WAKEEN, 0);
+	status = hda_bus_reg_read16(bus, HDAC_STATESTS);
+	if (status == 0xFFFF || (status & 0x7FFF) == 0) {
+		drivers_log("[HDA] no codecs (STATESTS=0x%04x)\n", status);
+		return (-1);
+	}
+	bus->codec_mask = status & 0x7FFF;
+	hda_bus_reg_write16(bus, HDAC_STATESTS, bus->codec_mask);
+	bus->corb_entries = hda_bus_ring_size(bus, HDAC_CORBSIZE);
+	bus->rirb_entries = hda_bus_ring_size(bus, HDAC_RIRBSIZE);
+	drivers_log("[HDA] GCAP=0x%04x codecs=0x%04x CORB=%u RIRB=%u\n",
+	    bus->gcap, bus->codec_mask, bus->corb_entries, bus->rirb_entries);
+	return (bus->corb_entries && bus->rirb_entries ? 0 : -1);
+}
+
+static int
+hda_bus_reset_pointer(hda_bus_t *bus, u32 reg, u16 reset)
+{
+	u64 start;
+	u32 i;
+	u16 value;
+
+	start = hda_now_us();
+	hda_bus_reg_write16(bus, reg, reset);
+	for (i = 0; i < HDA_POLL_LIMIT; i++) {
+		value = hda_bus_reg_read16(bus, reg);
+		if (value == 0) {
+			return (0);
+		}
+		if (value == 0xFFFF ||
+		    hda_now_us() - start >= HDA_CONTROL_TIMEOUT_US) {
+			break;
+		}
+		/* RIRBWP self-clears. CORBRP may require an explicit ack. */
+		if (reg == HDAC_CORBRP && (value & HDAC_CORBRP_RST) != 0) {
+			hda_bus_reg_write16(bus, reg, 0);
+		}
+		__asm__ volatile("pause" ::: "memory");
+	}
+	drivers_log("[HDA] ring pointer 0x%x stuck at 0x%04x\n", reg, value);
+	return (-1);
+}
+
+int
+hda_bus_start(hda_bus_t *bus)
+{
+	if (bus == NULL || bus->corb == NULL || bus->rirb == NULL ||
+	    bus->corb_entries == 0 || bus->rirb_entries == 0) {
+		return (-1);
+	}
+	bus->corb_wp = 0;
+	bus->rirb_rp = 0;
+	hda_bus_reg_write32(bus, HDAC_CORBLBASE, (u32)bus->corb_phys);
+	hda_bus_reg_write32(bus, HDAC_CORBUBASE, (u32)(bus->corb_phys >> 32));
+	hda_bus_reg_write32(bus, HDAC_RIRBLBASE, (u32)bus->rirb_phys);
+	hda_bus_reg_write32(bus, HDAC_RIRBUBASE, (u32)(bus->rirb_phys >> 32));
+	hda_bus_reg_write16(bus, HDAC_CORBWP, 0);
+	if (hda_bus_reset_pointer(bus, HDAC_CORBRP, HDAC_CORBRP_RST) != 0 ||
+	    hda_bus_reset_pointer(bus, HDAC_RIRBWP, HDAC_RIRBWP_RST) != 0) {
+		return (-1);
+	}
+	hda_bus_reg_write8(bus, HDAC_CORBSTS, HDAC_CORBSTS_CMEI);
+	hda_bus_reg_write8(bus, HDAC_RIRBSTS, HDAC_RIRBSTS_MASK);
+	hda_bus_reg_write16(bus, HDAC_RINTCNT, 0xFF);
+	/* Verbs are polled. Arm the response ring before accepting work. */
+	if (hda_bus_control8(bus, HDAC_RIRBCTL, HDAC_RIRBCTL_RIRBDMAEN,
+	    HDAC_RIRBCTL_RIRBDMAEN) != 0) {
+		return (-1);
+	}
+	return (hda_bus_control8(bus, HDAC_CORBCTL, HDAC_CORBCTL_RUN,
+	    HDAC_CORBCTL_RUN));
 }
 
 int
 hda_bus_command(hda_bus_t *bus, u32 verb, u32 *response)
 {
-	u32	wp;
-	u32	rirb_rp;
-	u32	last_wp;
-	u32	i;
-	u64	response_qw;
+	u64 start, entry;
+	u32 addr, wp, i, extra;
+	u16 rp;
 
-	if (bus == NULL || bus->corb == NULL || bus->rirb == NULL) {
+	addr = verb >> HDA_CODEC_ADDR_SHIFT;
+	if (bus == NULL || bus->corb == NULL || bus->rirb == NULL ||
+	    (bus->codec_mask & (1U << addr)) == 0) {
 		return (-1);
 	}
-	wp = hda_bus_reg_read16(bus, HDAC_CORBWP) & 0xFF;
-	((volatile u32 *)bus->corb)[(wp + 1) & 0xFF] = verb;
-	__sync_synchronize();
-	hda_bus_reg_write16(bus, HDAC_CORBWP, (u16)((wp + 1) & 0xFF));
-	bus->corb_wp = (wp + 1) & 0xFF;
-	bus->corb_last_wp = bus->corb_wp;
-	last_wp = bus->rirb_last_wp;
-	rirb_rp = bus->rirb_rp;
-	for (i = 0; i < 100000; i++) {
-		u32	now;
+	wp = (bus->corb_wp + 1) & (bus->corb_entries - 1);
+	rp = hda_bus_reg_read16(bus, HDAC_CORBRP);
+	if (rp >= bus->corb_entries || rp == wp) {
+		goto failed;
+	}
+	bus->corb[wp] = verb;
+	__atomic_thread_fence(__ATOMIC_RELEASE);
+	bus->corb_wp = wp;
+	hda_bus_reg_write16(bus, HDAC_CORBWP, (u16)wp);
 
-		now = hda_bus_reg_read16(bus, HDAC_RIRBWP) & 0xFF;
-		if (now != last_wp) {
+	start = hda_now_us();
+	for (i = 0; i < HDA_POLL_LIMIT; i++) {
+		wp = hda_bus_reg_read16(bus, HDAC_RIRBWP);
+		if (wp >= bus->rirb_entries) {
 			break;
 		}
-		hda_bus_wait_us(1);
-	}
-	if (hda_bus_reg_read16(bus, HDAC_RIRBWP) == last_wp) {
-		if (verb_is_silent(verb)) {
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		while (bus->rirb_rp != wp) {
+			bus->rirb_rp = (bus->rirb_rp + 1) &
+			    (bus->rirb_entries - 1);
+			entry = bus->rirb[bus->rirb_rp];
+			extra = (u32)(entry >> 32);
+			if ((extra & HDAC_RIRB_RESPONSE_EX_UNSOL) != 0 ||
+			    (extra & HDAC_RIRB_RESPONSE_EX_ADDR) != addr) {
+				continue;
+			}
+			if (response != NULL) {
+				*response = (u32)entry;
+			}
 			return (0);
 		}
-		drivers_log("[HDA] command verb=0x%08x RIRB timeout "
-		    "(wp=0x%04x unchanged)\n", verb,
-		    hda_bus_reg_read16(bus, HDAC_RIRBWP));
-		bus->rirb_last_wp = hda_bus_reg_read16(bus,
-		    HDAC_RIRBWP) & 0xFF;
-		return (-1);
-	}
-
-	wp = hda_bus_reg_read16(bus, HDAC_RIRBWP) & 0xFF;
-	rirb_rp = wp & (bus->rirb_entries - 1);
-	response_qw = ((volatile u64 *)bus->rirb)[rirb_rp];
-	bus->rirb_rp = (rirb_rp + 1) & (bus->rirb_entries - 1);
-	bus->rirb_last_wp = wp;
-	if (response != NULL) {
-		*response = (u32)response_qw;
-	}
-	drivers_log("[HDA] command verb=0x%08x(codec=%u node=%u cmd=0x%03x "
-	    "pay=0x%03x) -> resp=0x%08x rp=%u wp=%u\n", verb,
-	    (verb >> HDA_CODEC_ADDR_SHIFT) & 0xF,
-	    (verb >> 20) & 0xFF, (verb >> 8) & 0xFFF, verb & 0xFF,
-	    (u32)response_qw, rirb_rp, wp);
-	return (0);
-}
-
-u16
-hda_bus_scan_codecs(hda_bus_t *bus)
-{
-	u16	mask;
-	u8	addr;
-	u32	resp;
-	u32	verb;
-
-	if (bus == NULL) {
-		return (0);
-	}
-	mask = hda_bus_reg_read16(bus, HDAC_STATESTS);
-	for (addr = 0; addr < HDA_BUS_MAX_CODECS; addr++) {
-		resp = 0xFFFFFFFFU;
-		verb = ((u32)addr << HDA_CODEC_ADDR_SHIFT) |
-		    (0u << 20) | (HDAC_VERB_GET_PARAMETER << 8) |
-		    HDAC_PARAM_VENDOR_ID;
-		(void)hda_bus_command(bus, verb, &resp);
-		drivers_log("[HDA] probe addr=%u vaddr=0x%08x\n", addr, resp);
-		if (resp != 0 && resp != 0xFFFFFFFFU) {
-			mask |= (1u << addr);
+		if (hda_now_us() - start >= HDA_CMD_TIMEOUT_US) {
+			break;
 		}
+		__asm__ volatile("pause" ::: "memory");
 	}
-	bus->codec_mask = mask;
-	drivers_log("[HDA] STATESTS=0x%04x codec mask=0x%04x\n",
-	    hda_bus_reg_read16(bus, HDAC_STATESTS), mask);
-	for (addr = 0; addr < HDA_BUS_MAX_CODECS; addr++) {
-		if ((mask & (1u << addr)) != 0) {
-			hda_bus_codec_attach(bus, addr);
-		}
-	}
-	return (mask);
-}
 
-int
-hda_bus_codec_attach(hda_bus_t *bus, u8 addr)
-{
-	hda_codec_t	*codec;
-	u32		resp, verb;
-
-	if (bus == NULL || addr >= HDA_BUS_MAX_CODECS) {
-		return (-1);
-	}
-	codec = &bus->codecs[addr];
-	codec->addr = addr;
-	codec->present = 1;
-
-	verb = ((u32)addr << HDA_CODEC_ADDR_SHIFT) |
-	    (0 << 20) | (HDAC_VERB_GET_PARAMETER << 8) |
-	    HDAC_PARAM_VENDOR_ID;
-	resp = 0;
-	if (hda_bus_command(bus, verb, &resp) == 0) {
-		codec->vendor_id = resp;
-	}
-	verb = ((u32)addr << HDA_CODEC_ADDR_SHIFT) |
-	    (0 << 20) | (HDAC_VERB_GET_PARAMETER << 8) |
-	    HDAC_PARAM_REV_ID;
-	if (hda_bus_command(bus, verb, &resp) == 0) {
-		codec->revision_id = resp;
-	}
-	verb = ((u32)addr << HDA_CODEC_ADDR_SHIFT) |
-	    (0 << 20) | (HDAC_VERB_GET_PARAMETER << 8) |
-	    HDAC_PARAM_NODE_COUNT;
-	if (hda_bus_command(bus, verb, &resp) == 0) {
-		codec->node_count = (resp >> 16) & 0xFF;
-		codec->group_count = (resp >> 8) & 0xFF;
-	}
-	return (0);
+failed:
+	/* A late reply has no verb ID. Do not reuse this codec address. */
+	bus->codec_mask &= ~(1U << addr);
+	drivers_log("[HDA] no valid reply to 0x%08x (CORBRP=%u RIRBWP=%u)\n",
+	    verb, rp, hda_bus_reg_read16(bus, HDAC_RIRBWP));
+	return (-1);
 }

@@ -27,6 +27,7 @@
 /* !DEFINES!
 
 $define %type hda_softc_t as per-controller device state (soft context)
+$define %type hda_port_t as a codec and its port on a shared controller
 $define %type hda_stream_t as one hardware DMA stream the controller owns
 $define %type device_t as pointer to newbus device
 $define %type pc_miniport_t as hardware ops the port-class drives
@@ -35,41 +36,70 @@ $define %type ks_state_t as run state of a streaming pin
 $define %type ks_position_t as play/capture cursor position pair
 $define %type dma_seg_t as one scatter/gather segment
 
-$define %func hda_attach as function with args device_t
-$define %func hda_detach as function with args device_t
+$define %func hda_pci_probe as function with args
+	pci_device_t *, const pci_match_t *
+$define %func hda_map_bar as function with args hda_softc_t *
+$define %func hda_attach_codec as function with args hda_softc_t *, u8
+$define %func hda_setup_intr as procedure with args hda_softc_t *
 $define %func hda_intr as function with args void *
+$define %func hda_poll as procedure with args void *
+$define %func hda_reg_read8 as function with args hda_softc_t *, u32
+$define %func hda_reg_read16 as function with args hda_softc_t *, u32
 $define %func hda_reg_read32 as function with args hda_softc_t *, u32
+$define %func hda_reg_write8 as procedure with args hda_softc_t *, u32, u8
+$define %func hda_reg_write16 as procedure with args hda_softc_t *, u32, u16
+$define %func hda_reg_write32 as procedure with args hda_softc_t *, u32, u32
+$define %func hda_stream_controller as function with args
+	const pc_miniport_t *, const hda_stream_t *
 $define %func hda_miniport as function with args void
-$define %func hda_miniport_probe_format as function with args const pc_miniport_t *, const ks_format_t *
-$define %func hda_miniport_create_stream as function with args const pc_miniport_t *, const ks_format_t *, u32, pc_stream_t **
-$define %func hda_miniport_destroy_stream as function with args const pc_miniport_t *, pc_stream_t *
-$define %func hda_miniport_set_state as function with args const pc_miniport_t *, pc_stream_t *, ks_state_t
-$define %func hda_miniport_position as function with args const pc_miniport_t *, pc_stream_t *, ks_position_t *
-$define %func hda_miniport_set_volume as function with args const pc_miniport_t *, pc_stream_t *, uint
-$define %func hda_miniport_get_volume as function with args const pc_miniport_t *, pc_stream_t *
-$define %func hda_amp_step_for_volume as function with args const hda_stream_t *, uint
+$define %func hda_miniport_probe_format as function with args
+	const pc_miniport_t *, const ks_format_t *
+$define %func hda_miniport_create_stream as function with args
+	const pc_miniport_t *, const ks_format_t *, u32, mp_stream_t **
+$define %func hda_miniport_destroy_stream as function with args
+	const pc_miniport_t *, mp_stream_t *
+$define %func hda_miniport_set_state as function with args
+	const pc_miniport_t *, mp_stream_t *, ks_state_t
+$define %func hda_miniport_position as function with args
+	const pc_miniport_t *, mp_stream_t *, ks_position_t *
+$define %func hda_miniport_get_buffer as function with args
+	const pc_miniport_t *, mp_stream_t *, u8 **, u64 *
+$define %func hda_miniport_map_buffer as function with args
+	const pc_miniport_t *, mp_stream_t *, dma_seg_t *, u32, u32 *
+$define %func hda_miniport_set_volume as function with args
+	const pc_miniport_t *, mp_stream_t *, u32
+$define %func hda_miniport_get_volume as function with args
+	const pc_miniport_t *, mp_stream_t *
+$define %func hda_amp_step_for_volume as function with args
+	const hda_stream_t *, u32
 $define %func hda_stream_setup as function with args hda_softc_t *, hda_stream_t *
-$define %func hda_stream_teardown as procedure with args hda_softc_t *, hda_stream_t *
-$define %func hda_reset_stream as procedure with args hda_softc_t *, hda_stream_t *
-$define %func hda_run_stream as procedure with args hda_softc_t *, hda_stream_t *, int
-$define %func hda_codec_route_render as procedure with args hda_softc_t *, u32, const ks_format_t *
+$define %func hda_stream_free as procedure with args hda_stream_t *
+$define %func hda_reset_stream as function with args hda_softc_t *, u32
+$define %func hda_run_stream as function with args
+	hda_softc_t *, hda_stream_t *, int
+$define %func hda_codec_route_render as procedure with args
+	hda_stream_t *, u32, const ks_format_t *
 $define %func hda_codec_format_from_ks as function with args const ks_format_t *
 $define %func hda_lookup_quirks as function with args u32
-$define %func hda_stream_tag as function with args hda_softc_t *, const hda_stream_t *
+$define %func hda_stream_tag as function with args
+	hda_softc_t *, const hda_stream_t *
 */
 
 /* !SPACE!
 
-$space %internal hda_stream_setup, hda_stream_teardown
+$space %internal hda_stream_setup, hda_stream_free
 $space %internal hda_reset_stream, hda_run_stream, hda_map_bar
-$space %internal hda_poll
+$space %internal hda_stream_controller, hda_pci_probe, hda_attach_codec
+$space %internal hda_setup_intr, hda_intr, hda_poll
 $space %internal hda_miniport_probe_format, hda_miniport_create_stream
 $space %internal hda_miniport_destroy_stream, hda_miniport_set_state
 $space %internal hda_miniport_position, hda_codec_route_render
+$space %internal hda_miniport_get_buffer, hda_miniport_map_buffer
 $space %internal hda_miniport_set_volume, hda_miniport_get_volume
 $space %internal hda_amp_step_for_volume
 $space %internal hda_codec_format_from_ks, hda_lookup_quirks, hda_stream_tag
-$space %export hda_attach, hda_detach, hda_miniport
+$space %export hda_miniport
+$space %export hda_reg_read8, hda_reg_write8, hda_reg_read16, hda_reg_write16
 $space %export hda_reg_read32, hda_reg_write32
 
 */
@@ -79,7 +109,8 @@ $space %export hda_reg_read32, hda_reg_write32
 #include <kernel/audio/portcls/pcport.h>
 #include <kernel/audio/api/api_audio.h>
 #include <kernel/audio/sysaudio/sysaudio.h>
-#include <kernel/drivers/timer.h>
+#include <kernel/panic.h>
+#include <mm/vm/pmap.h>
 #include <mlibc/stdio.h>
 
 u32
@@ -135,14 +166,6 @@ hda_reg_write8(hda_softc_t *sc, u32 off, u8 val)
 
 static u32	hda_codec_format_from_ks(const ks_format_t *fmt);
 
-static u32
-hda_format_to_sdfmt(const ks_format_t *fmt)
-{
-	return (hda_codec_format_from_ks(fmt));
-}
-
-
-
 static const hda_quirk_t hda_quirk_table[] = {
 	{ 0x1af4, 0x0022, HDA_QUIRK_NONE },		/* QEMU intel-hda */
 	{ 0x8384, 0xffff, HDA_QUIRK_STREAM_TAG_SDO },	/* VB SigmaTel */
@@ -171,209 +194,116 @@ hda_lookup_quirks(u32 codec_vendor)
 static u32
 hda_stream_tag(hda_softc_t *sc, const hda_stream_t *stream)
 {
-	if ((sc->quirks & HDA_QUIRK_STREAM_TAG_SDO) != 0 &&
-	    stream->direction == 0) {
-		return ((u32)stream->desc - HDA_OUT_DESC_LO);
-	}
-	return ((u32)stream->desc + 1);
-}
+	u32 tag;
 
-
-static void
-hda_delay_us(u32 us)
-{
-	volatile u32	i;
-
-	for (i = 0; i < us * 100; i++) {
-		__asm__ volatile("pause");
-	}
-}
-
-static void
-hda_dump_desc(hda_softc_t *sc, u32 base, const char *tag)
-{
-	drivers_log("[HDA] desc[%s] base=0x%02x ctl=0x%08x sts=0x%02x "
-	    "lpib=%u cbl=%u lvi=%u fifow=0x%02x fifos=0x%02x fmt=0x%04x "
-	    "bdpl=0x%08x bdpu=0x%08x\n", tag, base,
-	    hda_reg_read32(sc, base + 0x00),
-	    hda_reg_read8(sc, base + 0x03),
-	    hda_reg_read32(sc, base + 0x04),
-	    hda_reg_read32(sc, base + 0x08),
-	    hda_reg_read16(sc, base + 0x0C),
-	    hda_reg_read8(sc, base + 0x0E),
-	    hda_reg_read8(sc, base + 0x10),
-	    hda_reg_read16(sc, base + 0x12),
-	    hda_reg_read32(sc, base + 0x18),
-	    hda_reg_read32(sc, base + 0x1C));
-}
-
-static void
-hda_reset_stream(hda_softc_t *sc, hda_stream_t *stream)
-{
-	u64	spin;
-	u32	base;
-	u32	ctl;
-
-	base = HDAC_SD_BASE + stream->desc * HDAC_SD_STRIDE;
-	hda_dump_desc(sc, base, "before-reset");
-	hda_reg_write32(sc, base + HDAC_SD_CTL, HDAC_SDCTL_SRST);
-	hda_delay_us(HDA_RESET_POLL_US);
-	hda_reg_write32(sc, base + HDAC_SD_CTL, 0);
-	ctl = 0;
-	spin = 0;
-	for (spin = 0; spin < HDA_RESET_POLLS; spin++) {
-		ctl = hda_reg_read32(sc, base + HDAC_SD_CTL);
-		if ((ctl & HDAC_SDCTL_SRST) == 0) {
-			break;
+	tag = stream->desc;
+	if (stream->direction == 0) {
+		tag -= HDAC_GCAP_ISS(sc->bus.gcap);
+		if (stream->owner->quirks & HDA_QUIRK_STREAM_TAG_SDO) {
+			return (tag);
 		}
-		hda_delay_us(HDA_RESET_POLL_US);
 	}
-	drivers_log("[HDA] reset stream %u: srst cleared=%u polls=%llu "
-	    "ctl=0x%08x\n", stream->desc,
-	    (ctl & HDAC_SDCTL_SRST) == 0,
-	    (unsigned long long)spin, ctl);
-	stream->active = 0;
-	hda_dump_desc(sc, base, "after-reset");
+	return (tag + 1);
 }
 
-static void
-hda_run_stream(hda_softc_t *sc, hda_stream_t *stream, int run)
+static hda_softc_t *
+hda_stream_controller(const pc_miniport_t *mp, const hda_stream_t *stream)
 {
-	u32	base;
-	u32	ctl;
+	hda_softc_t *sc;
+	hda_port_t *owner;
 
-	base = HDAC_SD_BASE + stream->desc * HDAC_SD_STRIDE;
-	ctl = hda_reg_read32(sc, base + HDAC_SD_CTL);
-	if (run) {
-		ctl |= HDAC_SDCTL_RUN;
-	} else {
-		ctl &= ~HDAC_SDCTL_RUN;
+	owner = mp->device_ctx;
+	if (owner == NULL || owner->controller == NULL) {
+		return (NULL);
 	}
-	hda_reg_write32(sc, base + HDAC_SD_CTL, ctl);
-	stream->active = run ? 1 : 0;
-	drivers_log("[HDA] run stream %u run=%u ctl=0x%08x sts=0x%02x "
-	    "lpib=%u\n", stream->desc, run,
-	    hda_reg_read32(sc, base + HDAC_SD_CTL),
-	    hda_reg_read8(sc, base + HDAC_SD_STS),
-	    hda_reg_read32(sc, base + HDAC_SD_LPIB));
-	if (run) {
-		drivers_log("[HDA] bdl[0] addr=0x%llx len=%u ioc=%u | "
-		    "bdl[1] addr=0x%llx len=%u ioc=%u\n",
-		    (unsigned long long)stream->bdl[0].address,
-		    stream->bdl[0].length, stream->bdl[0].ioc,
-		    (unsigned long long)stream->bdl[1].address,
-		    stream->bdl[1].length, stream->bdl[1].ioc);
+	sc = owner->controller;
+	if (stream < sc->streams || stream >= sc->streams +
+	    HDA_MAX_STREAM_INSTANCES || stream->owner != owner) {
+		return (NULL);
 	}
+	return (sc);
 }
-
 
 static int
-hda_stream_setup(hda_softc_t *sc, hda_stream_t *stream)
+hda_reset_stream(hda_softc_t *sc, u32 base)
 {
-	u64	phys;
-	u32	base;
-	u32	i;
-	u32	byte_off;
-	u32	ctl;
+	u32 reg;
+	u8 mask;
 
-	if (sc == NULL || stream == NULL) {
+	reg = base + HDAC_SD_CTL;
+	mask = HDAC_SDCTL_RUN | HDAC_SDCTL_SRST;
+	if (hda_bus_control8(&sc->bus, reg, 0, mask) != 0 ||
+	    hda_bus_control8(&sc->bus, reg, HDAC_SDCTL_SRST, mask) != 0 ||
+	    hda_bus_control8(&sc->bus, reg, 0, mask) != 0) {
 		return (-1);
 	}
+	hda_reg_write8(sc, base + HDAC_SD_STS, HDAC_SDSTS_MASK);
+	return (0);
+}
+
+static int
+hda_run_stream(hda_softc_t *sc, hda_stream_t *stream, int run)
+{
+	u32 base;
+	u8 ctl;
+
+	if (sc->failed) {
+		return (run ? PC_FAILURE_NO_RESOURCE : 0);
+	}
 	base = HDAC_SD_BASE + stream->desc * HDAC_SD_STRIDE;
-	hda_reset_stream(sc, stream);
-
-	{
-		u16	want, got;
-
-		want = (u16)hda_format_to_sdfmt(&stream->format);
-		hda_reg_write16(sc, base + HDAC_SD_FMT, want);
-		got = hda_reg_read16(sc, base + HDAC_SD_FMT);
-		{
-			u32	raw32;
-
-			raw32 = hda_reg_read32(sc, base + 0x10);
-			drivers_log("[HDA] fmt raw: dword@0x10=0x%08x "
-			    "fifos8=0x%02x fifow8=0x%02x fmt16=0x%04x "
-			    "want16=0x%04x\n", raw32,
-			    hda_reg_read8(sc, base + 0x10),
-			    hda_reg_read8(sc, base + 0x0E),
-			    hda_reg_read16(sc, base + 0x12), want);
-		}
-		drivers_log("[HDA] fmt probe: container=0x%04x bits=%u "
-		    "ch=%u rate=%u wrote=0x%04x read=0x%04x base=0x%02x\n",
-		    stream->format.container, stream->format.valid_bits,
-		    stream->format.channels, stream->format.rate,
-		    want, got, base);
+	ctl = run ? HDAC_SDCTL_RUN : 0;
+	if (run && sc->intr_cookie != NULL) {
+		ctl |= HDAC_SDCTL_IOCE;
 	}
-	hda_reg_write32(sc, base + HDAC_SD_CBL, stream->total_bytes);
-	hda_reg_write16(sc, base + HDAC_SD_LVI,
-	    stream->nfrags - 1);
-
-	hda_reg_write8(sc, base + HDAC_SD_FIFOW, HDA_FIFO_SIZE);
-	hda_reg_write8(sc, base + HDAC_SD_FIFOS, HDA_FIFO_SIZE);
-	hda_dump_desc(sc, base, "after-fmt-cbl-lvi-fifo");
-
-	phys = stream->buf_mem.phys;
-	byte_off = 0;
-	for (i = 0; i < stream->nfrags; i++) {
-		stream->bdl[i].address = phys + byte_off;
-		stream->bdl[i].length = stream->frag_bytes;
-		stream->bdl[i].ioc = HDAC_BDL_IOC;
-		byte_off += stream->frag_bytes;
-	}
-	__sync_synchronize();
-
-
-	hda_reg_write32(sc, base + HDAC_SD_BDPL,
-	    (u32)stream->bdl_mem.phys);
-	hda_reg_write32(sc, base + HDAC_SD_BDPL_BASE + 4,
-	    (u32)(stream->bdl_mem.phys >> 32));
-	hda_dump_desc(sc, base, "after-bdl");
-
-
-	ctl = 0;
-	if (stream->direction != 0) {
-		ctl |= HDAC_SDCTL_DIR;
-	}
-	ctl |= (hda_stream_tag(sc, stream) << HDAC_SDCTL_STRM_SHIFT) &
-	    HDAC_SDCTL_STRM_MASK;
-	ctl |= HDAC_SDCTL_IOCE;
-	hda_reg_write32(sc, base + HDAC_SD_CTL, ctl);
-	hda_reg_write32(sc, HDAC_DPLBASE, 0);
-	hda_reg_write32(sc, HDAC_DPUBASE, 0);
-
-	drivers_log("[HDA] setup stream %u: cbl=%u lvi=%u frag=%u "
-	    "nfrags=%u bdl=0x%llx buf=0x%llx sdfmt=0x%04x\n",
-	    stream->desc, stream->total_bytes, stream->nfrags - 1,
-	    stream->frag_bytes, stream->nfrags,
-	    (unsigned long long)stream->bdl_mem.phys,
-	    (unsigned long long)stream->buf_mem.phys,
-	    hda_format_to_sdfmt(&stream->format));
-	hda_dump_desc(sc, base, "after-ctl");
-
-	{
-		u32	k;
-		u64	sum;
-
-		sum = 0;
-		for (k = 0; k < 64 && k < stream->total_bytes; k++) {
-			sum += ((const u8 *)stream->buf_mem.virt)[k];
-		}
-		drivers_log("[HDA] buffer check: virt=%p phys=0x%llx "
-		    "bytes=%u sum(first64)=%llu\n", stream->buf_mem.virt,
-		    (unsigned long long)stream->buf_mem.phys,
-		    stream->total_bytes, (unsigned long long)sum);
+	if (hda_bus_control8(&sc->bus, base + HDAC_SD_CTL, ctl,
+	    HDAC_SDCTL_RUN | HDAC_SDCTL_SRST) != 0) {
+		return (PC_FAILURE_NO_RESOURCE);
 	}
 	return (0);
 }
 
-static void
-hda_stream_teardown(hda_softc_t *sc, hda_stream_t *stream)
+static int
+hda_stream_setup(hda_softc_t *sc, hda_stream_t *stream)
 {
-	if (sc == NULL || stream == NULL) {
-		return;
+	u64 phys;
+	u32 base, i, tag;
+	u16 fmt;
+
+	if (sc->failed) {
+		return (-1);
 	}
-	hda_reset_stream(sc, stream);
+	base = HDAC_SD_BASE + stream->desc * HDAC_SD_STRIDE;
+	if (hda_reset_stream(sc, base) != 0) {
+		return (-1);
+	}
+	fmt = (u16)hda_codec_format_from_ks(&stream->format);
+	hda_reg_write16(sc, base + HDAC_SD_FMT, fmt);
+	if (hda_reg_read16(sc, base + HDAC_SD_FMT) != fmt) {
+		return (-1);
+	}
+	hda_reg_write32(sc, base + HDAC_SD_CBL, stream->total_bytes);
+	hda_reg_write16(sc, base + HDAC_SD_LVI, stream->nfrags - 1);
+
+	phys = stream->buf_mem.phys;
+	for (i = 0; i < stream->nfrags; i++) {
+		stream->bdl[i].address = phys;
+		stream->bdl[i].length = stream->frag_bytes;
+		stream->bdl[i].ioc = HDAC_BDL_IOC;
+		phys += stream->frag_bytes;
+	}
+	__atomic_thread_fence(__ATOMIC_RELEASE);
+	phys = stream->bdl_mem.phys;
+	hda_reg_write32(sc, base + HDAC_SD_BDPL_BASE, (u32)phys);
+	hda_reg_write32(sc, base + HDAC_SD_BDPU_BASE, (u32)(phys >> 32));
+	/* Dedicated input and output descriptors have a fixed direction. */
+	tag = hda_stream_tag(sc, stream) << HDAC_SDCTL_STRM_SHIFT;
+	hda_reg_write8(sc, base + HDAC_SD_CTL + 2, (u8)(tag >> 16));
+	return (0);
+}
+
+static void
+hda_stream_free(hda_stream_t *stream)
+{
 	dma_mem_free(&stream->bdl_mem);
 	dma_mem_free(&stream->buf_mem);
 	memset(stream, 0, sizeof(*stream));
@@ -407,14 +337,18 @@ hda_miniport_create_stream(const pc_miniport_t *mp,
 {
 	hda_softc_t	*sc;
 	hda_stream_t	*stream;
-	u32		i;
-	u32		framesz;
+	hda_port_t	*owner;
+	u32		i, first, count, framesz;
 
 	if (mp == NULL || fmt == NULL || handle == NULL) {
 		return (PC_FAILURE_NO_RESOURCE);
 	}
-	sc = (hda_softc_t *)mp->device_ctx;
-	if (sc == NULL) {
+	owner = mp->device_ctx;
+	if (owner == NULL || owner->controller == NULL) {
+		return (PC_FAILURE_NO_RESOURCE);
+	}
+	sc = owner->controller;
+	if (sc->failed) {
 		return (PC_FAILURE_NO_RESOURCE);
 	}
 	if (hda_miniport_probe_format(mp, fmt) != 0) {
@@ -425,29 +359,23 @@ hda_miniport_create_stream(const pc_miniport_t *mp,
 		return (PC_FAILURE_INVALID_FORMAT);
 	}
 
-	if (flags & PC_STREAM_CAPTURE) {
-		stream = NULL;
-		for (i = HDA_IN_DESC_LO; i <= HDA_IN_DESC_HI; i++) {
-			stream = &sc->streams[i];
-			if (stream->buf_mem.virt == NULL) {
-				break;
-			}
-			stream = NULL;
-		}
-	} else {
-		stream = NULL;
-		for (i = HDA_OUT_DESC_LO; i <= HDA_OUT_DESC_HI; i++) {
-			stream = &sc->streams[i];
-			if (stream->buf_mem.virt == NULL) {
-				break;
-			}
-			stream = NULL;
+	first = 0;
+	count = HDAC_GCAP_ISS(sc->bus.gcap);
+	if ((flags & PC_STREAM_CAPTURE) == 0) {
+		first = count;
+		count = HDAC_GCAP_OSS(sc->bus.gcap);
+	}
+	for (i = first; i < first + count; i++) {
+		if (sc->streams[i].buf_mem.virt == NULL) {
+			break;
 		}
 	}
-	if (stream == NULL) {
+	if (i == first + count) {
 		return (PC_FAILURE_NO_RESOURCE);
 	}
+	stream = &sc->streams[i];
 	memset(stream, 0, sizeof(*stream));
+	stream->owner = owner;
 	stream->desc = i;
 	stream->direction = (flags & PC_STREAM_CAPTURE) != 0;
 	stream->format = *fmt;
@@ -469,11 +397,11 @@ hda_miniport_create_stream(const pc_miniport_t *mp,
 	}
 	stream->bdl = (hda_bdl_entry_t *)stream->bdl_mem.virt;
 	if (hda_stream_setup(sc, stream) != 0) {
-		hda_stream_teardown(sc, stream);
+		/* Setup can fail only before publishing this buffer list. */
+		hda_stream_free(stream);
 		return (PC_FAILURE_NO_RESOURCE);
 	}
 	*handle = (mp_stream_t *)stream;
-	sc->stream_count++;
 	return (0);
 }
 
@@ -486,16 +414,23 @@ hda_miniport_destroy_stream(const pc_miniport_t *mp, mp_stream_t *handle)
 	if (mp == NULL || handle == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
-	sc = (hda_softc_t *)mp->device_ctx;
 	stream = (hda_stream_t *)handle;
-	if (sc == NULL || stream < &sc->streams[0] ||
-	    stream >= &sc->streams[HDA_MAX_STREAM_INSTANCES]) {
+	sc = hda_stream_controller(mp, stream);
+	if (sc == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
-	hda_stream_teardown(sc, stream);
-	if (sc->stream_count != 0) {
-		sc->stream_count--;
+	/* A failed STOP can leave this descriptor fetching the BDL. */
+	if (hda_run_stream(sc, stream, 0) != 0) {
+		sc->failed = 1;
+		sc->bus.codec_mask = 0;
+		(void)hda_bus_stop(&sc->bus);
+		if (pci_dma_quiesce(sc->pci) != 0) {
+			panic("HDA: cannot fence DMA after stream stop");
+		}
+		drivers_log("[HDA] %s disabled after stream stop failed\n",
+		    device_get_nameunit(sc->dev));
 	}
+	hda_stream_free(stream);
 	return (0);
 }
 
@@ -535,8 +470,8 @@ hda_codec_format_from_ks(const ks_format_t *fmt)
 
 
 static void
-hda_codec_route_render(hda_softc_t *sc, u32 stream_id, const ks_format_t *fmt,
-    hda_stream_t *stream)
+hda_codec_route_render(hda_stream_t *stream, u32 stream_id,
+    const ks_format_t *fmt)
 {
 	hda_codec_graph_t	*codec;
 	hda_widget_t		*pin;
@@ -547,10 +482,7 @@ hda_codec_route_render(hda_softc_t *sc, u32 stream_id, const ks_format_t *fmt,
 	u32			resp;
 	u32			conv_fmt;
 
-	if (sc == NULL) {
-		return;
-	}
-	codec = sc->codec;
+	codec = stream->owner->codec;
 	if (codec == NULL) {
 		return;
 	}
@@ -602,13 +534,11 @@ hda_codec_route_render(hda_softc_t *sc, u32 stream_id, const ks_format_t *fmt,
 		drivers_log("[HDA] converter format stream %u conv=%u "
 		    "payload=0x%04x\n", stream_id, conv->nid, conv_fmt);
 
-		if (stream != NULL) {
-			stream->amp_nid = conv->nid;
-			stream->amp_num_steps = conv->amp_out.num_steps;
-			stream->amp_step_size = conv->amp_out.step_size;
-			stream->amp_offset = conv->amp_out.offset;
-			stream->amp_mute_cap = conv->amp_out.mute_cap;
-		}
+		stream->amp_nid = conv->nid;
+		stream->amp_num_steps = conv->amp_out.num_steps;
+		stream->amp_step_size = conv->amp_out.step_size;
+		stream->amp_offset = conv->amp_out.offset;
+		stream->amp_mute_cap = conv->amp_out.mute_cap;
 
 		(void)hda_codec_verb(codec->bus, codec->addr,
 		    conv->nid,
@@ -645,10 +575,9 @@ hda_miniport_set_state(const pc_miniport_t *mp, mp_stream_t *handle,
 	if (mp == NULL || handle == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
-	sc = (hda_softc_t *)mp->device_ctx;
 	stream = (hda_stream_t *)handle;
-	if (sc == NULL || stream < &sc->streams[0] ||
-	    stream >= &sc->streams[HDA_MAX_STREAM_INSTANCES]) {
+	sc = hda_stream_controller(mp, stream);
+	if (sc == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
 	if (state == KS_STATE_RUN) {
@@ -656,14 +585,13 @@ hda_miniport_set_state(const pc_miniport_t *mp, mp_stream_t *handle,
 			return (PC_FAILURE_NO_RESOURCE);
 		}
 		if (stream->direction == 0) {
-			hda_codec_route_render(sc,
-			    hda_stream_tag(sc, stream), &stream->format,
-			    stream);
+			hda_codec_route_render(stream,
+			    hda_stream_tag(sc, stream), &stream->format);
 		}
-		hda_run_stream(sc, stream, 1);
+		return (hda_run_stream(sc, stream, 1));
 	} else if (state == KS_STATE_STOP ||
 	    state == KS_STATE_PAUSE) {
-		hda_run_stream(sc, stream, 0);
+		return (hda_run_stream(sc, stream, 0));
 	}
 	return (0);
 }
@@ -680,15 +608,16 @@ hda_miniport_position(const pc_miniport_t *mp, mp_stream_t *handle,
 	if (mp == NULL || handle == NULL || pos == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
-	sc = (hda_softc_t *)mp->device_ctx;
 	stream = (hda_stream_t *)handle;
-	if (sc == NULL || stream < &sc->streams[0] ||
-	    stream >= &sc->streams[HDA_MAX_STREAM_INSTANCES]) {
+	sc = hda_stream_controller(mp, stream);
+	if (sc == NULL || sc->failed) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
 	base = HDAC_SD_BASE + stream->desc * HDAC_SD_STRIDE;
 	lpib = hda_reg_read32(sc, base + HDAC_SD_LPIB);
-	stream->position = lpib;
+	if (lpib == 0xFFFFFFFFU) {
+		return (PC_FAILURE_NO_RESOURCE);
+	}
 
 	pos->play_offset = lpib % stream->total_bytes;
 	pos->write_offset = lpib % stream->total_bytes;
@@ -699,16 +628,13 @@ static int
 hda_miniport_get_buffer(const pc_miniport_t *mp, mp_stream_t *handle,
     u8 **virt, u64 *len)
 {
-	hda_softc_t	*sc;
 	hda_stream_t	*stream;
 
 	if (mp == NULL || handle == NULL || virt == NULL || len == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
-	sc = (hda_softc_t *)mp->device_ctx;
 	stream = (hda_stream_t *)handle;
-	if (sc == NULL || stream < &sc->streams[0] ||
-	    stream >= &sc->streams[HDA_MAX_STREAM_INSTANCES]) {
+	if (hda_stream_controller(mp, stream) == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
 	*virt = (u8 *)stream->buf_mem.virt;
@@ -720,17 +646,14 @@ static int
 hda_miniport_map_buffer(const pc_miniport_t *mp, mp_stream_t *handle,
     dma_seg_t *segs, u32 maxsegs, u32 *nsegs)
 {
-	hda_softc_t	*sc;
 	hda_stream_t	*stream;
 
-	(void)maxsegs;
-	if (mp == NULL || handle == NULL || segs == NULL || nsegs == NULL) {
+	if (mp == NULL || handle == NULL || segs == NULL ||
+	    nsegs == NULL || maxsegs == 0) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
-	sc = (hda_softc_t *)mp->device_ctx;
 	stream = (hda_stream_t *)handle;
-	if (sc == NULL || stream < &sc->streams[0] ||
-	    stream >= &sc->streams[HDA_MAX_STREAM_INSTANCES]) {
+	if (hda_stream_controller(mp, stream) == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
 	segs[0].phys = stream->buf_mem.phys;
@@ -771,7 +694,7 @@ static int
 hda_miniport_set_volume(const pc_miniport_t *mp, mp_stream_t *handle,
     u32 volume)
 {
-	hda_softc_t	*sc;
+	hda_codec_graph_t *codec;
 	hda_stream_t	*stream;
 	u32		step;
 	u32		payload;
@@ -780,10 +703,8 @@ hda_miniport_set_volume(const pc_miniport_t *mp, mp_stream_t *handle,
 	if (mp == NULL || handle == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
-	sc = (hda_softc_t *)mp->device_ctx;
 	stream = (hda_stream_t *)handle;
-	if (sc == NULL || stream < &sc->streams[0] ||
-	    stream >= &sc->streams[HDA_MAX_STREAM_INSTANCES]) {
+	if (hda_stream_controller(mp, stream) == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
 	if (volume > PC_VOLUME_MAX) {
@@ -791,8 +712,9 @@ hda_miniport_set_volume(const pc_miniport_t *mp, mp_stream_t *handle,
 	}
 	stream->volume = volume;
 
+	codec = stream->owner->codec;
 	if (stream->amp_nid == 0 || stream->amp_num_steps == 0 ||
-	    sc->codec == NULL) {
+	    codec == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
 
@@ -802,8 +724,7 @@ hda_miniport_set_volume(const pc_miniport_t *mp, mp_stream_t *handle,
 	if (volume == 0 && stream->amp_mute_cap) {
 		payload |= HDA_AMP_SET_MUTE;
 	}
-	if (hda_codec_verb(sc->codec->bus, sc->codec->addr,
-	    stream->amp_nid,
+	if (hda_codec_verb(codec->bus, codec->addr, stream->amp_nid,
 	    (HDAC_VERB_SET_AMP_GAIN_MUTE << 8) | payload, &resp) != 0) {
 		return (PC_FAILURE_NO_RESOURCE);
 	}
@@ -813,16 +734,13 @@ hda_miniport_set_volume(const pc_miniport_t *mp, mp_stream_t *handle,
 static u32
 hda_miniport_get_volume(const pc_miniport_t *mp, mp_stream_t *handle)
 {
-	hda_softc_t	*sc;
 	hda_stream_t	*stream;
 
 	if (mp == NULL || handle == NULL) {
 		return (PC_VOLUME_UNITY);
 	}
-	sc = (hda_softc_t *)mp->device_ctx;
 	stream = (hda_stream_t *)handle;
-	if (sc == NULL || stream < &sc->streams[0] ||
-	    stream >= &sc->streams[HDA_MAX_STREAM_INSTANCES]) {
+	if (hda_stream_controller(mp, stream) == NULL) {
 		return (PC_VOLUME_UNITY);
 	}
 	return (stream->volume);
@@ -850,122 +768,138 @@ hda_miniport(void)
 static int
 hda_map_bar(hda_softc_t *sc)
 {
-	int	rid;
+	resource_t *bar;
+	u64 length;
+	int rid;
 
-	if (sc == NULL || sc->dev == NULL) {
+	rid = 0;
+	bar = bus_get_resource(sc->dev, SYS_RES_MEMORY, rid);
+	length = HDAC_SD_BASE + HDAC_SD_STRIDE * HDAC_MAX_STREAMS;
+	if (bar == NULL || bar->start == 0 || bar->count < length) {
+		drivers_log("[HDA] missing or short BAR0\n");
 		return (-1);
 	}
-	rid = 0;
 	sc->mem_res = bus_alloc_resource(sc->dev, SYS_RES_MEMORY, &rid,
 	    0, 0, RF_ACTIVE);
 	if (sc->mem_res == NULL) {
-		drivers_log("[HDA] failed to map BAR0\n");
 		return (-1);
 	}
-	sc->mmio = (void *)(sc->mem_res->start + DMAP_BASE);
-	return (0);
+	sc->mmio = pmap_map_mmio(sc->mem_res->start, length);
+	return (sc->mmio != NULL ? 0 : -1);
 }
 
 
 static void
 hda_poll(void *arg)
 {
-	hda_softc_t	*sc;
-	hda_stream_t	*stream;
-	u32		lpib;
-	u32		base;
-	u32		i;
+	hda_softc_t *sc;
+	u32 i;
 
-	sc = (hda_softc_t *)arg;
-	if (sc == NULL || sc->port == NULL) {
+	sc = arg;
+	if (sc == NULL || sc->failed) {
 		return;
 	}
-
-	for (i = 0; i < HDA_MAX_STREAM_INSTANCES; i++) {
-		stream = &sc->streams[i];
-		if (stream->buf_mem.virt == NULL) {
-			continue;
-		}
-		base = HDAC_SD_BASE + stream->desc * HDAC_SD_STRIDE;
-		lpib = hda_reg_read32(sc, base + HDAC_SD_LPIB);
-		if (sc->poll_probe_count < 4 ||
-		    (sc->poll_probe_count % 500) == 0) {
-			u32	sts;
-			u32	lpib_now;
-			u32	ctl_now;
-
-			ctl_now = hda_reg_read32(sc, base + HDAC_SD_CTL);
-			sts = hda_reg_read8(sc, base + HDAC_SD_STS);
-			lpib_now = hda_reg_read32(sc, base + HDAC_SD_LPIB);
-			drivers_log("[HDA] poll#%u stream %u LPIB=%u(%u) "
-			    "ctl=0x%08x sts=0x%02x cbl=%u(%u) lvi=%u "
-			    "fmt=0x%04x(0x%04x) bdpl=0x%08x(0x%08x) "
-			    "gcap=0x%08x gctl=0x%08x intsts=0x%08x "
-			    "corbwp=0x%04x rirbwp=0x%04x\n",
-			    sc->poll_probe_count, stream->desc, lpib,
-			    lpib_now, ctl_now, sts,
-			    hda_reg_read32(sc, base + HDAC_SD_CBL),
-			    stream->total_bytes,
-			    hda_reg_read16(sc, base + HDAC_SD_LVI),
-			    hda_reg_read16(sc, base + HDAC_SD_FMT),
-			    hda_format_to_sdfmt(&stream->format),
-			    hda_reg_read32(sc, base + HDAC_SD_BDPL),
-			    (u32)stream->bdl_mem.phys,
-			    hda_reg_read32(sc, HDAC_GCAP),
-			    hda_reg_read32(sc, HDAC_GCTL),
-			    hda_reg_read32(sc, HDAC_INTSTS),
-			    hda_reg_read16(sc, HDAC_CORBWP),
-			    hda_reg_read16(sc, HDAC_RIRBWP));
-		}
-		stream->position = lpib;
+	for (i = 0; i < sc->codec_count; i++) {
+		pc_port_process(sc->ports[i].port);
 	}
-	sc->poll_probe_count++;
-	pc_port_process(sc->port);
 }
 
 static int
 hda_intr(void *arg)
 {
-	hda_softc_t	*sc;
-	u32		intsts;
-	u32		i;
-	u32		base;
+	hda_softc_t *sc;
+	u32 intsts, streams, i, base;
 
 	sc = (hda_softc_t *)arg;
-	if (sc == NULL) {
+	if (sc == NULL || sc->failed) {
 		return (-1);
 	}
 	intsts = hda_reg_read32(sc, HDAC_INTSTS);
-	if ((intsts & HDAC_INTSTS_GIS) == 0) {
+	if (intsts == 0xFFFFFFFFU || (intsts & HDAC_INTSTS_GIS) == 0) {
 		return (-1);
 	}
-
-	for (i = 0; i < HDA_MAX_STREAM_INSTANCES; i++) {
+	streams = HDAC_GCAP_ISS(sc->bus.gcap) + HDAC_GCAP_OSS(sc->bus.gcap);
+	intsts &= (1U << streams) - 1;
+	for (i = 0; i < streams; i++) {
 		if ((intsts & (1u << i)) == 0) {
 			continue;
 		}
 		base = HDAC_SD_BASE + i * HDAC_SD_STRIDE;
-		hda_reg_write8(sc, base + HDAC_SD_STS,
-		    hda_reg_read8(sc, base + HDAC_SD_STS));
+		hda_reg_write8(sc, base + HDAC_SD_STS, HDAC_SDSTS_MASK);
 	}
-	hda_reg_write32(sc, HDAC_INTSTS,
-	    intsts & HDAC_INTSTS_SIS_MASK);
-
-	return (0);
+	return (intsts != 0 ? 0 : -1);
 }
 
-static pci_match_t	hda_matches[] = {
-	{ PCI_ANY_ID, PCI_ANY_ID, HDA_PCI_CLASS, HDA_PCI_SUBCLASS,
-	    HDA_PCI_PROGIF },
-};
+static void
+hda_setup_intr(hda_softc_t *sc)
+{
+	u32 streams;
+	int rid;
+
+	rid = 0;
+	sc->irq_res = bus_alloc_resource_any(sc->dev, SYS_RES_IRQ, &rid,
+	    RF_ACTIVE | RF_SHAREABLE);
+	if (sc->irq_res == NULL) {
+		return;
+	}
+	if (bus_setup_intr(sc->dev, sc->irq_res, hda_intr, sc,
+	    &sc->intr_cookie) != 0) {
+		bus_release_resource(sc->dev, SYS_RES_IRQ, rid, sc->irq_res);
+		sc->irq_res = NULL;
+		return;
+	}
+	streams = HDAC_GCAP_ISS(sc->bus.gcap) + HDAC_GCAP_OSS(sc->bus.gcap);
+	hda_reg_write32(sc, HDAC_INTCTL,
+	    HDAC_INTCTL_GIE | ((1U << streams) - 1));
+}
+
+static int
+hda_attach_codec(hda_softc_t *sc, u8 addr)
+{
+	pc_miniport_t miniport;
+	hda_codec_graph_t *codec;
+	hda_port_t *owner;
+	ks_device_t *ksdev;
+
+	if (hda_codec_discover(&sc->bus, addr, &codec) != 0) {
+		return (-1);
+	}
+	if (hda_codec_publish(codec, &ksdev) != 0) {
+		hda_codec_release(codec);
+		return (-1);
+	}
+	owner = &sc->ports[sc->codec_count];
+	owner->controller = sc;
+	owner->codec = codec;
+	owner->quirks = hda_lookup_quirks(codec->vendor_id);
+	miniport = *hda_miniport();
+	miniport.device_ctx = owner;
+	owner->port = pc_port_create(&miniport, device_get_nameunit(sc->dev));
+	if (owner->port == NULL || ksdev->pin_count == 0 ||
+	    sysaudio_publish_device(ksdev, owner->port) != 0) {
+		pc_port_destroy(owner->port);
+		ks_device_destroy(ksdev);
+		hda_codec_release(codec);
+		memset(owner, 0, sizeof(*owner));
+		return (-1);
+	}
+	sc->codec_count++;
+	drivers_log("[HDA] %s codec %u vendor=0x%08x widgets=%u pins=%u\n",
+	    device_get_nameunit(sc->dev), addr, codec->vendor_id,
+	    codec->widget_count, ksdev->pin_count);
+	return (0);
+}
 
 static int
 hda_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 {
-	hda_softc_t	*sc;
-	device_t	dev;
-	dma_tag_t	tag;
-	int		rid;
+	hda_softc_t *sc;
+	device_t dev;
+	dma_tag_t tag;
+	u64 highaddr;
+	int power;
+	u16 saved, command;
+	u8 addr;
 
 	(void)match;
 	if (pdev == NULL || pdev->nb_device == NULL) {
@@ -973,11 +907,22 @@ hda_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 	}
 	dev = pdev->nb_device;
 
-	sc = (hda_softc_t *)device_get_softc(dev);
-	if (sc != NULL) {
+	if (device_get_softc(dev) != NULL) {
 		return (0);
 	}
-	sc = (hda_softc_t *)kmem_calloc(1, sizeof(*sc));
+
+	power = pci_get_power_state(pdev);
+	if (power != PCI_POWER_D0) {
+		drivers_log("[HDA] %s unavailable (PCI power state %d)\n",
+		    device_get_nameunit(dev), power);
+		return (1);
+	}
+	tag = bus_get_dma_tag(dev);
+	saved = pci_read_command(pdev);
+	if (tag == NULL || saved == 0xFFFF) {
+		return (1);
+	}
+	sc = kmem_calloc(1, sizeof(*sc));
 	if (sc == NULL) {
 		return (1);
 	}
@@ -985,135 +930,92 @@ hda_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 	sc->pci = pdev;
 	sc->unit = (u32)device_get_unit(dev);
 
-	tag = bus_get_dma_tag(dev);
-	if (tag == NULL) {
-		kmem_free(sc);
-		return (1);
-	}
-	if (dma_tag_create(tag, 128, DMA_BOUNDARY_NONE, 0,
-	    DMA_HIGHADDR_ANY, 0x40000, HDA_BDL_ENTRIES, DMA_SEGSZ_MAX, 0,
-	    "hda", &sc->tag) != 0) {
-		kmem_free(sc);
-		return (1);
-	}
-	tag = sc->tag;
-
+	drivers_log("[HDA] %s %02x:%02x.%u %04x:%04x command=0x%04x\n",
+	    device_get_nameunit(dev), pdev->bus, pdev->slot, pdev->function,
+	    pdev->vendor_id, pdev->device_id, saved);
 	if (hda_map_bar(sc) != 0) {
-		dma_tag_destroy(sc->tag);
-		kmem_free(sc);
-		return (1);
-	}
-
-	if (dma_mem_alloc(tag, HDA_BUS_MAX_CORB * 4, 0,
-	    &sc->corb_mem) != 0) {
 		goto fail;
 	}
-	if (dma_mem_alloc(tag, HDA_BUS_MAX_RIRB * 8, 0,
-	    &sc->rirb_mem) != 0) {
-		dma_mem_free(&sc->corb_mem);
+	pci_enable_memory_space(pdev);
+	command = pci_read_command(pdev);
+	if (command == 0xFFFF || (command & PCI_COMMAND_MEMORY) == 0 ||
+	    hda_bus_init(&sc->bus, sc->mmio, sc->mem_res->count) != 0) {
+		goto fail;
+	}
+	highaddr = (sc->bus.gcap & HDAC_GCAP_64OK) ?
+	    DMA_HIGHADDR_ANY : 0xFFFFFFFFULL;
+	if (dma_tag_create(tag, 128, DMA_BOUNDARY_NONE, 0, highaddr,
+	    0x40000, HDA_BDL_ENTRIES, DMA_SEGSZ_MAX, 0, "hda",
+	    &sc->tag) != 0 ||
+	    dma_mem_alloc(sc->tag, sc->bus.corb_entries * sizeof(u32),
+	    0, &sc->corb_mem) != 0 ||
+	    dma_mem_alloc(sc->tag, sc->bus.rirb_entries * sizeof(u64),
+	    0, &sc->rirb_mem) != 0) {
 		goto fail;
 	}
 	sc->bus.corb = sc->corb_mem.virt;
 	sc->bus.corb_phys = sc->corb_mem.phys;
-	sc->bus.rirb = (volatile u32 *)sc->rirb_mem.virt;
+	sc->bus.rirb = sc->rirb_mem.virt;
 	sc->bus.rirb_phys = sc->rirb_mem.phys;
 
-	if (hda_bus_init(&sc->bus, sc->mmio, (u32)sc->mem_res->count) != 0) {
-		dma_mem_free(&sc->rirb_mem);
-		dma_mem_free(&sc->corb_mem);
+	pci_enable_bus_mastering(pdev);
+	command = pci_read_command(pdev);
+	if (command == 0xFFFF || (command & PCI_COMMAND_BUS_MASTER) == 0) {
 		goto fail;
 	}
-
-	rid = 0;
-	sc->irq_res = bus_alloc_resource_any(sc->dev, SYS_RES_IRQ, &rid,
-	    RF_ACTIVE | RF_SHAREABLE);
-	if (sc->irq_res != NULL) {
-		if (bus_setup_intr(sc->dev, sc->irq_res, hda_intr, sc,
-		    &sc->intr_cookie) != 0) {
-			sc->intr_cookie = NULL;
+	if (hda_bus_start(&sc->bus) != 0 ||
+	    bus_setup_poll(dev, NB_POLL_TIMER, hda_poll, sc,
+	    &sc->poll_cookie) != 0) {
+		goto stop;
+	}
+	for (addr = 0; addr < HDA_BUS_MAX_CODECS; addr++) {
+		if ((sc->bus.codec_mask & (1U << addr)) != 0 &&
+		    hda_attach_codec(sc, addr) != 0) {
+			drivers_log("[HDA] %s codec %u unavailable\n",
+			    device_get_nameunit(dev), addr);
 		}
 	}
-
-	sc->miniport = *hda_miniport();
-	sc->miniport.device_ctx = sc;
-
-	bus_setup_poll(sc->dev, NB_POLL_TIMER, hda_poll, sc,
-	    &sc->poll_cookie);
-
-	{
-		hda_codec_graph_t	*codec;
-		ks_device_t		*ksdev;
-		pc_port_t		*port;
-		u32			codec_idx;
-		u16			mask;
-
-		mask = hda_bus_scan_codecs(&sc->bus);
-		sc->codec_count = 0;
-		drivers_log("[HDA] scan_codecs returned mask=0x%04x "
-		    "(codec_count_states=%u)\n", mask, __builtin_popcount(mask));
-		for (codec_idx = 0; codec_idx < HDA_BUS_MAX_CODECS;
-		    codec_idx++) {
-			if ((mask & (1u << codec_idx)) == 0) {
-				continue;
-			}
-			if (hda_codec_discover(&sc->bus, (u8)codec_idx,
-			    &codec) != 0) {
-				drivers_log("[HDA] codec %u discover failed\n",
-				    codec_idx);
-				continue;
-			}
-			drivers_log("[HDA] codec %u discovered: "
-			    "vendor=0x%08x nodes=%u start=%u pins=%u\n",
-			    codec_idx, codec->vendor_id, codec->node_count,
-			    codec->node_start, codec->pin_count);
-			ksdev = NULL;
-			if (hda_codec_publish(codec, &ksdev) != 0) {
-				drivers_log("[HDA] codec %u publish failed\n",
-				    codec_idx);
-				hda_codec_release(codec);
-				continue;
-			}
-			drivers_log("[HDA] codec %u published: name=%s "
-			    "pins=%u\n", codec_idx,
-			    ksdev->obj.name, ksdev->pin_count);
-			port = pc_port_create(&sc->miniport,
-			    device_get_nameunit(dev));
-			if (port == NULL) {
-				drivers_log("[HDA] port create failed\n");
-				ks_device_destroy(ksdev);
-				hda_codec_release(codec);
-				continue;
-			}
-			sc->codec = codec;
-			sc->port = port;
-			sc->ksdev = ksdev;
-			sc->codec_count++;
-			sc->quirks = hda_lookup_quirks(codec->vendor_id);
-			drivers_log("[HDA] codec vendor=0x%08x "
-			    "quirks=0x%x\n", codec->vendor_id, sc->quirks);
-			drivers_log("[HDA] publishing device via sysaudio\n");
-			sysaudio_publish_device(ksdev, port);
-		}
+	if (sc->codec_count == 0) {
+		(void)bus_teardown_poll(dev, sc->poll_cookie);
+		goto stop;
 	}
-
+	hda_setup_intr(sc);
 	device_set_softc(dev, sc);
 	drivers_log("[HDA] controller initialized unit %u\n", sc->unit);
 	return (0);
 
-fail:
-	if (sc->mmio != NULL) {
-		bus_release_resource(sc->dev, SYS_RES_MEMORY, 0,
-		    sc->mem_res);
+stop:
+	if (hda_bus_stop(&sc->bus) != 0) {
+		if (pci_dma_quiesce(pdev) != 0) {
+			panic("HDA: cannot fence DMA after failed attach");
+		}
+		saved &= ~PCI_COMMAND_BUS_MASTER;
 	}
+fail:
+	if (sc->mmio != NULL && pci_read_command(pdev) != 0xFFFF) {
+		pci_write_command(pdev, saved);
+	}
+	dma_mem_free(&sc->rirb_mem);
+	dma_mem_free(&sc->corb_mem);
 	dma_tag_destroy(sc->tag);
+	if (sc->mem_res != NULL) {
+		bus_release_resource(dev, SYS_RES_MEMORY, 0, sc->mem_res);
+	}
 	kmem_free(sc);
 	return (1);
 }
 
+static pci_match_t hda_matches[] = {
+	{ PCI_ANY_ID, PCI_ANY_ID, HDA_PCI_CLASS, HDA_PCI_SUBCLASS,
+	    HDA_PCI_PROGIF },
+	{ PCI_ANY_ID, PCI_ANY_ID, HDA_PCI_CLASS, HDA_PCI_SUBCLASS,
+	    HDA_PCI_PROGIF_EXT },
+};
+
 static pci_driver_t hda_pci_driver = {
 	.name = "hda",
 	.matches = hda_matches,
-	.match_count = 1,
+	.match_count = sizeof(hda_matches) / sizeof(hda_matches[0]),
 	.probe = hda_pci_probe,
 	.remove = NULL,
 };

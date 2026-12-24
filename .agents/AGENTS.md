@@ -91,6 +91,10 @@ Monolithic kernel with the following rough layers:
   UART's full driver attach is a newbus ISA module. UART probing uses a
   scratch-register probe; do not bring back the old loopback-only availability
   check.
+- `drivers/audio/intel-hda/` checks PCI D0 before MMIO and uses GCAP for
+  DMA limits and stream counts. `audio/hdaudio/` reads STATESTS after reset,
+  polls CORB/RIRB with bounded waits and keeps a separate graph per codec.
+  Enable stream interrupts only after registering the handler.
 - `drivers/newbus/` — FreeBSD-like driver model. Concrete drivers self-register
   with `DRIVER_MODULE`, `PCI_DRIVER_MODULE`, `ISA_DRIVER_MODULE`,
   `FIRMWARE_DRIVER_MODULE`, `PLATFORM_DRIVER_MODULE`, or

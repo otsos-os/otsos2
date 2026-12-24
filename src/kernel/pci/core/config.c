@@ -60,18 +60,18 @@ void pci_cfg_write32(u8 bus, u8 slot, u8 function, u8 offset, u32 value) {
   pci_outl(PCI_CONFIG_DATA, value);
 }
 
-void pci_cfg_write16(u8 bus, u8 slot, u8 function, u8 offset, u16 value) {
-  u32 current = pci_cfg_read32(bus, slot, function, offset);
-  u32 shift = (offset & 2) * 8;
-  u32 mask = 0xFFFFU << shift;
-  u32 next = (current & ~mask) | ((u32)value << shift);
-  pci_cfg_write32(bus, slot, function, offset, next);
+void
+pci_cfg_write16(u8 bus, u8 slot, u8 function, u8 offset, u16 value)
+{
+	pci_outl(PCI_CONFIG_ADDRESS,
+	    pci_make_config_address(bus, slot, function, offset));
+	outw(PCI_CONFIG_DATA + (offset & 2), value);
 }
 
-void pci_cfg_write8(u8 bus, u8 slot, u8 function, u8 offset, u8 value) {
-  u32 current = pci_cfg_read32(bus, slot, function, offset);
-  u32 shift = (offset & 3) * 8;
-  u32 mask = 0xFFU << shift;
-  u32 next = (current & ~mask) | ((u32)value << shift);
-  pci_cfg_write32(bus, slot, function, offset, next);
+void
+pci_cfg_write8(u8 bus, u8 slot, u8 function, u8 offset, u8 value)
+{
+	pci_outl(PCI_CONFIG_ADDRESS,
+	    pci_make_config_address(bus, slot, function, offset));
+	outb(PCI_CONFIG_DATA + (offset & 3), value);
 }

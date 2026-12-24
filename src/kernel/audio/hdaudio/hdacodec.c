@@ -40,14 +40,19 @@ $define %func hda_codec_verb as function with args hda_bus_t *, u8, u32, u32, u3
 $define %func hda_codec_widget as function with args hda_codec_graph_t *, u32
 $define %func hda_codec_publish as function with args hda_codec_graph_t *, ks_device_t **
 $define %func hda_codec_param as function with args hda_bus_t *, u8, u32, u32, u32 *
-$define %func hda_codec_node_count as function with args hda_bus_t *, u8, u32 *, u32 *
-$define %func hda_codec_fill_widget as procedure with args hda_codec_graph_t *, u32, hda_widget_t *
+$define %func hda_codec_range as function with args
+	hda_codec_graph_t *, u32, u32 *, u32 *
+$define %func hda_codec_fill_conns as procedure with args
+	hda_codec_graph_t *, hda_widget_t *
+$define %func hda_codec_fill_widget as procedure with args
+	hda_codec_graph_t *, hda_widget_t *, u32
+$define %func hda_codec_group as function with args hda_codec_graph_t *, u32
 */
 
 /* !SPACE!
 
-$space %internal hda_codec_param, hda_codec_node_count
-$space %internal hda_codec_fill_widget
+$space %internal hda_codec_param, hda_codec_range, hda_codec_group
+$space %internal hda_codec_fill_conns, hda_codec_fill_widget
 $space %export hda_codec_discover, hda_codec_release, hda_codec_verb
 $space %export hda_codec_widget, hda_codec_publish
 
@@ -89,21 +94,22 @@ hda_codec_verb(hda_bus_t *bus, u8 addr, u32 node, u32 command, u32 *resp)
 }
 
 
-static u32
-hda_codec_node_count(hda_bus_t *bus, u8 addr, u32 *groups, u32 *start)
+static int
+hda_codec_range(hda_codec_graph_t *codec, u32 nid, u32 *first, u32 *end)
 {
-	u32	param;
+	u32 param, count;
 
-	if (!hda_codec_param(bus, addr, 0, HDAC_PARAM_NODE_COUNT, &param)) {
-		return (0);
+	if (!hda_codec_param(codec->bus, codec->addr, nid,
+	    HDAC_PARAM_NODE_COUNT, &param)) {
+		return (-1);
 	}
-	if (groups != NULL) {
-		*groups = (param >> 8) & 0xFF;
+	*first = (param >> 16) & 0xFF;
+	count = param & 0xFF;
+	if (*first == 0 || count == 0 || *first + count > HDA_MAX_WIDGETS) {
+		return (-1);
 	}
-	if (start != NULL) {
-		*start = param & 0xFF;
-	}
-	return ((param >> 16) & 0xFF);
+	*end = *first + count;
+	return (0);
 }
 
 
@@ -126,37 +132,30 @@ hda_codec_fill_conns(hda_codec_graph_t *codec, hda_widget_t *widget)
 		return;
 	}
 	long_form = (length & 0x80) != 0 ? 1 : 0;
-	if (long_form) {
-		max_conn = length & 0x7F;
-	} else {
-		max_conn = length & 0x1F;
-	}
+	max_conn = length & 0x7F;
 	if (max_conn > HDA_MAX_CONN) {
 		max_conn = HDA_MAX_CONN;
 	}
 	widget->conn_count = 0;
 	response = 0;
 	for (i = 0; i < max_conn && widget->conn_count < HDA_MAX_CONN;
-	    i++) {
+	    i += long_form ? 2 : 4) {
 		if (hda_codec_verb(codec->bus, codec->addr, widget->nid,
 		    (HDAC_VERB_GET_CONNLIST << 8) | i, &response) != 0) {
 			break;
 		}
-		hda_widget_parse_conns(widget, response, long_form);
+		hda_widget_parse_conns(widget, response, long_form,
+		    max_conn - i);
 	}
 }
 
 static void
-hda_codec_fill_widget(hda_codec_graph_t *codec, u32 nid, hda_widget_t *widget)
+hda_codec_fill_widget(hda_codec_graph_t *codec, hda_widget_t *widget, u32 caps)
 {
-	u32	param;
+	u32 nid, param;
 
-	memset(widget, 0, sizeof(*widget));
-	widget->nid = nid;
-	if (hda_codec_param(codec->bus, codec->addr, nid,
-	    HDAC_PARAM_AUDIO_WIDGET, &param)) {
-		hda_widget_parse_caps(widget, param);
-	}
+	nid = widget->nid;
+	hda_widget_parse_caps(widget, caps);
 	if (widget->type == HDA_WIDGET_AUDIO_OUTPUT ||
 	    widget->type == HDA_WIDGET_AUDIO_INPUT) {
 		if (hda_codec_param(codec->bus, codec->addr, nid,
@@ -199,58 +198,34 @@ static const ks_format_t hda_rate_formats[] = {
 	{ KS_DATARANGE_PCM_S32LE, 32, 2, 48000, 0x3 },
 };
 
-int
-hda_codec_discover(hda_bus_t *bus, u8 addr, hda_codec_graph_t **outcodec)
+static int
+hda_codec_group(hda_codec_graph_t *codec, u32 group)
 {
-	hda_codec_graph_t	*codec;
-	hda_widget_t	*widget;
-	u32		groups;
-	u32		nodes;
-	u32		start;
-	u32		last;
-	u32		nid;
+	hda_widget_t *widget;
+	u32 first, end, nid, caps;
 
-	if (bus == NULL || addr >= HDA_BUS_MAX_CODECS ||
-	    outcodec == NULL) {
+	if (hda_codec_range(codec, group, &first, &end) != 0 ||
+	    end - first > HDA_CODEC_MAX_WIDGETS - codec->node_count) {
 		return (-1);
 	}
-	codec = (hda_codec_graph_t *)kmem_calloc(1, sizeof(*codec));
-	if (codec == NULL) {
-		return (-1);
+	if (codec->node_count == 0) {
+		codec->node_start = first;
 	}
-	codec->bus = bus;
-	codec->addr = addr;
-	if (hda_codec_param(bus, addr, 0, HDAC_PARAM_VENDOR_ID,
-	    &codec->vendor_id)) {
-		hda_codec_param(bus, addr, 0, HDAC_PARAM_REV_ID,
-		    &codec->revision_id);
-	}
-	nodes = hda_codec_node_count(bus, addr, &groups, &start);
-	codec->node_count = nodes;
-	codec->group_count = groups;
-	codec->node_start = start;
-
-	last = HDA_MAX_WIDGETS;
-	for (nid = start; nid < last &&
-	    codec->widget_count < HDA_CODEC_MAX_WIDGETS; nid++) {
-		widget = (hda_widget_t *)kmem_calloc(1, sizeof(*widget));
-		if (widget == NULL) {
-			break;
-		}
+	codec->node_count += end - first;
+	for (nid = first; nid < end; nid++) {
 		if (!hda_codec_param(codec->bus, codec->addr, nid,
-		    HDAC_PARAM_AUDIO_WIDGET, &widget->caps)) {
-			kmem_free(widget);
-			break;
+		    HDAC_PARAM_AUDIO_WIDGET, &caps)) {
+			return (-1);
 		}
-		if (widget->caps == 0) {
-			if (codec->widget_count != 0) {
-				kmem_free(widget);
-				break;
-			}
-			kmem_free(widget);
+		if (caps == 0 || caps == 0xFFFFFFFFU) {
 			continue;
 		}
-		hda_codec_fill_widget(codec, nid, widget);
+		widget = kmem_calloc(1, sizeof(*widget));
+		if (widget == NULL) {
+			return (-1);
+		}
+		widget->nid = nid;
+		hda_codec_fill_widget(codec, widget, caps);
 		codec->widgets[codec->widget_count++] = widget;
 		if (widget->type == HDA_WIDGET_PIN_COMPLEX &&
 		    codec->pin_count < HDA_CODEC_MAX_PINS) {
@@ -267,8 +242,53 @@ hda_codec_discover(hda_bus_t *bus, u8 addr, hda_codec_graph_t **outcodec)
 			codec->pin_count++;
 		}
 	}
+	return (0);
+}
+
+int
+hda_codec_discover(hda_bus_t *bus, u8 addr, hda_codec_graph_t **outcodec)
+{
+	hda_codec_graph_t *codec;
+	u32 first, end, group, type;
+
+	if (bus == NULL || addr >= HDA_BUS_MAX_CODECS || outcodec == NULL ||
+	    (bus->codec_mask & (1U << addr)) == 0) {
+		return (-1);
+	}
+	*outcodec = NULL;
+	codec = kmem_calloc(1, sizeof(*codec));
+	if (codec == NULL) {
+		return (-1);
+	}
+	codec->bus = bus;
+	codec->addr = addr;
+	if (!hda_codec_param(bus, addr, 0, HDAC_PARAM_VENDOR_ID,
+	    &codec->vendor_id) || codec->vendor_id == 0 ||
+	    codec->vendor_id == 0xFFFFFFFFU ||
+	    !hda_codec_param(bus, addr, 0, HDAC_PARAM_REV_ID,
+	    &codec->revision_id) || hda_codec_range(codec, 0, &first,
+	    &end) != 0) {
+		goto fail;
+	}
+	codec->group_count = end - first;
+	for (group = first; group < end; group++) {
+		if (!hda_codec_param(bus, addr, group, HDAC_PARAM_FUNC_GROUP,
+		    &type)) {
+			goto fail;
+		}
+		if ((type & 0x7F) == HDAC_GRP_AUDIO &&
+		    hda_codec_group(codec, group) != 0) {
+			goto fail;
+		}
+	}
+	if (codec->widget_count == 0 || (bus->codec_mask & (1U << addr)) == 0) {
+		goto fail;
+	}
 	*outcodec = codec;
 	return (0);
+fail:
+	hda_codec_release(codec);
+	return (-1);
 }
 
 void

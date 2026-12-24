@@ -34,7 +34,8 @@ $define %type u32 as 32 bit unsigned
 $define %func hda_widget_parse_caps as procedure with args hda_widget_t *, u32
 $define %func hda_widget_parse_pcm as procedure with args hda_pcm_caps_t *, u32
 $define %func hda_widget_parse_amp as procedure with args hda_amp_caps_t *, u32
-$define %func hda_widget_parse_conns as procedure with args hda_widget_t *, u32, u32
+$define %func hda_widget_parse_conns as procedure with args
+	hda_widget_t *, u32, u32, u32
 $define %func hda_pin_sense_present as function with args u32
 $define %func hda_pcm_caps_has as function with args const hda_pcm_caps_t *, uint, uint
 */
@@ -120,34 +121,31 @@ hda_widget_parse_amp(hda_amp_caps_t *amp, u32 response)
 
 
 void
-hda_widget_parse_conns(hda_widget_t *widget, u32 response, u32 long_form)
+hda_widget_parse_conns(hda_widget_t *widget, u32 response, u32 long_form,
+    u32 remaining)
 {
-	u32	bit;
+	u32 width, range, i, entry, first, last;
 
 	if (widget == NULL) {
 		return;
 	}
-	if (long_form != 0) {
-		widget->conn_count = 0;
-		for (bit = 0; bit < 32; bit++) {
-			if ((response & (1u << bit)) != 0 &&
-			    widget->conn_count < HDA_MAX_CONN) {
-				widget->conn_list[widget->conn_count++] =
-				    bit;
-			}
-		}
-		return;
-	}
-
-	for (bit = 0; bit < 4; bit++) {
-		u32	node;
-
-		node = (response >> (bit * 8)) & 0xFF;
-		if (node == 0 || node == 0xFF) {
+	width = long_form ? 16 : 8;
+	range = 1U << (width - 1);
+	for (i = 0; i < remaining && i < 32 / width; i++) {
+		entry = response >> (width * i);
+		last = entry & (range - 1);
+		if (last == 0 || last >= HDA_MAX_WIDGETS) {
 			continue;
 		}
-		if (widget->conn_count < HDA_MAX_CONN) {
-			widget->conn_list[widget->conn_count++] = node;
+		first = last;
+		if ((entry & range) != 0) {
+			if (widget->conn_count == 0) {
+				return;
+			}
+			first = widget->conn_list[widget->conn_count - 1] + 1;
+		}
+		while (first <= last && widget->conn_count < HDA_MAX_CONN) {
+			widget->conn_list[widget->conn_count++] = first++;
 		}
 	}
 }

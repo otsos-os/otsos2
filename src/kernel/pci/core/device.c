@@ -41,6 +41,30 @@ void pci_write_command(const pci_device_t *dev, u16 command) {
   pci_cfg_write16(dev->bus, dev->slot, dev->function, PCI_CFG_COMMAND, command);
 }
 
+int
+pci_get_power_state(const pci_device_t *dev)
+{
+	u16 control;
+	u8 cap;
+
+	if (dev == NULL || pci_read_command(dev) == 0xFFFF) {
+		return (-1);
+	}
+	cap = pci_find_capability(dev, PCI_CAP_ID_PM);
+	if (cap == 0) {
+		return (PCI_POWER_D0);
+	}
+	if (cap > 0xF8) {
+		return (-1);
+	}
+	control = pci_cfg_read16(dev->bus, dev->slot, dev->function,
+	    cap + PCI_PM_CTRL);
+	if (control == 0xFFFF) {
+		return (-1);
+	}
+	return (control & PCI_PM_CTRL_STATE_MASK);
+}
+
 void pci_enable_io_space(const pci_device_t *dev) {
   u16 command = pci_read_command(dev);
   command |= PCI_COMMAND_IO;

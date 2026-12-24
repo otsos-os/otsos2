@@ -60,8 +60,13 @@
 
 #define PCI_STATUS_CAP_LIST 0x0010
 
+#define PCI_CAP_ID_PM 0x01
 #define PCI_CAP_ID_MSI 0x05
 #define PCI_CAP_ID_MSIX 0x11
+
+#define PCI_PM_CTRL 0x04
+#define PCI_PM_CTRL_STATE_MASK 0x0003
+#define PCI_POWER_D0 0
 
 #define PCI_MSI_CTRL 0x02
 #define PCI_MSI_ADDR_LO 0x04
@@ -207,6 +212,7 @@ void pci_cfg_write8(u8 bus, u8 slot, u8 function, u8 offset, u8 value);
 
 u16 pci_read_command(const pci_device_t *dev);
 void pci_write_command(const pci_device_t *dev, u16 command);
+int pci_get_power_state(const pci_device_t *dev);
 void pci_enable_io_space(const pci_device_t *dev);
 void pci_enable_memory_space(const pci_device_t *dev);
 void pci_enable_bus_mastering(const pci_device_t *dev);
