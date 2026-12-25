@@ -177,6 +177,7 @@ typedef struct nvme_queue {
 typedef struct nvme_ns {
 	disk_t			disk;
 	struct nvme_ctrl	*ctrl;
+	device_t		dev;
 	u64			nsze;
 	u32			nsid;
 	u32			lba_size;
@@ -210,6 +211,7 @@ typedef struct nvme_ctrl {
 	nvme_irq_t		irq[NVME_MAX_VECTORS];
 	nvme_ns_t		ns[NVME_MAX_NAMESPACES];
 	dma_mem_t		id_mem;
+	u64			regs_size;
 	u64			cap;
 	u32			ns_count;
 	u32			nioq;

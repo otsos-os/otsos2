@@ -84,7 +84,7 @@ blockdev_range_ok(const disk_t *disk, u64 offset, u64 count, u64 *lba,
 	u64	end_sector;
 	u64	sectors;
 
-	if (disk->sector_size == 0) {
+	if (disk->sector_size == 0 || count == 0 || count > 0x7FFFFFFFULL) {
 		return (-1);
 	}
 	if ((offset % disk->sector_size) != 0 ||
@@ -92,7 +92,7 @@ blockdev_range_ok(const disk_t *disk, u64 offset, u64 count, u64 *lba,
 		return (-1);
 	}
 	sectors = count / disk->sector_size;
-	if (sectors == 0 || sectors > BLOCKDEV_BOUNCE_SECTORS) {
+	if (sectors == 0 || sectors > 0xFFFFFFFFULL) {
 		return (-1);
 	}
 	*lba = offset / disk->sector_size;
@@ -108,9 +108,9 @@ static int
 blockdev_read(device_t dev, void *buf, u64 count, u64 offset)
 {
 	disk_t	*disk;
-	u8	*bounce;
-	u64	lba;
-	u32	nsectors;
+	u8	*bounce, *dst;
+	u64	lba, bytes;
+	u32	nsectors, bounce_sectors, done, chunk;
 	int	error;
 
 	if (!blockdev_privileged()) {
@@ -127,16 +127,30 @@ blockdev_read(device_t dev, void *buf, u64 count, u64 offset)
 	if (error != 0) {
 		return (error);
 	}
-	bounce = kmem_alloc(count);
+	bounce_sectors = nsectors < BLOCKDEV_BOUNCE_SECTORS ? nsectors :
+	    BLOCKDEV_BOUNCE_SECTORS;
+	bounce = kmem_alloc((u64)bounce_sectors * disk->sector_size);
 	if (bounce == NULL) {
 		disk_unpin(disk);
 		return (-API_ERR_NO_MEMORY);
 	}
-	error = bio_read(disk, lba, nsectors, bounce);
-	if (error != BIO_STATUS_OK) {
-		memset(buf, 0, count);
-	} else {
-		memcpy(buf, bounce, count);
+	dst = (u8 *)buf;
+	done = 0;
+	error = BIO_STATUS_OK;
+	while (done < nsectors) {
+		chunk = nsectors - done;
+		if (chunk > bounce_sectors) {
+			chunk = bounce_sectors;
+		}
+		bytes = (u64)chunk * disk->sector_size;
+		error = bio_read(disk, lba + done, chunk, bounce);
+		if (error != BIO_STATUS_OK) {
+			memset(buf, 0, count);
+			break;
+		}
+		memcpy(dst, bounce, bytes);
+		dst += bytes;
+		done += chunk;
 	}
 	kmem_free(bounce);
 	disk_unpin(disk);
@@ -146,11 +160,12 @@ blockdev_read(device_t dev, void *buf, u64 count, u64 offset)
 static int
 blockdev_write(device_t dev, const void *buf, u64 count, u64 offset)
 {
-	disk_t	*disk;
-	u8	*bounce;
-	u64	lba;
-	u32	nsectors;
-	int	error;
+	disk_t		*disk;
+	const u8	*src;
+	u8		*bounce;
+	u64		lba, bytes;
+	u32		nsectors, bounce_sectors, done, chunk;
+	int		error;
 
 	if (!blockdev_privileged()) {
 		return (-1);
@@ -169,13 +184,30 @@ blockdev_write(device_t dev, const void *buf, u64 count, u64 offset)
 	if (error != 0) {
 		return (error);
 	}
-	bounce = kmem_alloc(count);
+	bounce_sectors = nsectors < BLOCKDEV_BOUNCE_SECTORS ? nsectors :
+	    BLOCKDEV_BOUNCE_SECTORS;
+	bounce = kmem_alloc((u64)bounce_sectors * disk->sector_size);
 	if (bounce == NULL) {
 		disk_unclaim(disk);
 		return (-API_ERR_NO_MEMORY);
 	}
-	memcpy(bounce, buf, count);
-	error = bio_write(disk, lba, nsectors, bounce);
+	src = (const u8 *)buf;
+	done = 0;
+	error = BIO_STATUS_OK;
+	while (done < nsectors) {
+		chunk = nsectors - done;
+		if (chunk > bounce_sectors) {
+			chunk = bounce_sectors;
+		}
+		bytes = (u64)chunk * disk->sector_size;
+		memcpy(bounce, src, bytes);
+		error = bio_write(disk, lba + done, chunk, bounce);
+		if (error != BIO_STATUS_OK) {
+			break;
+		}
+		src += bytes;
+		done += chunk;
+	}
 	kmem_free(bounce);
 	disk_unclaim(disk);
 	return (error == BIO_STATUS_OK ? (int)count : -API_ERR_IO);

@@ -44,8 +44,12 @@ $define %func pmap_pat_is_wc_available as function with args void
 $define %func pmap_direct_map as function with args u64, u64
 $define %func pmap_map_pages as function with args tlb_batch_t *, u64, u64,
 	u64, u64
+$define %func pmap_device_alloc_va as function with args u64
+$define %func pmap_device_insert as procedure with args
+	struct pmap_device_mapping *
 $define %func pmap_map_range as function with args u64, u64, u64
 $define %func pmap_map_mmio as function with args u64, u64
+$define %func pmap_unmap_mmio as procedure with args void *, u64
 $define %func pmap_map_framebuffer as function with args u64, u64
 
 $const PMAP_DEVICE_BASE as first virtual address reserved for device mappings
@@ -61,6 +65,7 @@ $space %internal pmap_free_phys_page, pmap_wrmsr, pmap_rdmsr
 $space %internal split_huge_pde, get_next_level_from
 $space %internal pmap_share_user_pages_cow
 $space %internal pmap_cpuid, pmap_map_pages, pmap_map_range
+$space %internal pmap_device_alloc_va, pmap_device_insert
 $space %internal struct pmap_device_mapping
 $space %export pmap_init, pmap_is_initialized, pmap_enter
 $space %export pmap_remove, pmap_extract, pmap_enter_in
@@ -71,7 +76,7 @@ $space %export pmap_clear_user_range, pmap_clone, pmap_destroy
 $space %export pmap_destroy_page_tables_only
 $space %export pmap_pat_init, pmap_pat_is_wc_available
 $space %export pmap_direct_map
-$space %export pmap_map_mmio, pmap_map_framebuffer
+$space %export pmap_map_mmio, pmap_unmap_mmio, pmap_map_framebuffer
 
 */
 
@@ -128,6 +133,8 @@ $space %export pmap_map_mmio, pmap_map_framebuffer
 struct pmap_device_mapping {
 	struct pmap_device_mapping	*next;
 	u64				start, end, vaddr, cache_flags;
+	u32				refs;
+	u32				pad;
 };
 
 static struct pmap_device_mapping	*pmap_device_mappings;
@@ -605,6 +612,44 @@ pmap_map_pages(tlb_batch_t *batch, u64 vaddr, u64 start, u64 end,
 	return (page);
 }
 
+static u64
+pmap_device_alloc_va(u64 span)
+{
+	struct pmap_device_mapping	*mapping;
+	u64				vaddr, mapping_end;
+
+	vaddr = PMAP_DEVICE_BASE;
+	for (mapping = pmap_device_mappings; mapping != NULL;
+	    mapping = mapping->next) {
+		if (mapping->vaddr >= vaddr &&
+		    mapping->vaddr - vaddr >= span) {
+			return (vaddr);
+		}
+		mapping_end = mapping->vaddr +
+		    (mapping->end - mapping->start);
+		if (mapping_end > vaddr) {
+			vaddr = mapping_end;
+		}
+	}
+	if (span > PMAP_DEVICE_END - vaddr) {
+		return (0);
+	}
+	return (vaddr);
+}
+
+static void
+pmap_device_insert(struct pmap_device_mapping *mapping)
+{
+	struct pmap_device_mapping	**link;
+
+	link = &pmap_device_mappings;
+	while (*link != NULL && (*link)->vaddr < mapping->vaddr) {
+		link = &(*link)->next;
+	}
+	mapping->next = *link;
+	*link = mapping;
+}
+
 static void *
 pmap_map_range(u64 paddr, u64 size, u64 cache_flags)
 {
@@ -634,6 +679,7 @@ pmap_map_range(u64 paddr, u64 size, u64 cache_flags)
 		}
 		if (end > PMAP_DMAP_SIZE &&
 		    start >= mapping->start && end <= mapping->end) {
+			mapping->refs++;
 			result = (void *)(mapping->vaddr +
 			    (paddr - mapping->start));
 			goto out;
@@ -648,12 +694,8 @@ pmap_map_range(u64 paddr, u64 size, u64 cache_flags)
 		goto out;
 	}
 
-	vaddr = PMAP_DEVICE_BASE;
-	mapping = pmap_device_mappings;
-	if (mapping != NULL) {
-		vaddr = mapping->vaddr + (mapping->end - mapping->start);
-	}
-	if (end - start > PMAP_DEVICE_END - vaddr) {
+	vaddr = pmap_device_alloc_va(end - start);
+	if (vaddr == 0) {
 		goto out;
 	}
 	mapping = kmem_alloc(sizeof(*mapping));
@@ -675,8 +717,9 @@ pmap_map_range(u64 paddr, u64 size, u64 cache_flags)
 	mapping->end = end;
 	mapping->vaddr = vaddr;
 	mapping->cache_flags = cache_flags;
-	mapping->next = pmap_device_mappings;
-	pmap_device_mappings = mapping;
+	mapping->refs = 1;
+	mapping->pad = 0;
+	pmap_device_insert(mapping);
 	result = (void *)(vaddr + (paddr - start));
 	goto out;
 
@@ -696,6 +739,57 @@ void *
 pmap_map_mmio(u64 paddr, u64 size)
 {
 	return (pmap_map_range(paddr, size, PMAP_CACHE_UC));
+}
+
+void
+pmap_unmap_mmio(void *virt, u64 size)
+{
+	tlb_batch_t			batch;
+	struct pmap_device_mapping	**link;
+	struct pmap_device_mapping	*mapping;
+	u64				cr3, vaddr, span, page, end;
+
+	if (virt == NULL || size == 0) {
+		return;
+	}
+	vaddr = (u64)virt;
+	if (vaddr >= DMAP_BASE && vaddr < PMAP_DEVICE_BASE) {
+		/* Direct-map MMIO aliases live in the static kernel dmap. */
+		return;
+	}
+	if (vaddr < PMAP_DEVICE_BASE || vaddr >= PMAP_DEVICE_END ||
+	    size > PMAP_DEVICE_END - vaddr) {
+		return;
+	}
+	cr3 = pmap_kernel_cr3();
+	if (cr3 == 0) {
+		return;
+	}
+
+	tlb_batch_init(&batch, cr3);
+	spin_lock(&pmap_device_lock);
+	for (link = &pmap_device_mappings; *link != NULL;
+	    link = &(*link)->next) {
+		mapping = *link;
+		span = mapping->end - mapping->start;
+		if (vaddr < mapping->vaddr ||
+		    vaddr + size > mapping->vaddr + span) {
+			continue;
+		}
+		if (mapping->refs > 1) {
+			mapping->refs--;
+			break;
+		}
+		*link = mapping->next;
+		end = mapping->vaddr + span;
+		for (page = mapping->vaddr; page < end; page += PAGE_SIZE) {
+			pmap_remove_batch(&batch, page);
+		}
+		kmem_free(mapping);
+		break;
+	}
+	tlb_batch_flush(&batch);
+	spin_unlock(&pmap_device_lock);
 }
 
 void *

@@ -17,6 +17,7 @@ $define %func pmap_pat_init as procedure with args void
 $define %func pmap_pat_is_wc_available as function with args void
 $define %func pmap_direct_map as function with args u64, u64
 $define %func pmap_map_mmio as function with args u64, u64
+$define %func pmap_unmap_mmio as procedure with args void *, u64
 $define %func pmap_map_framebuffer as function with args u64, u64
 $define %func pmap_wc_fence as procedure with args void
 $define %func pmap_create as function with args void
@@ -47,7 +48,8 @@ $space %export pmap_enter_batch, pmap_remove_batch
 $space %export pmap_extract_in, pmap_extract_flags_in
 $space %export pmap_pat_init, pmap_pat_is_wc_available
 $space %export pmap_direct_map
-$space %export pmap_map_mmio, pmap_map_framebuffer, pmap_wc_fence
+$space %export pmap_map_mmio, pmap_unmap_mmio, pmap_map_framebuffer
+$space %export pmap_wc_fence
 
 */
 
@@ -118,6 +120,7 @@ int	pmap_pat_is_wc_available(void);
 /* No allocation, page-table changes or cache-attribute changes. */
 void	*pmap_direct_map(u64 paddr, u64 size);
 void	*pmap_map_mmio(u64 paddr, u64 size);
+void	pmap_unmap_mmio(void *virt, u64 size);
 void	*pmap_map_framebuffer(u64 paddr, u64 size);
 u64	pmap_create(void);
 u64	pmap_clone(u64 src_cr3);

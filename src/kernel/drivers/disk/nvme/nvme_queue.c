@@ -73,6 +73,7 @@ $space %export nvme_submit, nvme_timeout, nvme_intr
 
 */
 
+#include <kernel/api/errno.h>
 #include <kernel/drivers/disk/nvme/nvme.h>
 #include <kernel/mm/kmem.h>
 #include <kernel/smp/smp.h>
@@ -664,11 +665,12 @@ nvme_submit(disk_t *disk, bio_t *bio)
 	ns = disk->private_data;
 	ctrl = ns->ctrl;
 
-	if (ctrl->failed != 0 || ctrl->resetting != 0) {
+	if (__atomic_load_n(&ctrl->failed, __ATOMIC_ACQUIRE) != 0 ||
+	    __atomic_load_n(&ctrl->resetting, __ATOMIC_ACQUIRE) != 0) {
 		return (-1);
 	}
 	q = nvme_queue_for_bio(ctrl);
-	if (q == NULL || q->created == 0) {
+	if (q == NULL) {
 		return (-1);
 	}
 
@@ -689,6 +691,12 @@ nvme_submit(disk_t *disk, bio_t *bio)
 	}
 
 	spin_lock(&q->lock);
+	if (__atomic_load_n(&ctrl->failed, __ATOMIC_ACQUIRE) != 0 ||
+	    __atomic_load_n(&ctrl->resetting, __ATOMIC_ACQUIRE) != 0 ||
+	    q->created == 0) {
+		spin_unlock(&q->lock);
+		return (-1);
+	}
 	tr = nvme_tracker_get(q);
 	if (tr == NULL) {
 		q->fail_busy++;
@@ -780,7 +788,7 @@ nvme_timeout(disk_t *disk, bio_t *bio)
 	nvme_ns_t	*ns;
 	u64		deadline, spins;
 	u16		cid;
-	int		inflight;
+	int		inflight, reset_err;
 
 	if (disk == NULL || bio == NULL || disk->private_data == NULL) {
 		return (-1);
@@ -810,7 +818,7 @@ nvme_timeout(disk_t *disk, bio_t *bio)
 
 		return (-1);
 	}
-	if (ctrl->resetting != 0) {
+	if (__atomic_load_n(&ctrl->resetting, __ATOMIC_ACQUIRE) != 0) {
 		return (-1);
 	}
 
@@ -837,10 +845,13 @@ nvme_timeout(disk_t *disk, bio_t *bio)
 
 	drivers_log("[NVME] %s: abort ineffective, resetting controller\n",
 	    disk->name);
-	(void)nvme_ctrl_reset(ctrl);
+	reset_err = nvme_ctrl_reset(ctrl);
+	if (reset_err == -API_ERR_BUSY) {
+		/* Another reset owns the DMA fence and will flush this BIO. */
+		return (-1);
+	}
 	if ((__atomic_load_n(&bio->flags, __ATOMIC_ACQUIRE) &
 	    BIO_F_DONE) == 0) {
-
 		bio_done(bio, BIO_STATUS_TIMEOUT, bio->nsectors);
 	}
 	return (0);

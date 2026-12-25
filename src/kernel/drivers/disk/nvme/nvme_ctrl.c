@@ -185,7 +185,9 @@ nvme_ctrl_enable(nvme_ctrl_t *ctrl)
 	if (nvme_wait_ready(ctrl, 1) != 0) {
 		return (-1);
 	}
+	spin_lock(&ctrl->admin_q.lock);
 	ctrl->admin_q.created = 1;
+	spin_unlock(&ctrl->admin_q.lock);
 	return (0);
 }
 
@@ -200,7 +202,7 @@ nvme_ctrl_reset(nvme_ctrl_t *ctrl)
 		return (-1);
 	}
 	if (__atomic_exchange_n(&ctrl->resetting, 1, __ATOMIC_ACQ_REL) != 0) {
-		return (0);
+		return (-API_ERR_BUSY);
 	}
 	ctrl->nreset++;
 
@@ -213,15 +215,19 @@ nvme_ctrl_reset(nvme_ctrl_t *ctrl)
 		nvme_reg32_set(ctrl, NVME_REG_INTMS, 0xFFFFFFFFU);
 	}
 
+	for (i = 0; i < NVME_MAX_IO_QUEUES; i++) {
+		spin_lock(&ctrl->io_q[i].lock);
+		ctrl->io_q[i].created = 0;
+		spin_unlock(&ctrl->io_q[i].lock);
+	}
+	spin_lock(&ctrl->admin_q.lock);
+	ctrl->admin_q.created = 0;
+	spin_unlock(&ctrl->admin_q.lock);
+
 	error = nvme_ctrl_disable(ctrl);
 	if (error != 0 && pci_dma_quiesce(ctrl->pci) != 0) {
 		panic("NVMe: cannot fence DMA after failed controller reset");
 	}
-
-	for (i = 0; i < NVME_MAX_IO_QUEUES; i++) {
-		ctrl->io_q[i].created = 0;
-	}
-	ctrl->admin_q.created = 0;
 
 	for (i = 0; i < NVME_MAX_IO_QUEUES; i++) {
 		nvme_queue_flush_inflight(&ctrl->io_q[i], BIO_STATUS_TIMEOUT);
@@ -250,8 +256,7 @@ nvme_ctrl_reset(nvme_ctrl_t *ctrl)
 	}
 
 	if (error != 0) {
-
-		ctrl->failed = 1;
+		__atomic_store_n(&ctrl->failed, 1, __ATOMIC_RELEASE);
 		drivers_log("[NVME] controller %u reset failed, disk offline\n",
 		    ctrl->unit);
 	} else {
@@ -479,7 +484,9 @@ nvme_ioq_create_one(nvme_ctrl_t *ctrl, nvme_queue_t *q)
 		(void)nvme_admin_cmd(ctrl, &sqe, NULL, NULL);
 		return (-1);
 	}
+	spin_lock(&q->lock);
 	q->created = 1;
+	spin_unlock(&q->lock);
 	return (0);
 }
 
@@ -489,9 +496,14 @@ nvme_ioq_delete_one(nvme_ctrl_t *ctrl, nvme_queue_t *q)
 	nvme_sqe_t	sqe;
 	int		error;
 
+	spin_lock(&q->lock);
 	if (q->created == 0) {
+		spin_unlock(&q->lock);
 		return (0);
 	}
+	q->created = 0;
+	spin_unlock(&q->lock);
+
 	memset(&sqe, 0, sizeof(sqe));
 	sqe.opc = NVME_ADMIN_DELETE_IO_SQ;
 	sqe.cdw10 = q->qid;
@@ -503,7 +515,6 @@ nvme_ioq_delete_one(nvme_ctrl_t *ctrl, nvme_queue_t *q)
 	if (nvme_admin_cmd(ctrl, &sqe, NULL, NULL) != 0) {
 		error = -1;
 	}
-	q->created = 0;
 	return (error);
 }
 
@@ -640,8 +651,10 @@ nvme_get_info(const disk_t *disk, nvme_info_t *info)
 int
 nvme_ns_attach(nvme_ctrl_t *ctrl)
 {
-	u32 *list;
 	nvme_sqe_t	sqe;
+	char		devname[16];
+	device_t	child;
+	u32		*list;
 	u32		i, nsid, attached;
 
 	memset(&sqe, 0, sizeof(sqe));
@@ -660,6 +673,7 @@ nvme_ns_attach(nvme_ctrl_t *ctrl)
 	}
 	/* Identify Namespace reuses id_mem; retain the complete NSID list. */
 	memcpy(list, ctrl->id_mem.virt, NVME_ID_DATA_SIZE);
+	snprintf(devname, sizeof(devname), "nvme%un", ctrl->unit);
 	attached = 0;
 
 	for (i = 0; i < NVME_NSLIST_MAX && attached < NVME_MAX_NAMESPACES;
@@ -671,8 +685,25 @@ nvme_ns_attach(nvme_ctrl_t *ctrl)
 		if (nvme_ns_setup(ctrl, &ctrl->ns[attached], nsid) != 0) {
 			continue;
 		}
-		ctrl->ns[attached].disk.dev = ctrl->nb_dev;
+		if (ctrl->nb_dev != NULL) {
+			child = device_add_child(ctrl->nb_dev, devname,
+			    (int)nsid);
+			if (child == NULL) {
+				drivers_log("[NVME] nsid %u: child device "
+				    "creation failed\n", nsid);
+				continue;
+			}
+			ctrl->ns[attached].dev = child;
+			ctrl->ns[attached].disk.dev = child;
+		}
 		if (disk_register(&ctrl->ns[attached].disk) < 0) {
+			if (ctrl->ns[attached].dev != NULL &&
+			    ctrl->nb_dev != NULL) {
+				(void)device_delete_child(ctrl->nb_dev,
+				    ctrl->ns[attached].dev);
+				ctrl->ns[attached].dev = NULL;
+				ctrl->ns[attached].disk.dev = NULL;
+			}
 			drivers_log("[NVME] nsid %u: disk_register failed\n",
 			    nsid);
 			continue;
@@ -715,6 +746,12 @@ nvme_ns_detach(nvme_ctrl_t *ctrl)
 		if (error != 0) {
 			return (error);
 		}
+		if (ctrl->ns[i].dev != NULL && ctrl->nb_dev != NULL) {
+			(void)device_delete_child(ctrl->nb_dev,
+			    ctrl->ns[i].dev);
+			ctrl->ns[i].dev = NULL;
+			ctrl->ns[i].disk.dev = NULL;
+		}
 		ctrl->ns[i].registered = 0;
 	}
 	return (0);
@@ -737,6 +774,11 @@ nvme_ctrl_free(nvme_ctrl_t *ctrl)
 	nvme_queue_fini(&ctrl->admin_q);
 	dma_mem_free(&ctrl->id_mem);
 	nvme_tags_destroy(ctrl);
+	if (ctrl->regs != NULL) {
+		pmap_unmap_mmio((void *)ctrl->regs, ctrl->regs_size);
+		ctrl->regs = NULL;
+		ctrl->regs_size = 0;
+	}
 	kmem_free(ctrl);
 }
 
@@ -898,7 +940,9 @@ nvme_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 		kmem_free(ctrl);
 		return (-1);
 	}
+	ctrl->regs_size = bar.size;
 	if (nvme_probe_geometry(ctrl) != 0) {
+		pmap_unmap_mmio((void *)ctrl->regs, ctrl->regs_size);
 		kmem_free(ctrl);
 		return (-1);
 	}
@@ -916,12 +960,14 @@ nvme_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 			    "doorbells up to %llu (dstrd=%u)\n",
 			    (unsigned long long)bar.size,
 			    (unsigned long long)dbl_span, ctrl->dstrd);
+			pmap_unmap_mmio((void *)ctrl->regs, ctrl->regs_size);
 			kmem_free(ctrl);
 			return (-1);
 		}
 		ctrl->nioq--;
 	}
 	if (nvme_tags_create(ctrl) != 0) {
+		pmap_unmap_mmio((void *)ctrl->regs, ctrl->regs_size);
 		kmem_free(ctrl);
 		return (-1);
 	}
@@ -1006,6 +1052,7 @@ nvme_pci_remove(pci_device_t *pdev)
 			nvme_ctrls[index] = NULL;
 		}
 	}
+	pdev->driver_data = NULL;
 	nvme_ctrl_free(ctrl);
 	return (0);
 }
