@@ -371,6 +371,9 @@ nvme_probe_geometry(nvme_ctrl_t *ctrl)
 	}
 
 	mqes = (u32)(ctrl->cap & NVME_CAP_MQES_MASK) + 1;
+	if (mqes < NVME_IO_QDEPTH_MIN) {
+		return (-1);
+	}
 	ctrl->qdepth = newbus_config_driver_get_u32(NVME_DRIVER_NAME,
 	    "IoQueueDepth", NVME_IO_QDEPTH_DEFAULT);
 	if (ctrl->qdepth > mqes) {

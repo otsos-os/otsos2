@@ -41,7 +41,9 @@ $define %func bio_read as function with args disk_t *, u64, u32, void *
 $define %func bio_write as function with args disk_t *, u64, u32, const void *
 $define %func bio_flush as function with args disk_t *
 $define %func bio_wait as function with args bio_t *, u64
+$define %func bio_wakeup_tick as function with args u64
 $define %func bio_status_name as function with args int
+$define %func bio_error as function with args int
 $define %func bio_stats as procedure with args bio_stat_t *
 $define %func bio_dump as procedure with args void
 
@@ -49,6 +51,9 @@ $const BIO_READ as command reading sectors from the device into memory
 $const BIO_WRITE as command writing sectors from memory to the device
 $const BIO_FLUSH as command committing the device volatile write cache
 $const BIO_STATUS_OK as status meaning the request completed in full
+$const BIO_STATUS_BUSY as rejection due to queue capacity
+$const BIO_STATUS_AGAIN as rejection during transient device recovery
+$const BIO_F_WAIT as permission to sleep for submission capacity
 $const BIO_TIMEOUT_DEFAULT_NS as default ceiling on one synchronous request
 
 */
@@ -56,8 +61,9 @@ $const BIO_TIMEOUT_DEFAULT_NS as default ceiling on one synchronous request
 /* !SPACE!
 
 $space %export bio_init, bio_submit, bio_done, bio_wait
+$space %export bio_wakeup_tick
 $space %export bio_read, bio_write, bio_flush
-$space %export bio_status_name, bio_stats, bio_dump
+$space %export bio_status_name, bio_error, bio_stats, bio_dump
 
 */
 
@@ -80,8 +86,11 @@ $space %export bio_status_name, bio_stats, bio_dump
 #define	BIO_STATUS_MEDIUM	(-6)
 #define	BIO_STATUS_READONLY	(-7)
 #define	BIO_STATUS_UNSUPP	(-8)
+#define	BIO_STATUS_BUSY		(-9)
+#define	BIO_STATUS_AGAIN	(-10)
 #define	BIO_F_INFLIGHT		0x0001
 #define	BIO_F_DONE		0x0002
+#define	BIO_F_WAIT		0x0004
 #define	BIO_TIMEOUT_DEFAULT_NS	30000000000ULL
 
 typedef void	(*bio_done_fn)(struct bio *bio);
@@ -124,12 +133,14 @@ void		bio_init(bio_t *bio, disk_t *disk, u32 cmd);
 int		bio_submit(bio_t *bio);
 void		bio_done(bio_t *bio, int status, u32 resid);
 int		bio_wait(bio_t *bio, u64 timeout_ns);
+u64		bio_wakeup_tick(u64 remaining_ns);
 
 int		bio_read(disk_t *disk, u64 lba, u32 nsectors, void *buf);
 int		bio_write(disk_t *disk, u64 lba, u32 nsectors, const void *buf);
 int		bio_flush(disk_t *disk);
 
 const char	*bio_status_name(int status);
+int		bio_error(int status);
 void		bio_stats(bio_stat_t *out);
 void		bio_dump(void);
 

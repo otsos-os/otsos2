@@ -268,9 +268,8 @@ node_sync(struct nsfs_volume *volume)
 
 	mtx_lock(&volume->commit_lock);
 	error = volume->failed ? -API_ERR_IO : 0;
-	if (error == 0 && !volume->readonly &&
-	    bio_flush(volume->disk) != BIO_STATUS_OK) {
-		error = -API_ERR_IO;
+	if (error == 0 && !volume->readonly) {
+		error = bio_error(bio_flush(volume->disk));
 	}
 	mtx_unlock(&volume->commit_lock);
 	return (error);

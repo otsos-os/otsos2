@@ -108,10 +108,7 @@ nsfs_block_read(disk_t *disk, u64 block, void *out)
 	if (block >= disk->total_sectors / sectors) {
 		return (-API_ERR_IO);
 	}
-	if (bio_read(disk, block * sectors, sectors, out) != BIO_STATUS_OK) {
-		return (-API_ERR_IO);
-	}
-	return (0);
+	return (bio_error(bio_read(disk, block * sectors, sectors, out)));
 }
 
 int
@@ -127,10 +124,7 @@ nsfs_block_write(disk_t *disk, u64 block, const void *data)
 	if (block >= disk->total_sectors / sectors) {
 		return (-API_ERR_IO);
 	}
-	if (bio_write(disk, block * sectors, sectors, data) != BIO_STATUS_OK) {
-		return (-API_ERR_IO);
-	}
-	return (0);
+	return (bio_error(bio_write(disk, block * sectors, sectors, data)));
 }
 
 static u64
@@ -559,8 +553,10 @@ nsfs_format_disk(disk_t *disk, u64 blocks)
 	if (error == 0) {
 		error = nsfs_block_write(disk, 1, bits);
 	}
-	if (error != 0 || bio_flush(disk) != BIO_STATUS_OK) {
-		error = -API_ERR_IO;
+	if (error == 0) {
+		error = bio_error(bio_flush(disk));
+	}
+	if (error != 0) {
 		goto out;
 	}
 	error = nsfs_block_write(disk, first, page);
@@ -579,14 +575,14 @@ nsfs_format_disk(disk_t *disk, u64 blocks)
 			goto out;
 		}
 	}
-	if (bio_flush(disk) != BIO_STATUS_OK) {
-		error = -API_ERR_IO;
+	error = bio_error(bio_flush(disk));
+	if (error != 0) {
 		goto out;
 	}
 	super->crc = nsfs_crc(super, NSFS_UNIT);
 	error = nsfs_block_write(disk, 1, super);
-	if (error == 0 && bio_flush(disk) != BIO_STATUS_OK) {
-		error = -API_ERR_IO;
+	if (error == 0) {
+		error = bio_error(bio_flush(disk));
 	}
 out:
 	kmem_free(bits);
@@ -819,16 +815,18 @@ nsfs_publish(struct nsfs_volume *v, struct nsfs_ref root,
 			}
 		}
 	}
-	if (bio_flush(v->disk) != BIO_STATUS_OK) {
-		error = -API_ERR_IO;
+	error = bio_error(bio_flush(v->disk));
+	if (error != 0) {
 		goto failed;
 	}
 	next->map_digest = digest;
 	next->crc = 0;
 	next->crc = nsfs_crc(next, NSFS_UNIT);
 	error = nsfs_block_write(v->disk, next->slot, next);
-	if (error != 0 || bio_flush(v->disk) != BIO_STATUS_OK) {
-		error = -API_ERR_IO;
+	if (error == 0) {
+		error = bio_error(bio_flush(v->disk));
+	}
+	if (error != 0) {
 		goto failed;
 	}
 

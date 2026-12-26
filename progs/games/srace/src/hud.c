@@ -92,8 +92,10 @@ draw_garage(game_t *g, const struct race *race)
 	gameCenter(g, 150, START_Y + 21, 18, GAME_INK, "Drive     /     Enter");
 	gameCenter(g, 150, 398, 14, GAME_MUTED, "1 - 3   Car     Esc   Quit");
 	gameBox(g, 404, 17, 344, 56, 12, 0xcb0b1120U);
-	gameCenter(g, 576, 34, 15, GAME_TEXT, "Pass traffic to recharge boost");
-	gameCenter(g, 576, 56, 14, GAME_MUTED, "Repair one hit every km");
+	gameCenter(g, 576, 34, 15, GAME_TEXT,
+	    "Pass traffic or ram police for boost");
+	gameCenter(g, 576, 56, 14, GAME_MUTED,
+	    "Steer hard to cut off cruisers   /   1 km repairs");
 }
 
 static void
@@ -102,10 +104,29 @@ draw_drive(game_t *g, const struct race *race)
 	char			text[96];
 	const struct run	*r;
 	const struct car	*car;
-	int			i;
+	const struct police	*cop;
+	uint32_t		siren;
+	int			i, chasing, left_warn, right_warn;
 
 	r = &race->run;
 	car = &race_cars[race->profile.model];
+	chasing = 0;
+	left_warn = 0;
+	right_warn = 0;
+	for (i = 0; i < POLICE; i++) {
+		cop = &r->police[i];
+		if (!cop->active || cop->spin) {
+			continue;
+		}
+		chasing++;
+		if (cop->ahead > -18.0f && cop->ahead < 10.0f) {
+			if (cop->x < r->x) {
+				left_warn = 1;
+			} else {
+				right_warn = 1;
+			}
+		}
+	}
 	if (r->flash > 28) {
 		gameBox(g, 0, 0, WIDTH, HEIGHT, 0, 0x48ff4266U);
 	}
@@ -113,11 +134,26 @@ draw_drive(game_t *g, const struct race *race)
 		gameBox(g, r->x < 0 ? 0 : WIDTH - 8, 0, 8, HEIGHT, 0,
 		    GAME_GOLD);
 	}
-	gameBox(g, 16, 14, 204, 58, 12, 0xdf0b1120U);
+	gameBox(g, 16, 14, 214, 58, 12, 0xdf0b1120U);
 	snprintf(text, sizeof(text), "%u m", race_metres(r));
 	gameText(g, 29, 17, 22, GAME_TEXT, text);
-	snprintf(text, sizeof(text), "Passed   %u", r->passes);
+	snprintf(text, sizeof(text), "Passed %u   /   Cops %u",
+	    r->passes, r->takedowns);
 	gameText(g, 30, 46, 14, GAME_MUTED, text);
+	if (r->takedown_flash) {
+		gameBox(g, 294, 14, 180, 32, 10, 0xeb0d1c2eU);
+		gameCenter(g, WIDTH / 2, 30, 15, GAME_MINT,
+		    "TAKEDOWN   +BOOST");
+	} else if (chasing) {
+		siren = ((r->siren_tick / 10) & 1) ? 0xffff2f4aU : 0xff2b8effU;
+		gameBox(g, 304, 14, 160, 32, 10, 0xeb0b1120U);
+		gameBox(g, 308, 18, 8, 24, 3, siren);
+		gameBox(g, 452, 18, 8, 24, 3,
+		    ((r->siren_tick / 10) & 1) ? 0xff2b8effU : 0xffff2f4aU);
+		snprintf(text, sizeof(text), "%sPOLICE x%d%s",
+		    left_warn ? "< " : "", chasing, right_warn ? " >" : "");
+		gameCenter(g, WIDTH / 2, 30, 15, siren, text);
+	}
 	gameBox(g, 608, 14, 144, 58, 12, 0xdf0b1120U);
 	gameText(g, 621, 21, 15, GAME_MINT, "srace");
 	snprintf(text, sizeof(text), "%u triangles", race->triangles);

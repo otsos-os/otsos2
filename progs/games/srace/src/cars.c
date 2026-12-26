@@ -12,7 +12,8 @@ $define %func lid as procedure with args struct view *, struct ring, uint32_t
 $define %func rear as procedure with args const struct body *, float,
 	float, float, float, float, uint32_t
 $define %func wheel as procedure with args const struct body *, int, int
-$define %func details as procedure with args const struct body *, int, int
+$define %func lightbar as procedure with args const struct body *, float, int
+$define %func details as procedure with args const struct body *, int, int, int
 $define %func draw_car as procedure with args struct view *, struct point,
 	int, float, int, int
 
@@ -21,7 +22,7 @@ $define %func draw_car as procedure with args struct view *, struct point,
 /* !SPACE!
 
 $space %internal body, ring, race_cars, local, section, skin, lid
-$space %internal rear, rim, wheel, details, draw_car
+$space %internal rear, rim, wheel, lightbar, details, draw_car
 
 */
 
@@ -156,7 +157,33 @@ wheel(const struct body *b, int side, int axle)
 }
 
 static void
-details(const struct body *b, int model, int boost)
+lightbar(const struct body *b, float cabin, int siren)
+{
+	struct ring	base, top;
+	struct view	*v;
+	uint32_t	left, right;
+	float		z0, z1;
+
+	v = b->view;
+	z0 = 0.08f - cabin * 0.45f;
+	z1 = z0 + 0.16f;
+	left = siren ? 0xffff233dU : 0xff4a1020U;
+	right = siren ? 0xff10234aU : 0xff2b8effU;
+	base = section(b, 0.56f, 1.01f, z0, z1);
+	top = section(b, 0.54f, 1.13f, z0 + 0.01f, z1 - 0.01f);
+	skin(v, base, top, 0xff1b2234U);
+	quad(v, local(b, -0.54f, 1.13f, z0), local(b, -0.05f, 1.13f, z0),
+	    local(b, -0.05f, 1.13f, z1), local(b, -0.54f, 1.13f, z1),
+	    left, 1.45f);
+	quad(v, local(b, 0.05f, 1.13f, z0), local(b, 0.54f, 1.13f, z0),
+	    local(b, 0.54f, 1.13f, z1), local(b, 0.05f, 1.13f, z1),
+	    right, 1.45f);
+	rear(b, -0.54f, -0.05f, 1.02f, 1.13f, z0, left);
+	rear(b, 0.05f, 0.54f, 1.02f, 1.13f, z0, right);
+}
+
+static void
+details(const struct body *b, int model, int boost, int style)
 {
 	struct view	*v;
 	float		x;
@@ -172,7 +199,7 @@ details(const struct body *b, int model, int boost)
 		    0xffffc3a1U);
 		rear(b, s * 0.48f, s * 0.72f, 0.15f, 0.25f, -1.02f,
 		    0xff101426U);
-		if (boost) {
+		if (boost && style == CAR_PLAYER) {
 			x = s * 0.59f;
 			quad(v, local(b, x - 0.13f, 0.21f, -1.03f),
 			    local(b, x + 0.13f, 0.21f, -1.03f),
@@ -180,12 +207,14 @@ details(const struct body *b, int model, int boost)
 			    local(b, x - 0.04f, 0.17f, -1.48f),
 			    0xff47dcffU, 1.3f);
 		}
-		if (model == 1) {
+		if (model == 1 && style != CAR_POLICE) {
 			rear(b, s * 0.50f, s * 0.57f, 0.57f, 0.74f,
 			    -0.91f, 0xff1a233aU);
 		}
 	}
-	if (model == 1) {
+	if (style == CAR_POLICE) {
+		rear(b, -0.78f, 0.78f, 0.18f, 0.29f, -1.04f, 0xff3b4661U);
+	} else if (model == 1) {
 		lid(v, section(b, 1.04f, 0.74f, -1.02f, -0.84f),
 		    b->car->trim);
 	} else if (model == 2) {
@@ -194,13 +223,13 @@ details(const struct body *b, int model, int boost)
 }
 
 void
-draw_car(struct view *v, struct point base, int model, float turn, int boost,
-    int player)
+draw_car(struct view *v, struct point base, int model, float turn, int fx,
+    int style)
 {
 	struct ring	under, skirt, deck, glass, roof;
 	struct body	b;
 	const struct car *car;
-	uint32_t	paint;
+	uint32_t	paint, roof_paint, stripe;
 	float		cabin;
 	int		side;
 
@@ -210,7 +239,19 @@ draw_car(struct view *v, struct point base, int model, float turn, int boost,
 	b.car = car;
 	b.sine = 2 * turn / (1 + turn * turn);
 	b.cosine = (1 - turn * turn) / (1 + turn * turn);
-	paint = player ? car->paint : 0xff9f98c6U;
+	if (style == CAR_POLICE) {
+		paint = 0xff141b2eU;
+		roof_paint = 0xfff2f6ffU;
+		stripe = 0xff2b8effU;
+	} else if (style == CAR_PLAYER) {
+		paint = car->paint;
+		roof_paint = paint;
+		stripe = car->trim;
+	} else {
+		paint = 0xff9f98c6U;
+		roof_paint = paint;
+		stripe = car->trim;
+	}
 	cabin = car->cabin;
 	lid(v, section(&b, 1.10f, 0.035f, -1.04f, 1.04f), 0xff15162aU);
 	under = section(&b, 0.91f, 0.11f, -0.96f, 0.96f);
@@ -218,16 +259,22 @@ draw_car(struct view *v, struct point base, int model, float turn, int boost,
 	deck = section(&b, 0.94f, 0.57f, -0.94f, 0.97f);
 	skin(v, under, skirt, 0xff242136U);
 	skin(v, skirt, deck, paint);
-	lid(v, deck, paint);
+	lid(v, deck, style == CAR_POLICE ? roof_paint : paint);
 	glass = section(&b, 0.86f, 0.57f, -cabin, 0.62f);
 	roof = section(&b, 0.70f, 1, 0.24f - cabin, 0.22f);
 	skin(v, glass, roof, 0xff26304fU);
-	lid(v, roof, paint);
+	lid(v, roof, roof_paint);
+	if (style == CAR_POLICE && base.z < 95) {
+		lightbar(&b, cabin, fx);
+	}
 	if (base.z > 46) {
 		return;
 	}
-	lid(v, section(&b, 0.15f, 1.01f, 0.24f - cabin, 0.22f), car->trim);
-	details(&b, model, boost);
+	if (style != CAR_POLICE) {
+		lid(v, section(&b, 0.15f, 1.01f, 0.24f - cabin, 0.22f),
+		    stripe);
+	}
+	details(&b, model, fx, style);
 	if (base.z < 25) {
 		for (side = -1; side <= 1; side += 2) {
 			wheel(&b, side, -1);

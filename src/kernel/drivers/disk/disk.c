@@ -121,7 +121,7 @@ static int
 disk_register_locked(disk_t *disk)
 {
 	static u64 next_identity = 1;
-	int	i;
+	int	i, error;
 
 	if (disk == NULL) {
 		return (-1);
@@ -159,17 +159,20 @@ disk_register_locked(disk_t *disk)
 
 	disk->index = disk_count_val;
 	disk->id = next_identity++;
-	disks[disk_count_val] = disk;
+	disk->claim = DISK_CLAIM_NONE;
+	disk->pins = 0;
+	error = blockdev_publish(disk);
+	if (error != 0) {
+		disk->index = -1;
+		return (error);
+	}
+	disks[disk_count_val++] = disk;
 	drivers_log("[DISK] Registered %s: %s, %u x %u-byte sectors "
 	    "(%u MB), max io %u sectors%s\n", disk->name,
 	    disk_type_name(disk->type), (u32)disk->total_sectors,
 	    disk->sector_size,
 	    (u32)(disk_capacity_bytes(disk) >> 20), disk->max_io_sectors,
 	    (disk->flags & DISK_F_READONLY) != 0 ? ", read-only" : "");
-	disk->claim = DISK_CLAIM_NONE;
-	disk->pins = 0;
-	disk_count_val++;
-	blockdev_publish(disk);
 	if ((disk->flags & DISK_F_SLICE) == 0) {
 		(void)gpt_rescan(disk);
 	}

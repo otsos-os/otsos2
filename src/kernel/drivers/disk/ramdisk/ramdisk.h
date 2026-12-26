@@ -28,7 +28,7 @@
 
 $define %type u32 as 32 bit unsigned
 
-$define %func ramdisk_init as procedure with args void *, u32
+$define %func ramdisk_init as function with args void *, u32
 
 */
 
@@ -43,6 +43,6 @@ $space %export ramdisk_init
 
 #include <mlibc/mlibc.h>
 
-void	ramdisk_init(void *pool, u32 pool_size);
+int	ramdisk_init(void *pool, u32 pool_size);
 
 #endif

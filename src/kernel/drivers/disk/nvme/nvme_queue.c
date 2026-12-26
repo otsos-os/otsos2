@@ -38,6 +38,9 @@ $define %func nvme_queue_init as function with args nvme_ctrl_t *,
 $define %func nvme_queue_fini as procedure with args nvme_queue_t *
 $define %func nvme_queue_reset as procedure with args nvme_queue_t *
 $define %func nvme_queue_service as function with args nvme_queue_t *
+$define %func nvme_space_wakeup as procedure with args nvme_queue_t *
+$define %func nvme_wait_space as function with args nvme_queue_t *, u64
+$define %func nvme_sq_full as function with args const nvme_queue_t *
 $define %func nvme_tracker_get as function with args nvme_queue_t *
 $define %func nvme_tracker_put as procedure with args nvme_queue_t *,
     nvme_tracker_t *
@@ -62,6 +65,7 @@ $const NVME_ABORT_SETTLE_NS as grace given to an aborted command before the
 
 $space %internal nvme_status_to_bio, nvme_sqe_slot, nvme_cqe_slot
 $space %internal nvme_tracker_release, nvme_cq_drain, nvme_sq_ring
+$space %internal nvme_space_wakeup, nvme_wait_space, nvme_sq_full
 $space %export nvme_now_ns, nvme_deadline_ns, nvme_wait_expired
 $space %export nvme_reg32, nvme_reg32_set, nvme_reg64, nvme_reg64_set
 $space %export nvme_queue_init, nvme_queue_fini, nvme_queue_reset
@@ -75,8 +79,10 @@ $space %export nvme_submit, nvme_timeout, nvme_intr
 
 #include <kernel/api/errno.h>
 #include <kernel/drivers/disk/nvme/nvme.h>
+#include <kernel/event/event.h>
 #include <kernel/mm/kmem.h>
 #include <kernel/smp/smp.h>
+#include <kernel/thread.h>
 #include <kernel/time.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
@@ -207,6 +213,7 @@ nvme_queue_init(nvme_ctrl_t *ctrl, nvme_queue_t *q, u16 qid, u32 qdepth)
 	q->qdepth = qdepth;
 	q->phase = 1;
 	spin_init(&q->lock, qid == 0 ? "nvme-admin" : "nvme-io", LO_NVME);
+	spin_init(&q->space_lock, "nvme-space", LO_BIO);
 
 	sq_bytes = (u64)qdepth * NVME_SQE_SIZE;
 	cq_bytes = (u64)qdepth * NVME_CQE_SIZE;
@@ -320,13 +327,20 @@ nvme_queue_reset(nvme_queue_t *q)
 	q->free_count = q->qdepth;
 }
 
+static int
+nvme_sq_full(const nvme_queue_t *q)
+{
+	/* Reserve one SQ position even if no commands have been fetched. */
+	return (q->free_count <= 1);
+}
+
 nvme_tracker_t *
 nvme_tracker_get(nvme_queue_t *q)
 {
 	nvme_tracker_t	*tr;
 	u16		cid;
 
-	if (q->free_count == 0) {
+	if (nvme_sq_full(q)) {
 		return (NULL);
 	}
 	q->free_count--;
@@ -436,11 +450,19 @@ nvme_cq_drain(nvme_queue_t *q, nvme_done_t *done, u32 *ndone)
 }
 
 
+static void
+nvme_space_wakeup(nvme_queue_t *q)
+{
+	spin_lock(&q->space_lock);
+	proc_wakeup(&q->free_count);
+	spin_unlock(&q->space_lock);
+}
+
 u32
 nvme_queue_service(nvme_queue_t *q)
 {
 	nvme_done_t	done[NVME_DONE_BATCH];
-	u32		consumed, total, ndone, i;
+	u32		consumed, total, ndone, i, wake;
 
 	if (q == NULL || q->cq_mem.virt == NULL) {
 		return (0);
@@ -449,7 +471,11 @@ nvme_queue_service(nvme_queue_t *q)
 	for (;;) {
 		spin_lock(&q->lock);
 		consumed = nvme_cq_drain(q, done, &ndone);
+		wake = ndone != 0 && q->waiters != 0;
 		spin_unlock(&q->lock);
+		if (wake) {
+			nvme_space_wakeup(q);
+		}
 		for (i = 0; i < ndone; i++) {
 			bio_done(done[i].bio, done[i].status, done[i].resid);
 		}
@@ -648,30 +674,68 @@ nvme_queue_for_bio(nvme_ctrl_t *ctrl)
 	return (&ctrl->io_q[idx]);
 }
 
+static int
+nvme_wait_space(nvme_queue_t *q, u64 deadline)
+{
+	thread_t	*td;
+	u64		now;
+
+	now = nvme_now_ns();
+	if (now >= deadline) {
+		return (BIO_STATUS_TIMEOUT);
+	}
+	td = thread_current();
+	if (td == NULL) {
+		(void)nvme_queue_service(q);
+		return (0);
+	}
+	
+	spin_lock(&q->space_lock);
+	spin_lock(&q->lock);
+	if (!q->created || !nvme_sq_full(q) ||
+	    __atomic_load_n(&q->ctrl->resetting, __ATOMIC_ACQUIRE)) {
+		spin_unlock(&q->lock);
+		spin_unlock(&q->space_lock);
+		return (0);
+	}
+	q->waiters++;
+	spin_unlock(&q->lock);
+	td->sleep_target_ticks = bio_wakeup_tick(deadline - now);
+	proc_sleep_interlock(&q->free_count, &q->space_lock);
+	td->sleep_target_ticks = 0;
+	spin_lock(&q->lock);
+	q->waiters--;
+	spin_unlock(&q->lock);
+	return (0);
+}
+
 int
 nvme_submit(disk_t *disk, bio_t *bio)
 {
+	nvme_sqe_t	sqe;
 	nvme_ctrl_t	*ctrl;
 	nvme_queue_t	*q;
 	nvme_tracker_t	*tr;
 	nvme_ns_t	*ns;
-	nvme_sqe_t	sqe;
-	u64		prp1, prp2, len;
+	u64		prp1, prp2, len, deadline, completed;
 	u32		dflags;
+	int		error;
 
 	if (disk == NULL || bio == NULL || disk->private_data == NULL) {
-		return (-1);
+		return (BIO_STATUS_INVAL);
 	}
 	ns = disk->private_data;
 	ctrl = ns->ctrl;
 
-	if (__atomic_load_n(&ctrl->failed, __ATOMIC_ACQUIRE) != 0 ||
-	    __atomic_load_n(&ctrl->resetting, __ATOMIC_ACQUIRE) != 0) {
-		return (-1);
+	if (__atomic_load_n(&ctrl->failed, __ATOMIC_ACQUIRE)) {
+		return (BIO_STATUS_NODEV);
+	}
+	if (__atomic_load_n(&ctrl->resetting, __ATOMIC_ACQUIRE)) {
+		return (BIO_STATUS_AGAIN);
 	}
 	q = nvme_queue_for_bio(ctrl);
 	if (q == NULL) {
-		return (-1);
+		return (BIO_STATUS_NODEV);
 	}
 
 	memset(&sqe, 0, sizeof(sqe));
@@ -687,35 +751,61 @@ nvme_submit(disk_t *disk, bio_t *bio)
 		sqe.opc = NVME_NVM_FLUSH;
 		break;
 	default:
-		return (-1);
+		return (BIO_STATUS_UNSUPP);
 	}
 
-	spin_lock(&q->lock);
-	if (__atomic_load_n(&ctrl->failed, __ATOMIC_ACQUIRE) != 0 ||
-	    __atomic_load_n(&ctrl->resetting, __ATOMIC_ACQUIRE) != 0 ||
-	    q->created == 0) {
-		spin_unlock(&q->lock);
-		return (-1);
-	}
-	tr = nvme_tracker_get(q);
-	if (tr == NULL) {
-		q->fail_busy++;
-		spin_unlock(&q->lock);
-		return (-1);
+	deadline = 0;
+	completed = 0;
+	for (;;) {
+		spin_lock(&q->lock);
+		if (__atomic_load_n(&ctrl->resetting, __ATOMIC_ACQUIRE)) {
+			spin_unlock(&q->lock);
+			return (BIO_STATUS_AGAIN);
+		}
+		if (__atomic_load_n(&ctrl->failed, __ATOMIC_ACQUIRE) ||
+		    !q->created) {
+			spin_unlock(&q->lock);
+			return (BIO_STATUS_NODEV);
+		}
+		tr = nvme_tracker_get(q);
+		if (tr != NULL) {
+			break;
+		}
+		if ((bio->flags & BIO_F_WAIT) == 0) {
+			q->fail_busy++;
+			spin_unlock(&q->lock);
+			return (BIO_STATUS_BUSY);
+		}
+		/* A busy queue is healthy while completions keep arriving. */
+		if (deadline == 0 || completed != q->ncomplete) {
+			completed = q->ncomplete;
+			spin_unlock(&q->lock);
+			deadline = nvme_deadline_ns(BIO_TIMEOUT_DEFAULT_NS);
+		} else {
+			spin_unlock(&q->lock);
+		}
+		error = nvme_wait_space(q, deadline);
+		if (error != 0) {
+			return (error);
+		}
 	}
 	tr->bio = bio;
 	tr->opc = sqe.opc;
-	bio->driver_priv = tr;
 	sqe.cid = tr->cid;
 
 	if (bio->cmd != BIO_FLUSH) {
 		len = (u64)bio->nsectors * (u64)ns->lba_size;
 		dflags = DMA_F_NOWAIT | (bio->cmd == BIO_READ ? DMA_F_READ :
 		    DMA_F_WRITE);
-		if (dma_map_load(&tr->map, bio->buf, len, dflags) != 0) {
+		error = dma_map_load(&tr->map, bio->buf, len, dflags);
+		if (error != 0) {
 			nvme_tracker_put(q, tr);
 			spin_unlock(&q->lock);
-			return (-1);
+			if (error == -API_ERR_NO_MEMORY) {
+				return (BIO_STATUS_NOMEM);
+			}
+			return (error == -API_ERR_BAD_VALUE ?
+			    BIO_STATUS_INVAL : BIO_STATUS_IOERR);
 		}
 		tr->flags |= NVME_TR_F_MAPPED;
 		if (nvme_prp_build(tr, &prp1, &prp2) != 0) {
@@ -724,7 +814,7 @@ nvme_submit(disk_t *disk, bio_t *bio)
 			tr->flags &= (u8)~NVME_TR_F_MAPPED;
 			nvme_tracker_put(q, tr);
 			spin_unlock(&q->lock);
-			return (-1);
+			return (BIO_STATUS_INVAL);
 		}
 
 		dma_sync(&tr->map, bio->cmd == BIO_WRITE ? DMA_SYNC_PREWRITE :
@@ -735,6 +825,7 @@ nvme_submit(disk_t *disk, bio_t *bio)
 		sqe.cdw11 = (u32)(bio->lba >> 32);
 		sqe.cdw12 = (u32)(bio->nsectors - 1) & 0xFFFFU;
 	}
+	bio->driver_priv = tr;
 	nvme_sq_ring(q, &sqe);
 	spin_unlock(&q->lock);
 	return (0);
@@ -751,6 +842,7 @@ nvme_queue_flush_inflight(nvme_queue_t *q, int status)
 	if (q == NULL || q->trackers == NULL) {
 		return;
 	}
+	nvme_space_wakeup(q);
 	for (;;) {
 		ndone = 0;
 		spin_lock(&q->lock);

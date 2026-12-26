@@ -92,6 +92,8 @@ typedef enum {
 } disk_type_t;
 
 typedef struct disk_ops {
+	/* OK transfers ownership until bio_done, even for inline completion.
+	 * Any other BIO_STATUS_* rejects the request without taking it. */
 	int	(*submit)(struct disk *disk, struct bio *bio);
 	int	(*timeout)(struct disk *disk, struct bio *bio);
 } disk_ops_t;

@@ -40,7 +40,7 @@ $define %func ramdisk_block_ptr as function with args ramdisk_priv_t *, u32, int
 $define %func ramdisk_transfer as function with args disk_t *, bio_t *, u32 *
 $define %func ramdisk_capacity_blocks as function with args u32, u32 *, u64 *
 $define %func ramdisk_submit as function with args disk_t *, bio_t *
-$define %func ramdisk_init as procedure with args void *, u32
+$define %func ramdisk_init as function with args void *, u32
 
 $const RAMDISK_CHUNK_BYTES as logical span indexed by one sparse chunk
 $const RAMDISK_MIN_RESERVE_BYTES as minimum memory kept outside the ramdisk
@@ -59,6 +59,7 @@ $space %export ramdisk_init
 
 #include "ramdisk.h"
 #include "../disk.h"
+#include <kernel/api/errno.h>
 #include <kernel/drivers/disk/bio.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <mlibc/stdio.h>
@@ -182,11 +183,11 @@ ramdisk_transfer(disk_t *self, bio_t *bio, u32 *resid)
 	u64		lba;
 	u32		i, bi, off, writing, create;
 
-	priv = (ramdisk_priv_t *)self->private_data;
-	if (priv == NULL || priv->pool == NULL || resid == NULL) {
+	*resid = bio->nsectors;
+	priv = self->private_data;
+	if (priv == NULL || priv->pool == NULL) {
 		return (BIO_STATUS_NODEV);
 	}
-	*resid = bio->nsectors;
 	buf = (u8 *)bio->buf;
 	writing = (bio->cmd == BIO_WRITE) ? 1 : 0;
 
@@ -268,7 +269,7 @@ ramdisk_submit(disk_t *self, bio_t *bio)
 	int	status;
 
 	if (self == NULL || bio == NULL) {
-		return (-1);
+		return (BIO_STATUS_INVAL);
 	}
 
 	switch (bio->cmd) {
@@ -281,7 +282,7 @@ ramdisk_submit(disk_t *self, bio_t *bio)
 		bio_done(bio, BIO_STATUS_OK, 0);
 		return (0);
 	default:
-		return (-1);
+		return (BIO_STATUS_UNSUPP);
 	}
 }
 
@@ -290,18 +291,18 @@ static const disk_ops_t ramdisk_ops = {
 	.timeout	= NULL,
 };
 
-void
+int
 ramdisk_init(void *pool, u32 pool_size)
 {
 	ramdisk_priv_t	*priv;
-	u64		chunk_count;
-	u64		reserve_bytes;
+	u64		chunk_count, reserve_bytes;
+	int		error;
 
 	priv = kmem_alloc(sizeof(ramdisk_priv_t));
 	if (priv == NULL) {
 		drivers_log("[RAMDISK] Failed to allocate "
 		    "private data\n");
-		return;
+		return (-API_ERR_NO_MEMORY);
 	}
 	memset(priv, 0, sizeof(*priv));
 	priv->pool = (u8 *)pool;
@@ -325,7 +326,7 @@ ramdisk_init(void *pool, u32 pool_size)
 			drivers_log("[RAMDISK] sparse chunk index allocation "
 			    "failed\n");
 			kmem_free(priv);
-			return;
+			return (-API_ERR_NO_MEMORY);
 		}
 	}
 
@@ -341,7 +342,13 @@ ramdisk_init(void *pool, u32 pool_size)
 	ram_disk.ops = &ramdisk_ops;
 
 	ram_disk.dev = ramdisk_dev;
-	disk_register(&ram_disk);
+	error = disk_register(&ram_disk);
+	if (error < 0) {
+		ram_disk.private_data = NULL;
+		kmem_free(priv->chunks);
+		kmem_free(priv);
+		return (error);
+	}
 
 	drivers_log("[RAMDISK] Initialized sparse store: pool=%u MiB, "
 	    "logical=%llu MiB, chunks=%u x %llu MiB, reserve=%llu MiB\n",
@@ -349,6 +356,7 @@ ramdisk_init(void *pool, u32 pool_size)
 	    priv->logical_bytes / (1024ULL * 1024ULL), priv->chunk_count,
 	    RAMDISK_CHUNK_BYTES / (1024ULL * 1024ULL),
 	    priv->reserve_bytes / (1024ULL * 1024ULL));
+	return (0);
 }
 
 static void
@@ -384,8 +392,7 @@ ramdisk_attach(device_t dev)
 	if (boot == NULL) {
 		return (-1);
 	}
-	ramdisk_init(boot->module_pool, boot->module_pool_size);
-	return (0);
+	return (ramdisk_init(boot->module_pool, boot->module_pool_size));
 }
 
 static devclass_t ramdisk_devclass = {

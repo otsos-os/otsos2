@@ -290,18 +290,19 @@ vehicles(struct view *v, const struct race *race)
 	struct point		p;
 	const struct run	*r;
 	const struct traffic	*bot;
+	const struct police	*cop;
 	float			at, turn;
-	int			i, model;
+	int			i, model, siren;
 
 	r = &race->run;
 	model = race->profile.model;
 	if (race->phase == GARAGE) {
 		p = offset(road_point(v, -1.4f), 2.05f, 0, 0);
-		draw_car(v, p, model, -0.34f, 0, 1);
+		draw_car(v, p, model, -0.34f, 0, CAR_PLAYER);
 		return;
 	}
 	p = offset(road_point(v, 0), r->x, 0, 0);
-	draw_car(v, p, model, r->lateral * 0.009f, r->boost, 1);
+	draw_car(v, p, model, r->lateral * 0.009f, r->boost, CAR_PLAYER);
 	for (i = 0; i < TRAFFIC; i++) {
 		bot = &r->traffic[i];
 		if (bot->ahead < -8 || bot->ahead > 180 ||
@@ -312,7 +313,23 @@ vehicles(struct view *v, const struct race *race)
 		turn = (road_center(at + 1) - road_center(at - 1)) * 0.5f;
 		turn = (turn - v->slope) * 0.5f + bot->hit * 0.15f;
 		p = offset(road_point(v, bot->ahead), bot->x, 0, 0);
-		draw_car(v, p, bot->model, turn, 0, 0);
+		draw_car(v, p, bot->model, turn, 0, CAR_TRAFFIC);
+	}
+	for (i = 0; i < POLICE; i++) {
+		cop = &r->police[i];
+		if (!cop->active || cop->ahead < -8 || cop->ahead > 180 ||
+		    cop->x < -12 || cop->x > 12) {
+			continue;
+		}
+		at = v->at + cop->ahead;
+		turn = (road_center(at + 1) - road_center(at - 1)) * 0.5f;
+		turn = (turn - v->slope) * 0.5f + cop->lateral * 0.012f;
+		if (cop->spin) {
+			turn += cop->spin * 0.35f;
+		}
+		siren = ((r->siren_tick / 8) + i) & 1;
+		p = offset(road_point(v, cop->ahead), cop->x, 0, 0);
+		draw_car(v, p, cop->model, turn, siren, CAR_POLICE);
 	}
 }
 

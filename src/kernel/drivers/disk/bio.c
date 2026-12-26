@@ -37,6 +37,7 @@ $define %type disk_t as struct with one registered block device and its geometry
 $define %func bio_now_ns as function with args void
 $define %func bio_wakeup_tick as function with args u64
 $define %func bio_fail as function with args bio_t *, int
+$define %func bio_account_status as procedure with args int
 $define %func bio_account_done as procedure with args bio_t *
 $define %func bio_complete as procedure with args bio_t *, int, u32
 $define %func bio_rw_sync as function with args disk_t *, u64, u32, void *, u32
@@ -48,6 +49,7 @@ $define %func bio_read as function with args disk_t *, u64, u32, void *
 $define %func bio_write as function with args disk_t *, u64, u32, const void *
 $define %func bio_flush as function with args disk_t *
 $define %func bio_status_name as function with args int
+$define %func bio_error as function with args int
 $define %func bio_stats as procedure with args bio_stat_t *
 $define %func bio_dump as procedure with args void
 
@@ -56,14 +58,16 @@ $define %func bio_dump as procedure with args void
 /* !SPACE!
 
 $space %internal bio_now_ns, bio_fail, bio_account_done, bio_complete
-$space %internal bio_wakeup_tick
+$space %internal bio_account_status
+$space %export bio_wakeup_tick
 $space %internal bio_rw_sync
 $space %export bio_init, bio_submit, bio_done, bio_wait
 $space %export bio_read, bio_write, bio_flush
-$space %export bio_status_name, bio_stats, bio_dump
+$space %export bio_status_name, bio_error, bio_stats, bio_dump
 
 */
 
+#include <kernel/api/errno.h>
 #include <kernel/drivers/disk/bio.h>
 #include <kernel/drivers/disk/disk.h>
 #include <kernel/drivers/newbus/newbus.h>
@@ -90,7 +94,7 @@ bio_now_ns(void)
 	return ((u64)ts.tv_sec * 1000000000ULL + (u64)ts.tv_nsec);
 }
 
-static u64
+u64
 bio_wakeup_tick(u64 remaining_ns)
 {
 	u64 seconds, ticks, fraction, now;
@@ -115,24 +119,38 @@ bio_wakeup_tick(u64 remaining_ns)
 	return (ticks > ~0ULL - now ? ~0ULL : now + ticks);
 }
 
-static int
-bio_fail(bio_t *bio, int status)
+static void
+bio_account_status(int status)
 {
-	if (bio != NULL) {
-		bio->status = status;
-		bio->resid = bio->nsectors;
-	}
 	switch (status) {
+	case BIO_STATUS_OK:
+	case BIO_STATUS_BUSY:
+	case BIO_STATUS_AGAIN:
+		break;
+	case BIO_STATUS_TIMEOUT:
+		__atomic_fetch_add(&bio_g.fail_timeout, 1, __ATOMIC_RELAXED);
+		break;
 	case BIO_STATUS_NODEV:
 		__atomic_fetch_add(&bio_g.fail_nodev, 1, __ATOMIC_RELAXED);
 		break;
 	case BIO_STATUS_READONLY:
 		__atomic_fetch_add(&bio_g.fail_readonly, 1, __ATOMIC_RELAXED);
 		break;
-	default:
+	case BIO_STATUS_INVAL:
 		__atomic_fetch_add(&bio_g.fail_inval, 1, __ATOMIC_RELAXED);
 		break;
+	default:
+		__atomic_fetch_add(&bio_g.fail_io, 1, __ATOMIC_RELAXED);
+		break;
 	}
+}
+
+static int
+bio_fail(bio_t *bio, int status)
+{
+	bio->status = status;
+	bio->resid = bio->nsectors;
+	bio_account_status(status);
 	return (status);
 }
 
@@ -166,7 +184,7 @@ bio_submit(bio_t *bio)
 	}
 	
 	if ((bio->flags & (BIO_F_INFLIGHT | BIO_F_DONE)) != 0) {
-		return (bio_fail(bio, BIO_STATUS_INVAL));
+		return (BIO_STATUS_INVAL);
 	}
 	if (disk->sector_size == 0 || disk->max_io_sectors == 0) {
 		return (bio_fail(bio, BIO_STATUS_NODEV));
@@ -223,14 +241,11 @@ bio_submit(bio_t *bio)
 
 	error = disk->ops->submit(disk, bio);
 	if (error != 0) {
-		
+		bio_fail(bio, error);
 		__atomic_and_fetch(&bio->flags, (u32)~BIO_F_INFLIGHT,
 		    __ATOMIC_RELEASE);
 		__atomic_fetch_sub(&bio_g.inflight, 1, __ATOMIC_RELAXED);
-		__atomic_fetch_add(&bio_g.fail_io, 1, __ATOMIC_RELAXED);
-		bio->status = BIO_STATUS_IOERR;
-		bio->resid = bio->nsectors;
-		return (BIO_STATUS_IOERR);
+		return (error);
 	}
 	return (0);
 }
@@ -269,16 +284,7 @@ bio_account_done(bio_t *bio)
 		__atomic_fetch_add(&bio_g.short_transfers, 1,
 		    __ATOMIC_RELAXED);
 	}
-	switch (bio->status) {
-	case BIO_STATUS_OK:
-		break;
-	case BIO_STATUS_TIMEOUT:
-		__atomic_fetch_add(&bio_g.fail_timeout, 1, __ATOMIC_RELAXED);
-		break;
-	default:
-		__atomic_fetch_add(&bio_g.fail_io, 1, __ATOMIC_RELAXED);
-		break;
-	}
+	bio_account_status(bio->status);
 }
 
 
@@ -426,6 +432,7 @@ bio_rw_sync(disk_t *disk, u64 lba, u32 nsectors, void *buf, u32 cmd)
 		}
 
 		bio_init(&bio, disk, cmd);
+		bio.flags |= BIO_F_WAIT;
 		bio.lba = lba + (u64)done;
 		bio.nsectors = chunk;
 		bio.buf = p;
@@ -472,12 +479,40 @@ bio_flush(disk_t *disk)
 	}
 
 	bio_init(&bio, disk, BIO_FLUSH);
+	bio.flags |= BIO_F_WAIT;
 	error = bio_submit(&bio);
 	if (error != 0) {
 		return (error);
 	}
 	
 	return (bio_wait(&bio, 0));
+}
+
+int
+bio_error(int status)
+{
+	switch (status) {
+	case BIO_STATUS_OK:
+		return (0);
+	case BIO_STATUS_TIMEOUT:
+		return (-API_ERR_TIMED_OUT);
+	case BIO_STATUS_INVAL:
+		return (-API_ERR_BAD_VALUE);
+	case BIO_STATUS_NODEV:
+		return (-API_ERR_NODEV);
+	case BIO_STATUS_NOMEM:
+		return (-API_ERR_NO_MEMORY);
+	case BIO_STATUS_READONLY:
+		return (-API_ERR_READ_ONLY);
+	case BIO_STATUS_UNSUPP:
+		return (-API_ERR_NOT_SUPPORTED);
+	case BIO_STATUS_BUSY:
+		return (-API_ERR_BUSY);
+	case BIO_STATUS_AGAIN:
+		return (-API_ERR_RETRY);
+	default:
+		return (-API_ERR_IO);
+	}
 }
 
 const char *
@@ -502,6 +537,10 @@ bio_status_name(int status)
 		return ("read-only device");
 	case BIO_STATUS_UNSUPP:
 		return ("unsupported command");
+	case BIO_STATUS_BUSY:
+		return ("queue full");
+	case BIO_STATUS_AGAIN:
+		return ("try again");
 	default:
 		return ("unknown");
 	}

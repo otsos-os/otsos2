@@ -700,6 +700,7 @@ changes and dirty Lua/CPython submodules.
 - DMA backing frees only after acked reset/stop or a successful PCI DMA
   fence. BIO deadlines ask for cancellation — never fake completion.
   Sync BIO callers keep stack and buffers until the driver finishes.
+
 - Synchronous IPC correlation IDs are kernel-assigned, distinct from message
   IDs, valid only while a call awaits its first reply; late/duplicate
   replies drop before taking queue capacity.

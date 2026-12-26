@@ -2,6 +2,7 @@
 
 $define %type car as model proportions and handling
 $define %type traffic as one moving car relative to the player
+$define %type police as one pursuit cruiser chasing and ramming the player
 $define %type run as live simulation of an endless drive
 $define %type profile as selected model and distance records
 $define %type phase as current game screen
@@ -23,7 +24,7 @@ $define %func race_hud as procedure with args game_t *, const struct race *
 
 /* !SPACE!
 
-$space %internal car, traffic, run, profile, phase, race, race_cars
+$space %internal car, traffic, police, run, profile, phase, race, race_cars
 $space %internal race_load, race_save, race_start, race_drive, race_metres
 $space %internal race_position, road_center, road_height, race_shaders
 $space %internal race_render, race_hud
@@ -67,6 +68,7 @@ $space %internal race_render, race_hud
 #define HEIGHT		432
 #define MODELS		3
 #define TRAFFIC		7
+#define POLICE		2
 #define ROAD_HALF	7.0f
 #define COURSE		1536
 #define GARAGE_X	24
@@ -93,12 +95,19 @@ struct traffic {
 	int	model, passed, hit;
 };
 
+struct police {
+	float	x, ahead, speed, lateral;
+	int	active, cooldown, spin, hp, model;
+};
+
 struct run {
 	struct traffic	traffic[TRAFFIC];
+	struct police	police[POLICE];
 	uint64_t	millimetres;
 	float		x, lateral, speed, charge, recharge;
 	int		armor, flash, boost, countdown, scrape;
-	unsigned	passes;
+	int		siren_tick, takedown_flash;
+	unsigned	passes, takedowns;
 };
 
 struct profile {

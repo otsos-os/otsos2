@@ -12,6 +12,14 @@ $define %func steer as procedure with args struct run *, const struct car *,
 	const struct game_input *
 $define %func traffic_step as procedure with args struct run *,
 	const struct car *, struct traffic *, float
+$define %func police_spawn as procedure with args struct run *,
+	struct police *, int
+$define %func police_takedown as procedure with args struct run *,
+	struct police *, int
+$define %func police_collide as procedure with args struct run *,
+	const struct car *, struct police *
+$define %func police_step as procedure with args struct run *,
+	const struct car *, struct police *, int
 $define %func race_drive as procedure with args struct race *,
 	const struct game_input *
 
@@ -20,7 +28,8 @@ $define %func race_drive as procedure with args struct race *,
 /* !SPACE!
 
 $space %internal limit, race_metres, race_position, place, race_start
-$space %internal accelerate, steer, traffic_step, race_drive
+$space %internal accelerate, steer, traffic_step, police_spawn
+$space %internal police_takedown, police_collide, police_step, race_drive
 
 */
 
@@ -61,6 +70,10 @@ $space %internal accelerate, steer, traffic_step, race_drive
 #define REAR		(-14.0f)
 #define LOOP		(TRAFFIC * SPACING)
 #define BOOST_DRAIN	0.8f
+#define POLICE_FIRST_M	180U
+#define POLICE_SECOND_M	650U
+#define POLICE_OUTRUN	(-46.0f)
+#define POLICE_FAR	120.0f
 
 static float
 limit(float value, float low, float high)
@@ -114,6 +127,11 @@ race_start(struct race *race)
 	r->countdown = 75;
 	for (i = 0; i < TRAFFIC; i++) {
 		place(&r->traffic[i], REAR + SPACING * i, r->x);
+	}
+	for (i = 0; i < POLICE; i++) {
+		r->police[i].active = 0;
+		r->police[i].cooldown = 0;
+		r->police[i].model = i % 2;
 	}
 	race->phase = DRIVING;
 }
@@ -218,6 +236,170 @@ traffic_step(struct run *r, const struct car *car, struct traffic *bot,
 	}
 }
 
+static void
+police_spawn(struct run *r, struct police *cop, int index)
+{
+	float	side;
+
+	side = (r->x < 0.0f) ? 1.0f : -1.0f;
+	if (index > 0) {
+		side = -side;
+	}
+	cop->x = limit(r->x + side * 3.4f, -(ROAD_HALF - 1.4f),
+	    ROAD_HALF - 1.4f);
+	cop->ahead = -16.0f - index * 8.0f;
+	cop->speed = limit(r->speed + 12.0f, 38.0f, 78.0f);
+	cop->lateral = 0.0f;
+	cop->active = 1;
+	cop->spin = 0;
+	cop->hp = 2;
+	cop->model = index == 0 ? 1 : 0;
+}
+
+static void
+police_takedown(struct run *r, struct police *cop, int dir)
+{
+	cop->spin = dir;
+	cop->lateral = dir * 13.0f;
+	cop->speed *= 0.55f;
+	r->takedowns++;
+	r->takedown_flash = 60;
+	r->recharge = limit(r->recharge + 45.0f, 0.0f, 100.0f);
+}
+
+static void
+police_collide(struct run *r, const struct car *car, struct police *cop)
+{
+	const struct car	*other;
+	float			dx, gap, width, length, push;
+	int			side, ram;
+
+	other = &race_cars[cop->model];
+	dx = cop->x - r->x;
+	gap = dx < 0.0f ? -dx : dx;
+	width = (car->width + other->width) * 0.5f;
+	length = (car->length + other->length) * 0.5f;
+	if (cop->ahead >= length || cop->ahead <= -length || gap >= width) {
+		return;
+	}
+	side = dx >= 0.0f ? 1 : -1;
+	push = side * r->lateral;
+	ram = push > 3.0f || (r->boost && gap > width * 0.35f) ||
+	    (cop->ahead < -0.5f && push > 1.8f);
+	if (ram) {
+		cop->x = r->x + side * (width + 0.15f);
+		cop->lateral = side * (r->boost ? 14.5f : 11.0f);
+		cop->speed *= 0.80f;
+		r->lateral = -side * 2.2f;
+		cop->hp -= r->boost ? 2 : 1;
+		if (cop->hp <= 0) {
+			police_takedown(r, cop, side);
+		}
+		return;
+	}
+	cop->x = r->x + side * (width + 0.12f);
+	cop->lateral = side * 4.5f;
+	cop->ahead += 1.2f;
+	if (!r->flash) {
+		r->lateral = -side * 8.0f;
+		r->speed *= 0.62f;
+		r->flash = 36;
+		r->armor--;
+	}
+}
+
+static void
+police_step(struct run *r, const struct car *car, struct police *cop, int index)
+{
+	const struct car	*other;
+	const struct traffic	*bot;
+	float			target_speed, target_x, flank, edge, dx, dz;
+	uint32_t		unlock;
+	int			i, wall_dir;
+
+	unlock = index == 0 ? POLICE_FIRST_M : POLICE_SECOND_M;
+	if (!cop->active) {
+		if (cop->cooldown > 0) {
+			cop->cooldown--;
+			return;
+		}
+		if (race_metres(r) >= unlock && r->speed > 18.0f) {
+			police_spawn(r, cop, index);
+		}
+		return;
+	}
+
+	other = &race_cars[cop->model];
+	edge = ROAD_HALF - other->width * 0.5f;
+
+	if (cop->spin) {
+		cop->speed *= 0.94f;
+		cop->ahead += (cop->speed - r->speed) * DT;
+		cop->x += cop->lateral * DT;
+		if (cop->ahead < REAR - 6.0f || cop->x < -12.0f ||
+		    cop->x > 12.0f) {
+			cop->active = 0;
+			cop->cooldown = 260;
+		}
+		return;
+	}
+
+	if (cop->ahead < -1.5f) {
+		target_speed = limit(r->speed + 13.0f, 36.0f, 80.0f);
+	} else if (cop->ahead < 6.5f) {
+		target_speed = limit(r->speed + 3.0f, 32.0f, 74.0f);
+	} else {
+		target_speed = limit(r->speed - 4.0f, 28.0f, 68.0f);
+	}
+	cop->speed += limit(target_speed - cop->speed, -24.0f * DT,
+	    22.0f * DT);
+	cop->ahead += (cop->speed - r->speed) * DT;
+
+	if (cop->ahead < POLICE_OUTRUN || cop->ahead > POLICE_FAR) {
+		cop->active = 0;
+		cop->cooldown = 180;
+		return;
+	}
+
+	flank = (r->x < 0.0f ? 2.7f : -2.7f) * (index == 0 ? 1.0f : -1.0f);
+	if (cop->ahead >= -1.5f && cop->ahead <= 9.0f) {
+		/* Pull across the player's nose to cut them off. */
+		target_x = r->x;
+	} else {
+		target_x = limit(r->x + flank, -edge, edge);
+	}
+	for (i = 0; i < TRAFFIC; i++) {
+		bot = &r->traffic[i];
+		if (bot->hit) {
+			continue;
+		}
+		dz = bot->ahead - cop->ahead;
+		if (dz > -3.0f && dz < 18.0f) {
+			dx = cop->x - bot->x;
+			if (dx > -2.6f && dx < 2.6f) {
+				target_x = bot->x + (dx >= 0.0f ? 3.0f : -3.0f);
+				target_x = limit(target_x, -edge, edge);
+			}
+		}
+	}
+
+	cop->lateral += (limit((target_x - cop->x) * 4.2f, -9.5f, 9.5f) -
+	    cop->lateral) * 0.14f;
+	cop->x += cop->lateral * DT;
+
+	if (cop->x < -edge || cop->x > edge) {
+		wall_dir = cop->x > edge ? 1 : -1;
+		if (cop->hp <= 1 && wall_dir * cop->lateral > 7.5f) {
+			police_takedown(r, cop, -wall_dir);
+			return;
+		}
+		cop->x = limit(cop->x, -edge, edge);
+		cop->lateral *= -0.35f;
+		cop->speed *= 0.90f;
+	}
+	police_collide(r, car, cop);
+}
+
 void
 race_drive(struct race *race, const struct game_input *in)
 {
@@ -233,8 +415,12 @@ race_drive(struct race *race, const struct game_input *in)
 		r->countdown--;
 		return;
 	}
+	r->siren_tick++;
 	if (r->flash) {
 		r->flash--;
+	}
+	if (r->takedown_flash) {
+		r->takedown_flash--;
 	}
 	if (r->recharge > 0.0f && r->charge < 100.0f) {
 		add = limit(r->recharge, 0.0f, BOOST_DRAIN);
@@ -256,7 +442,11 @@ race_drive(struct race *race, const struct game_input *in)
 	for (i = 0; i < TRAFFIC; i++) {
 		traffic_step(r, car, &r->traffic[i], delta);
 	}
-	if (r->armor == 0) {
+	for (i = 0; i < POLICE; i++) {
+		police_step(r, car, &r->police[i], i);
+	}
+	if (r->armor <= 0) {
+		r->armor = 0;
 		race->phase = WRECKED;
 		race_save(race);
 	}

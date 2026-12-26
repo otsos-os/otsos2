@@ -152,6 +152,7 @@ typedef struct nvme_tracker {
 
 typedef struct nvme_queue {
 	spin_t			lock;
+	spin_t			space_lock;
 	struct nvme_ctrl	*ctrl;
 	dma_mem_t		sq_mem;
 	dma_mem_t		cq_mem;
@@ -168,6 +169,7 @@ typedef struct nvme_queue {
 	u8			phase;
 	u8			created;
 	u32			free_count;
+	u32			waiters;
 	u64			nsubmit;
 	u64			ncomplete;
 	u64			fail_busy;

@@ -52,6 +52,7 @@ $space %export dma_map_load, dma_map_unload, dma_map_segs
 
 */
 
+#include <kernel/api/errno.h>
 #include <mm/dma/dma_internal.h>
 #include <mm/vm/pmap.h>
 #include <mlibc/stdio.h>
@@ -184,20 +185,19 @@ dma_map_load(dma_map_t *map, void *buf, u64 len, u32 flags)
 	dma_bounce_page_t	*page;
 	dma_tag_t		tag;
 	u64			va, phys, left, chunk;
-	int			first;
+	int			first, error;
 
 	if (map == NULL || map->segs == NULL || map->tag == NULL) {
-		return (-1);
+		return (-API_ERR_BAD_VALUE);
 	}
 	if (map->nsegs != 0) {
-		
 		drivers_log("[DMA] %s: load on an already loaded map\n",
 		    map->tag->name);
-		return (-1);
+		return (-API_ERR_BUSY);
 	}
 	tag = map->tag;
 	if (buf == NULL || len == 0) {
-		return (-1);
+		return (-API_ERR_BAD_VALUE);
 	}
 	if (len > tag->maxsize) {
 		__atomic_fetch_add(&dma_g.fail_constraint, 1,
@@ -205,7 +205,7 @@ dma_map_load(dma_map_t *map, void *buf, u64 len, u32 flags)
 		drivers_log("[DMA] %s: load of %llu exceeds maxsize %llu\n",
 		    tag->name, (unsigned long long)len,
 		    (unsigned long long)tag->maxsize);
-		return (-1);
+		return (-API_ERR_BAD_VALUE);
 	}
 	if ((flags & (DMA_F_READ | DMA_F_WRITE)) == 0) {
 
@@ -213,12 +213,13 @@ dma_map_load(dma_map_t *map, void *buf, u64 len, u32 flags)
 		    __ATOMIC_RELAXED);
 		drivers_log("[DMA] %s: load without DMA_F_READ/DMA_F_WRITE\n",
 		    tag->name);
-		return (-1);
+		return (-API_ERR_BAD_VALUE);
 	}
 
 	va = (u64)buf;
 	left = len;
 	first = 1;
+	error = -API_ERR_BAD_VALUE;
 
 	while (left != 0) {
 		chunk = PAGE_SIZE - (va & PAGE_MASK);
@@ -253,6 +254,7 @@ dma_map_load(dma_map_t *map, void *buf, u64 len, u32 flags)
 			}
 			page = dma_bounce_get(tag->lowaddr, tag->highaddr);
 			if (page == NULL) {
+				error = -API_ERR_NO_MEMORY;
 				drivers_log("[DMA] %s: bounce pool exhausted "
 				    "(%llu pages, %llu in use)\n", tag->name,
 				    (unsigned long long)dma_g.pool_pages,
@@ -294,7 +296,7 @@ fail:
 	map->nsegs = 0;
 	map->buf = NULL;
 	map->len = 0;
-	return (-1);
+	return (error);
 }
 
 void

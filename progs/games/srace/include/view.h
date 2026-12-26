@@ -55,7 +55,13 @@ $space %internal draw_car, draw_track
 
 #include "srace.h"
 
-#define TRAIL	9.25f
+#define TRAIL		9.25f
+
+enum car_style {
+	CAR_TRAFFIC,
+	CAR_PLAYER,
+	CAR_POLICE
+};
 
 enum uniform {
 	LENS_X, LENS_Y, HORIZON, FOG_R, FOG_G, FOG_B, EXPOSURE, VIGNETTE,
@@ -81,7 +87,7 @@ void		quad(struct view *v, struct point a, struct point b,
 		    struct point c, struct point d, uint32_t color,
 		    float light);
 void		draw_car(struct view *v, struct point base, int model,
-		    float turn, int boost, int player);
+		    float turn, int fx, int style);
 void		draw_track(struct view *v);
 
 #endif

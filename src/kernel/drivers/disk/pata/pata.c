@@ -462,7 +462,7 @@ pata_attach_newbus(device_t dev)
 	pata_dev = dev;
 	mtx_init(&pata_channel, "PATA channel", LO_PATA_CHANNEL);
 	pata_identify();
-	return (0);
+	return (pata_registered ? 0 : -1);
 }
 
 static devclass_t pata_devclass = {

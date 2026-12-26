@@ -154,7 +154,7 @@ blockdev_read(device_t dev, void *buf, u64 count, u64 offset)
 	}
 	kmem_free(bounce);
 	disk_unpin(disk);
-	return (error == BIO_STATUS_OK ? (int)count : -API_ERR_IO);
+	return (error == BIO_STATUS_OK ? (int)count : bio_error(error));
 }
 
 static int
@@ -175,7 +175,7 @@ blockdev_write(device_t dev, const void *buf, u64 count, u64 offset)
 		return (-1);
 	}
 	if ((disk->flags & DISK_F_READONLY) != 0) {
-		return (-1);
+		return (-API_ERR_READ_ONLY);
 	}
 	if (blockdev_range_ok(disk, offset, count, &lba, &nsectors) != 0) {
 		return (-1);
@@ -210,7 +210,7 @@ blockdev_write(device_t dev, const void *buf, u64 count, u64 offset)
 	}
 	kmem_free(bounce);
 	disk_unclaim(disk);
-	return (error == BIO_STATUS_OK ? (int)count : -API_ERR_IO);
+	return (error == BIO_STATUS_OK ? (int)count : bio_error(error));
 }
 
 
@@ -594,10 +594,7 @@ blockdev_control(disk_t *disk, u64 cmd, void *arg)
 		}
 		return (blockdev_copyout(arg, &info, sizeof(info)));
 	case DIOC_FLUSH:
-		if ((disk->flags & DISK_F_NO_FLUSH) != 0) {
-			return (0);
-		}
-		return (bio_flush(disk) == BIO_STATUS_OK ? 0 : -1);
+		return (bio_error(bio_flush(disk)));
 	case DIOC_MKFS_NSFS:
 		if (arg == NULL) {
 			return (-1);
@@ -815,19 +812,20 @@ done:
 	return (error);
 }
 
-void
+int
 blockdev_publish(disk_t *disk)
 {
-	int	i, free_slot;
+	blockdev_slot_t	*slot;
+	int		i, free_slot, error;
 
 	if (disk == NULL || disk->dev == NULL) {
-		return;
+		return (-API_ERR_NODEV);
 	}
 	free_slot = -1;
 	for (i = 0; i < BLOCKDEV_MAX; i++) {
 		if (blockdev_slots[i].used) {
 			if (blockdev_slots[i].disk == disk) {
-				return;
+				return (0);
 			}
 			continue;
 		}
@@ -837,27 +835,30 @@ blockdev_publish(disk_t *disk)
 	}
 	if (free_slot < 0) {
 		drivers_log("[BLOCK] no slot for %s\n", disk->name);
-		return;
+		return (-API_ERR_NO_SPACE);
 	}
 
-	blockdev_slots[free_slot].disk = disk;
-	blockdev_slots[free_slot].dev = disk->dev;
-	blockdev_slots[free_slot].used = 1;
-
-	if (newbus_interface_register(disk->dev, &blockdev_interface) != 0) {
-		blockdev_slots[free_slot].used = 0;
-		blockdev_slots[free_slot].disk = NULL;
-		blockdev_slots[free_slot].dev = NULL;
+	error = devfs_register_open_type(disk->name, 0, VBLK,
+	    blockdev_open_node, (void *)disk->id);
+	if (error != 0) {
+		drivers_log("[BLOCK] unable to publish /dev/%s\n", disk->name);
+		return (error);
+	}
+	slot = &blockdev_slots[free_slot];
+	slot->disk = disk;
+	slot->dev = disk->dev;
+	slot->used = 1;
+	error = newbus_interface_register(disk->dev, &blockdev_interface);
+	if (error != 0) {
+		memset(slot, 0, sizeof(*slot));
+		(void)devfs_unregister(disk->name);
 		drivers_log("[BLOCK] interface register failed for %s\n",
 		    disk->name);
-		return;
-	}
-	if (devfs_register_open_type(disk->name, 0, VBLK,
-	    blockdev_open_node, (void *)disk->id) != 0) {
-		drivers_log("[BLOCK] unable to publish /dev/%s\n", disk->name);
+		return (error);
 	}
 	drivers_log("[BLOCK] %s exposed at /Entity/Interface/Driver/%s/block\n",
 	    disk->name, device_get_nameunit(disk->dev));
+	return (0);
 }
 
 int

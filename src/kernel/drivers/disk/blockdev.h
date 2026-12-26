@@ -28,7 +28,7 @@ $define %type disk_t as registered block device
 
 $define %func blockdev_mount_source as function with args const char *, int,
 	disk_t **
-$define %func blockdev_publish as procedure with args disk_t *
+$define %func blockdev_publish as function with args disk_t *
 $define %func blockdev_can_revoke as function with args const disk_t *
 $define %func blockdev_revoke as function with args disk_t *
 
@@ -51,7 +51,7 @@ _Static_assert(DIOC_NAME_MAX == DISK_NAME_MAX,
     "disk name ceiling differs between the ioctl ABI and disk_t");
 
 int	blockdev_mount_source(const char *source, int posix, disk_t **out);
-void	blockdev_publish(disk_t *disk);
+int	blockdev_publish(disk_t *disk);
 int	blockdev_can_revoke(const disk_t *disk);
 int	blockdev_revoke(disk_t *disk);
 
