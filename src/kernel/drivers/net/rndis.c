@@ -27,9 +27,20 @@
 
 $define %type rndis_state_t as USB Remote NDIS network interface state
 $define %type rndis_tx_t as owned buffer for one queued USB network packet
+$define %func rndis_stop as function with args rndis_state_t *
+$define %func rndis_rx_submit as function with args rndis_state_t *
 $define %func rndis_tx_kick as procedure with args rndis_state_t *
 $define %func rndis_tx_complete as procedure with args
     usb_device_t *, void *, u32, int, void *
+$define %type rndis_phase_t as the current RNDIS control exchange
+$define %func rndis_send as function with args rndis_state_t *
+$define %func rndis_receive as function with args rndis_state_t *
+$define %func rndis_publish as function with args rndis_state_t *
+$define %func rndis_media as procedure with args rndis_state_t *, int
+$define %func rndis_notify as procedure with args
+    usb_device_t *, void *, u32, int, void *
+$define %func rndis_service as procedure with args void *
+$define %func rndis_find_data_interface as function with args usb_interface_t *
 $define %func rndis_probe as function with args device_t
 $define %func rndis_attach as function with args device_t
 $define %func rndis_detach as function with args device_t
@@ -38,11 +49,12 @@ $define %func rndis_detach as function with args device_t
 
 /* !SPACE!
 
-$space %internal rndis_control, rndis_query, rndis_set, rndis_initialize
+$space %internal rndis_send, rndis_receive, rndis_publish, rndis_media
+$space %internal rndis_notify, rndis_service, rndis_find_data_interface
 $space %internal rndis_rx_complete, rndis_transmit, rndis_poll, rndis_link
-$space %internal rndis_tx_kick, rndis_tx_complete
+$space %internal rndis_tx_kick, rndis_tx_complete, rndis_rx_submit
 $space %internal rndis_probe, rndis_attach, rndis_detach
-$space %internal rndis_buffers_free
+$space %internal rndis_buffers_free, rndis_stop
 
 */
 
@@ -62,11 +74,13 @@ $space %internal rndis_buffers_free
 #define	RNDIS_MSG_QUERY		0x00000004
 #define	RNDIS_MSG_SET			0x00000005
 #define	RNDIS_MSG_HALT			0x00000003
-#define	RNDIS_MSG_INITIALIZE_CMPLT	0x80000002
-#define	RNDIS_MSG_QUERY_CMPLT		0x80000004
-#define	RNDIS_MSG_SET_CMPLT		0x80000005
 #define	RNDIS_MSG_INDICATE_STATUS	0x00000007
 #define	RNDIS_MSG_KEEPALIVE		0x00000008
+#define	RNDIS_OID_MEDIA			0x00010114
+#define	RNDIS_MEDIA_CONNECT		0x4001000b
+#define	RNDIS_MEDIA_DISCONNECT		0x4001000c
+#define	RNDIS_KEEPALIVE_MS		5000
+#define	RNDIS_STATUS_UNSUPPORTED	0xc00000bbU
 #define	RNDIS_STATUS_SUCCESS		0x00000000
 #define	RNDIS_OID_CURRENT_ADDRESS	0x01010102
 #define	RNDIS_OID_PACKET_FILTER	0x0001010E
@@ -130,6 +144,9 @@ typedef struct {
 	u32	reserved;
 } __attribute__((packed)) rndis_set_t;
 
+_Static_assert(sizeof(rndis_query_t) == 28, "RNDIS QUERY header");
+_Static_assert(sizeof(rndis_set_t) == 28, "RNDIS SET header");
+
 typedef struct {
 	u32	type;
 	u32	length;
@@ -157,8 +174,31 @@ typedef struct {
 	u32			length;
 } rndis_tx_t;
 
+typedef enum {
+	RNDIS_INIT,
+	RNDIS_MAC,
+	RNDIS_FILTER,
+	RNDIS_MEDIA,
+	RNDIS_ONLINE,
+	RNDIS_FAILED
+} rndis_phase_t;
+
 typedef struct {
-	device_t		dev;
+	void			*poll_cookie;
+	usb_endpoint_t		*notify;
+	u64			next;
+	u64			deadline;
+	u64			notify_after;
+	rndis_phase_t		phase;
+	u32			expected;
+	u8			failures;
+	u8			carrier;
+	u8			registered;
+	u8			data_selected;
+	u8			notify_active;
+	u8			ready;
+	u8			notification[8];
+	u8			response[1024];
 	usb_interface_t		*control;
 	usb_interface_t		*data;
 	usb_endpoint_t		*bulk_in;
@@ -180,13 +220,7 @@ typedef struct {
 static int	rndis_probe(device_t dev);
 static int	rndis_attach(device_t dev);
 static int	rndis_detach(device_t dev);
-static usb_interface_t	*rndis_find_data_interface(usb_device_t *usb);
-static int	rndis_control(rndis_state_t *state, void *command, u16 command_len,
-		    void *response, u16 response_len);
-static int	rndis_query(rndis_state_t *state, u32 oid, void *out, u32 out_len);
-static int	rndis_set(rndis_state_t *state, u32 oid, const void *data,
-		    u32 data_len);
-static int	rndis_initialize(rndis_state_t *state);
+static int	rndis_rx_submit(rndis_state_t *state);
 static void	rndis_rx_complete(usb_device_t *usb, void *buffer, u32 length,
 		    int status, void *arg);
 static void	rndis_tx_kick(rndis_state_t *state);
@@ -203,146 +237,312 @@ static netdev_ops_t rndis_netdev_ops = {
 	.is_link_up	= rndis_link,
 };
 
-static int
-rndis_control(rndis_state_t *state, void *command, u16 command_len,
-    void *response, u16 response_len)
+static void
+rndis_notify(usb_device_t *usb, void *buf, u32 length, int status, void *arg)
 {
-	usb_setup_t	setup;
+	rndis_state_t	*state;
 
-	memset(&setup, 0, sizeof(setup));
-	setup.bmRequestType = USB_DIR_OUT | USB_REQ_TYPE_CLASS |
-	    USB_RECIP_INTERFACE;
-	setup.bRequest = RNDIS_REQ_SEND_COMMAND;
-	setup.wIndex = state->control->number;
-	setup.wLength = command_len;
-	if (usb_control_transfer(state->control->device, &setup, command,
-	    command_len, 1000) != 0) {
-		usb_log_printf("rndis: control send bRequest=%u failed\n",
-		    setup.bRequest);
-		usb_log_flush();
+	(void)usb;
+	state = arg;
+	state->notify_active = 0;
+	if (status == 0 && length >= 8 && buf == state->notification &&
+	    ((state->notification[0] == 0xa1 && state->notification[1] == 1) ||
+	    (state->notification[0] == 1 && state->notification[1] == 0))) {
+		state->ready = 1;
+	}
+}
+
+static void
+rndis_media(rndis_state_t *state, int up)
+{
+	state->carrier = up;
+	if (state->running && up) {
+		state->ndev.flags |= NETDEV_F_RUNNING;
+		state->iface.flags |= NET_IFF_RUNNING;
+	} else {
+		state->ndev.flags &= ~NETDEV_F_RUNNING;
+		state->iface.flags &= ~NET_IFF_RUNNING;
+	}
+}
+
+static int
+rndis_send(rndis_state_t *state)
+{
+	union {
+		rndis_initialize_t	init;
+		rndis_query_t		query;
+		struct {
+			rndis_set_t	set;
+			u32		filter;
+		} filter;
+		u32	words[3];
+	} command;
+	usb_setup_t	setup;
+	u32		type, size;
+
+	memset(&command, 0, sizeof(command));
+	switch (state->phase) {
+	case RNDIS_INIT:
+		if (!state->data_selected && state->data->alternate != 0) {
+			if (usb_set_interface(state->control->device,
+			    state->data->number, state->data->alternate) != 0) {
+				return (-1);
+			}
+			state->data_selected = 1;
+		}
+		type = RNDIS_MSG_INITIALIZE;
+		size = sizeof(command.init);
+		command.init.major = 1;
+		command.init.max_transfer = RNDIS_RX_BUFFER_SIZE;
+		break;
+	case RNDIS_MAC:
+	case RNDIS_MEDIA:
+		type = RNDIS_MSG_QUERY;
+		size = sizeof(command.query);
+		/* No input buffer. Both its length and offset stay zero. */
+		command.query.oid = state->phase == RNDIS_MAC ?
+		    RNDIS_OID_CURRENT_ADDRESS : RNDIS_OID_MEDIA;
+		break;
+	case RNDIS_FILTER:
+		type = RNDIS_MSG_SET;
+		size = sizeof(command.filter);
+		command.filter.set.oid = RNDIS_OID_PACKET_FILTER;
+		command.filter.set.info_length = sizeof(u32);
+		command.filter.set.info_offset = sizeof(rndis_set_t) - 8;
+		command.filter.filter = RNDIS_PACKET_FILTER;
+		break;
+	case RNDIS_ONLINE:
+		type = RNDIS_MSG_KEEPALIVE;
+		size = sizeof(command.words);
+		break;
+	default:
 		return (-1);
 	}
+	command.words[0] = type;
+	command.words[1] = size;
+	command.words[2] = ++state->request_id;
+	memset(&setup, 0, sizeof(setup));
+	setup.bmRequestType = USB_REQ_TYPE_CLASS | USB_RECIP_INTERFACE;
+	setup.bRequest = RNDIS_REQ_SEND_COMMAND;
+	setup.wIndex = state->control->number;
+	setup.wLength = size;
+	if (usb_control_transfer(state->control->device, &setup, &command,
+	    size, 250) != 0) {
+		return (-1);
+	}
+	state->expected = type | 0x80000000U;
+	state->next = usb_now_ms() + 20;
+	state->deadline = state->next + 1000;
+	return (0);
+}
+
+static int
+rndis_publish(rndis_state_t *state)
+{
+	if (rndis_rx_submit(state) != 0) {
+		return (-1);
+	}
+	if (!state->registered) {
+		if (netdev_register(&state->ndev) != 0) {
+			return (-1);
+		}
+		if (net_iface_register(&state->iface, &state->ndev) != 0) {
+			netdev_unregister(&state->ndev);
+			return (-1);
+		}
+		state->registered = 1;
+	}
+	state->running = 1;
+	rndis_media(state, state->carrier);
+	state->phase = RNDIS_ONLINE;
+	state->failures = 0;
+	state->next = usb_now_ms() + RNDIS_KEEPALIVE_MS;
+	return (0);
+}
+
+/* A notification can describe a media indication or an older command.
+ * Only the matching completion advances the current exchange. */
+static int
+rndis_receive(rndis_state_t *state)
+{
+	rndis_query_complete_t	*query;
+	rndis_init_complete_t	*init;
+	rndis_set_complete_t	*reply;
+	usb_setup_t		setup;
+	u32			actual, offset, media, needed;
+	int			error;
+
+	actual = sizeof(state->response);
+	memset(&setup, 0, sizeof(setup));
 	setup.bmRequestType = USB_DIR_IN | USB_REQ_TYPE_CLASS |
 	    USB_RECIP_INTERFACE;
 	setup.bRequest = RNDIS_REQ_GET_RESPONSE;
-	setup.wLength = response_len;
-	if (usb_control_transfer(state->control->device, &setup, response,
-	    response_len, 1000) != 0) {
-		usb_log_printf("rndis: control get bRequest=%u failed\n",
-		    setup.bRequest);
-		usb_log_flush();
+	setup.wIndex = state->control->number;
+	setup.wLength = actual;
+	state->ready = 0;
+	error = usb_control_transfer_actual(state->control->device, &setup,
+	    state->response, &actual, 250);
+	if (state->expected != 0) {
+		state->next = usb_now_ms() + 25;
+	}
+	if (error != 0) {
+		/* A late notification can cause an empty GET to stall. */
+		return (0);
+	}
+	if (actual <= 1) {
+		return (0);
+	}
+	reply = (rndis_set_complete_t *)state->response;
+	if (actual < sizeof(*reply) || reply->length < sizeof(*reply) ||
+	    reply->length > actual) {
+		return (-1);
+	}
+	if (reply->type == RNDIS_MSG_INDICATE_STATUS) {
+		/* Indications carry NDIS status at offset eight. */
+		if (reply->request_id == RNDIS_MEDIA_CONNECT ||
+		    reply->request_id == RNDIS_MEDIA_DISCONNECT) {
+			rndis_media(state, reply->request_id ==
+			    RNDIS_MEDIA_CONNECT);
+		}
+		return (0);
+	}
+	if (!state->expected || reply->type != state->expected ||
+	    reply->request_id != state->request_id) {
+		return (0);
+	}
+	state->expected = 0;
+	state->next = 0;
+	if (reply->status != RNDIS_STATUS_SUCCESS) {
+		if (state->phase == RNDIS_MEDIA &&
+		    reply->status == RNDIS_STATUS_UNSUPPORTED) {
+			/* Rely on indications when media queries are absent. */
+			return (rndis_publish(state));
+		}
+		return (-1);
+	}
+	switch (state->phase) {
+	case RNDIS_INIT:
+		init = (rndis_init_complete_t *)reply;
+		if (reply->length < sizeof(*init) || init->medium != 0) {
+			return (-1);
+		}
+		state->carrier = 1;
+		state->phase = RNDIS_MAC;
+		break;
+	case RNDIS_MAC:
+	case RNDIS_MEDIA:
+		query = (rndis_query_complete_t *)reply;
+		needed = state->phase == RNDIS_MAC ?
+		    sizeof(state->ndev.mac) : sizeof(media);
+		if (reply->length < sizeof(*query) ||
+		    query->info_offset < sizeof(*query) - 8 ||
+		    query->info_offset > reply->length - 8) {
+			return (-1);
+		}
+		offset = 8 + query->info_offset;
+		if (query->info_length < needed ||
+		    query->info_length > reply->length - offset) {
+			return (-1);
+		}
+		if (state->phase == RNDIS_MAC) {
+			memcpy(state->ndev.mac, state->response + offset,
+			    needed);
+			state->phase = RNDIS_FILTER;
+		} else {
+			memcpy(&media, state->response + offset, needed);
+			state->carrier = media == 0;
+			return (rndis_publish(state));
+		}
+		break;
+	case RNDIS_FILTER:
+		state->phase = RNDIS_MEDIA;
+		break;
+	case RNDIS_ONLINE:
+		state->failures = 0;
+		state->next = usb_now_ms() + RNDIS_KEEPALIVE_MS;
+		break;
+	default:
 		return (-1);
 	}
 	return (0);
 }
 
+/* Do not carry pending packets across a new INITIALIZE exchange. */
 static int
-rndis_initialize(rndis_state_t *state)
+rndis_stop(rndis_state_t *state)
 {
-	rndis_initialize_t	command;
-	rndis_init_complete_t	response;
+	usb_device_t	*usb;
 
-	memset(&command, 0, sizeof(command));
-	memset(&response, 0, sizeof(response));
-	command.type = RNDIS_MSG_INITIALIZE;
-	command.length = sizeof(command);
-	command.request_id = ++state->request_id;
-	command.major = 1;
-	command.minor = 0;
-	command.max_transfer = RNDIS_RX_BUFFER_SIZE;
-	if (rndis_control(state, &command, command.length, &response,
-	    sizeof(response)) != 0 || response.type != RNDIS_MSG_INITIALIZE_CMPLT ||
-	    response.length < sizeof(response) ||
-	    response.request_id != command.request_id ||
-	    response.status != RNDIS_STATUS_SUCCESS || response.medium != 0) {
-		usb_log_printf("rndis: initialize failed type=%x len=%u "
-		    "rid=%u status=%x medium=%u\n", response.type,
-		    response.length, response.request_id, response.status,
-		    response.medium);
-		usb_log_flush();
+	usb = state->control->device;
+	state->running = 0;
+	rndis_media(state, 0);
+	if ((state->notify_active && usb_cancel(usb, state->notify) != 0) ||
+	    (state->rx_active && usb_cancel(usb, state->bulk_in) != 0) ||
+	    (state->tx_active && usb_cancel(usb, state->bulk_out) != 0)) {
 		return (-1);
 	}
+	state->notify_active = 0;
+	state->rx_active = 0;
+	state->ready = 0;
+	state->expected = 0;
+	spin_lock(&state->tx_lock);
+	state->ndev.tx_dropped += state->tx_count;
+	state->tx_active = 0;
+	state->tx_head = 0;
+	state->tx_count = 0;
+	spin_unlock(&state->tx_lock);
 	return (0);
 }
 
-static int
-rndis_query(rndis_state_t *state, u32 oid, void *out, u32 out_len)
+static void
+rndis_service(void *arg)
 {
-	rndis_query_t		command;
-	rndis_query_complete_t	response;
-	u8			buffer[256];
-	u32			offset;
+	rndis_state_t	*state;
+	usb_device_t	*usb;
+	u64		now;
+	int		error;
 
-	if (out == NULL || out_len == 0 || out_len > sizeof(buffer)) {
-		return (-1);
+	state = arg;
+	usb = state->control->device;
+	if (usb->disconnecting || state->phase == RNDIS_FAILED ||
+	    !net_is_initialized()) {
+		return;
 	}
-	memset(&command, 0, sizeof(command));
-	memset(buffer, 0, sizeof(buffer));
-	command.type = RNDIS_MSG_QUERY;
-	command.length = sizeof(command);
-	command.request_id = ++state->request_id;
-	command.oid = oid;
-	if (rndis_control(state, &command, sizeof(command), buffer,
-	    sizeof(buffer)) != 0) {
-		usb_log_printf("rndis: query oid=%x transport failed\n", oid);
-		usb_log_flush();
-		return (-1);
+	now = usb_now_ms();
+	if (!state->expected && state->phase != RNDIS_ONLINE &&
+	    now < state->next) {
+		return;
 	}
-	memcpy(&response, buffer, sizeof(response));
-	if (response.type != RNDIS_MSG_QUERY_CMPLT ||
-	    response.length < sizeof(response) ||
-	    response.request_id != command.request_id ||
-	    response.status != RNDIS_STATUS_SUCCESS ||
-	    response.info_length < out_len) {
-		usb_log_printf("rndis: query oid=%x failed type=%x len=%u "
-		    "rid=%u status=%x info_len=%u\n", oid, response.type,
-		    response.length, response.request_id, response.status,
-		    response.info_length);
-		usb_log_flush();
-		return (-1);
+	if (state->notify != NULL && !state->notify_active &&
+	    now >= state->notify_after) {
+		state->notify_active = 1;
+		if (usb_interrupt_submit(usb, state->notify,
+		    state->notification, sizeof(state->notification),
+		    rndis_notify, state) != 0) {
+			state->notify_active = 0;
+		}
+		state->notify_after = now + 10;
 	}
-	offset = 8 + response.info_offset;
-	if (offset > response.length || out_len > response.length - offset ||
-	    response.length > sizeof(buffer)) {
-		return (-1);
+	if (state->expected && now >= state->deadline) {
+		error = -1;
+	} else if (!state->expected && now >= state->next) {
+		error = rndis_send(state);
+	} else if (state->ready || (state->expected && now >= state->next)) {
+		error = rndis_receive(state);
+	} else {
+		return;
 	}
-	memcpy(out, buffer + offset, out_len);
-	return (0);
-}
-
-static int
-rndis_set(rndis_state_t *state, u32 oid, const void *data, u32 data_len)
-{
-	rndis_set_t		command;
-	rndis_set_complete_t	response;
-	u8			buffer[sizeof(command) + sizeof(u32)];
-
-	if (data == NULL || data_len > sizeof(buffer) - sizeof(command)) {
-		return (-1);
+	if (error == 0) {
+		return;
 	}
-	memset(buffer, 0, sizeof(buffer));
-	memset(&command, 0, sizeof(command));
-	command.type = RNDIS_MSG_SET;
-	command.length = sizeof(command) + data_len;
-	command.request_id = ++state->request_id;
-	command.oid = oid;
-	command.info_length = data_len;
-	command.info_offset = sizeof(command) - 8;
-	memcpy(buffer, &command, sizeof(command));
-	memcpy(buffer + sizeof(command), data, data_len);
-	memset(&response, 0, sizeof(response));
-	if (rndis_control(state, buffer, command.length, &response,
-	    sizeof(response)) != 0 || response.type != RNDIS_MSG_SET_CMPLT ||
-	    response.length < sizeof(response) ||
-	    response.request_id != command.request_id ||
-	    response.status != RNDIS_STATUS_SUCCESS) {
-		usb_log_printf("rndis: set oid=%x failed type=%x len=%u "
-		    "rid=%u status=%x\n", oid, response.type,
-		    response.length, response.request_id, response.status);
-		usb_log_flush();
-		return (-1);
+	printk("rndis: %s phase %u failed, request %u\n",
+	    state->ndev.name, state->phase, state->request_id);
+	if (rndis_stop(state) != 0 || ++state->failures >= 5) {
+		state->phase = RNDIS_FAILED;
+		return;
 	}
-	return (0);
+	state->phase = RNDIS_INIT;
+	state->next = usb_now_ms() + (100U << (state->failures - 1));
 }
 
 static void
@@ -372,7 +572,7 @@ rndis_tx_kick(rndis_state_t *state)
 	}
 	state->tx_kicking = 1;
 	for (budget = 0; budget < RNDIS_TX_QUEUE_SIZE; budget++) {
-		if (!state->running || state->tx_active ||
+		if (!state->running || !state->carrier || state->tx_active ||
 		    state->tx_count == 0) {
 			break;
 		}
@@ -424,6 +624,22 @@ rndis_tx_complete(usb_device_t *usb, void *buffer, u32 length, int status,
 	rndis_tx_kick(state);
 }
 
+static int
+rndis_rx_submit(rndis_state_t *state)
+{
+	if (state->rx_active) {
+		return (0);
+	}
+	state->rx_active = 1;
+	if (usb_bulk_submit(state->control->device, state->bulk_in,
+	    state->rx_buffer, RNDIS_RX_BUFFER_SIZE, rndis_rx_complete,
+	    state) != 0) {
+		state->rx_active = 0;
+		return (-1);
+	}
+	return (0);
+}
+
 static void
 rndis_rx_complete(usb_device_t *usb, void *buffer, u32 length, int status,
     void *arg)
@@ -434,7 +650,8 @@ rndis_rx_complete(usb_device_t *usb, void *buffer, u32 length, int status,
 
 	(void)usb;
 	state = arg;
-	if (state == NULL || !state->running) {
+	if (!state->running) {
+		state->rx_active = 0;
 		return;
 	}
 	if (status == 0) {
@@ -446,8 +663,13 @@ rndis_rx_complete(usb_device_t *usb, void *buffer, u32 length, int status,
 			    packet_length > length - offset) {
 				break;
 			}
+			if (packet->data_offset < sizeof(*packet) - 8 ||
+			    packet->data_offset > packet_length - 8) {
+				state->ndev.rx_dropped++;
+				break;
+			}
 			data_offset = 8 + packet->data_offset;
-			if (data_offset <= packet_length && packet->data_length <=
+			if (packet->data_length <=
 			    packet_length - data_offset &&
 			    packet->data_length >= 14 &&
 			    packet->data_length <= state->ndev.mtu + 14 &&
@@ -462,11 +684,7 @@ rndis_rx_complete(usb_device_t *usb, void *buffer, u32 length, int status,
 		}
 	}
 	state->rx_active = 0;
-	if (usb_bulk_submit(state->control->device, state->bulk_in,
-	    state->rx_buffer, RNDIS_RX_BUFFER_SIZE, rndis_rx_complete,
-	    state) == 0) {
-		state->rx_active = 1;
-	}
+	(void)rndis_rx_submit(state);
 }
 
 static int
@@ -486,7 +704,8 @@ rndis_transmit(netdev_t *ndev, const u8 *frame, u16 length)
 		return (-1);
 	}
 	spin_lock(&state->tx_lock);
-	if (!state->running || state->tx_count == RNDIS_TX_QUEUE_SIZE ||
+	if (!state->running || !state->carrier ||
+	    state->tx_count == RNDIS_TX_QUEUE_SIZE ||
 	    sizeof(*packet) + length + 1 > RNDIS_TX_BUFFER_SIZE) {
 		ndev->tx_dropped++;
 		spin_unlock(&state->tx_lock);
@@ -523,12 +742,7 @@ rndis_poll(netdev_t *ndev)
 		return (-1);
 	}
 	rndis_tx_kick(state);
-	if (!state->rx_active && usb_bulk_submit(state->control->device,
-	    state->bulk_in, state->rx_buffer, RNDIS_RX_BUFFER_SIZE,
-	    rndis_rx_complete, state) == 0) {
-		state->rx_active = 1;
-	}
-	return (0);
+	return (rndis_rx_submit(state));
 }
 
 static int
@@ -537,26 +751,54 @@ rndis_link(netdev_t *ndev)
 	rndis_state_t	*state;
 
 	state = ndev == NULL ? NULL : ndev->priv;
-	return (state != NULL && state->running);
+	return (state != NULL && state->running && state->carrier);
 }
 
 static usb_interface_t *
-rndis_find_data_interface(usb_device_t *usb)
+rndis_find_data_interface(usb_interface_t *control)
 {
-	usb_interface_t	*interface;
-	u8		index;
+	usb_interface_t	*iface, *match;
+	usb_device_t	*usb;
+	usb_endpoint_t	*ep;
+	u8		i, j, directions;
 
-	if (usb == NULL) {
-		return (NULL);
-	}
-	for (index = 0; index < usb->interface_count; index++) {
-		interface = &usb->interfaces[index];
-		if (interface->class_code == USB_CLASS_DATA &&
-		    interface->endpoint_count != 0) {
-			return (interface);
+	usb = control->device;
+	match = NULL;
+	for (i = 0; i < usb->interface_count; i++) {
+		iface = &usb->interfaces[i];
+		if (iface->class_code != USB_CLASS_DATA) {
+			continue;
+		}
+		if (control->has_union) {
+			if (iface->number != control->data_number) {
+				continue;
+			}
+		} else if (control->function_count) {
+			if (iface->function_count == 0 ||
+			    iface->function_first != control->function_first) {
+				continue;
+			}
+		} else if (iface->number != control->number + 1) {
+			continue;
+		}
+		directions = 0;
+		for (j = 0; j < iface->endpoint_count; j++) {
+			ep = &iface->endpoints[j];
+			if ((ep->attributes & 3) == USB_ENDPOINT_XFER_BULK) {
+				directions |= (ep->address & USB_DIR_IN) ?
+				    1 : 2;
+			}
+		}
+		if (directions == 3) {
+			if (match != NULL && match->number != iface->number) {
+				return (NULL);
+			}
+			if (!match || !iface->alternate) {
+				match = iface;
+			}
 		}
 	}
-	return (NULL);
+	return (match);
 }
 
 static int
@@ -602,26 +844,12 @@ rndis_probe(device_t dev)
 	}
 	usb = interface->device;
 	standard = rndis_is_standard_interface(interface);
-	if (!standard && !(interface->class_code == 0xFF &&
-	    !rndis_has_standard_interface(usb) &&
-	    rndis_find_data_interface(usb) != NULL)) {
-		usb_log_printf("rndis: probe %s: no match class="
-		    "%02x/%02x/%02x dev=%04x:%04x\n",
-		    device_get_nameunit(dev),
-		    interface->class_code, interface->subclass,
-		    interface->protocol,
-		    usb != NULL ? usb->vendor_id : 0,
-		    usb != NULL ? usb->product_id : 0);
-		usb_log_flush();
+	if (interface->alternate || !usb || (!standard &&
+	    !(interface->class_code == 0xff && interface->has_union &&
+	    !rndis_has_standard_interface(usb))) ||
+	    rndis_find_data_interface(interface) == NULL) {
 		return (-1);
 	}
-	usb_log_printf("rndis: probe %s: match class=%02x/%02x/%02x "
-	    "dev=%04x:%04x\n",
-	    device_get_nameunit(dev), interface->class_code,
-	    interface->subclass, interface->protocol,
-	    usb != NULL ? usb->vendor_id : 0,
-	    usb != NULL ? usb->product_id : 0);
-	usb_log_flush();
 	return (100);
 }
 
@@ -631,17 +859,10 @@ rndis_attach(device_t dev)
 	rndis_state_t	*state;
 	usb_interface_t	*interface;
 	usb_endpoint_t	*endpoint;
-	u32		filter;
 	u8		index;
 
 	interface = usb_interface_get(dev);
 	if (interface == NULL) {
-		return (-1);
-	}
-	if (!net_is_initialized()) {
-		usb_log_printf("rndis: attach %s: net not initialized\n",
-		    device_get_nameunit(dev));
-		usb_log_flush();
 		return (-1);
 	}
 	state = kmem_calloc(1, sizeof(*state));
@@ -649,25 +870,20 @@ rndis_attach(device_t dev)
 		return (-1);
 	}
 	spin_init(&state->tx_lock, "rndis tx", RNDIS_LOCK_LEVEL);
-	state->dev = dev;
 	state->control = interface;
-	state->data = rndis_find_data_interface(interface->device);
+	state->data = rndis_find_data_interface(interface);
 	if (state->data == NULL) {
-		usb_log_printf("rndis: attach %s: no data interface found\n",
+		printk("rndis: attach %s: no data interface found\n",
 		    device_get_nameunit(dev));
-		usb_log_flush();
 		kmem_free(state);
 		return (-1);
 	}
-	if (state->data->alternate != 0) {
-		if (usb_set_interface(interface->device, state->data->number,
-		    state->data->alternate) != 0) {
-			usb_log_printf("rndis: attach %s: set interface %u "
-			    "alt %u failed\n", device_get_nameunit(dev),
-			    state->data->number, state->data->alternate);
-			usb_log_flush();
-			kmem_free(state);
-			return (-1);
+	for (index = 0; index < interface->endpoint_count; index++) {
+		endpoint = &interface->endpoints[index];
+		if ((endpoint->attributes & 3) == USB_ENDPOINT_XFER_INT &&
+		    (endpoint->address & USB_DIR_IN)) {
+			state->notify = endpoint;
+			break;
 		}
 	}
 	for (index = 0; index < state->data->endpoint_count; index++) {
@@ -685,24 +901,7 @@ rndis_attach(device_t dev)
 	state->tx_queue = kmem_calloc(RNDIS_TX_QUEUE_SIZE,
 	    sizeof(*state->tx_queue));
 	if (state->bulk_in == NULL || state->bulk_out == NULL ||
-	    state->rx_buffer == NULL || state->tx_queue == NULL ||
-	    rndis_initialize(state) != 0 || rndis_query(state,
-	    RNDIS_OID_CURRENT_ADDRESS, state->ndev.mac,
-	    sizeof(state->ndev.mac)) != 0) {
-		usb_log_printf("rndis: attach %s: init/query failed "
-		    "(in=%p out=%p)\n", device_get_nameunit(dev),
-		    (void *)state->bulk_in, (void *)state->bulk_out);
-		usb_log_flush();
-		rndis_buffers_free(state);
-		kmem_free(state);
-		return (-1);
-	}
-	filter = RNDIS_PACKET_FILTER;
-	if (rndis_set(state, RNDIS_OID_PACKET_FILTER, &filter,
-	    sizeof(filter)) != 0) {
-		usb_log_printf("rndis: attach %s: set packet filter failed\n",
-		    device_get_nameunit(dev));
-		usb_log_flush();
+	    state->rx_buffer == NULL || state->tx_queue == NULL) {
 		rndis_buffers_free(state);
 		kmem_free(state);
 		return (-1);
@@ -710,36 +909,22 @@ rndis_attach(device_t dev)
 	snprintf(state->ndev.name, sizeof(state->ndev.name), "rndis%d",
 	    device_get_unit(dev));
 	state->ndev.mtu = NETDEV_MTU_DEFAULT;
-	state->ndev.flags = NETDEV_F_UP | NETDEV_F_RUNNING | NETDEV_F_BROADCAST;
+	state->ndev.flags = NETDEV_F_UP | NETDEV_F_BROADCAST;
 	state->ndev.index = -1;
 	state->ndev.priv = state;
 	state->ndev.ops = &rndis_netdev_ops;
 	snprintf(state->iface.name, sizeof(state->iface.name), "rndis%d",
 	    device_get_unit(dev));
-	state->iface.flags = NET_IFF_UP | NET_IFF_RUNNING;
+	state->iface.flags = NET_IFF_UP;
 	state->iface.index = -1;
-	if (netdev_register(&state->ndev) != 0 ||
-	    net_iface_register(&state->iface, &state->ndev) != 0) {
-		usb_log_printf("rndis: attach %s: netdev register failed\n",
-		    device_get_nameunit(dev));
-		usb_log_flush();
-		netdev_unregister(&state->ndev);
+	state->phase = RNDIS_INIT;
+	if (bus_setup_poll(dev, NB_POLL_TIMER, rndis_service, state,
+	    &state->poll_cookie) != 0) {
 		rndis_buffers_free(state);
 		kmem_free(state);
 		return (-1);
 	}
-	state->running = 1;
 	device_set_softc(dev, state);
-	usb_log_printf("rndis: attach %s: up mac=%02x:%02x:%02x:%02x:"
-	    "%02x:%02x\n", device_get_nameunit(dev), state->ndev.mac[0],
-	    state->ndev.mac[1], state->ndev.mac[2], state->ndev.mac[3],
-	    state->ndev.mac[4], state->ndev.mac[5]);
-	usb_log_flush();
-	if (rndis_poll(&state->ndev) != 0) {
-		usb_log_printf("rndis: attach %s: initial rx submit "
-		    "failed, will retry\n", device_get_nameunit(dev));
-		usb_log_flush();
-	}
 	return (0);
 }
 
@@ -752,16 +937,19 @@ rndis_detach(device_t dev)
 	if (state == NULL) {
 		return (0);
 	}
-	usb_log_printf("rndis: detach %s (%s)\n", device_get_nameunit(dev),
-	    state->ndev.name);
-	usb_log_flush();
-	state->running = 0;
-	if (usb_cancel(state->control->device, state->bulk_in) != 0 ||
-	    usb_cancel(state->control->device, state->bulk_out) != 0) {
+	if (state->poll_cookie != NULL) {
+		if (bus_teardown_poll(dev, state->poll_cookie) != 0) {
+			return (-1);
+		}
+		state->poll_cookie = NULL;
+	}
+	if (rndis_stop(state) != 0) {
 		return (-1);
 	}
-	net_iface_unregister(&state->iface);
-	netdev_unregister(&state->ndev);
+	if (state->registered) {
+		net_iface_unregister(&state->iface);
+		netdev_unregister(&state->ndev);
+	}
 	rndis_buffers_free(state);
 	device_set_softc(dev, NULL);
 	kmem_free(state);

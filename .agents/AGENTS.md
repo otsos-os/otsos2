@@ -143,6 +143,18 @@ Monolithic kernel with the following rough layers:
   parsing, endpoint contracts and USB-interface newbus children; host
   controllers and class drivers remain separate modules.  USB interfaces are
   dynamically enumerated, so their newbus drivers must support reprobe/hot-plug.
+  HCI deferred IRQ handlers mark connection changes. The usb_service timer
+  advances root-port debounce, reset, address recovery and bounded retries.
+  The USB core assigns EHCI/OHCI root-port addresses. xHCI uses its own
+  Address Device command. Only fully enumerated devices appear in ports[].
+  USB diagnostics use printk without a dedicated file logger.
+- `drivers/net/rndis.c` negotiates RNDIS after attach through a deferred timer
+  hook. Interrupt notifications and timed response reads share one pending
+  command. Match the response type and request ID, using the actual USB
+  transfer length. RNDIS queries without input data keep both input length
+  and offset zero. An offset at the end of the message stalls QEMU usb-net.
+  Arm RX before publishing the network interface. Drain pending transfers
+  before restarting negotiation and drain the poll hook before detach.
 - `drivers/firmware/` — the platform firmware driver. (uefi/bios abstraction)
 - Firmware descriptors store physical table addresses. MM's `pmap_direct_map()`
   returns bounded views through the shared kernel direct map without changing

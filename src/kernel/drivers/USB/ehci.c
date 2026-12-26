@@ -14,6 +14,14 @@ $define %type ehci_request_t as deferred USB transfer
 $define %type ehci_state_t as EHCI controller state
 $define %type dma_tag_t as opaque pointer to a device DMA constraint set
 $define %type dma_mem_t as struct with a coherent device-visible allocation
+$define %func ehci_submit as function with args void *, usb_device_t *,
+    usb_endpoint_t *, void *, u32, usb_complete_t, void *
+$define %func ehci_transfer as function with args ehci_state_t *,
+    usb_device_t *, usb_endpoint_t *, const usb_setup_t *, void *, u32 *, u32
+$define %func ehci_rebuild as procedure with args ehci_state_t *, int
+$define %func ehci_retire as procedure with args ehci_state_t *,
+    ehci_request_t *, int
+$define %func ehci_port_finish as function with args void *, u8
 $define %func ehci_tags_create as function with args ehci_state_t *
 $define %func ehci_tags_destroy as procedure with args ehci_state_t *
 $define %func ehci_pci_register as function with args void
@@ -27,7 +35,8 @@ $define %func ehci_remove_device as function with args void *, usb_device_t *
 /* !SPACE!
 
 $space %internal ehci_tags_create, ehci_tags_destroy
-$space %internal ehci_wait, ehci_transfer, ehci_poll
+$space %internal ehci_port_finish, ehci_rebuild, ehci_retire
+$space %internal ehci_wait, ehci_transfer, ehci_poll, ehci_submit
 $space %internal ehci_pci_probe, ehci_pci_remove
 $space %export ehci_pci_register
 
@@ -104,7 +113,10 @@ typedef struct {
 	u32	token;
 	u32	buffer[5];
 	u32	buffer_hi[5];
-} __attribute__((packed, aligned(32))) ehci_qtd_t;
+	u32	pad[3];
+} __attribute__((packed)) ehci_qtd_t;
+
+_Static_assert(sizeof(ehci_qtd_t) == 64, "EHCI qTD stride");
 
 typedef struct {
 	u32	hlink;
@@ -114,7 +126,12 @@ typedef struct {
 	ehci_qtd_t overlay;
 } __attribute__((packed, aligned(32))) ehci_qh_t;
 
+_Static_assert(__builtin_offsetof(ehci_qh_t, overlay) == 16,
+    "EHCI queue head overlay");
+
 typedef struct {
+	dma_mem_t	desc;
+	dma_mem_t	payload;
 	usb_device_t	*dev;
 	usb_endpoint_t	*ep;
 	void		*data;
@@ -146,7 +163,6 @@ typedef struct {
 	resource_t	*irq_res;
 	resource_t	*irq_intr_res;
 	u8		ports;
-	u8		next_address;
 	u8		busy;
 	u8		usb_initialized;
 	u8		failed;
@@ -154,8 +170,6 @@ typedef struct {
 
 static ehci_state_t *ehci_states[EHCI_MAX_CONTROLLERS];
 
-static int ehci_transfer(ehci_state_t *, usb_device_t *, usb_endpoint_t *,
-    const usb_setup_t *, void *, u32 *, u32, int);
 
 
 static void
@@ -207,9 +221,12 @@ fail:
 static int
 ehci_wait(volatile u32 *reg, u32 mask, u32 value, u32 limit)
 {
-	u32 i;
+	u64	deadline;
+	u32	i;
 
-	for (i = 0; i < limit; i++) {
+	deadline = usb_now_ms() + limit / 1000;
+	i = 0;
+	while (!usb_wait_expired(deadline, &i)) {
 		if ((*reg & mask) == value)
 			return (0);
 		__asm__ volatile("pause");
@@ -229,6 +246,7 @@ ehci_qtd_buffer(ehci_qtd_t *qtd, u64 phys, u32 length)
 {
 	u32 i;
 
+	length += phys & (EHCI_QTD_PAGE - 1);
 	qtd->buffer[0] = (u32)phys;
 	qtd->buffer_hi[0] = phys >> 32;
 	for (i = 1; i < 5 && length > i * EHCI_QTD_PAGE; i++) {
@@ -244,6 +262,9 @@ ehci_schedule_pause(ehci_state_t *st, int periodic)
 {
 	u32 command, mask, status;
 
+	if (st->failed) {
+		return (0);
+	}
 	command = *(volatile u32 *)(st->op + EHCI_USBCMD);
 	mask = periodic ? EHCI_CMD_PSE : EHCI_CMD_ASE;
 	status = periodic ? EHCI_STS_PSS : EHCI_STS_ASS;
@@ -254,19 +275,22 @@ ehci_schedule_pause(ehci_state_t *st, int periodic)
 			panic("EHCI: cannot retire DMA descriptors");
 		}
 		st->failed = 1;
+		usb_controller_failed(&st->usb);
+	} else if (!periodic) {
+		/* The hardware may have cached a QH we are about to unlink. */
+		*(volatile u32 *)(st->op + EHCI_ASYNC) = st->async_dma.phys;
 	}
 	return (command);
 }
 
 static int
 ehci_transfer(ehci_state_t *st, usb_device_t *dev, usb_endpoint_t *ep,
-    const usb_setup_t *setup, void *data, u32 *length, u32 timeout,
-    int periodic)
+    const usb_setup_t *setup, void *data, u32 *length, u32 timeout)
 {
 	dma_mem_t dma, payload;
 	ehci_qtd_t *td;
 	ehci_qh_t *qh;
-	u64 base;
+	u64 base, deadline;
 	u32 count, i, pid, token, actual, command;
 	u16 max_packet;
 	u8 endpoint;
@@ -306,6 +330,7 @@ ehci_transfer(ehci_state_t *st, usb_device_t *dev, usb_endpoint_t *ep,
 		if (*length != 0) {
 			pid = (setup->bmRequestType & USB_DIR_IN) ? EHCI_PID_IN :
 			    EHCI_PID_OUT;
+			td[i].alt_next = td[i].next;
 			td[i].token = ehci_qtd_token(pid, *length, 1, 0);
 			ehci_qtd_buffer(&td[i], payload.phys + 8, *length);
 			i++;
@@ -316,48 +341,48 @@ ehci_transfer(ehci_state_t *st, usb_device_t *dev, usb_endpoint_t *ep,
 		td[i].token = ehci_qtd_token(pid, 0, 1, 1);
 	} else {
 		pid = (ep->address & USB_DIR_IN) ? EHCI_PID_IN : EHCI_PID_OUT;
-		td[0].token = ehci_qtd_token(pid, *length, 0, 1);
+		td[0].token = ehci_qtd_token(pid, *length, ep->toggle, 1);
 		ehci_qtd_buffer(&td[0], payload.phys, *length);
 	}
 	endpoint = ep == NULL ? 0 : ep->address & 0x0f;
 	max_packet = ep == NULL ? dev->max_packet_size0 : ep->max_packet_size;
-	qh->hlink = periodic ? EHCI_LINK_TERM :
-	    ((u32)st->async_dma.phys | EHCI_LINK_QH);
+	qh->hlink = st->async_head->hlink;
 	qh->epchar = dev->address | ((u32)endpoint << 8) |
 	    ((u32)(dev->speed == USB_SPEED_HIGH ? 2 : dev->speed ==
 	    USB_SPEED_LOW ? 1 : 0) << 12) | (1U << 14) |
 	    ((u32)max_packet << 16);
-	qh->epcap = periodic ? (1U << 0) : 0;
+	qh->epcap = 1U << 30;
 	qh->overlay.next = (u32)base;
 	qh->overlay.alt_next = EHCI_LINK_TERM;
-	if (periodic) {
-		for (i = 0; i < EHCI_FLIST_ENTRIES; i++)
-			st->frame_list[i] = (u32)dma.phys | EHCI_LINK_QH;
-		*(volatile u32 *)(st->op + EHCI_PERIODIC) =
-		    (u32)st->periodic_dma.phys;
-		command = *(volatile u32 *)(st->op + EHCI_USBCMD);
-		*(volatile u32 *)(st->op + EHCI_USBCMD) = command | EHCI_CMD_PSE;
-	} else {
-		st->async_head->hlink = (u32)dma.phys | EHCI_LINK_QH;
-	}
 	__asm__ volatile("sfence" ::: "memory");
-	for (i = 0; i < (timeout == 0 ? 1000000 : timeout * 1000); i++) {
+	st->async_head->hlink = (u32)dma.phys | EHCI_LINK_QH;
+	deadline = usb_now_ms() + (timeout ? timeout : 1000);
+	i = 0;
+	while (!usb_wait_expired(deadline, &i)) {
 		token = td[count - 1].token;
 		if ((token & EHCI_QTD_ACTIVE) == 0)
 			break;
 		__asm__ volatile("pause");
 	}
-	command = ehci_schedule_pause(st, periodic);
-	if (periodic) {
-		for (i = 0; i < EHCI_FLIST_ENTRIES; i++)
-			st->frame_list[i] = EHCI_LINK_TERM;
-	} else {
-		st->async_head->hlink = (u32)st->async_dma.phys | EHCI_LINK_QH;
-	}
+	command = ehci_schedule_pause(st, 0);
+	st->async_head->hlink = qh->hlink;
 	token = td[count - 1].token;
+	if (st->failed) {
+		token |= EHCI_QTD_XACT;
+	}
+	if (ep != NULL && !(token & 0xfc)) {
+		ep->toggle = token >> 31;
+	}
 	actual = *length;
-	if (setup == NULL)
-		actual -= (td[0].token >> 16) & 0x7fff;
+	if (*length != 0) {
+		i = (td[setup != NULL].token >> 16) & 0x7fff;
+		if (i > actual) {
+			token |= EHCI_QTD_XACT;
+			actual = 0;
+		} else {
+			actual -= i;
+		}
+	}
 	if (*length != 0 && ((setup != NULL &&
 	    (setup->bmRequestType & USB_DIR_IN)) || (setup == NULL &&
 	    (ep->address & USB_DIR_IN))))
@@ -381,7 +406,8 @@ ehci_port_connected(void *arg, u8 port, u8 *speed)
 
 	st = arg;
 	value = *(volatile u32 *)(st->op + EHCI_PORTSC + (port - 1) * 4);
-	if ((value & EHCI_PORT_CONNECT) == 0 || (value & EHCI_PORT_OWNER))
+	if (st->failed || !(value & EHCI_PORT_CONNECT) ||
+	    (value & EHCI_PORT_OWNER))
 		return (0);
 	*speed = USB_SPEED_HIGH;
 	return (1);
@@ -392,42 +418,33 @@ ehci_port_reset(void *arg, u8 port)
 {
 	ehci_state_t *st;
 	volatile u32 *reg;
-	u32 value, i;
+	u32 value;
 
 	st = arg;
 	reg = (volatile u32 *)(st->op + EHCI_PORTSC + (port - 1) * 4);
-	value = *reg & ~(EHCI_PORT_CSC | EHCI_PORT_PEC);
+	value = *reg & ~(EHCI_PORT_CSC | EHCI_PORT_PEC | EHCI_PORT_ENABLE);
 	*reg = value | EHCI_PORT_POWER | EHCI_PORT_RESET;
-	for (i = 0; i < 100000; i++) __asm__ volatile("pause");
-	*reg = (*reg & ~(EHCI_PORT_CSC | EHCI_PORT_PEC | EHCI_PORT_RESET)) |
-	    EHCI_PORT_POWER;
-	for (i = 0; i < 100000; i++) __asm__ volatile("pause");
-	if ((*reg & EHCI_PORT_ENABLE) == 0) {
-		*reg |= EHCI_PORT_OWNER;
-		return (-1);
-	}
 	return (0);
 }
 
 static int
-ehci_address(void *arg, usb_device_t *dev)
+ehci_port_finish(void *arg, u8 port)
 {
-	ehci_state_t *st;
-	usb_setup_t setup;
-	u32 length;
-	u8 address;
+	ehci_state_t	*st;
+	volatile u32	*reg;
+	u32		value;
 
 	st = arg;
-	address = st->next_address++;
-	if (address == 0 || address >= 127) address = st->next_address = 1;
-	memset(&setup, 0, sizeof(setup));
-	setup.bRequest = 5;
-	setup.wValue = address;
-	length = 0;
-	dev->address = 0;
-	if (ehci_transfer(st, dev, NULL, &setup, NULL, &length, 1000, 0) != 0)
+	reg = (volatile u32 *)(st->op + EHCI_PORTSC + (port - 1) * 4);
+	value = *reg & ~(EHCI_PORT_CSC | EHCI_PORT_PEC | EHCI_PORT_RESET);
+	*reg = value;
+	if (ehci_wait(reg, EHCI_PORT_RESET, 0, 10000) != 0) {
 		return (-1);
-	dev->address = address;
+	}
+	if ((*reg & EHCI_PORT_ENABLE) == 0) {
+		*reg = value | EHCI_PORT_OWNER;
+		return (-1);
+	}
 	return (0);
 }
 
@@ -435,46 +452,160 @@ static int ehci_noop(void *arg, usb_device_t *dev)
 { (void)arg; (void)dev; return (0); }
 static int ehci_iface(void *a, usb_device_t *d, u8 i, u8 alt)
 { (void)a; (void)d; (void)i; (void)alt; return (0); }
-static int ehci_control(void *a, usb_device_t *d, const usb_setup_t *s,
-    void *b, u16 n, u32 t)
-{ u32 l; l = n; return (ehci_transfer(a, d, NULL, s, b, &l, t, 0)); }
+static int
+ehci_control(void *arg, usb_device_t *dev, const usb_setup_t *setup,
+    void *buf, u32 *length, u32 timeout)
+{
+	return (ehci_transfer(arg, dev, NULL, setup, buf, length, timeout));
+}
 static int ehci_bulk(void *a, usb_device_t *d, usb_endpoint_t *e, void *b,
     u32 *n, u32 t)
-{ return (ehci_transfer(a, d, e, NULL, b, n, t, 0)); }
+{ return (ehci_transfer(a, d, e, NULL, b, n, t)); }
+
+/* Rebuild only while the selected schedule is stopped. */
+static void
+ehci_rebuild(ehci_state_t *st, int periodic)
+{
+	ehci_request_t	*req;
+	ehci_qh_t	*qh;
+	u32		head, i;
+
+	head = periodic ? EHCI_LINK_TERM :
+	    (u32)st->async_dma.phys | EHCI_LINK_QH;
+	for (i = 0; i < EHCI_MAX_REQUESTS; i++) {
+		req = &st->requests[i];
+		if (!req->used || req->periodic != periodic) {
+			continue;
+		}
+		qh = req->desc.virt;
+		qh->hlink = head;
+		head = (u32)req->desc.phys | EHCI_LINK_QH;
+	}
+	if (periodic) {
+		for (i = 0; i < EHCI_FLIST_ENTRIES; i++) {
+			st->frame_list[i] = head;
+		}
+	} else {
+		st->async_head->hlink = head;
+	}
+	__asm__ volatile("sfence" ::: "memory");
+}
 
 static int
 ehci_submit(void *arg, usb_device_t *dev, usb_endpoint_t *ep, void *data,
     u32 length, usb_complete_t complete, void *complete_arg)
 {
-	ehci_state_t *st;
-	u32 i;
+	ehci_request_t	*req;
+	ehci_state_t	*st;
+	ehci_qh_t	*qh;
+	ehci_qtd_t	*td;
+	u32		i, pid, command;
 
 	st = arg;
-	if (st->failed) {
+	if (st->failed || length > EHCI_QTD_PAGE * EHCI_QTD_PAGES ||
+	    !ep->max_packet_size) {
 		return (-1);
 	}
+	req = NULL;
 	for (i = 0; i < EHCI_MAX_REQUESTS; i++) {
-		if (st->requests[i].used) continue;
-		st->requests[i].dev = dev; st->requests[i].ep = ep;
-		st->requests[i].data = data; st->requests[i].length = length;
-		st->requests[i].complete = complete;
-		st->requests[i].arg = complete_arg;
-		st->requests[i].periodic =
-		    ((ep->attributes & 3) == USB_ENDPOINT_XFER_INT);
-		st->requests[i].used = 1;
-		newbus_poll_dispatch(NB_POLL_IRQ);
-		return (0);
+		if (!st->requests[i].used) {
+			req = &st->requests[i];
+		} else if (st->requests[i].ep == ep) {
+			return (-1);
+		}
 	}
-	return (-1);
+	if (!req || dma_mem_alloc(st->desc_tag, sizeof(*qh) + sizeof(*td),
+	    0, &req->desc) != 0) {
+		return (-1);
+	}
+	if (dma_mem_alloc(st->payload_tag, length, 0, &req->payload) != 0) {
+		dma_mem_free(&req->desc);
+		return (-1);
+	}
+	req->dev = dev;
+	req->ep = ep;
+	req->data = data;
+	req->length = length;
+	req->complete = complete;
+	req->arg = complete_arg;
+	req->periodic = (ep->attributes & 3) == USB_ENDPOINT_XFER_INT;
+	qh = req->desc.virt;
+	td = (ehci_qtd_t *)(qh + 1);
+	pid = ep->address & USB_DIR_IN ? EHCI_PID_IN : EHCI_PID_OUT;
+	if (pid == EHCI_PID_OUT) {
+		memcpy(req->payload.virt, data, length);
+	}
+	td->next = EHCI_LINK_TERM;
+	td->alt_next = EHCI_LINK_TERM;
+	td->token = ehci_qtd_token(pid, length, ep->toggle, 1);
+	ehci_qtd_buffer(td, req->payload.phys, length);
+	qh->epchar = dev->address | ((u32)(ep->address & 15) << 8) |
+	    (2U << 12) | (1U << 14) | ((u32)ep->max_packet_size << 16);
+	qh->epcap = (1U << 30) | (req->periodic ? 1U : 0);
+	qh->overlay.next = (u32)req->desc.phys + sizeof(*qh);
+	qh->overlay.alt_next = EHCI_LINK_TERM;
+	command = ehci_schedule_pause(st, req->periodic);
+	if (st->failed) {
+		dma_mem_free(&req->desc);
+		dma_mem_free(&req->payload);
+		return (-1);
+	}
+	req->used = 1;
+	ehci_rebuild(st, req->periodic);
+	*(volatile u32 *)(st->op + EHCI_USBCMD) = command |
+	    (req->periodic ? EHCI_CMD_PSE : EHCI_CMD_ASE);
+	return (0);
+}
+
+static void
+ehci_retire(ehci_state_t *st, ehci_request_t *req, int cancel)
+{
+	ehci_request_t	done;
+	ehci_qh_t	*qh;
+	ehci_qtd_t	*td;
+	u32		command, token, left, actual, packets;
+	int		error;
+
+	command = ehci_schedule_pause(st, req->periodic);
+	done = *req;
+	memset(req, 0, sizeof(*req));
+	ehci_rebuild(st, done.periodic);
+	if (!st->failed) {
+		*(volatile u32 *)(st->op + EHCI_USBCMD) = command;
+	}
+	qh = done.desc.virt;
+	td = (ehci_qtd_t *)(qh + 1);
+	token = td->token;
+	left = (token >> 16) & 0x7fff;
+	error = st->failed || (token & 0xfc) || left > done.length;
+	actual = error ? 0 : done.length - left;
+	if (!error) {
+		packets = actual / done.ep->max_packet_size;
+		if (left || actual % done.ep->max_packet_size) {
+			packets++;
+		}
+		done.ep->toggle ^= packets & 1;
+		if (!cancel && (done.ep->address & USB_DIR_IN)) {
+			memcpy(done.data, done.payload.virt, actual);
+		}
+	}
+	dma_mem_free(&done.payload);
+	dma_mem_free(&done.desc);
+	if (!cancel) {
+		done.complete(done.dev, done.data, actual, error ? -1 : 0,
+		    done.arg);
+	}
 }
 
 static void
 ehci_poll(void *arg)
 {
-	ehci_state_t *st;
-	ehci_request_t request;
-	u32 status, port, length, i;
-	int error;
+	ehci_state_t	*st;
+	ehci_request_t	*req;
+	ehci_qh_t	*qh;
+	ehci_qtd_t	*td;
+	volatile u32	*reg;
+	u32		status, port, i, value;
 
 	st = arg;
 	if (__atomic_exchange_n(&st->busy, 1, __ATOMIC_ACQUIRE)) return;
@@ -483,19 +614,31 @@ ehci_poll(void *arg)
 	    __ATOMIC_ACQ_REL);
 	*(volatile u32 *)(st->op + EHCI_USBSTS) = status;
 	if (status & EHCI_STS_PCD) {
-		for (port = 1; port <= st->ports; port++)
-			usb_controller_port_retry(&st->usb, port);
+		for (port = 1; port <= st->ports; port++) {
+			reg = (volatile u32 *)(st->op + EHCI_PORTSC +
+			    (port - 1) * 4);
+			value = *reg;
+			if (value & (EHCI_PORT_CSC | EHCI_PORT_PEC | 0x20)) {
+				*reg = value;
+			}
+			if ((value & EHCI_PORT_CSC) ||
+			    ((value & EHCI_PORT_PEC) &&
+			    !(value & EHCI_PORT_ENABLE) &&
+			    st->usb.port[port - 1].phase == USB_PORT_ACTIVE)) {
+				usb_controller_port_retry(&st->usb, port);
+			}
+		}
 	}
-	usb_controller_scan(&st->usb);
 	for (i = 0; i < EHCI_MAX_REQUESTS; i++) {
-		if (!st->requests[i].used) continue;
-		request = st->requests[i]; st->requests[i].used = 0;
-		length = request.length;
-		error = ehci_transfer(st, request.dev, request.ep, NULL,
-		    request.data, &length, 1000, request.periodic);
-		request.complete(request.dev, request.data, length, error,
-		    request.arg);
-		break;
+		req = &st->requests[i];
+		if (!req->used) {
+			continue;
+		}
+		qh = req->desc.virt;
+		td = (ehci_qtd_t *)(qh + 1);
+		if (!(td->token & EHCI_QTD_ACTIVE)) {
+			ehci_retire(st, req, 0);
+		}
 	}
 	__atomic_store_n(&st->busy, 0, __ATOMIC_RELEASE);
 }
@@ -524,12 +667,11 @@ ehci_cancel(void *arg, usb_device_t *dev, usb_endpoint_t *ep)
 	ehci_state_t *st;
 	u32 i;
 
-	/* Requests enter hardware only inside the BKL-serialized poll. */
 	st = arg;
 	for (i = 0; i < EHCI_MAX_REQUESTS; i++) {
 		if (st->requests[i].used && st->requests[i].dev == dev &&
 		    (ep == NULL || st->requests[i].ep == ep)) {
-			memset(&st->requests[i], 0, sizeof(st->requests[i]));
+			ehci_retire(st, &st->requests[i], 1);
 		}
 	}
 	return (0);
@@ -542,8 +684,11 @@ ehci_remove_device(void *arg, usb_device_t *dev)
 }
 
 static const usb_controller_ops_t ehci_ops = {
-	.port_connected = ehci_port_connected, .port_reset = ehci_port_reset,
-	.address_device = ehci_address, .update_ep0 = ehci_noop,
+	.port_connected = ehci_port_connected,
+	.reset_ms = 55,
+	.port_reset = ehci_port_reset,
+	.port_finish = ehci_port_finish,
+	.update_ep0 = ehci_noop,
 	.configure_device = ehci_noop, .configure_interface = ehci_iface,
 	.cancel = ehci_cancel, .remove_device = ehci_remove_device,
 	.control = ehci_control, .bulk = ehci_bulk,
@@ -555,6 +700,7 @@ ehci_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 {
 	ehci_state_t *st;
 	pci_bar_t bar;
+	u64 deadline;
 	u32 caplen, hcc, eecp, value, i;
 	int index, rid;
 
@@ -579,8 +725,15 @@ ehci_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 		value = pci_cfg_read32(pdev->bus, pdev->slot, pdev->function, eecp);
 		pci_cfg_write32(pdev->bus, pdev->slot, pdev->function, eecp,
 		    value | (1U << 24));
-		for (i = 0; i < 100000 && (pci_cfg_read32(pdev->bus, pdev->slot,
-		    pdev->function, eecp) & (1U << 16)); i++) __asm__ volatile("pause");
+		deadline = usb_now_ms() + 1000;
+		i = 0;
+		while (pci_cfg_read32(pdev->bus, pdev->slot, pdev->function,
+		    eecp) & (1U << 16)) {
+			if (usb_wait_expired(deadline, &i)) {
+				goto fail;
+			}
+			__asm__ volatile("pause");
+		}
 	}
 	*(volatile u32 *)(st->op + EHCI_USBCMD) = 0;
 	if (ehci_wait((volatile u32 *)(st->op + EHCI_USBSTS), EHCI_STS_HALT,
@@ -605,7 +758,6 @@ ehci_pci_probe(pci_device_t *pdev, const pci_match_t *match)
 	    EHCI_STS_PCD | EHCI_STS_HSE;
 	*(volatile u32 *)(st->op + EHCI_CONFIGFLAG) = 1;
 	*(volatile u32 *)(st->op + EHCI_USBCMD) = EHCI_CMD_RUN | EHCI_CMD_ASE;
-	st->next_address = 1;
 	st->usb.bus_device = device_add_child(st->nb_dev, "usb", -1);
 	if (st->usb.bus_device == NULL || usb_controller_init(&st->usb, &ehci_ops,
 	    st, st->usb.bus_device, st->ports) != 0) goto fail;

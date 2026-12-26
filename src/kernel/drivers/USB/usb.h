@@ -32,6 +32,8 @@ $define %type usb_device_t as enumerated USB device state
 $define %type usb_controller_t as USB host-controller state
 $define %type usb_controller_ops_t as host-controller transport callbacks
 
+$define %type usb_port_phase_t as root port enumeration stage
+$define %type usb_port_t as per-port deadline and retry state
 $define %func usb_controller_init as function with args usb_controller_t *, ops, void *, device_t, u8
 $define %func usb_controller_scan as procedure with args usb_controller_t *
 $define %func usb_controller_fini as function with args usb_controller_t *
@@ -46,8 +48,13 @@ $define %func usb_controller_count as function with args void
 $define %func usb_controller_get as function with args u32
 $define %func usb_device_string as function with args usb_device_t *, u8,
 	char *, u32
-$define %func usb_log_printf as function with args const char *, ...
-$define %func usb_log_flush as procedure with args void
+$define %func usb_wait_expired as function with args u64, u32 *
+$define %func usb_now_ms as function with args void
+$define %func usb_control_transfer_actual as function with args usb_device_t *,
+    const usb_setup_t *, void *, u32 *, u32
+$define %func usb_controller_failed as procedure with args usb_controller_t *
+$define %func usb_controller_port_retry as procedure with args
+    usb_controller_t *, u8
 
 */
 
@@ -59,7 +66,9 @@ $space %export usb_cancel, usb_bulk_submit
 $space %export usb_set_interface
 $space %export usb_interface_get
 $space %export usb_controller_count, usb_controller_get, usb_device_string
-$space %export usb_log_printf, usb_log_flush
+$space %export usb_now_ms, usb_control_transfer_actual
+$space %export usb_controller_failed
+$space %export usb_controller_port_retry, usb_wait_expired
 
 */
 
@@ -83,6 +92,7 @@ $space %export usb_log_printf, usb_log_flush
 #define	USB_RECIP_DEVICE	0x00
 #define	USB_RECIP_INTERFACE	0x01
 
+#define	USB_REQ_SET_ADDRESS	0x05
 #define	USB_REQ_GET_DESCRIPTOR	0x06
 #define	USB_REQ_SET_CONFIGURATION	0x09
 #define	USB_REQ_SET_INTERFACE	0x0B
@@ -91,8 +101,8 @@ $space %export usb_log_printf, usb_log_flush
 #define	USB_DESC_INTERFACE	0x04
 #define	USB_DESC_ENDPOINT	0x05
 
-#define	USB_SPEED_LOW		1
-#define	USB_SPEED_FULL		2
+#define	USB_SPEED_LOW		2
+#define	USB_SPEED_FULL		1
 #define	USB_SPEED_HIGH		3
 #define	USB_SPEED_SUPER		4
 
@@ -132,6 +142,10 @@ typedef struct {
 	u8	class_code;
 	u8	subclass;
 	u8	protocol;
+	u8	function_first;
+	u8	function_count;
+	u8	data_number;
+	u8	has_union;
 	u8	endpoint_count;
 	usb_endpoint_t	endpoints[USB_MAX_ENDPOINTS];
 	struct usb_device	*device;
@@ -139,7 +153,10 @@ typedef struct {
 
 typedef struct usb_controller_ops {
 	int	(*port_connected)(void *priv, u8 port, u8 *speed);
+	/* Start reset, then finish after reset_ms on the deferred worker. */
+	u32	reset_ms;
 	int	(*port_reset)(void *priv, u8 port);
+	int	(*port_finish)(void *priv, u8 port);
 	int	(*address_device)(void *priv, struct usb_device *dev);
 	int	(*update_ep0)(void *priv, struct usb_device *dev);
 	int	(*configure_device)(void *priv, struct usb_device *dev);
@@ -151,7 +168,8 @@ typedef struct usb_controller_ops {
 		    usb_endpoint_t *ep);
 	int	(*remove_device)(void *priv, struct usb_device *dev);
 	int	(*control)(void *priv, struct usb_device *dev,
-		    const usb_setup_t *setup, void *data, u16 length, u32 timeout);
+		    const usb_setup_t *setup, void *data, u32 *length,
+		    u32 timeout);
 	int	(*bulk)(void *priv, struct usb_device *dev, usb_endpoint_t *ep,
 		    void *data, u32 *length, u32 timeout);
 	int	(*bulk_submit)(void *priv, struct usb_device *dev,
@@ -185,16 +203,34 @@ typedef struct usb_device {
 	usb_interface_t	interfaces[USB_MAX_INTERFACES];
 } usb_device_t;
 
+typedef enum {
+	USB_PORT_IDLE,
+	USB_PORT_DEBOUNCE,
+	USB_PORT_RESET,
+	USB_PORT_RECOVERY,
+	USB_PORT_ADDRESSED,
+	USB_PORT_RETRY,
+	USB_PORT_ACTIVE,
+	USB_PORT_FAILED
+} usb_port_phase_t;
+
+typedef struct {
+	u64			deadline;
+	usb_device_t		*enumerating;
+	usb_port_phase_t	phase;
+	u8			failures;
+} usb_port_t;
+
 typedef struct usb_controller {
 	struct usb_controller		*next;
 	const usb_controller_ops_t	*ops;
 	void				*priv;
 	device_t				bus_device;
 	usb_device_t			*ports[USB_MAX_PORTS];
-	u32					port_done;
-	u32					rescan_mask;
-	u8				retry_ticks[USB_MAX_PORTS];
-	u8				fail_count[USB_MAX_PORTS];
+	usb_port_t			port[USB_MAX_PORTS];
+	u32				changes;
+	u32				pending;
+	u8				addressing;
 	u8				port_count;
 	u32				id;
 } usb_controller_t;
@@ -205,6 +241,7 @@ int	usb_controller_init(usb_controller_t *controller,
 void	usb_controller_scan(usb_controller_t *controller);
 int	usb_controller_fini(usb_controller_t *controller);
 int	usb_cancel(usb_device_t *dev, usb_endpoint_t *ep);
+void	usb_controller_failed(usb_controller_t *controller);
 void	usb_controller_port_retry(usb_controller_t *controller, u8 port);
 int	usb_control_transfer(usb_device_t *dev, const usb_setup_t *setup,
 	    void *data, u16 length, u32 timeout);
@@ -220,7 +257,9 @@ usb_interface_t	*usb_interface_get(device_t dev);
 u32		usb_controller_count(void);
 usb_controller_t *usb_controller_get(u32 index);
 int		usb_device_string(usb_device_t *dev, u8 index, char *buf, u32 size);
-int		usb_log_printf(const char *fmt, ...);
-void		usb_log_flush(void);
+u64		usb_now_ms(void);
+int		usb_wait_expired(u64 deadline, u32 *spins);
+int	usb_control_transfer_actual(usb_device_t *dev,
+	    const usb_setup_t *setup, void *data, u32 *length, u32 timeout);
 
 #endif

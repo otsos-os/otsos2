@@ -31,7 +31,8 @@ $define %type usb_interface_desc_t as packed USB interface descriptor
 $define %type usb_endpoint_desc_t as packed USB endpoint descriptor
 
 $define %func usb_parse_configuration as function with args usb_device_t *, const u8 *, u16
-$define %func usb_enumerate_port as function with args usb_controller_t *, u8, u8
+$define %func usb_address as function with args usb_device_t *
+$define %func usb_enumerate_port as function with args usb_device_t *
 $define %func usb_controller_init as function with args usb_controller_t *, ops, void *, device_t, u8
 $define %func usb_controller_scan as procedure with args usb_controller_t *
 $define %func usb_controller_fini as function with args usb_controller_t *
@@ -46,51 +47,51 @@ $define %func usb_controller_count as function with args void
 $define %func usb_controller_get as function with args u32
 $define %func usb_device_string as function with args usb_device_t *, u8,
 	char *, u32
-$define %func usb_log_printf as function with args const char *, ...
-$define %func usb_log_flush as procedure with args void
-$define %func usb_logflush_identify as procedure with args driver_t *, device_t
-$define %func usb_logflush_attach as function with args device_t
+$define %func usb_wait_expired as function with args u64, u32 *
+$define %func usb_now_ms as function with args void
+$define %func usb_control_transfer_actual as function with args usb_device_t *,
+    const usb_setup_t *, void *, u32 *, u32
+$define %func usb_controller_failed as procedure with args usb_controller_t *
+$define %func usb_controller_port_retry as procedure with args
+    usb_controller_t *, u8
+$define %func usb_port_step as procedure with args usb_controller_t *, u8
+$define %func usb_service_identify as procedure with args driver_t *, device_t
+$define %func usb_service_attach as function with args device_t
 $define %func usb_defer_reprobe as procedure with args void
 $define %func usb_reprobe_task as procedure with args void *
-$define %func usb_reprobe_init as function with args device_t
-$define %func usb_log_flush_now as procedure with args void
-
-$define %func usb_device_remove as function with args usb_controller_t *, usb_device_t *
+$define %func usb_device_remove as function with args usb_device_t *
 
 */
 
 /* !SPACE!
 
-$space %internal usb_parse_configuration, usb_enumerate_port
+$space %internal usb_parse_configuration, usb_address, usb_enumerate_port
 $space %export usb_controller_init, usb_controller_scan, usb_controller_fini
 $space %export usb_control_transfer, usb_bulk_transfer, usb_interrupt_submit
 $space %export usb_cancel, usb_bulk_submit
 $space %export usb_set_interface
 $space %export usb_interface_get
 $space %export usb_controller_count, usb_controller_get, usb_device_string
-$space %export usb_log_printf, usb_log_flush
-$space %internal usb_logflush_identify, usb_logflush_attach
-$space %internal usb_defer_reprobe, usb_reprobe_task, usb_reprobe_init
-$space %internal usb_log_flush_now
+$space %export usb_now_ms, usb_control_transfer_actual
+$space %export usb_controller_failed
+$space %export usb_controller_port_retry, usb_wait_expired
+$space %internal usb_service_identify, usb_service_attach, usb_port_step
+$space %internal usb_defer_reprobe, usb_reprobe_task
 $space %internal usb_device_remove
 
 */
 
 #include <kernel/drivers/USB/usb.h>
-#include <kernel/drivers/fs/vfs/vfs.h>
+#include <kernel/time.h>
 #include <kernel/mm/kmem.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
-#define	USB_LOG_PATH		"/log.txt"
-#define	USB_LOG_SIZE		32768
-#define	USB_PORT_RETRY_PASSES	100
+#define	USB_PORT_DEBOUNCE_MS	100
+#define	USB_PORT_RECOVERY_MS	10
 #define	USB_PORT_FAIL_LIMIT	5
 
-static char		usb_log_buf[USB_LOG_SIZE];
-static u32		usb_log_len;
 static volatile int	usb_reprobe_pending;
-static volatile int	usb_log_dirty;
 static void		*usb_reprobe_cookie;
 static usb_controller_t *usb_controllers;
 static u32 usb_next_controller_id = 1;
@@ -125,9 +126,9 @@ usb_controller_get(u32 index)
 int
 usb_device_string(usb_device_t *dev, u8 index, char *buf, u32 size)
 {
-	usb_setup_t setup;
-	u8 descriptor[256];
-	u32 position, output, codepoint, low, bytes;
+	u8		descriptor[256];
+	usb_setup_t	setup;
+	u32		position, output, codepoint, low, bytes, actual;
 
 	if (dev == NULL || index == 0 || buf == NULL || size == 0) {
 		return (-1);
@@ -146,7 +147,9 @@ usb_device_string(usb_device_t *dev, u8 index, char *buf, u32 size)
 	setup.wValue |= index;
 	setup.wLength = 255;
 	memset(descriptor, 0, sizeof(descriptor));
-	if (usb_control_transfer(dev, &setup, descriptor, 255, 1000) != 0 ||
+	actual = 255;
+	if (usb_control_transfer_actual(dev, &setup, descriptor, &actual,
+	    1000) != 0 || descriptor[0] > actual ||
 	    descriptor[0] < 2 || descriptor[1] != 3 || (descriptor[0] & 1)) {
 		return (-1);
 	}
@@ -187,46 +190,24 @@ usb_device_string(usb_device_t *dev, u8 index, char *buf, u32 size)
 
 static void	usb_defer_reprobe(void);
 static void	usb_reprobe_task(void *arg);
-static int	usb_reprobe_init(device_t dev);
-static void	usb_log_flush_now(void);
+
+u64
+usb_now_ms(void)
+{
+	struct timespec	ts;
+
+	nanouptime(&ts);
+	return ((u64)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
 
 int
-usb_log_printf(const char *fmt, ...)
+usb_wait_expired(u64 deadline, u32 *spins)
 {
-	__builtin_va_list	args;
-	char			line[256];
-	int			n;
-
-	__builtin_va_start(args, fmt);
-	vsnprintf(line, sizeof(line), fmt, args);
-	__builtin_va_end(args);
-	printk("%s", line);
-	n = (int)strlen(line);
-	if (n > 0 && usb_log_len + (u32)n < USB_LOG_SIZE) {
-		memcpy(usb_log_buf + usb_log_len, line, (u32)n);
-		usb_log_len += (u32)n;
+	/* Early boot and tick-only clocks can stall with IRQs masked. */
+	if (++*spins >= 10000000U) {
+		return (1);
 	}
-	return (0);
-}
-
-void
-usb_log_flush(void)
-{
-	if (usb_log_len == 0) {
-		return;
-	}
-
-	__atomic_store_n(&usb_log_dirty, 1, __ATOMIC_RELEASE);
-}
-
-static void
-usb_log_flush_now(void)
-{
-	if (usb_log_len == 0) {
-		return;
-	}
-	(void)vfs_write_file(USB_LOG_PATH, (const u8 *)usb_log_buf,
-	    usb_log_len);
+	return ((*spins & 63) == 0 && usb_now_ms() >= deadline);
 }
 
 typedef struct {
@@ -290,8 +271,12 @@ usb_parse_configuration(usb_device_t *dev, const u8 *buffer, u16 length)
 	const usb_interface_desc_t	*interface;
 	const usb_endpoint_desc_t	*endpoint;
 	usb_interface_t		*current;
+	usb_endpoint_t		*ep;
 	u16				offset;
+	u8				first, count;
 
+	first = 0;
+	count = 0;
 	if (dev == NULL || buffer == NULL || length < sizeof(usb_config_desc_t)) {
 		return (-1);
 	}
@@ -303,9 +288,15 @@ usb_parse_configuration(usb_device_t *dev, const u8 *buffer, u16 length)
 		    header->length > length - offset) {
 			return (-1);
 		}
-		if (header->type == USB_DESC_INTERFACE &&
-		    header->length >= sizeof(*interface) &&
-		    dev->interface_count < USB_MAX_INTERFACES) {
+		if (header->type == 0x0b && header->length >= 8) {
+			first = buffer[offset + 2];
+			count = buffer[offset + 3];
+			current = NULL;
+		} else if (header->type == USB_DESC_INTERFACE) {
+			if (header->length < sizeof(*interface) ||
+			    dev->interface_count >= USB_MAX_INTERFACES) {
+				return (-1);
+			}
 			interface = (const usb_interface_desc_t *)header;
 			current = &dev->interfaces[dev->interface_count++];
 			memset(current, 0, sizeof(*current));
@@ -315,23 +306,38 @@ usb_parse_configuration(usb_device_t *dev, const u8 *buffer, u16 length)
 			current->subclass = interface->interface_subclass;
 			current->protocol = interface->interface_protocol;
 			current->device = dev;
-		} else if (header->type == USB_DESC_ENDPOINT && current != NULL &&
-		    header->length >= sizeof(*endpoint) &&
-		    current->endpoint_count < USB_MAX_ENDPOINTS) {
+			if (current->number >= first &&
+			    current->number - first < count) {
+				current->function_first = first;
+				current->function_count = count;
+			}
+		} else if (header->type == 0x24 && current != NULL &&
+		    header->length >= 5 && buffer[offset + 2] == 6 &&
+		    buffer[offset + 3] == current->number) {
+			/* CDC Union functional descriptor. */
+			current->has_union = 1;
+			current->data_number = buffer[offset + 4];
+		} else if (header->type == USB_DESC_ENDPOINT) {
+			if (current == NULL ||
+			    header->length < sizeof(*endpoint) ||
+			    current->endpoint_count >= USB_MAX_ENDPOINTS) {
+				return (-1);
+			}
 			endpoint = (const usb_endpoint_desc_t *)header;
-			current->endpoints[current->endpoint_count].address =
-			    endpoint->endpoint_address;
-			current->endpoints[current->endpoint_count].attributes =
-			    endpoint->attributes;
-			current->endpoints[current->endpoint_count].max_packet_size =
-			    endpoint->max_packet_size;
-			current->endpoints[current->endpoint_count].interval =
-			    endpoint->interval;
+			if (!(endpoint->endpoint_address & 15) ||
+			    (endpoint->endpoint_address & 0x70)) {
+				return (-1);
+			}
+			ep = &current->endpoints[current->endpoint_count];
+			ep->address = endpoint->endpoint_address;
+			ep->attributes = endpoint->attributes;
+			ep->max_packet_size = endpoint->max_packet_size;
+			ep->interval = endpoint->interval;
 			current->endpoint_count++;
 		}
 		offset += header->length;
 	}
-	return (dev->interface_count == 0 ? -1 : 0);
+	return (offset == length && dev->interface_count ? 0 : -1);
 }
 
 static int
@@ -396,29 +402,42 @@ usb_ivars_belongs(device_t child, usb_device_t *dev)
 }
 
 static int
-usb_enumerate_port(usb_controller_t *controller, u8 port, u8 speed)
+usb_address(usb_device_t *dev)
 {
-	usb_config_desc_t	config;
-	usb_device_desc_t	device_desc;
-	usb_device_t		*dev;
+	usb_controller_t	*bus;
 	usb_setup_t		setup;
-	u8				*config_data;
-	u16				total_length;
-	device_t			child;
-	int				index;
 
-	dev = kmem_calloc(1, sizeof(*dev));
-	if (dev == NULL) {
+	bus = dev->controller;
+	if (bus->ops->address_device != NULL) {
+		return (bus->ops->address_device(bus->priv, dev));
+	}
+	/* Root ports have unique, stable numbers in the USB address range. */
+	memset(&setup, 0, sizeof(setup));
+	setup.bRequest = USB_REQ_SET_ADDRESS;
+	setup.wValue = dev->port;
+	if (usb_control_transfer(dev, &setup, NULL, 0, 1000) != 0) {
 		return (-1);
 	}
-	dev->controller = controller;
-	dev->port = port;
-	dev->speed = speed;
-	dev->max_packet_size0 = 8;
-	if (controller->ops->address_device(controller->priv, dev) != 0) {
-		kmem_free(dev);
-		return (-1);
-	}
+	dev->address = dev->port;
+	return (0);
+}
+
+static int
+usb_enumerate_port(usb_device_t *dev)
+{
+	usb_device_desc_t	device_desc;
+	usb_config_desc_t	config;
+	usb_setup_t		setup;
+	usb_controller_t	*controller;
+	u8			*config_data;
+	device_t		child;
+	int			index;
+	u16			total_length;
+	u8			port, speed;
+
+	controller = dev->controller;
+	port = dev->port;
+	speed = dev->speed;
 	memset(&setup, 0, sizeof(setup));
 	setup.bmRequestType = USB_DIR_IN | USB_REQ_TYPE_STANDARD |
 	    USB_RECIP_DEVICE;
@@ -427,53 +446,32 @@ usb_enumerate_port(usb_controller_t *controller, u8 port, u8 speed)
 	setup.wLength = 8;
 	if (usb_control_transfer(dev, &setup, &device_desc,
 	    8, 1000) != 0) {
-		usb_log_printf("usb: port %u: get device descriptor failed\n",
+		printk("usb: port %u: get device descriptor failed\n",
 		    port);
-		(void)controller->ops->remove_device(controller->priv, dev);
-		kmem_free(dev);
 		return (-1);
 	}
 	if (device_desc.length < 8 || device_desc.type != USB_DESC_DEVICE) {
-		usb_log_printf("usb: port %u: bad short device descriptor "
+		printk("usb: port %u: bad short device descriptor "
 		    "len=%u type=%u\n", port, device_desc.length,
 		    device_desc.type);
-		(void)controller->ops->remove_device(controller->priv, dev);
-		kmem_free(dev);
 		return (-1);
 	}
-	usb_log_printf("usb: port %u: dev8=%02x %02x %04x %02x %02x %02x "
-	    "%02x\n", port, device_desc.length, device_desc.type,
-	    device_desc.bcd_usb, device_desc.device_class,
-	    device_desc.device_subclass, device_desc.device_protocol,
-	    device_desc.max_packet_size0);
-	if (dev->speed >= USB_SPEED_SUPER) {
-		if (device_desc.max_packet_size0 > 11) {
-			usb_log_printf("usb: port %u: bad super-speed ep0 "
-			    "size %u\n", port, device_desc.max_packet_size0);
-			(void)controller->ops->remove_device(controller->priv, dev);
-			kmem_free(dev);
-			return (-1);
-		}
-		dev->max_packet_size0 = 1U << device_desc.max_packet_size0;
-	} else {
-		dev->max_packet_size0 = device_desc.max_packet_size0;
-	}
-	if (dev->max_packet_size0 != 8 && dev->max_packet_size0 != 16 &&
-	    dev->max_packet_size0 != 32 && dev->max_packet_size0 != 64) {
-		usb_log_printf("usb: port %u: bad ep0 max packet size %u\n",
+	dev->max_packet_size0 = device_desc.max_packet_size0;
+	if (speed >= USB_SPEED_SUPER && dev->max_packet_size0 == 9) {
+		dev->max_packet_size0 = 512;
+	} else if (!((speed == USB_SPEED_LOW && dev->max_packet_size0 == 8) ||
+	    (speed == USB_SPEED_HIGH && dev->max_packet_size0 == 64) ||
+	    (speed == USB_SPEED_FULL && (dev->max_packet_size0 == 8 ||
+	    dev->max_packet_size0 == 16 || dev->max_packet_size0 == 32 ||
+	    dev->max_packet_size0 == 64)))) {
+		printk("usb: port %u: bad ep0 max packet size %u\n",
 		    port, dev->max_packet_size0);
-		(void)controller->ops->remove_device(controller->priv, dev);
-		kmem_free(dev);
 		return (-1);
 	}
 	if (controller->ops->update_ep0(controller->priv, dev) != 0) {
-		usb_log_printf("usb: port %u: update ep0 failed\n", port);
-		(void)controller->ops->remove_device(controller->priv, dev);
-		kmem_free(dev);
+		printk("usb: port %u: update ep0 failed\n", port);
 		return (-1);
 	}
-	usb_log_printf("usb: port %u: ep0 max=%u\n", port,
-	    dev->max_packet_size0);
 	memset(&setup, 0, sizeof(setup));
 	setup.bmRequestType = USB_DIR_IN | USB_REQ_TYPE_STANDARD |
 	    USB_RECIP_DEVICE;
@@ -482,27 +480,17 @@ usb_enumerate_port(usb_controller_t *controller, u8 port, u8 speed)
 	setup.wLength = sizeof(device_desc);
 	if (usb_control_transfer(dev, &setup, &device_desc,
 	    sizeof(device_desc), 1000) != 0) {
-		usb_log_printf("usb: port %u: get full device descriptor "
+		printk("usb: port %u: get full device descriptor "
 		    "failed\n", port);
-		(void)controller->ops->remove_device(controller->priv, dev);
-		kmem_free(dev);
 		return (-1);
 	}
 	if (device_desc.length != sizeof(usb_device_desc_t) ||
 	    device_desc.type != USB_DESC_DEVICE) {
-		usb_log_printf("usb: port %u: bad device descriptor "
+		printk("usb: port %u: bad device descriptor "
 		    "len=%u type=%u\n", port, device_desc.length,
 		    device_desc.type);
-		(void)controller->ops->remove_device(controller->priv, dev);
-		kmem_free(dev);
 		return (-1);
 	}
-	usb_log_printf("usb: port %u: dev=%02x %02x %04x %02x %02x %02x "
-	    "%02x %04x:%04x %04x\n", port, device_desc.length,
-	    device_desc.type, device_desc.bcd_usb, device_desc.device_class,
-	    device_desc.device_subclass, device_desc.device_protocol,
-	    device_desc.max_packet_size0, device_desc.vendor_id,
-	    device_desc.product_id, device_desc.bcd_device);
 	dev->id = usb_next_device_id++;
 	dev->vendor_id = device_desc.vendor_id;
 	dev->product_id = device_desc.product_id;
@@ -518,46 +506,26 @@ usb_enumerate_port(usb_controller_t *controller, u8 port, u8 speed)
 	    config.type != USB_DESC_CONFIGURATION ||
 	    config.total_length < sizeof(config) ||
 	    config.total_length > USB_MAX_CONFIG_SIZE) {
-		usb_log_printf("usb: port %u: get config header failed "
+		printk("usb: port %u: get config header failed "
 		    "(total=%u)\n", port, config.total_length);
-		(void)controller->ops->remove_device(controller->priv, dev);
-		kmem_free(dev);
 		return (-1);
 	}
-	usb_log_printf("usb: port %u: cfg=%02x %02x %04x %02x %02x %02x "
-	    "%02x\n", port, config.length, config.type, config.total_length,
-	    config.interface_count, config.configuration_value,
-	    config.configuration, config.attributes);
 	total_length = config.total_length;
 	config_data = kmem_alloc(total_length);
 	if (config_data == NULL) {
-		(void)controller->ops->remove_device(controller->priv, dev);
-		kmem_free(dev);
 		return (-1);
 	}
+	dev->config_descriptor = config_data;
 	setup.wLength = total_length;
 	if (usb_control_transfer(dev, &setup, config_data, total_length,
 	    1000) != 0 || usb_parse_configuration(dev, config_data,
 	    total_length) != 0) {
-		usb_log_printf("usb: port %u: get/parse configuration "
+		printk("usb: port %u: get/parse configuration "
 		    "failed\n", port);
-		kmem_free(config_data);
-		(void)controller->ops->remove_device(controller->priv, dev);
-		kmem_free(dev);
 		return (-1);
 	}
-	usb_log_printf("usb: port %u: dev %04x:%04x speed=%u\n", port,
+	printk("usb: port %u: dev %04x:%04x speed=%u\n", port,
 	    dev->vendor_id, dev->product_id, dev->speed);
-	for (index = 0; index < dev->interface_count; index++) {
-		usb_log_printf("usb:   iface %u alt %u class %02x/%02x/%02x "
-		    "eps %u\n",
-		    dev->interfaces[index].number,
-		    dev->interfaces[index].alternate,
-		    dev->interfaces[index].class_code,
-		    dev->interfaces[index].subclass,
-		    dev->interfaces[index].protocol,
-		    dev->interfaces[index].endpoint_count);
-	}
 	dev->configuration = config.configuration_value;
 	setup.bmRequestType = USB_DIR_OUT | USB_REQ_TYPE_STANDARD |
 	    USB_RECIP_DEVICE;
@@ -565,32 +533,22 @@ usb_enumerate_port(usb_controller_t *controller, u8 port, u8 speed)
 	setup.wValue = dev->configuration;
 	setup.wLength = 0;
 	if (usb_control_transfer(dev, &setup, NULL, 0, 1000) != 0) {
-		usb_log_printf("usb: port %u: set configuration failed\n",
-		    port);
-		kmem_free(config_data);
-		(void)controller->ops->remove_device(controller->priv, dev);
-		kmem_free(dev);
+		printk("usb: port %u: set configuration failed\n", port);
 		return (-1);
 	}
-	usb_log_printf("usb: port %u: set config %u ok\n", port,
-	    dev->configuration);
 	if (controller->ops->configure_device(controller->priv, dev) != 0) {
-		usb_log_printf("usb: port %u: configure endpoints failed\n",
+		printk("usb: port %u: configure endpoints failed\n",
 		    port);
-		kmem_free(config_data);
-		(void)controller->ops->remove_device(controller->priv, dev);
-		kmem_free(dev);
 		return (-1);
 	}
-	usb_log_printf("usb: port %u: configure ok\n", port);
 	for (index = 0; index < dev->interface_count; index++) {
 		child = device_add_child(controller->bus_device, "usbif", -1);
-		if (child != NULL) {
-			device_set_ivars(child, &dev->interfaces[index]);
+		if (child == NULL) {
+			return (-1);
 		}
+		device_set_ivars(child, &dev->interfaces[index]);
 	}
 	controller->ports[port - 1] = dev;
-	dev->config_descriptor = config_data;
 	dev->config_length = total_length;
 	usb_defer_reprobe();
 	return (0);
@@ -602,7 +560,7 @@ usb_controller_init(usb_controller_t *controller,
     u8 port_count)
 {
 	if (controller == NULL || ops == NULL || ops->port_connected == NULL ||
-	    ops->port_reset == NULL || ops->address_device == NULL ||
+	    ops->port_reset == NULL || ops->port_finish == NULL ||
 	    ops->update_ep0 == NULL || ops->configure_device == NULL ||
 	    ops->remove_device == NULL || ops->cancel == NULL ||
 	    ops->control == NULL ||
@@ -616,7 +574,7 @@ usb_controller_init(usb_controller_t *controller,
 	controller->priv = priv;
 	controller->bus_device = bus_device;
 	controller->port_count = port_count;
-	controller->port_done = 0;
+	controller->changes = ~0U >> (32 - port_count);
 	controller->id = usb_next_controller_id++;
 	controller->next = usb_controllers;
 	usb_controllers = controller;
@@ -666,70 +624,146 @@ usb_device_remove(usb_device_t *dev)
 	return (0);
 }
 
-void
-usb_controller_scan(usb_controller_t *controller)
+static void
+usb_port_step(usb_controller_t *bus, u8 port)
 {
-	usb_device_t	*old;
-	u32		mask;
-	u8		port, speed, rescan;
+	usb_port_t	*p;
+	usb_device_t	*old, *dev;
+	u64		now;
+	u32		bit;
+	int		connected, changed;
+	u8		speed;
 
-	if (controller == NULL) {
+	bit = 1U << (port - 1);
+	p = &bus->port[port - 1];
+	now = usb_now_ms();
+	changed = (bus->changes & bit) != 0;
+	if (!changed && now < p->deadline) {
 		return;
 	}
-	for (port = 1; port <= controller->port_count; port++) {
-		speed = 0;
-		mask = 1U << (port - 1);
-		rescan = (u8)((controller->rescan_mask & mask) != 0);
-		controller->rescan_mask &= ~mask;
-		if (controller->retry_ticks[port - 1] != 0 && !rescan) {
-			controller->retry_ticks[port - 1]--;
-			if (controller->retry_ticks[port - 1] == 0) {
-				controller->port_done &= ~mask;
-			}
-			continue;
+	bus->changes &= ~bit;
+	bus->pending &= ~bit;
+	speed = 0;
+	connected = bus->ops->port_connected(bus->priv, port, &speed);
+	if (changed || !connected) {
+		if (bus->addressing == port) {
+			bus->addressing = 0;
 		}
-		if (controller->ports[port - 1] != NULL) {
-			if (!rescan &&
-			    controller->ops->port_connected(controller->priv,
-			    port, &speed) != 0) {
-				continue;
+		if (p->enumerating != NULL) {
+			if (usb_device_remove(p->enumerating) != 0) {
+				bus->changes |= bit;
+				return;
 			}
-			old = controller->ports[port - 1];
+			p->enumerating = NULL;
+		}
+		old = bus->ports[port - 1];
+		if (old != NULL) {
 			if (usb_device_remove(old) != 0) {
-				controller->rescan_mask |= mask;
-				continue;
+				bus->changes |= bit;
+				return;
 			}
-			controller->ports[port - 1] = NULL;
-			usb_log_printf("usb: port %u: device "
-			    "re-enumerating\n", port);
-			controller->port_done &= ~mask;
-			speed = 0;
+			bus->ports[port - 1] = NULL;
 		}
-		if ((controller->port_done & mask) != 0 ||
-		    controller->ops->port_connected(controller->priv, port,
-		    &speed) == 0) {
-			continue;
+		p->failures = 0;
+		if (!connected) {
+			p->phase = USB_PORT_IDLE;
+			return;
 		}
-		if (controller->ops->port_reset(controller->priv, port) == 0) {
-			speed = 0;
-			if (controller->ops->port_connected(controller->priv,
-			    port, &speed) != 0 &&
-			    usb_enumerate_port(controller, port, speed) == 0) {
-				controller->port_done |= mask;
-				controller->fail_count[port - 1] = 0;
-			} else {
-				controller->port_done |= mask;
-				controller->fail_count[port - 1]++;
-				if (controller->fail_count[port - 1] <
-				    USB_PORT_FAIL_LIMIT) {
-					controller->retry_ticks[port - 1] =
-					    USB_PORT_RETRY_PASSES;
-				}
-			}
-		} else {
-			controller->port_done |= mask;
+		p->phase = USB_PORT_DEBOUNCE;
+		p->deadline = usb_now_ms() + USB_PORT_DEBOUNCE_MS;
+		bus->pending |= bit;
+		return;
+	}
+
+	switch (p->phase) {
+	case USB_PORT_DEBOUNCE:
+	case USB_PORT_RETRY:
+		/* Only one device may use address zero on this bus. */
+		if (bus->addressing && bus->addressing != port) {
+			bus->pending |= bit;
+			return;
 		}
-		usb_log_flush();
+		bus->addressing = port;
+		if (bus->ops->port_reset(bus->priv, port) == 0) {
+			p->phase = USB_PORT_RESET;
+			p->deadline = usb_now_ms() + bus->ops->reset_ms;
+			bus->pending |= bit;
+			return;
+		}
+		break;
+	case USB_PORT_RESET:
+		if (bus->ops->port_finish(bus->priv, port) == 0) {
+			p->phase = USB_PORT_RECOVERY;
+			p->deadline = usb_now_ms() + USB_PORT_RECOVERY_MS;
+			bus->pending |= bit;
+			return;
+		}
+		break;
+	case USB_PORT_RECOVERY:
+		dev = kmem_calloc(1, sizeof(*dev));
+		if (dev == NULL) {
+			break;
+		}
+		dev->controller = bus;
+		dev->port = port;
+		dev->speed = speed;
+		dev->max_packet_size0 = speed >= USB_SPEED_SUPER ? 512 :
+		    (speed == USB_SPEED_HIGH ? 64 : 8);
+		if (usb_address(dev) != 0) {
+			kmem_free(dev);
+			break;
+		}
+		bus->addressing = 0;
+		p->enumerating = dev;
+		p->phase = USB_PORT_ADDRESSED;
+		/* SET_ADDRESS needs 2 ms recovery plus clock rounding. */
+		p->deadline = usb_now_ms() + 3;
+		bus->pending |= bit;
+		return;
+	case USB_PORT_ADDRESSED:
+		dev = p->enumerating;
+		if (usb_enumerate_port(dev) == 0) {
+			p->enumerating = NULL;
+			p->phase = USB_PORT_ACTIVE;
+			p->failures = 0;
+			return;
+		}
+		if (usb_device_remove(dev) != 0) {
+			bus->changes |= bit;
+			return;
+		}
+		p->enumerating = NULL;
+		break;
+	default:
+		return;
+	}
+	if (bus->addressing == port) {
+		bus->addressing = 0;
+	}
+	if (++p->failures >= USB_PORT_FAIL_LIMIT) {
+		p->phase = USB_PORT_FAILED;
+		printk("usb: port %u: enumeration retries exhausted\n", port);
+		return;
+	}
+	p->phase = USB_PORT_RETRY;
+	p->deadline = usb_now_ms() + (100U << (p->failures - 1));
+	bus->pending |= bit;
+}
+
+void
+usb_controller_scan(usb_controller_t *bus)
+{
+	u32	work;
+	u8	port;
+
+	if (bus == NULL) {
+		return;
+	}
+	work = bus->changes | bus->pending;
+	for (port = 1; work != 0; port++, work >>= 1) {
+		if (work & 1) {
+			usb_port_step(bus, port);
+		}
 	}
 }
 
@@ -745,6 +779,14 @@ usb_controller_fini(usb_controller_t *controller)
 		return (0);
 	}
 	for (port = 0; port < controller->port_count; port++) {
+		if (controller->port[port].enumerating != NULL) {
+			error = usb_device_remove(
+			    controller->port[port].enumerating);
+			if (error != 0) {
+				return (error);
+			}
+			controller->port[port].enumerating = NULL;
+		}
 		if (controller->ports[port] == NULL) {
 			continue;
 		}
@@ -774,28 +816,49 @@ usb_controller_fini(usb_controller_t *controller)
 }
 
 void
+usb_controller_failed(usb_controller_t *controller)
+{
+	u8	port;
+
+	for (port = 1; port <= controller->port_count; port++) {
+		usb_controller_port_retry(controller, port);
+	}
+}
+
+void
 usb_controller_port_retry(usb_controller_t *controller, u8 port)
 {
 	if (controller == NULL || port == 0 || port > controller->port_count) {
 		return;
 	}
-	controller->port_done &= ~(1U << (port - 1));
-	controller->rescan_mask |= 1U << (port - 1);
-	controller->fail_count[port - 1] = 0;
-	controller->retry_ticks[port - 1] = 0;
+	controller->changes |= 1U << (port - 1);
+}
+
+int
+usb_control_transfer_actual(usb_device_t *dev, const usb_setup_t *setup,
+    void *data, u32 *length, u32 timeout)
+{
+	if (dev == NULL || dev->controller == NULL || dev->disconnecting ||
+	    setup == NULL || length == NULL || setup->wLength != *length ||
+	    (*length != 0 && data == NULL)) {
+		return (-1);
+	}
+	return (dev->controller->ops->control(dev->controller->priv, dev,
+	    setup, data, length, timeout));
 }
 
 int
 usb_control_transfer(usb_device_t *dev, const usb_setup_t *setup,
     void *data, u16 length, u32 timeout)
 {
-	if (dev == NULL || dev->controller == NULL || dev->disconnecting ||
-	    setup == NULL ||
-	    (length != 0 && data == NULL)) {
+	u32	actual;
+
+	actual = length;
+	if (usb_control_transfer_actual(dev, setup, data, &actual,
+	    timeout) != 0) {
 		return (-1);
 	}
-	return (dev->controller->ops->control(dev->controller->priv, dev,
-	    setup, data, length, timeout));
+	return (actual == length ? 0 : -1);
 }
 
 int
@@ -832,7 +895,7 @@ usb_set_interface(usb_device_t *dev, u8 interface_number, u8 alternate)
 			return (-1);
 		}
 	}
-	usb_log_printf("usb: set interface %u alt %u ok\n", interface_number,
+	printk("usb: set interface %u alt %u ok\n", interface_number,
 	    alternate);
 	return (0);
 }
@@ -896,10 +959,13 @@ usb_defer_reprobe(void)
 static void
 usb_reprobe_task(void *arg)
 {
+	usb_controller_t	*bus;
+
 	(void)arg;
-	if (__atomic_exchange_n(&usb_log_dirty, 0,
-	    __ATOMIC_ACQ_REL) != 0) {
-		usb_log_flush_now();
+	for (bus = usb_controllers; bus != NULL; bus = bus->next) {
+		if (bus->changes || bus->pending) {
+			usb_controller_scan(bus);
+		}
 	}
 	if (__atomic_exchange_n(&usb_reprobe_pending, 0,
 	    __ATOMIC_ACQ_REL) != 0) {
@@ -907,51 +973,32 @@ usb_reprobe_task(void *arg)
 	}
 }
 
-static int
-usb_reprobe_init(device_t dev)
-{
-	if (usb_reprobe_cookie != NULL) {
-		return (0);
-	}
-	if (bus_setup_poll(dev, NB_POLL_TIMER, usb_reprobe_task,
-	    NULL, &usb_reprobe_cookie) != 0) {
-		return (-1);
-	}
-	return (0);
-}
-
 static void
-usb_logflush_identify(driver_t *driver, device_t parent)
+usb_service_identify(driver_t *driver, device_t parent)
 {
 	(void)driver;
-	if (device_find_child(parent, "usb_logflush", 0) == NULL) {
-		device_add_child(parent, "usb_logflush", 0);
+	if (device_find_child(parent, "usb_service", 0) == NULL) {
+		device_add_child(parent, "usb_service", 0);
 	}
 }
 
 static int
-usb_logflush_attach(device_t dev)
+usb_service_attach(device_t dev)
 {
-	usb_log_flush_now();
-	if (usb_reprobe_init(dev) != 0) {
-		drivers_log("[USB] deferred reprobe poll hook "
-		    "registration failed\n");
-		return (-1);
-	}
-	return (0);
+	return (bus_setup_poll(dev, NB_POLL_TIMER, usb_reprobe_task,
+	    NULL, &usb_reprobe_cookie));
 }
 
-static devclass_t usb_logflush_devclass = {
-	.name		= "usb_logflush",
+static devclass_t usb_service_devclass = {
+	.name		= "usb_service",
 	.maxunit	= 1,
 };
 
-static driver_t usb_logflush_driver = {
-	.name		= "usb_logflush",
-	.identify	= usb_logflush_identify,
-	.probe		= NULL,
-	.attach		= usb_logflush_attach,
+static driver_t usb_service_driver = {
+	.name		= "usb_service",
+	.identify	= usb_service_identify,
+	.attach		= usb_service_attach,
 };
 
-PSEUDO_DRIVER_MODULE(usb_logflush, usb_logflush_driver, usb_logflush_devclass,
+PSEUDO_DRIVER_MODULE(usb_service, usb_service_driver, usb_service_devclass,
     NEWBUS_PASS_LATE, NEWBUS_ORDER_LAST);
