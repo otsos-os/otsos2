@@ -518,7 +518,8 @@ ehci_submit(void *arg, usb_device_t *dev, usb_endpoint_t *ep, void *data,
 	    0, &req->desc) != 0) {
 		return (-1);
 	}
-	if (dma_mem_alloc(st->payload_tag, length, 0, &req->payload) != 0) {
+	if (length && dma_mem_alloc(st->payload_tag, length, 0,
+	    &req->payload) != 0) {
 		dma_mem_free(&req->desc);
 		return (-1);
 	}
@@ -532,7 +533,7 @@ ehci_submit(void *arg, usb_device_t *dev, usb_endpoint_t *ep, void *data,
 	qh = req->desc.virt;
 	td = (ehci_qtd_t *)(qh + 1);
 	pid = ep->address & USB_DIR_IN ? EHCI_PID_IN : EHCI_PID_OUT;
-	if (pid == EHCI_PID_OUT) {
+	if (length && pid == EHCI_PID_OUT) {
 		memcpy(req->payload.virt, data, length);
 	}
 	td->next = EHCI_LINK_TERM;
@@ -581,7 +582,7 @@ ehci_retire(ehci_state_t *st, ehci_request_t *req, int cancel)
 	actual = error ? 0 : done.length - left;
 	if (!error) {
 		packets = actual / done.ep->max_packet_size;
-		if (left || actual % done.ep->max_packet_size) {
+		if (!done.length || left || actual % done.ep->max_packet_size) {
 			packets++;
 		}
 		done.ep->toggle ^= packets & 1;
@@ -686,6 +687,7 @@ ehci_remove_device(void *arg, usb_device_t *dev)
 static const usb_controller_ops_t ehci_ops = {
 	.port_connected = ehci_port_connected,
 	.reset_ms = 55,
+	.max_bulk_size = EHCI_QTD_PAGES * EHCI_QTD_PAGE,
 	.port_reset = ehci_port_reset,
 	.port_finish = ehci_port_finish,
 	.update_ep0 = ehci_noop,

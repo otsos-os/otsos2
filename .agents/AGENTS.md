@@ -148,6 +148,13 @@ Monolithic kernel with the following rough layers:
   The USB core assigns EHCI/OHCI root-port addresses. xHCI uses its own
   Address Device command. Only fully enumerated devices appear in ports[].
   USB diagnostics use printk without a dedicated file logger.
+- `drivers/net/usbnet.c` owns shared RNDIS, ECM and NCM transfers, queues,
+  link state and netdev lifetime. Keep each TX batch until its final USB
+  completion, including any terminating zero-length bulk OUT packet.
+  `cdc_ether.c` binds CDC Union interfaces and negotiates NCM on data alt 0
+  before enabling bulk endpoints. Alt 0 restores the advertised input size.
+  `cdc_ncm.c` handles NTB16/32 framing. Normalize payload offsets modulo
+  nonzero divisors and check the entire NDP chain before delivering frames.
 - `drivers/net/rndis.c` negotiates RNDIS after attach through a deferred timer
   hook. Interrupt notifications and timed response reads share one pending
   command. Match the response type and request ID, using the actual USB

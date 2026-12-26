@@ -516,6 +516,9 @@ HID_CORE_O = ../bin/hid_core.o
 USB_MOUSE_O = ../bin/usb_mouse.o
 USB_KEYBOARD_O = ../bin/usb_keyboard.o
 USB_RNDIS_O = ../bin/usb_rndis.o
+USBNET_O = ../bin/usbnet.o
+CDC_ETHER_O = ../bin/cdc_ether.o
+CDC_NCM_O = ../bin/cdc_ncm.o
 
 TIME_O = ../bin/time.o
 CLOCKSOURCE_O = ../bin/clocksource.o
@@ -561,7 +564,9 @@ OBJ_NO_KSYMTAB = $(BOOT_O) $(KERNEL_O) $(STRING_O) $(ITOA_O) $(HARDWARE_O) $(UAR
       $(PROC_PID_O) $(PROC_PERM_O) $(THREAD_API_O) $(FUTEX_O) $(FUTEX_IO_O) $(SYS_O) \
       $(API_TIME_O) $(POWER_STATE_O)   \
       $(INPUT_O) \
-       $(USB_CORE_O) $(XHCI_O) $(EHCI_O) $(OHCI_O) $(HID_CORE_O) $(USB_MOUSE_O) $(USB_KEYBOARD_O) $(USB_RNDIS_O) \
+       $(USB_CORE_O) $(XHCI_O) $(EHCI_O) $(OHCI_O) $(HID_CORE_O) \
+       $(USB_MOUSE_O) $(USB_KEYBOARD_O) $(USBNET_O) $(USB_RNDIS_O) \
+       $(CDC_ETHER_O) $(CDC_NCM_O) \
       $(TIME_O) $(CLOCKSOURCE_O) $(ET_CLOCKSOURCE_O) $(ACPI_PM_O) $(CMOS_RTC_O)
 
 OBJ_NO_KSYMTAB += $(TLB_O)
@@ -1332,8 +1337,25 @@ $(USB_KEYBOARD_O): kernel/drivers/keyboard/usb.c kernel/drivers/HID/hid.h kernel
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(USB_RNDIS_O): kernel/drivers/net/rndis.c kernel/drivers/USB/usb.h \
-    kernel/net/net.h kernel/net/netdev/netdev.h kernel/sync/sync.h
+USBNET_HEADERS = kernel/drivers/net/usbnet.h kernel/drivers/USB/usb.h \
+    kernel/net/net.h kernel/net/netdev/netdev.h kernel/net/ethernet.h \
+    kernel/sync/sync.h
+
+$(USBNET_O): kernel/drivers/net/usbnet.c $(USBNET_HEADERS)
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(CDC_ETHER_O): kernel/drivers/net/cdc_ether.c kernel/drivers/net/cdc_ncm.h \
+    $(USBNET_HEADERS)
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(CDC_NCM_O): kernel/drivers/net/cdc_ncm.c kernel/drivers/net/cdc_ncm.h \
+    $(USBNET_HEADERS)
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(USB_RNDIS_O): kernel/drivers/net/rndis.c $(USBNET_HEADERS)
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 

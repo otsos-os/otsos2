@@ -530,7 +530,7 @@ ohci_submit(void *arg, usb_device_t *d, usb_endpoint_t *e, void *b,
 	u32		info, i;
 
 	st = arg;
-	if (st->failed || n == 0 || n > OHCI_PAYLOAD_MAX) {
+	if (st->failed || n > OHCI_PAYLOAD_MAX) {
 		return (-1);
 	}
 	for (i = 0; i < OHCI_MAX_REQ; i++) {
@@ -544,14 +544,14 @@ ohci_submit(void *arg, usb_device_t *d, usb_endpoint_t *e, void *b,
 		if (dma_mem_alloc(st->desc_tag,
 		    sizeof(ohci_ed_t) + 2 * sizeof(ohci_td_t), 0,
 		    &request->desc_dma) != 0 ||
-		    dma_mem_alloc(st->payload_tag, n, 0,
-		    &request->payload_dma) != 0) {
+		    (n && dma_mem_alloc(st->payload_tag, n, 0,
+		    &request->payload_dma) != 0)) {
 			dma_mem_free(&request->payload_dma);
 			dma_mem_free(&request->desc_dma);
 			return (-1);
 		}
 		request->ed = request->desc_dma.virt;
-		if ((e->address & USB_DIR_IN) == 0) {
+		if (n && (e->address & USB_DIR_IN) == 0) {
 			memcpy(request->payload_dma.virt, b, n);
 		}
 		request->td = (ohci_td_t *)((u8 *)request->desc_dma.virt +
@@ -562,7 +562,7 @@ ohci_submit(void *arg, usb_device_t *d, usb_endpoint_t *e, void *b,
 		    (e->toggle ? OHCI_TD_T_DATA1 : OHCI_TD_T_DATA0) |
 		    (OHCI_CC_NOTACCESSED << 28);
 		request->td->cbp = (u32)request->payload_dma.phys;
-		request->td->be = (u32)(request->payload_dma.phys + n - 1);
+		request->td->be = n ? request->td->cbp + n - 1 : 0;
 		request->td->next = (u32)(request->desc_dma.phys +
 		    sizeof(ohci_ed_t) + sizeof(ohci_td_t));
 		request->ed->info = d->address | ((u32)(e->address & 0x0f) << 7) |
@@ -740,6 +740,7 @@ ohci_remove_device(void *arg, usb_device_t *dev)
 static const usb_controller_ops_t ohci_ops = {
 	.port_connected = ohci_port_connected,
 	.reset_ms = 55,
+	.max_bulk_size = OHCI_PAYLOAD_MAX,
 	.port_reset = ohci_port_reset,
 	.port_finish = ohci_port_finish,
 	.update_ep0 = ohci_noop, .configure_device = ohci_noop,

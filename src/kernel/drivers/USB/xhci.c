@@ -309,6 +309,7 @@ static void	xhci_event_foreign(xhci_state_t *state, const xhci_trb_t *event);
 static const usb_controller_ops_t xhci_usb_ops = {
 	.port_connected = xhci_port_connected,
 	.reset_ms = 60,
+	.max_bulk_size = XHCI_XFER_MAX,
 	.port_reset = xhci_port_reset,
 	.port_finish = xhci_port_finish,
 	.address_device = xhci_address_device,
@@ -1093,7 +1094,7 @@ xhci_cancel(void *priv, usb_device_t *dev, usb_endpoint_t *ep)
 		return (-1);
 	}
 	(void)xhci_drain_enter(state, &flags);
-	error = device->eps[ep_id].map_live ?
+	error = (device->eps[ep_id].active || device->eps[ep_id].map_live) ?
 	    xhci_stop_endpoint(state, dev, ep_id) : 0;
 	xhci_drain_exit(state, flags);
 	return (error);
@@ -1228,7 +1229,7 @@ xhci_configure_interface(void *priv, usb_device_t *dev,
 	drop_mask = old_mask;
 	for (index = 1; index < 32; index++) {
 		if ((drop_mask & (1U << index)) &&
-		    device->eps[index].map_live) {
+		    (device->eps[index].active || device->eps[index].map_live)) {
 			return (-1);
 		}
 	}
@@ -1486,8 +1487,8 @@ xhci_interrupt_locked(xhci_state_t *state, usb_device_t *dev,
 	u32		direction;
 	u8		ep_id;
 
-	if (state->failed || dev == NULL || ep == NULL || data == NULL ||
-	    length == 0 ||
+	if (state->failed || dev == NULL || ep == NULL ||
+	    (length && data == NULL) ||
 	    complete == NULL || dev->slot_id == 0 ||
 	    (device = state->slots[dev->slot_id]) == NULL ||
 	    (ep_id = xhci_endpoint_id(ep)) == 0 || ep_id >= 32) {
@@ -1499,6 +1500,11 @@ xhci_interrupt_locked(xhci_state_t *state, usb_device_t *dev,
 		return (-1);
 	}
 
+	if (length == 0) {
+		xhci_ring_put(&endpoint->ring, 0, 0, XHCI_TRB_IOC |
+		    (XHCI_TRB_TYPE_NORMAL << XHCI_TRB_TYPE_SHIFT));
+		goto submit;
+	}
 	if (endpoint->map.tag == NULL &&
 	    dma_map_create(state->xfer_tag, 0, &endpoint->map) != 0) {
 		return (-1);
@@ -1521,6 +1527,7 @@ xhci_interrupt_locked(xhci_state_t *state, usb_device_t *dev,
 		endpoint->map_live = 0;
 		return (-1);
 	}
+submit:
 	endpoint->complete = complete;
 	endpoint->complete_arg = arg;
 	endpoint->buffer = data;

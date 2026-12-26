@@ -300,6 +300,7 @@ usb_parse_configuration(usb_device_t *dev, const u8 *buffer, u16 length)
 			interface = (const usb_interface_desc_t *)header;
 			current = &dev->interfaces[dev->interface_count++];
 			memset(current, 0, sizeof(*current));
+			current->descriptor_offset = offset;
 			current->number = interface->interface_number;
 			current->alternate = interface->alternate_setting;
 			current->class_code = interface->interface_class;
@@ -865,7 +866,7 @@ int
 usb_set_interface(usb_device_t *dev, u8 interface_number, u8 alternate)
 {
 	usb_setup_t	setup;
-	u8		index;
+	u8		index, i;
 
 	if (dev == NULL || dev->controller == NULL) {
 		return (-1);
@@ -895,8 +896,10 @@ usb_set_interface(usb_device_t *dev, u8 interface_number, u8 alternate)
 			return (-1);
 		}
 	}
-	printk("usb: set interface %u alt %u ok\n", interface_number,
-	    alternate);
+	/* SET_INTERFACE resets the selected endpoints to DATA0. */
+	for (i = 0; i < dev->interfaces[index].endpoint_count; i++) {
+		dev->interfaces[index].endpoints[i].toggle = 0;
+	}
 	return (0);
 }
 
@@ -932,8 +935,9 @@ usb_bulk_submit(usb_device_t *dev, usb_endpoint_t *ep, void *data,
     u32 length, usb_complete_t complete, void *arg)
 {
 	if (dev == NULL || dev->controller == NULL || dev->disconnecting ||
-	    ep == NULL || data == NULL ||
-	    length == 0 || complete == NULL ||
+	    ep == NULL || complete == NULL ||
+	    (length ? data == NULL : (ep->address & USB_DIR_IN) != 0) ||
+	    length > dev->controller->ops->max_bulk_size ||
 	    (ep->attributes & 3) != USB_ENDPOINT_XFER_BULK) {
 		return (-1);
 	}

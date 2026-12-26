@@ -146,6 +146,7 @@ typedef struct {
 	u8	function_count;
 	u8	data_number;
 	u8	has_union;
+	u16	descriptor_offset;
 	u8	endpoint_count;
 	usb_endpoint_t	endpoints[USB_MAX_ENDPOINTS];
 	struct usb_device	*device;
@@ -155,6 +156,7 @@ typedef struct usb_controller_ops {
 	int	(*port_connected)(void *priv, u8 port, u8 *speed);
 	/* Start reset, then finish after reset_ms on the deferred worker. */
 	u32	reset_ms;
+	u32	max_bulk_size;
 	int	(*port_reset)(void *priv, u8 port);
 	int	(*port_finish)(void *priv, u8 port);
 	int	(*address_device)(void *priv, struct usb_device *dev);
@@ -247,6 +249,7 @@ int	usb_control_transfer(usb_device_t *dev, const usb_setup_t *setup,
 	    void *data, u16 length, u32 timeout);
 int	usb_bulk_transfer(usb_device_t *dev, usb_endpoint_t *ep, void *data,
 	    u32 *length, u32 timeout);
+/* A zero length bulk OUT submits a zero-length packet (no DMA). */
 int	usb_bulk_submit(usb_device_t *dev, usb_endpoint_t *ep, void *data,
 	    u32 length, usb_complete_t complete, void *arg);
 int	usb_interrupt_submit(usb_device_t *dev, usb_endpoint_t *ep,
