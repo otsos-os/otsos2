@@ -2,7 +2,7 @@
 
 $define %type io_request_t as synchronous request and interruptible wait state
 $define %type io_provider_t as archetype I/O dispatch and handle lifecycle
-$define %type io_transfer_fn as trusted kernel-buffer transfer callback
+$define %type io_transfer_fn as synchronous data transfer callback
 
 $define %func io_init as procedure with args void
 $define %func io_provider_register as function with args u16 arch, const
@@ -155,6 +155,7 @@ typedef struct io_request {
 	struct process *owner;
 	struct thread *thread;
 	void *buffer;
+	struct uio *uio;
 	entity_id_t entity;
 	u64 count, offset, command, deadline;
 	s64 result;
@@ -186,6 +187,7 @@ struct io_execution {
  */
 typedef struct io_provider {
 	u32 capabilities;
+	int (*accepts_uio)(entity_id_t id);
 	s64 (*submit)(entity_id_t id, io_request_t *request);
 	u32 (*poll)(entity_id_t id, event_watch_t *watch,
 		struct api_io_info *info);
@@ -269,8 +271,8 @@ io_user_transfer(struct process *proc, int handle, u32 operation,
 s64
 io_user_entity_transfer(entity_id_t id, u32 access, void *user_buffer,
 	u64 count, u32 operation, u32 flags, const volatile u32 *closed);
-/* Callback receives a stable kernel buffer. Caller retains its context and
- * backing; it may use generic waits but must not increase request->count.
+/* Callback receives a cursor or a kernel buffer. Caller retains its
+ * context and backing. It must not increase request->count.
  */
 s64
 io_user_callback_transfer(io_request_t *request, void *user_buffer,

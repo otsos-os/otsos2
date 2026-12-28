@@ -50,9 +50,8 @@ $define %func nsfs_create as function with args nsfs_tx *, const char *, u8,
 $define %func nsfs_remove as function with args nsfs_tx *, const char *, int
 $define %func nsfs_move as function with args nsfs_tx *, const char *,
 	const char *, int
-$define %func nsfs_read as function with args nsfs_tx *, u64, void *, u64, u64
-$define %func nsfs_write as function with args nsfs_tx *, u64, const void *,
-	u64, u64 *
+$define %func nsfs_read as function with args nsfs_tx *, u64, uio_t *, u64
+$define %func nsfs_write as function with args nsfs_tx *, u64, uio_t *, u64 *
 $define %func nsfs_resize as function with args nsfs_tx *, u64, u64
 $define %func nsfs_setattr as function with args nsfs_tx *, u64,
 	const vfs_attr_t *
@@ -111,6 +110,7 @@ $space %export nsfs_probe_disk
 
 #include <kernel/drivers/disk/disk.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
+#include <kernel/io/uio.h>
 #include <kernel/sync/sync.h>
 
 #include "format.h"
@@ -231,8 +231,8 @@ int	nsfs_lookup(struct nsfs_tx *, const char *, u64 *, struct nsfs_inode *);
 int	nsfs_create(struct nsfs_tx *, const char *, u8, const char *, u64 *);
 int	nsfs_remove(struct nsfs_tx *, const char *, int);
 int	nsfs_move(struct nsfs_tx *, const char *, const char *, int);
-int	nsfs_read(struct nsfs_tx *, u64, void *, u64, u64);
-int	nsfs_write(struct nsfs_tx *, u64, const void *, u64, u64 *);
+int	nsfs_read(struct nsfs_tx *, u64, uio_t *, u64);
+int	nsfs_write(struct nsfs_tx *, u64, uio_t *, u64 *);
 int	nsfs_resize(struct nsfs_tx *, u64, u64);
 int	nsfs_setattr(struct nsfs_tx *, u64, const vfs_attr_t *);
 int	nsfs_list(struct nsfs_tx *, u64, u32, vfs_dirent_t *, u32, u32 *);

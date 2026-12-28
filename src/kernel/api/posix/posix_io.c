@@ -641,9 +641,6 @@ posix_fd_kernel_transfer(void *context, io_request_t *request)
 		return (posix_socket_request(snapshot->vnode, request));
 	}
 	io_request_clone(&nested, request);
-	/* The legacy VFS ignores O_NONBLOCK, as before; the generic frame still
-	 * protects its trusted kernel buffer and published nested device waits.
-	 */
 	nested.flags &= ~IO_F_NONBLOCK;
 	result = (int)io_entity_request(snapshot->entity, &nested);
 	return (result < 0 ? posix_vfs_ret(result) : result);

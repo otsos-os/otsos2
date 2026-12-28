@@ -42,7 +42,11 @@ $define %func vfs_resolve_at as function with args vnode_t *, const char *,
 $define %func vfs_path_expand_link as function with args const char *, size_t,
 	const char *, const char *, char *
 $define %func vfs_back_resolve_path as function with args const char *, char **,
-	int, int
+    int, int, const struct vfs_transaction *, const char *, int
+$define %func vfs_walk_at as function with args vnode_t *, const char *,
+    vnode_t **, int, const char *
+$define %func vfs_resolve_alt as function with args const char *,
+    const char *, vnode_t **
 $define %func vfs_back_root_mount as function with args void
 $define %func vfs_back_find_ops as function with args const char *
 $define %func vfs_back_find_mount as function with args const char *
@@ -131,6 +135,8 @@ $space %internal vfs_stat_view, vfs_access_view
 $space %internal vfs_tx_finish, vfs_collapse_slashes, vfs_readlink_view
 $space %internal vfs_path_from_dir, vfs_change_paths, vfs_path_has_mount
 $space %internal vfs_mount_visible, vfs_detach_mount
+$space %internal vfs_walk_at
+$space %export vfs_resolve_alt
 $space %export vfs_resolve_at, vfs_mount_requires_device
 $space %export vfs_cleanup_process_mounts
 $space %export vfs_back_init, vfs_back_register_ops, vfs_devfs_back_ops
@@ -378,9 +384,13 @@ vfs_path_expand_link(const char *path, size_t prefix_len,
 
 static int
 vfs_back_resolve_path(const char *path, char **out, int follow_final,
-    int allow_missing_final, const struct vfs_transaction *view)
+    int allow_missing_final, const struct vfs_transaction *view,
+    const char *altroot, int anchored)
 {
 	char		*current, *expanded, *link_target, *resolved, *storage;
+	char		*saved_link, *physical;
+	const char	*root;
+	size_t		root_len, suffix_len;
 	vnode_t		*vn;
 	size_t		component_len, current_len, prefix_len, parent_len;
 	int		 end, last, link_count, next, pos, restart, ret;
@@ -395,13 +405,24 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 	if (current_len >= VFS_BACK_MAX_PATH) {
 		return (-API_ERR_TOO_BIG);
 	}
-	storage = kmem_alloc(3 * VFS_BACK_MAX_PATH);
+	root_len = altroot ? strlen(altroot) : 0;
+	storage = kmem_alloc((altroot ? 4 : 3) * VFS_BACK_MAX_PATH + root_len);
 	if (storage == NULL) {
 		return (-API_ERR_NO_MEMORY);
 	}
-	current = storage;
-	expanded = storage + VFS_BACK_MAX_PATH;
-	link_target = storage + 2 * VFS_BACK_MAX_PATH;
+	/* Walk logical components. Keep the alternate root outside the
+	 * working name so that ".." stops there and links stay relative
+	 * to their containing directory. */
+	current = storage + root_len;
+	expanded = current + VFS_BACK_MAX_PATH;
+	link_target = expanded + VFS_BACK_MAX_PATH;
+	saved_link = link_target + VFS_BACK_MAX_PATH;
+	suffix_len = 0;
+	if (altroot) {
+		memcpy(storage, altroot, root_len);
+	}
+retry:
+	root = !anchored && path[0] == '/' ? altroot : NULL;
 	if (path[0] == '/') {
 		memcpy(current, path, current_len + 1);
 	} else {
@@ -414,16 +435,20 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 	}
 
 	link_count = 0;
-	result = -API_ERR_NOT_FOUND;
 	for (;;) {
 		vfs_collapse_slashes(current);
 		current_len = strlen(current);
+		physical = root ? storage : current;
+		if (root && current_len + root_len >= VFS_PATH_MAX) {
+			result = -API_ERR_TOO_BIG;
+			break;
+		}
 		pos = 0;
 		while (current[pos] == '/') {
 			pos++;
 		}
 		if (current[pos] == '\0') {
-			result = vfs_back_lookup(current, &vn, view);
+			result = vfs_back_lookup(root ? root : "/", &vn, view);
 			if (result != 0) {
 				break;
 			}
@@ -432,11 +457,12 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 			break;
 		}
 
-		result = vfs_back_lookup("/", &vn, view);
+		result = vfs_back_lookup(root ? root : "/", &vn, view);
 		if (result != 0) {
 			break;
 		}
-		result = vfs_access_view(vn, 1, view);
+		result = vn->type == VDIR ? vfs_access_view(vn, 1, view) :
+		    -API_ERR_NOT_DIR;
 		vnode_release(vn);
 		if (result != 0) {
 			break;
@@ -488,7 +514,7 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 			prefix_len = (size_t)end;
 			saved = current[end];
 			current[end] = '\0';
-			ret = vfs_back_lookup(current, &vn, view);
+			ret = vfs_back_lookup(physical, &vn, view);
 			current[end] = saved;
 			if (ret != 0) {
 				if (last && allow_missing_final &&
@@ -525,6 +551,11 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 					result = ret;
 					goto done;
 				}
+				if (altroot && link_target[0] == '/') {
+					root = altroot;
+					strcpy(saved_link, expanded);
+					suffix_len = strlen(current + end) + 1;
+				}
 				strcpy(current, expanded);
 				link_count++;
 				restart = 1;
@@ -549,6 +580,9 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 				goto done;
 			}
 			vnode_release(vn);
+			if (suffix_len && strlen(current + end) + 1 <= suffix_len) {
+				suffix_len = 0;
+			}
 			if (last) {
 				result = 0;
 				goto done;
@@ -561,7 +595,17 @@ vfs_back_resolve_path(const char *path, char **out, int follow_final,
 	}
 
 done:
+	if (root && result == -API_ERR_NOT_FOUND) {
+		if (suffix_len) {
+			path = saved_link;
+		}
+		current_len = strlen(path);
+		altroot = NULL;
+		suffix_len = 0;
+		goto retry;
+	}
 	if (result == 0) {
+		current = physical;
 		current_len = strlen(current);
 		while (current_len > 1 && current[current_len - 1] == '/') {
 			current[--current_len] = '\0';
@@ -1188,17 +1232,23 @@ vfs_back_umount(const char *path)
 	char	*mount_path;
 	int	i, error;
 
-	mount_path = kmem_alloc(VFS_BACK_MAX_PATH);
-	if (mount_path == NULL) {
-		return (-API_ERR_NO_MEMORY);
-	}
-	error = vfs_mount_path_copy(path, mount_path, VFS_BACK_MAX_PATH);
-	if (error != 0 || strcmp(mount_path, "/") == 0) {
-		kmem_free(mount_path);
-		return (error != 0 ? error : -API_ERR_BUSY);
-	}
+	mount_path = NULL;
 	rw_wlock(&vfs_namespace_lock);
 	smp_lock();
+	if (process_altroot() != NULL) {
+		error = vfs_back_resolve_path(path, &mount_path, 1, 0,
+		    NULL, process_altroot(), 0);
+	} else {
+		mount_path = kmem_alloc(VFS_BACK_MAX_PATH);
+		error = mount_path ? vfs_mount_path_copy(path, mount_path,
+		    VFS_BACK_MAX_PATH) : -API_ERR_NO_MEMORY;
+	}
+	if (error != 0 || strcmp(mount_path, "/") == 0) {
+		if (error == 0) {
+			error = -API_ERR_BUSY;
+		}
+		goto out;
+	}
 	error = -API_ERR_NOT_FOUND;
 	for (i = 0; i < vfs_mount_count; i++) {
 		if (vfs_mount_visible(vfs_mounts[i], process_current()) &&
@@ -1207,6 +1257,7 @@ vfs_back_umount(const char *path)
 			break;
 		}
 	}
+out:
 	smp_unlock();
 	rw_wunlock(&vfs_namespace_lock);
 	kmem_free(mount_path);
@@ -1464,8 +1515,9 @@ vfs_path_from_dir(vnode_t *directory, const char *name,
 	return (0);
 }
 
-int
-vfs_resolve_at(vnode_t *directory, const char *path, vnode_t **out, int follow)
+static int
+vfs_walk_at(vnode_t *directory, const char *path, vnode_t **out, int follow,
+    const char *altroot)
 {
 	struct vfs_transaction	local, *view;
 	char			*resolved, *joined;
@@ -1500,7 +1552,8 @@ vfs_resolve_at(vnode_t *directory, const char *path, vnode_t **out, int follow)
 		path = joined;
 	}
 	if (error == 0) {
-		error = vfs_back_resolve_path(path, &resolved, follow, 0, view);
+		error = vfs_back_resolve_path(path, &resolved, follow, 0, view,
+		    altroot, joined != NULL);
 	}
 	if (error == 0) {
 		error = vfs_back_lookup(resolved, out, view);
@@ -1516,6 +1569,18 @@ done:
 	kmem_free(resolved);
 	kmem_free(joined);
 	return (error);
+}
+
+int
+vfs_resolve_alt(const char *root, const char *path, vnode_t **out)
+{
+	return (vfs_walk_at(NULL, path, out, 1, root));
+}
+
+int
+vfs_resolve_at(vnode_t *directory, const char *path, vnode_t **out, int follow)
+{
+	return (vfs_walk_at(directory, path, out, follow, process_altroot()));
 }
 
 int
@@ -1557,7 +1622,8 @@ vfs_change_paths(const struct vfs_change *request,
 		}
 		name = joined;
 	}
-	error = vfs_back_resolve_path(name, path, follow, missing, view);
+	error = vfs_back_resolve_path(name, path, follow, missing, view,
+	    process_altroot(), joined != NULL);
 	kmem_free(joined);
 	if (error != 0) {
 		return (error);
@@ -1574,7 +1640,7 @@ vfs_change_paths(const struct vfs_change *request,
 	}
 	if (request->kind == VFS_RENAME || request->kind == VFS_LINK) {
 		return (vfs_back_resolve_path(request->other, peer, 0, 1,
-		    view));
+		    view, process_altroot(), 0));
 	}
 	return (0);
 }

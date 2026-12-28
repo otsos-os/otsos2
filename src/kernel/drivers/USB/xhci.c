@@ -1511,6 +1511,9 @@ xhci_interrupt_locked(xhci_state_t *state, usb_device_t *dev,
 	}
 	direction = (ep->address & USB_DIR_IN) ? DMA_F_READ : DMA_F_WRITE;
 	if (dma_map_load(&endpoint->map, data, length, direction) != 0) {
+		printk("xhci: slot %u ep %02x DMA load failed, "
+		    "length %u segment limit %u\n", dev->slot_id,
+		    ep->address, length, endpoint->map.maxsegs);
 		return (-1);
 	}
 	segs = dma_map_segs(&endpoint->map, &nsegs);
@@ -1790,7 +1793,8 @@ xhci_tags_create(xhci_state_t *state)
 	highaddr = (hcc & XHCI_HCC_AC64) ? DMA_HIGHADDR_ANY : XHCI_DMA32_MAX;
 
 	if (dma_tag_create(bus_get_dma_tag(state->nb_dev), 1, DMA_BOUNDARY_NONE,
-	    0, highaddr, 0, 1, DMA_SEGSZ_MAX, 0, "xhci", &state->tag) != 0) {
+	    0, highaddr, 0, XHCI_XFER_SEGS, DMA_SEGSZ_MAX, 0, "xhci",
+	    &state->tag) != 0) {
 		return (-1);
 	}
 	if (dma_tag_create(state->tag, XHCI_CTX_ALIGN, DMA_BOUNDARY_NONE, 0,

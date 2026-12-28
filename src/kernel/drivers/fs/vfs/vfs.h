@@ -59,6 +59,8 @@ $define %func vfs_mount_named as function with args
 $define %func vfs_umount as function with args const char *
 $define %func vfs_unmount as function with args const char *
 $define %func vfs_mount_can_exec as function with args const char *
+$define %func vfs_resolve_alt as function with args const char *,
+    const char *, vnode_t **
 $define %func vfs_resolve as function with args const char *, vnode_t **
 $define %func vfs_resolve_nofollow as function with args
 	const char *, vnode_t **
@@ -89,6 +91,8 @@ $define %func vfs_type_list as function with args
 $define %type vnode_request as the operation and operands of a vnode I/O
 $define %func vnode_read_committed as function with args vnode_t *, void *,
 	u64, u64
+$define %func vnode_uio as function with args vnode_t *, struct uio *,
+	enum vnode_operation, u64 *
 $define %func vnode_read as function with args vnode_t *, void *, u64, u64
 $define %func vnode_write as function with args
 	vnode_t *, const void *, u64, u64
@@ -111,6 +115,7 @@ $define %func vnode_poll as function with args vnode_t *, event_watch_t *
 
 $space %export vfs_init, vfs_mount, vfs_mount_named
 $space %export vfs_umount, vfs_unmount, vfs_mount_can_exec
+$space %export vfs_resolve_alt
 $space %export vfs_resolve, vfs_resolve_nofollow, vfs_create_file
 $space %export vfs_mkdir, vfs_rmdir, vfs_unlink, vfs_rename
 $space %export vfs_truncate, vfs_symlink, vfs_link, vfs_readlink
@@ -119,7 +124,7 @@ $space %export vfs_stat_access, vnode_access, vfs_stat_setattr
 $space %export vnode_acquire, vnode_release, vnode_can_exec
 $space %export vnode_check_write, vnode_can_mmap
 $space %export vfs_mount_list, vfs_type_list
-$space %export vnode_read, vnode_write, vnode_stat, vnode_setattr
+$space %export vnode_uio, vnode_read, vnode_write, vnode_stat, vnode_setattr
 $space %export vnode_readdir
 $space %export vnode_listdir
 $space %export vnode_readlink
@@ -151,6 +156,7 @@ $space %export vfs_is_initialized
 #define VNODE_F_DYNAMIC	0x00000001U
 #define VNODE_F_NOMMAP	0x00000002U
 #define VNODE_F_ATOMIC_WRITE	0x0004U
+#define VNODE_F_UIO		0x0008U
 
 #define	VFS_MNT_RDONLY		0x00000001ULL
 #define	VFS_MNT_NOSUID		0x00000002ULL
@@ -262,6 +268,7 @@ enum vnode_operation {
 };
 
 struct vnode_request {
+	struct uio		*uio;
 	void			*output;
 	const void		*input;
 	u32			*entries;
@@ -332,6 +339,8 @@ int
 vfs_type_list(u32 start, vfs_type_info_t *entries,
 	u32 maximum, u32 *count);
 int		vfs_resolve(const char *path, vnode_t **out);
+int		vfs_resolve_alt(const char *root, const char *path,
+		    vnode_t **out);
 int		vfs_resolve_at(vnode_t *directory, const char *path,
 		    vnode_t **out, int follow);
 int		vfs_resolve_nofollow(const char *path, vnode_t **out);
@@ -368,6 +377,8 @@ int
 vnode_check_write(vnode_t *vn);
 int
 vnode_can_mmap(vnode_t *vn);
+int		vnode_uio(vnode_t *, struct uio *, enum vnode_operation,
+			    u64 *);
 int		vnode_read(vnode_t *vn, void *buf, u64 count, u64 offset);
 int		vnode_read_committed(vnode_t *vn, void *buf, u64 count,
 		    u64 offset);

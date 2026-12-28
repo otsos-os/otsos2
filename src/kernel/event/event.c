@@ -405,12 +405,7 @@ proc_sleep_common(void *channel, spin_t *interlock,
 	if (interruptible &&
 		((cancelled != NULL &&
 			 __atomic_load_n(cancelled, __ATOMIC_ACQUIRE) != 0) ||
-			(proc != NULL &&
-				(__atomic_load_n(&proc->sigpending,
-					 __ATOMIC_ACQUIRE) &
-					~__atomic_load_n(&proc->sigmask,
-						__ATOMIC_ACQUIRE)) != 0) ||
-			apc_interrupt_pending(td))) {
+			signal_pending(proc) || apc_interrupt_pending(td))) {
 		error = -API_ERR_INTR;
 	}
 	if (error != 0) {

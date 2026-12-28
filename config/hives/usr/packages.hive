@@ -40,6 +40,6 @@ hive packages @access(read=user, add=kusr, edit=kusr) {
 		string State = "/var/lib/pkg"
 		string Lists = "/var/lib/pkg/lists"
 		string Archives = "/var/cache/pkg/archives"
-		string Root = "/"
+		string Root = "/compat/linux"
 	}
 }

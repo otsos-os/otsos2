@@ -178,6 +178,7 @@ io_request_clone(io_request_t *dst, const io_request_t *src)
 	dst->owner = src->owner;
 	dst->thread = src->thread;
 	dst->buffer = src->buffer;
+	dst->uio = src->uio;
 	dst->entity = src->entity;
 	dst->count = src->count;
 	dst->offset = src->offset;

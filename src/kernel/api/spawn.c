@@ -20,7 +20,7 @@ $define %func copy_user_string_array as function with args const char *const
 	*user, char ***out, int max_count
 $define %func free_string_array as procedure with args char **arr
 $define %func read_file_into_buffer as function with args const char *, u8 **,
-	u32 *, char *const *, u32, process_image_t **
+	u32 *, char *const *, u32, process_image_t **, const char *
 $define %func allocate_user_stack as function with args process_t *proc
 $define %func build_user_stack as function with args process_t *, char **argv,
 	int argc, char **envp, int envc, const auxv_desc_t *aux, u64 *out_rsp,
@@ -167,7 +167,8 @@ free_string_array(char **arr)
 
 static int
 read_file_into_buffer(const char *path, u8 **out_buf, u32 *out_size,
-    char *const *argv, u32 argc, process_image_t **out_image)
+    char *const *argv, u32 argc, process_image_t **out_image,
+    const char *altroot)
 {
 	posix_stat_t	st;
 	vnode_t		*vn;
@@ -178,8 +179,9 @@ read_file_into_buffer(const char *path, u8 **out_buf, u32 *out_size,
 	if (out_image != NULL) {
 		*out_image = NULL;
 	}
-	if (vfs_resolve(path, &vn) != 0 || vn == NULL) {
-		return (-API_ERR_NOT_FOUND);
+	ret = vfs_resolve_alt(altroot, path, &vn);
+	if (ret != 0) {
+		return (ret);
 	}
 	if (!vnode_can_exec(vn)) {
 		vnode_release(vn);
@@ -508,7 +510,7 @@ api_proc_spawn(const struct api_proc_spawn_args *uargs)
 	elf_size = 0;
 	image = NULL;
 	err = read_file_into_buffer(kpath, &elf_buf, &elf_size, kargv,
-	    (u32)argc, &image);
+	    (u32)argc, &image, NULL);
 	if (err < 0) {
 		printk("[SPAWN] Error: failed to read file '%s'\n", kpath);
 		free_string_array(kargv);
@@ -591,6 +593,7 @@ api_proc_spawn(const struct api_proc_spawn_args *uargs)
 
 	if (li.interp_off != 0 && li.interp_len != 0) {
 		char	interp_path[256];
+		const char *altroot;
 		u8	*interp_buf;
 		u64	ilen, interp_entry;
 		u32	interp_size;
@@ -607,12 +610,17 @@ api_proc_spawn(const struct api_proc_spawn_args *uargs)
 
 		printk("[SPAWN] PT_INTERP '%s'\n", interp_path);
 
+		altroot = NULL;
+		if (child_personality == PERSONALITY_POSIX &&
+		    strcmp(interp_path, "/usr/lib/drld") != 0) {
+			altroot = POSIX_EMUL_PATH;
+		}
 		interp_buf = NULL;
 		interp_size = 0;
 		/* VFS reads may sleep and resume with the parent's CR3. */
 		pmap_load(old_cr3);
 		ierr = read_file_into_buffer(interp_path, &interp_buf,
-		    &interp_size, NULL, 0, NULL);
+		    &interp_size, NULL, 0, NULL, altroot);
 		if (ierr < 0) {
 			printk("[SPAWN] Error: cannot load interpreter '%s'\n",
 			    interp_path);

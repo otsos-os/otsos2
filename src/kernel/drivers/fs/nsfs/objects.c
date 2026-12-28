@@ -28,9 +28,8 @@ $define %func read_unit as function with args nsfs_tx *, const nsfs_key *,
 	void *, int *
 $define %func write_unit as function with args nsfs_tx *, const nsfs_key *,
 	const void *
-$define %func nsfs_read as function with args nsfs_tx *, u64, void *, u64, u64
-$define %func nsfs_write as function with args nsfs_tx *, u64, const void *,
-	u64, u64 *
+$define %func nsfs_read as function with args nsfs_tx *, u64, uio_t *, u64
+$define %func nsfs_write as function with args nsfs_tx *, u64, uio_t *, u64 *
 $define %func discard_from as function with args nsfs_tx *, u64, u64,
 	nsfs_inode *, u32, int *
 $define %func nsfs_resize as function with args nsfs_tx *, u64, u64
@@ -291,6 +290,7 @@ nsfs_create(struct nsfs_tx *tx, const char *path, u8 type, const char *target,
 	struct nsfs_record entry;
 	struct nsfs_inode parent, inode;
 	struct nsfs_key key;
+	uio_t uio;
 	const char *name;
 	size_t length, target_length;
 	u64 directory, id, offset;
@@ -341,7 +341,8 @@ nsfs_create(struct nsfs_tx *tx, const char *path, u8 type, const char *target,
 	error = put_inode(tx, id, &inode);
 	if (error == 0 && target_length != 0) {
 		offset = 0;
-		error = nsfs_write(tx, id, target, target_length, &offset);
+		uio_kernel(&uio, (void *)target, target_length);
+		error = nsfs_write(tx, id, &uio, &offset);
 		if (error >= 0) {
 			error = 0;
 		}
@@ -609,14 +610,15 @@ write_unit(struct nsfs_tx *tx, const struct nsfs_key *key, const void *page)
 }
 
 int
-nsfs_read(struct nsfs_tx *tx, u64 id, void *buffer, u64 count, u64 offset)
+nsfs_read(struct nsfs_tx *tx, u64 id, uio_t *uio, u64 offset)
 {
 	struct nsfs_inode inode;
 	struct nsfs_key key;
-	u8 *page, *destination;
-	u64 read, position, part, amount;
+	u8 *page;
+	u64 count, read, position, part, amount, initial;
 	int error, used;
 
+	count = uio->resid;
 	error = nsfs_get_inode(tx, id, &inode);
 	if (error != 0) {
 		return (error);
@@ -631,6 +633,7 @@ nsfs_read(struct nsfs_tx *tx, u64 id, void *buffer, u64 count, u64 offset)
 	if (offset >= inode.size || count == 0) {
 		return (0);
 	}
+	initial = count;
 	if (count > inode.size - offset) {
 		count = inode.size - offset;
 	}
@@ -638,7 +641,6 @@ nsfs_read(struct nsfs_tx *tx, u64 id, void *buffer, u64 count, u64 offset)
 	if (page == NULL) {
 		return (-API_ERR_NO_MEMORY);
 	}
-	destination = buffer;
 	for (read = 0; read < count; read += amount) {
 		position = offset + read;
 		part = position % NSFS_UNIT;
@@ -652,24 +654,29 @@ nsfs_read(struct nsfs_tx *tx, u64 id, void *buffer, u64 count, u64 offset)
 		if (error != 0) {
 			break;
 		}
-		memcpy(destination + read, page + part, amount);
+		error = uio_copy_to(uio, page + part, amount);
+		if (error != 0) {
+			break;
+		}
 	}
 	kmem_free(page);
-	return (error != 0 ? error : (int)read);
+	if (error != 0 && (uio->vector == NULL || uio->resid == initial)) {
+		return (error);
+	}
+	return ((int)(initial - uio->resid));
 }
 
 int
-nsfs_write(struct nsfs_tx *tx, u64 id, const void *buffer, u64 count,
-    u64 *offset)
+nsfs_write(struct nsfs_tx *tx, u64 id, uio_t *uio, u64 *offset)
 {
 	struct nsfs_record original;
 	struct nsfs_inode inode;
 	struct nsfs_key key;
-	const u8 *source;
 	u8 *page;
-	u64 written, position, part, amount;
+	u64 count, written, position, part, amount;
 	int error, used;
 
+	count = uio->resid;
 	error = nsfs_get_inode(tx, id, &inode);
 	if (error != 0) {
 		return (error);
@@ -692,7 +699,6 @@ nsfs_write(struct nsfs_tx *tx, u64 id, const void *buffer, u64 count,
 	if (page == NULL) {
 		return (-API_ERR_NO_MEMORY);
 	}
-	source = buffer;
 	for (written = 0; written < count; written += amount) {
 		position = *offset + written;
 		part = position % NSFS_UNIT;
@@ -714,7 +720,10 @@ nsfs_write(struct nsfs_tx *tx, u64 id, const void *buffer, u64 count,
 		if (error != 0) {
 			break;
 		}
-		memcpy(page + part, source + written, amount);
+		error = uio_copy_from(uio, page + part, amount);
+		if (error != 0) {
+			break;
+		}
 		error = write_unit(tx, &key, page);
 		if (error != 0) {
 			break;

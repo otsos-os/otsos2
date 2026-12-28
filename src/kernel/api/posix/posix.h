@@ -212,6 +212,8 @@ $space %export posix_errno_from_api
 #include <kernel/time.h>
 #include <mlibc/mlibc.h>
 
+#define POSIX_EMUL_PATH "/compat/linux"
+
 #define POSIX_ENXIO		6
 #define POSIX_ENOEXEC		8
 #define POSIX_E2BIG		7

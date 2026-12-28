@@ -84,7 +84,8 @@ struct nsfs_vnode {
 
 struct nsfs_vop {
 	u64 inode, offset, length;
-	const void *data;
+	uio_t *uio;
+	uio_t cursor;
 	const vfs_attr_t *attr;
 	enum { NSFS_VWRITE, NSFS_VRESIZE, NSFS_VATTR } operation;
 };
@@ -137,8 +138,9 @@ apply_vop(struct nsfs_tx *tx, struct nsfs_vop *op)
 {
 	switch (op->operation) {
 	case NSFS_VWRITE:
-		return (nsfs_write(tx, op->inode, op->data, op->length,
-		    &op->offset));
+		/* Each optimistic commit attempt starts at the same byte. */
+		op->cursor = *op->uio;
+		return (nsfs_write(tx, op->inode, &op->cursor, &op->offset));
 	case NSFS_VRESIZE:
 		return (nsfs_resize(tx, op->inode, op->length));
 	case NSFS_VATTR:
@@ -151,6 +153,7 @@ static int
 apply_change(struct nsfs_tx *tx, const struct vfs_change *change)
 {
 	struct nsfs_inode inode;
+	uio_t uio;
 	u64 id, offset;
 	int error;
 
@@ -203,8 +206,8 @@ apply_change(struct nsfs_tx *tx, const struct vfs_change *change)
 		}
 		if (error == 0 && change->length != 0) {
 			offset = 0;
-			error = nsfs_write(tx, id, change->data, change->length,
-			    &offset);
+			uio_kernel(&uio, (void *)change->data, change->length);
+			error = nsfs_write(tx, id, &uio, &offset);
 		}
 		return (error < 0 ? error : 0);
 	}
@@ -280,6 +283,7 @@ node_submit(vnode_t *vn, void *view, struct vnode_request *request)
 {
 	struct nsfs_tx		local, *tx;
 	struct nsfs_vop		op;
+	uio_t			kernel;
 	struct nsfs_vnode	*node;
 	int			error;
 
@@ -294,12 +298,19 @@ node_submit(vnode_t *vn, void *view, struct vnode_request *request)
 			return (-API_ERR_BAD_VALUE);
 		}
 		op.operation = NSFS_VWRITE;
-		op.data = request->input;
+		op.uio = request->uio;
+		if (op.uio == NULL) {
+			uio_kernel(&kernel, (void *)request->input, op.length);
+			op.uio = &kernel;
+		}
 		if (request->operation == VNODE_APPEND) {
 			op.offset = ~0ULL;
 		}
 		error = run_write(node->volume, view, NULL, &op);
-		request->offset = op.offset;
+		if (error >= 0) {
+			*op.uio = op.cursor;
+			request->offset = op.offset;
+		}
 		return (error);
 	case VNODE_RESIZE:
 	case VNODE_SETATTR:
@@ -327,8 +338,11 @@ node_submit(vnode_t *vn, void *view, struct vnode_request *request)
 	switch (request->operation) {
 	case VNODE_READ:
 	case VNODE_READLINK:
-		error = nsfs_read(tx, node->inode, request->output,
-		    request->length, request->offset);
+		if (request->uio == NULL) {
+			uio_kernel(&kernel, request->output, request->length);
+		}
+		error = nsfs_read(tx, node->inode,
+		    request->uio ? request->uio : &kernel, request->offset);
 		break;
 	case VNODE_STAT:
 		error = node_stat(tx, vn, node->inode, request->output);
@@ -436,7 +450,7 @@ volume_lookup(void *context, void *active, const char *path, vnode_t **out)
 	vn->release_fn = node_release;
 	vn->submit = node_submit;
 	if (inode.type == NSFS_REGULAR) {
-		vn->flags |= VNODE_F_ATOMIC_WRITE;
+		vn->flags |= VNODE_F_ATOMIC_WRITE | VNODE_F_UIO;
 	}
 	*out = vn;
 	return (0);

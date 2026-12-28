@@ -63,8 +63,11 @@ put32(uint8_t *p, uint32_t value)
 static int
 chunk(int handle, const char *type, const void *data, size_t len)
 {
+	struct api_io_vector vectors[3];
 	uint8_t header[8], trailer[4];
-	uint32_t crc;
+	ssize_t written;
+	size_t done;
+	uint32_t crc, index;
 
 	put32(header, len);
 	memcpy(header + 4, type, 4);
@@ -73,10 +76,27 @@ chunk(int handle, const char *type, const void *data, size_t len)
 		crc = la_crc32_update(crc, data, len);
 	}
 	put32(trailer, crc ^ 0xffffffffu);
-	if (dataWriteFull(handle, header, sizeof(header)) ||
-	    (len && dataWriteFull(handle, data, len)) ||
-	    dataWriteFull(handle, trailer, sizeof(trailer))) {
-		return (LI_ERR_IO);
+	vectors[0].buffer = (uintptr_t)header;
+	vectors[0].length = sizeof(header);
+	vectors[1].buffer = (uintptr_t)data;
+	vectors[1].length = len;
+	vectors[2].buffer = (uintptr_t)trailer;
+	vectors[2].length = sizeof(trailer);
+	index = 0;
+	while (index < 3) {
+		written = ioWritev(handle, vectors + index, 3 - index, 0);
+		if (written <= 0) {
+			return (LI_ERR_IO);
+		}
+		done = (size_t)written;
+		while (index < 3 && done >= vectors[index].length) {
+			done -= vectors[index].length;
+			index++;
+		}
+		if (index < 3) {
+			vectors[index].buffer += done;
+			vectors[index].length -= done;
+		}
 	}
 	return (LI_OK);
 }

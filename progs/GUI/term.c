@@ -12,7 +12,7 @@ $define %func term_wait_surface as function with args sprot_connection_t
 $define %func term_init_colors as procedure with args struct terminal_app *app
 $define %func term_dimensions as procedure with args width, height, metrics,
 	cols, rows
-$define %func term_font_sync as function with args struct terminal_app *app
+$define %func term_sync_geometry as function with args struct terminal_app *app
 $define %func term_open_window as function with args struct terminal_app *app
 $define %func term_grid_create as function with args uint32_t cols, uint32_t
 	rows, size_t *mapped_size
@@ -61,7 +61,7 @@ $define %func main as start with args int argc, char **arguments, char
 $space %internal term_present
 $space %internal term_wait_surface
 $space %internal term_init_colors
-$space %internal term_dimensions, term_font_sync, term_open_window
+$space %internal term_dimensions, term_sync_geometry, term_open_window
 $space %internal term_grid_create
 $space %internal term_row
 $space %internal term_clear_line
@@ -248,6 +248,8 @@ struct terminal_app {
 	uint32_t		height;
 	uint32_t		cols;
 	uint32_t		rows;
+	uint32_t		pending_width, pending_height;
+	int			size_dirty;
 	int host_handle;
 	int io_queue, write_armed, write_ready, read_ready;
 	int child_handle;
@@ -1036,7 +1038,6 @@ term_resize(struct terminal_app *app, uint32_t width, uint32_t height,
     const libg_text_metrics_t *metrics)
 {
 	struct term_cell blank;
-	struct api_con_size ws;
 	struct term_cell *cells;
 	void *pixels;
 	size_t mapped_size, index, count;
@@ -1137,14 +1138,8 @@ term_resize(struct terminal_app *app, uint32_t width, uint32_t height,
 	if (app->saved_y >= (int)new_rows) {
 		app->saved_y = (int)new_rows - 1;
 	}
-	if (changed && app->host_handle >= 0) {
-		ws.cols = (uint16_t)app->cols;
-		ws.rows = (uint16_t)app->rows;
-		ws.xpixel = (uint16_t)app->width;
-		ws.ypixel = (uint16_t)app->height;
-		if (conSetSize(app->console.control, &ws) != 0) {
-			return (-1);
-		}
+	if (changed) {
+		app->size_dirty = 1;
 	}
 	app->cursor_only = 0;
 	app->prev_cursor_drawn = 0;
@@ -1153,24 +1148,44 @@ term_resize(struct terminal_app *app, uint32_t width, uint32_t height,
 }
 
 static int
-term_font_sync(struct terminal_app *app)
+term_sync_geometry(struct terminal_app *app)
 {
 	libg_text_metrics_t metrics;
+	struct api_con_size ws;
 	uint64_t revision;
+	uint32_t width, height;
 
-	libgMonospaceTextMetrics(app->ui, 0, &metrics);
 	revision = libgMonospaceFontRevision(app->ui);
-	if (revision == app->font_revision) {
-		return (0);
+	if (app->pending_width != 0 || revision != app->font_revision) {
+		width = app->width;
+		height = app->height;
+		if (app->pending_width != 0) {
+			width = app->pending_width;
+			height = app->pending_height;
+		}
+		libgMonospaceTextMetrics(app->ui, 0, &metrics);
+		if (term_resize(app, width, height, &metrics) != 0) {
+			/* Keep the old grid until the new buffers are ready. */
+			return (app->running ? 0 : -1);
+		}
+		app->pending_width = app->pending_height = 0;
+		if (revision != app->font_revision) {
+			app->font_revision = revision;
+			app->cursor_only = 0;
+			app->prev_cursor_drawn = 0;
+			app->dirty = 1;
+			libgInvalidateAll(app->ui);
+		}
 	}
-	if (term_resize(app, app->width, app->height, &metrics) != 0) {
-		return (-1);
+	if (app->size_dirty) {
+		ws.cols = (uint16_t)app->cols;
+		ws.rows = (uint16_t)app->rows;
+		ws.xpixel = (uint16_t)app->width;
+		ws.ypixel = (uint16_t)app->height;
+		if (conSetSize(app->console.control, &ws) == 0) {
+			app->size_dirty = 0;
+		}
 	}
-	app->font_revision = revision;
-	app->cursor_only = 0;
-	app->prev_cursor_drawn = 0;
-	app->dirty = 1;
-	libgInvalidateAll(app->ui);
 	return (0);
 }
 
@@ -1347,12 +1362,8 @@ term_handle_event(struct terminal_app *app, const sprot_event_t *event)
 					  SPROT_SURFACE_STATE_FULLSCREEN) != 0;
 		if (event->u.configure.width != 0 &&
 			event->u.configure.height != 0) {
-			if (term_resize(app, event->u.configure.width,
-			    event->u.configure.height,
-			    &app->font_metrics) != 0) {
-				app->running = 0;
-				return (-1);
-			}
+			app->pending_width = event->u.configure.width;
+			app->pending_height = event->u.configure.height;
 		}
 		app->cursor_only = 0;
 		app->dirty = 1;
@@ -1611,8 +1622,7 @@ main(int argc, char **arguments, char **environment)
 	app.dirty = 1;
 
 	while (app.running) {
-		if (libgBeginOverlay(app.ui) != LIBG_OK ||
-		    term_font_sync(&app) != 0) {
+		if (libgBeginOverlay(app.ui) != LIBG_OK) {
 			fputs("term: failed to update font geometry\n", stderr);
 			app.running = 0;
 			break;
@@ -1621,7 +1631,7 @@ main(int argc, char **arguments, char **environment)
 			sprot_poll_event(app.conn, &event, 0) > 0) {
 			(void)term_handle_event(&app, &event);
 		}
-		if (!app.running) {
+		if (!app.running || term_sync_geometry(&app) != 0) {
 			break;
 		}
 

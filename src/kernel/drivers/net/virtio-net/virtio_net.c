@@ -122,7 +122,6 @@ typedef struct {
 	u16			rx_posted;
 	u8			ndev_registered;
 	u8			iface_registered;
-	u8			link_up;
 	u8			rx_start_kick_pending;
 	u8			irq_line;
 	u8			irq_enabled;
@@ -193,16 +192,19 @@ virtio_net_read_link(virtio_net_state_t *st)
 {
 	u16	status;
 
-	if ((st->hw.features & VIRTIO_NET_F_STATUS) == 0) {
-		st->link_up = 1;
-		return;
-	}
-	if (virtio_hw_read_device_config(&st->hw, 6, &status,
+	status = VIRTIO_NET_S_LINK_UP;
+	if ((st->hw.features & VIRTIO_NET_F_STATUS) &&
+	    virtio_hw_read_device_config(&st->hw, 6, &status,
 	    sizeof(status)) != 0) {
-		st->link_up = 0;
-		return;
+		status = 0;
 	}
-	st->link_up = (status & VIRTIO_NET_S_LINK_UP) != 0;
+	if (st->ready && (status & VIRTIO_NET_S_LINK_UP)) {
+		st->ndev.flags |= NETDEV_F_RUNNING;
+		st->iface.flags |= NET_IFF_RUNNING;
+	} else {
+		st->ndev.flags &= ~NETDEV_F_RUNNING;
+		st->iface.flags &= ~NET_IFF_RUNNING;
+	}
 }
 
 static int
@@ -368,6 +370,9 @@ virtio_net_ndev_poll(netdev_t *ndev)
 	}
 
 	st->polling = 1;
+	if (!st->irq_enabled) {
+		virtio_net_read_link(st);
+	}
 	count = 0;
 	ret = 0;
 	if (st->rx_start_kick_pending) {
@@ -431,7 +436,7 @@ virtio_net_ndev_is_link_up(netdev_t *ndev)
 
 	st = (virtio_net_state_t *)ndev->priv;
 	virtio_net_read_link(st);
-	return (st->ready && st->link_up);
+	return ((ndev->flags & NETDEV_F_RUNNING) != 0);
 }
 
 static int
@@ -501,10 +506,12 @@ virtio_net_pci_probe(pci_device_t *dev, const pci_match_t *match)
 	}
 	strcpy(st->ndev.name, "eth0");
 	st->ndev.mtu = 1500;
-	st->ndev.flags = NETDEV_F_UP | NETDEV_F_BROADCAST |
-	    NETDEV_F_RUNNING;
+	st->ndev.flags = NETDEV_F_UP | NETDEV_F_BROADCAST;
 	st->ndev.priv = st;
 	st->ndev.ops = &virtio_net_ndev_ops;
+	memset(&st->iface, 0, sizeof(st->iface));
+	strcpy(st->iface.name, st->ndev.name);
+	st->iface.flags = NET_IFF_UP;
 	virtio_net_read_link(st);
 
 	st->ndev.dev = dev->nb_device;
@@ -515,10 +522,6 @@ virtio_net_pci_probe(pci_device_t *dev, const pci_match_t *match)
 		return (-1);
 	}
 	st->ndev_registered = 1;
-
-	memset(&st->iface, 0, sizeof(st->iface));
-	strcpy(st->iface.name, st->ndev.name);
-	st->iface.flags = NET_IFF_UP;
 
 	if (net_iface_register(&st->iface, &st->ndev) != 0) {
 		drivers_log("[VIRTIO_NET] iface registration "

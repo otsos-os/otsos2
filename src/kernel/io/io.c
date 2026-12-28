@@ -90,6 +90,7 @@ $space %export io_entity_release
 
 #include <kernel/api/api.h>
 #include <kernel/api/errno.h>
+#include <kernel/api/signal.h>
 #include <kernel/apc.h>
 #include <kernel/drivers/timer.h>
 #include <kernel/event/event.h>
@@ -251,11 +252,7 @@ io_request_check(io_request_t *request)
 				    __ATOMIC_ACQUIRE) != 0) {
 		return (-API_ERR_BAD_HANDLE);
 	}
-	if ((proc != NULL &&
-		    (__atomic_load_n(&proc->sigpending, __ATOMIC_ACQUIRE) &
-			    ~__atomic_load_n(&proc->sigmask,
-				    __ATOMIC_ACQUIRE)) != 0) ||
-		apc_interrupt_pending(request->thread)) {
+	if (signal_pending(proc) || apc_interrupt_pending(request->thread)) {
 		return (-API_ERR_INTR);
 	}
 	if (request->deadline != 0 && timer_get_ticks() >= request->deadline) {

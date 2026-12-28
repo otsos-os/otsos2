@@ -190,6 +190,8 @@ process_has_reapable(void);
 
 process_t *
 process_current(void);
+const char *
+process_altroot(void);
 
 void
 process_set_current(process_t *proc);

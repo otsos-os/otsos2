@@ -1506,7 +1506,10 @@ apply_prepare(struct apply_context *context)
 	int			ret, attempt;
 	char			name[48];
 
-	ret = apply_mkdir(context->config->state_path);
+	ret = apply_mkdir(context->config->root_path);
+	if (ret == PKG_OK) {
+		ret = apply_mkdir(context->config->state_path);
+	}
 	if (ret != PKG_OK) {
 		return (ret);
 	}

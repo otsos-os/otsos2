@@ -73,6 +73,7 @@ int
 pm_file_open(const char *path, struct pm_file *file)
 {
 	long length;
+	int error;
 
 	if (path == NULL || file == NULL) {
 		return (PKG_EINVAL);
@@ -87,7 +88,9 @@ pm_file_open(const char *path, struct pm_file *file)
 		length = ftell(file->stream);
 	}
 	if (length < 0 || fseek(file->stream, 0, SEEK_SET) != 0) {
+		error = errno;
 		pm_file_close(file);
+		errno = error;
 		return (PKG_EIO);
 	}
 	file->source.read = file_read;
@@ -117,9 +120,9 @@ pm_file_read_all(const char *path, char **data, size_t *size)
 {
 	struct pm_file file;
 	char *buffer;
-	size_t offset, length;
+	size_t offset, length, chunk;
 	long got;
-	int ret, closed;
+	int ret, closed, error;
 
 	if (data == NULL || size == NULL) {
 		return (PKG_EINVAL);
@@ -127,6 +130,10 @@ pm_file_read_all(const char *path, char **data, size_t *size)
 	*data = NULL;
 	*size = 0;
 	ret = pm_file_open(path, &file);
+	if (ret == PKG_EIO) {
+		fprintf(stderr, "%s: open or seek: %s\n", path,
+		    strerror(errno));
+	}
 	if (ret != PKG_OK) {
 		return (ret);
 	}
@@ -141,9 +148,17 @@ pm_file_read_all(const char *path, char **data, size_t *size)
 		} else {
 			offset = 0;
 			while (offset < length) {
+				chunk = length - offset;
+				if (chunk > INT_MAX) {
+					chunk = INT_MAX;
+				}
 				got = file.source.read(&file, offset,
-				    buffer + offset, length - offset);
-				if (got <= 0 || (size_t)got > length - offset) {
+				    buffer + offset, chunk);
+				if (got <= 0 || (size_t)got > chunk) {
+					error = errno;
+					fprintf(stderr, "%s: read at %zu: %s\n",
+					    path, offset, got == 0 ?
+					    "unexpected EOF" : strerror(error));
 					ret = PKG_EIO;
 					break;
 				}
@@ -153,6 +168,9 @@ pm_file_read_all(const char *path, char **data, size_t *size)
 		}
 	}
 	closed = pm_file_close(&file);
+	if (closed == PKG_EIO) {
+		fprintf(stderr, "%s: close: %s\n", path, strerror(errno));
+	}
 	if (ret == PKG_OK) {
 		ret = closed;
 	}

@@ -336,15 +336,31 @@ usbnet_publish(usbnet_t *net)
 
 	mac = net->ndev.mac;
 	if ((mac[0] & 1) || !(mac[0] | mac[1] | mac[2] | mac[3] |
-	    mac[4] | mac[5]) || net->rx_size > net->capacity ||
-	    !net->rx_size || usbnet_arm(net) != 0) {
+	    mac[4] | mac[5])) {
+		printk("usbnet: %s invalid MAC %02x:%02x:%02x:%02x:%02x:%02x\n",
+		    net->ndev.name, mac[0], mac[1], mac[2], mac[3],
+		    mac[4], mac[5]);
+		return (-1);
+	}
+	if (!net->rx_size || net->rx_size > net->capacity) {
+		printk("usbnet: %s invalid RX size %u, capacity %u\n",
+		    net->ndev.name, net->rx_size, net->capacity);
+		return (-1);
+	}
+	if (usbnet_arm(net) != 0) {
+		printk("usbnet: %s bulk IN ep %02x submit failed, length %u\n",
+		    net->ndev.name, net->bulk_in->address, net->rx_size);
 		return (-1);
 	}
 	if (!net->registered) {
 		if (netdev_register(&net->ndev) != 0) {
+			printk("usbnet: %s netdev registration failed\n",
+			    net->ndev.name);
 			return (-1);
 		}
 		if (net_iface_register(&net->iface, &net->ndev) != 0) {
+			printk("usbnet: %s interface registration failed\n",
+			    net->ndev.name);
 			netdev_unregister(&net->ndev);
 			return (-1);
 		}

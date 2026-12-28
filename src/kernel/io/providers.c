@@ -1,5 +1,6 @@
 /* !DEFINES!
 
+$define %func io_vnode_accepts_uio as function with args entity_id_t
 $define %func io_legacy_poll as function with args entity_id_t id, event_watch_t
 	*watch, struct api_io_info *info
 $define %func io_legacy_submit as function with args entity_id_t id,
@@ -21,7 +22,7 @@ $define %func io_builtin_init as procedure with args void
 
 /* !SPACE!
 
-$space %internal io_legacy_poll
+$space %internal io_vnode_accepts_uio, io_legacy_poll
 $space %internal io_legacy_submit
 $space %internal io_net_poll
 $space %internal io_net_submit
@@ -72,6 +73,15 @@ $space %export io_builtin_init
 #include <kernel/ipc/ipc.h>
 #include <kernel/net/endpoint.h>
 #include <mlibc/mlibc.h>
+
+static int
+io_vnode_accepts_uio(entity_id_t id)
+{
+	vnode_t	*vn;
+
+	vn = entity_io_ptr(id, ENTITY_IO_PTR_BACKING);
+	return (vn != NULL && (vn->flags & VNODE_F_UIO) != 0);
+}
 
 static u32
 io_legacy_poll(entity_id_t id, event_watch_t *watch, struct api_io_info *info)
@@ -152,6 +162,10 @@ io_legacy_submit(entity_id_t id, io_request_t *request)
 	}
 	switch (request->operation) {
 	case IO_OP_READ:
+		if (request->uio != NULL) {
+			return (vnode_uio(vn, request->uio, VNODE_READ,
+			    &request->offset));
+		}
 		return (ops->read != NULL
 				? ops->read(id, request->buffer, request->count,
 					  request->offset)
@@ -163,6 +177,11 @@ io_legacy_submit(entity_id_t id, io_request_t *request)
 			error = entity_io_i32(id, ENTITY_IO_I32_FLAGS, &flags);
 			if (error != 0) {
 				return (error);
+			}
+			if (request->uio != NULL) {
+				return (vnode_uio(vn, request->uio,
+				    (flags & API_OPEN_APPEND) ? VNODE_APPEND :
+				    VNODE_WRITE, &request->offset));
 			}
 			if ((flags & API_OPEN_APPEND) != 0 &&
 			    ops->append != NULL) {
@@ -298,6 +317,7 @@ io_net_submit(entity_id_t id, io_request_t *request)
 static const io_provider_t io_file_provider = {
 	.capabilities = IO_CAP_READ | IO_CAP_WRITE | IO_CAP_SEEK |
 			IO_CAP_CONTROL | IO_CAP_POLL,
+	.accepts_uio = io_vnode_accepts_uio,
 	.submit = io_legacy_submit,
 	.poll = io_legacy_poll,
 };
@@ -305,6 +325,7 @@ static const io_provider_t io_file_provider = {
 static const io_provider_t io_vnode_provider = {
 	.capabilities = IO_CAP_READ | IO_CAP_WRITE | IO_CAP_SEEK |
 			IO_CAP_CONTROL | IO_CAP_POLL,
+	.accepts_uio = io_vnode_accepts_uio,
 	.submit = io_legacy_submit,
 	.poll = io_legacy_poll,
 };

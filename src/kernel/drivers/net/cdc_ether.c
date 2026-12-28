@@ -330,12 +330,7 @@ cdc_service(usbnet_t *net, u64 now)
 		    net->ndev.name, net->data->number, net->data->alternate);
 		return (-1);
 	}
-	if (usbnet_publish(net)) {
-		printk("cdc: %s cannot publish interface, RX size %u\n",
-		    net->ndev.name, net->rx_size);
-		return (-1);
-	}
-	return (0);
+	return (usbnet_publish(net));
 }
 
 static void

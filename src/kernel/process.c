@@ -53,6 +53,7 @@ $define %func process_record_consume as function with args entity_id_t id
 $define %func process_record_notify_mode as function with args entity_id_t id
 $define %func process_record_set_notify as function with args entity_id_t id,
 	int mode
+$define %func process_altroot as function with args void
 $define %func process_current as function with args void
 $define %func process_is_initialized as function with args void
 $define %func process_set_current as procedure with args process_t *proc
@@ -99,7 +100,7 @@ $space %export process_record_mark_reaped
 $space %export process_record_consume
 $space %export process_record_notify_mode
 $space %export process_record_set_notify
-$space %export process_current
+$space %export process_current, process_altroot
 $space %export process_is_initialized
 $space %export process_set_current
 $space %export process_yield
@@ -946,6 +947,21 @@ process_current(void)
 		return (NULL);
 	}
 	return (td->proc);
+}
+
+/* Kernel workers have no user image, even with the default personality. */
+const char *
+process_altroot(void)
+{
+	process_t *proc;
+
+	proc = process_current();
+	if (proc && proc->image &&
+	    __atomic_load_n(&proc->personality, __ATOMIC_ACQUIRE) ==
+	    PERSONALITY_POSIX) {
+		return (POSIX_EMUL_PATH);
+	}
+	return (NULL);
 }
 
 int

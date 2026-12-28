@@ -75,8 +75,16 @@ Monolithic kernel with the following rough layers:
   `fs_*`, `mem_*`, `sys_*`, `drm_*`, `event_*`, `kusr_*`, `posix/*`).
 - `io/` — common Entity I/O requests, providers, readiness, standard handles,
   and pipes.
+  Native and POSIX transfers share a synchronous uio cursor. Regular NSFS
+  files copy between filesystem blocks and user buffers directly. Entity I/O
+  owns the file position. Each write retry starts with the original cursor
+  and publishes progress only on success. Other providers retain a contiguous
+  buffer per operation to preserve stream and datagram semantics.
 - `api/posix/` — Linux-compatible syscall personality when process
   `personality == PERSONALITY_POSIX`.  Syscall numbers track Linux x86-64.
+  Absolute paths in POSIX user images use /compat/linux first. VFS retries
+  from the native root on ENOENT. Relative paths retain cwd or dirfd.
+  Spawn keeps native drld and the initial ABI selection unchanged.
   POSIX sockets support AF_UNIX and AF_INET TCP/UDP; AF_INET routes through the
   native `net_endpoint_*` stack rather than a separate socket stack.
 - `mm/` — memory ownership is `bootmem -> vm_phys -> vm_page -> UMA -> kmem`.
@@ -150,6 +158,8 @@ Monolithic kernel with the following rough layers:
   The USB core assigns EHCI/OHCI root-port addresses. xHCI uses its own
   Address Device command. Only fully enumerated devices appear in ports[].
   USB diagnostics use printk without a dedicated file logger.
+  The xHCI parent DMA tag must allow XHCI_XFER_SEGS for payload maps.
+  Context and ring tags separately require a single segment.
 - `drivers/net/usbnet.c` owns shared RNDIS, ECM and NCM transfers, queues,
   link state and netdev lifetime. Keep each TX batch until its final USB
   completion, including any terminating zero-length bulk OUT packet.
@@ -255,9 +265,14 @@ Monolithic kernel with the following rough layers:
   MVP; virtio-net supports modern PCI and legacy/transitional PCI I/O
   transports. The timer IRQ schedules network RX polling on the kernel
   taskqueue worker after the network subsystem has initialized.
+  Virtio-net mirrors carrier changes to NETDEV_F_RUNNING and NET_IFF_RUNNING.
+  Settings reads the latter via API_NET_CTL_GET_IFACE.
   TCP reserves sequence space on enqueue. Only the head segment's
   sent_bytes prefix is outstanding. ACKs must stay within that prefix,
   and forward progress resets the retransmission retry count.
+- Con sends SIGWINCH only for a changed window size. Ignored signals must
+  not interrupt I/O or event waits. The GUI terminal coalesces configure
+  events and retries grid allocation and console size updates independently.
 - `console/` — Con Entity stream sessions, PTYs, and retained termios line
   discipline. These streams do not render. Con sessions use archetype 22
   and the native `/Entity/Interface/Con` namespace, with Factory, Log, and
@@ -459,6 +474,12 @@ Monolithic kernel with the following rough layers:
   registry hive. Repositories are `packages.repositories`, with policy,
   trust and paths in their respective keys. Keep resource-limit knobs out of
   this configuration, as the user requested.
+- apt reads indexes up to the signed I/O count limit per call and handles
+  short reads. Regular NSFS files need no transfer-sized kernel buffer.
+- LibImage writes PNG chunk headers, payloads and CRCs with ioWritev,
+  including the empty IEND payload. sshot uses this writer.
+- packages.paths.Root defaults to /compat/linux. apt creates that directory
+  before staging. Existing registry hives retain their configured Root.
 - `progs/packages` uses the library for signed repository updates, archive
   verification, staged extraction, installed status, per-package file
   manifests, upgrades and removal. These paths commit through NSFS

@@ -9,7 +9,7 @@ QEMU = qemu-system-x86_64
 XORRISO = xorriso
 QEMU_GUI_OPTS ?= -display gtk
 QEMU_NODISPLAY_OPTS ?= -display none
-QEMU_MEM_OPTS ?= -m 512
+QEMU_MEM_OPTS ?= -m 1024
 
 TARGET_CFLAGS ?= --target=$(TARGET)
 CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fno-pic -fstack-protector-strong -g -O2 -fno-omit-frame-pointer -fno-builtin -mno-red-zone -mcmodel=kernel -mno-sse -mno-mmx -mno-sse2 -mno-avx -mno-80387 -I. -Ikernel -Ikernel/drivers/video
@@ -336,11 +336,12 @@ IO_CORE_O = ../bin/io_core.o
 IO_STREAM_O = ../bin/io_stream.o
 IO_PIPE_O = ../bin/io_pipe.o
 IO_PROVIDERS_O = ../bin/io_providers.o
+IO_UIO_O = ../bin/io_uio.o
 IO_USER_O = ../bin/io_user.o
 IO_STANDARD_O = ../bin/io_standard.o
 IO_REQUEST_O = ../bin/io_request.o
 IO_OBJ = $(IO_CORE_O) $(IO_STREAM_O) $(IO_PIPE_O) $(IO_PROVIDERS_O) \
-    $(IO_USER_O) $(IO_STANDARD_O) $(IO_REQUEST_O)
+    $(IO_UIO_O) $(IO_USER_O) $(IO_STANDARD_O) $(IO_REQUEST_O)
 CON_PROVIDER_O = ../bin/con_provider.o
 CON_TERMIOS_O = ../bin/con_termios.o
 POSIX_IO_ENTITY_O = ../bin/posix_io_entity.o
@@ -1664,7 +1665,8 @@ $(COPY_O): kernel/api/copy.c kernel/mm/vm/vm_map.h kernel/mm/vm/pmap.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(SPAWN_O): kernel/api/spawn.c kernel/mm/vm/vm_page.h kernel/api/auxv.h
+$(SPAWN_O): kernel/api/spawn.c kernel/mm/vm/vm_page.h kernel/api/auxv.h \
+    kernel/api/posix/posix.h kernel/drivers/fs/vfs/vfs.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
@@ -2216,7 +2218,7 @@ $(PROCFS_O): kernel/drivers/fs/posix/procfs.c \
 $(OBJ): kernel/drivers/fs/vfs/vfs.h kernel/drivers/disk/disk.h \
     kernel/drivers/fs/vfs/back/vfs_back.h \
     kernel/drivers/USB/usb.h \
-    kernel/entity/entity.h kernel/io/io.h kernel/sync/sync.h \
+    kernel/entity/entity.h kernel/io/io.h kernel/io/uio.h kernel/sync/sync.h \
     kernel/pci/pci.h \
     kernel/net/net.h kernel/net/netdev/netdev.h kernel/process.h \
     kernel/thread.h kernel/api/posix/posix.h kernel/smp/pcpu.h
@@ -2512,6 +2514,10 @@ $(IO_PIPE_O): kernel/io/pipe.c kernel/io/pipe.h kernel/io/stream.h
 
 $(IO_PROVIDERS_O): kernel/io/providers.c kernel/io/io.h kernel/io/pipe.h \
     kernel/futex_io.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(IO_UIO_O): kernel/io/uio.c kernel/io/uio.h kernel/useraddr.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 

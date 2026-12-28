@@ -79,6 +79,8 @@ $define %func vnode_read_committed as function with args vnode_t *, void *,
 	u64, u64
 $define %func vnode_listdir_chunk as function with args vnode_t *, u32,
 	vfs_dirent_t *, u32, u32 *
+$define %func vnode_uio as function with args vnode_t *, struct uio *,
+	enum vnode_operation, u64 *
 $define %func vnode_read as function with args vnode_t *, void *, u64, u64
 $define %func vnode_write as function with args
 	vnode_t *, const void *, u64, u64
@@ -127,7 +129,7 @@ $space %export vfs_stat_access, vnode_access, vfs_stat_setattr
 $space %export vnode_alloc, vnode_acquire, vnode_release, vnode_can_exec
 $space %export vnode_check_write, vnode_can_mmap
 $space %export vfs_mount_list, vfs_type_list
-$space %export vnode_read, vnode_write, vnode_stat, vnode_setattr
+$space %export vnode_uio, vnode_read, vnode_write, vnode_stat, vnode_setattr
 $space %export vnode_readdir
 $space %export vnode_listdir, vnode_ioctl, vnode_readlink
 $space %export vnode_fsinfo
@@ -145,6 +147,7 @@ $space %export vfs_read_file_full, vfs_write_file
 #include <kernel/api/errno.h>
 #include <kernel/drivers/fs/vfs/back/vfs_back.h>
 #include <kernel/io/io.h>
+#include <kernel/io/uio.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <mlibc/mlibc.h>
@@ -533,6 +536,38 @@ vnode_submit(vnode_t *vn, struct vnode_request *request)
 	    vfs_back_tx_view(view, vn->mount_id));
 	if (pin != 0) {
 		entity_release(pin);
+	}
+	return (error);
+}
+
+int
+vnode_uio(vnode_t *vn, struct uio *uio, enum vnode_operation operation,
+    u64 *offset)
+{
+	struct vnode_request	request;
+	int			error;
+
+	if (!vn || !vn->submit || !(vn->flags & VNODE_F_UIO) ||
+	    !uio || !offset) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	if (operation == VNODE_READ) {
+		if (!vfs_back_mount_can_read(vn->mount_id)) {
+			return (-API_ERR_ACCESS);
+		}
+	} else if (operation == VNODE_WRITE || operation == VNODE_APPEND) {
+		error = vnode_check_write(vn);
+		if (error != 0) {
+			return (error);
+		}
+	} else {
+		return (-API_ERR_BAD_VALUE);
+	}
+	request = (struct vnode_request){ .uio = uio, .offset = *offset,
+	    .length = uio->resid, .operation = operation };
+	error = vnode_submit(vn, &request);
+	if (error >= 0 && operation == VNODE_APPEND) {
+		*offset = request.offset;
 	}
 	return (error);
 }

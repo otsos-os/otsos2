@@ -9,10 +9,12 @@ $define %func io_user_control as function with args struct process *proc,
 	u32 flags, s64 timeout_ms, io_control_reply_t *reply
 $define %func io_handle_control_body as function with args struct process *proc,
 	int handle, u64 command, void *user_argument
+$define %func io_user_dispatch as function with args io_request_t *, uio_t *,
+	io_transfer_fn, void *
 $define %func io_user_transfer_body as function with args io_request_t *request,
-	int handle, void *user_buffer, io_transfer_fn transfer, void *context
-$define %func io_user_vector as function with args io_request_t *request, int
-	handle, const struct api_io_vector *user_vectors, u32 vector_count,
+	void *user_buffer, io_transfer_fn transfer, void *context
+$define %func io_user_vector as function with args io_request_t *request,
+	const struct api_io_vector *user_vectors, u32 vector_count,
 	io_transfer_fn transfer, void *context
 $define %func api_io_request_body as function with args struct api_io_request
 	*user_request
@@ -42,7 +44,7 @@ $define %func api_io_standard as function with args struct api_io_standard
 $space %internal io_user_buffer
 $space %internal io_user_control
 $space %internal io_handle_control_body
-$space %internal io_user_transfer_body
+$space %internal io_user_dispatch, io_user_transfer_body
 $space %internal io_user_vector
 $space %internal api_io_request_body
 $space %internal api_io_standard_body
@@ -86,6 +88,7 @@ $space %export api_io_standard
 
 #include <kernel/api/errno.h>
 #include <kernel/io/io.h>
+#include <kernel/io/uio.h>
 #include <kernel/process.h>
 #include <kernel/useraddr.h>
 #include <mlibc/mlibc.h>
@@ -253,187 +256,142 @@ io_handle_control_body(struct process *proc, int handle, u64 command,
 	return (error);
 }
 
+/* The caller retains the entity or callback context through completion. */
 static s64
-io_user_transfer_body(io_request_t *request, int handle, void *user_buffer,
-	io_transfer_fn transfer, void *context)
+io_user_dispatch(io_request_t *request, uio_t *uio, io_transfer_fn transfer,
+    void *context)
 {
-	void *buffer;
-	u64 bytes;
-	s64 result;
-	int error, reading;
+	const io_provider_t	*provider;
+	const struct api_io_vector *vec;
+	void			*buffer;
+	s64			result;
+	u32			i;
+	int			error, reading, direct;
 
-	if (request->operation != IO_OP_READ &&
-		request->operation != IO_OP_WRITE) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	if (request->count > 0x7FFFFFFFU) {
-		return (-API_ERR_TOO_BIG);
-	}
-	bytes = request->count;
-	reading = request->operation == IO_OP_READ;
-	error = io_user_buffer(user_buffer, bytes, reading);
+	error = io_request_check(request);
 	if (error != 0) {
 		return (error);
 	}
-	buffer = bytes != 0 ? kmem_alloc(bytes) : NULL;
-	if (bytes != 0 && buffer == NULL) {
-		return (-API_ERR_NO_MEMORY);
-	}
-	if (bytes != 0 && !reading) {
-		if (copyin(user_buffer, buffer, bytes) != 0) {
-			kmem_free(buffer);
-			return (-API_ERR_BAD_ADDR);
+	request->count = uio->resid;
+	reading = request->operation == IO_OP_READ;
+	provider = request->entity != 0 ?
+	    io_provider_get(entity_arch(request->entity)) : NULL;
+	direct = provider && provider->accepts_uio &&
+	    provider->accepts_uio(request->entity);
+	buffer = NULL;
+	if (direct) {
+		uio->request = request;
+		request->uio = uio;
+	} else if (request->count != 0) {
+		/*
+		 * Streams and datagrams must see one complete operation.
+		 * Prefault destinations before consuming their input.
+		 */
+		for (i = 0; reading && i < uio->nvec; i++) {
+			vec = &uio->vector[i];
+			error = io_user_buffer((void *)vec->buffer,
+			    vec->length, 1);
+			if (error != 0) {
+				return (error);
+			}
 		}
+		buffer = kmem_alloc(request->count);
+		if (buffer == NULL) {
+			return (-API_ERR_NO_MEMORY);
+		}
+		if (!reading) {
+			error = uio_copy_from(uio, buffer, request->count);
+			if (error != 0) {
+				kmem_free(buffer);
+				return (error);
+			}
+		}
+		request->buffer = buffer;
 	}
-	request->buffer = buffer;
-	error = io_request_check(request);
-	if (error != 0) {
-		result = error;
-	} else if (transfer != NULL) {
-		result = transfer(context, request);
-	} else {
-		result = request->entity != 0
-				 ? io_entity_request(request->entity, request)
-				 : io_handle_request(request->owner, handle,
-					   request);
-	}
-	if (result > 0 && (u64)result > bytes) {
+	result = transfer != NULL ? transfer(context, request) :
+	    io_entity_request(request->entity, request);
+	if (result > 0 && (u64)result > request->count) {
 		result = -API_ERR_IO;
 	}
-	if (result > 0 && reading) {
-		error = io_user_buffer(user_buffer, (u64)result, 1);
-		if (error == 0) {
-			if (copyout(buffer, user_buffer, (u64)result) != 0) {
-				result = -API_ERR_BAD_ADDR;
-			}
-		} else {
+	if (!direct && reading && result > 0) {
+		error = uio_copy_to(uio, buffer, result);
+		if (error != 0) {
 			result = error;
 		}
 	}
 	kmem_free(buffer);
 	request->buffer = NULL;
+	request->uio = NULL;
 	return (result);
 }
 
 static s64
-io_user_vector(io_request_t *request, int handle,
-	const struct api_io_vector *user_vectors, u32 vector_count,
-	io_transfer_fn transfer, void *context)
+io_user_transfer_body(io_request_t *request, void *user_buffer,
+    io_transfer_fn transfer, void *context)
 {
-	struct api_io_vector *vectors;
-	void *user, *buffer;
-	u64 bytes, total, offset, copy;
-	s64 result;
-	u32 i;
-	int error, reading;
+	struct api_io_vector	vector;
+	uio_t			uio;
+	int			error;
 
 	if (request->operation != IO_OP_READ &&
-		request->operation != IO_OP_WRITE &&
-		request->operation != IO_OP_READV &&
-		request->operation != IO_OP_WRITEV) {
+	    request->operation != IO_OP_WRITE) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	vector.buffer = (u64)user_buffer;
+	vector.length = request->count;
+	error = uio_user(&uio, &vector, 1);
+	if (error != 0) {
+		return (error);
+	}
+	return (io_user_dispatch(request, &uio, transfer, context));
+}
+
+static s64
+io_user_vector(io_request_t *request, const struct api_io_vector *user_vectors,
+    u32 vector_count, io_transfer_fn transfer, void *context)
+{
+	struct api_io_vector	*vectors;
+	uio_t			uio;
+	u64			bytes;
+	s64			result;
+	int			error;
+
+	if (request->operation != IO_OP_READ &&
+	    request->operation != IO_OP_WRITE &&
+	    request->operation != IO_OP_READV &&
+	    request->operation != IO_OP_WRITEV) {
 		return (-API_ERR_BAD_VALUE);
 	}
 	if (vector_count == 0) {
 		return (0);
 	}
 	bytes = (u64)vector_count * sizeof(*vectors);
-	if (bytes > 0x7FFFFFFFU) {
+	if (bytes > 0x7fffffffU) {
 		return (-API_ERR_TOO_BIG);
 	}
-	user = (void *)user_vectors;
-	error = io_user_buffer(user, bytes, 0);
-	if (error != 0) {
-		return (error);
+	if (!is_user_address(user_vectors, bytes)) {
+		return (-API_ERR_BAD_ADDR);
 	}
 	vectors = kmem_alloc(bytes);
 	if (vectors == NULL) {
 		return (-API_ERR_NO_MEMORY);
 	}
-	if (copyin(user, vectors, bytes) != 0) {
+	if (copyin(user_vectors, vectors, bytes) != 0) {
 		kmem_free(vectors);
 		return (-API_ERR_BAD_ADDR);
 	}
-	total = 0;
-	reading = request->operation == IO_OP_READ ||
-		  request->operation == IO_OP_READV;
-	for (i = 0; i < vector_count; i++) {
-		if (vectors[i].length > 0x7FFFFFFFU - total) {
-			error = -API_ERR_TOO_BIG;
-			break;
+	error = uio_user(&uio, vectors, vector_count);
+	if (error == 0) {
+		if (request->operation == IO_OP_READV) {
+			request->operation = IO_OP_READ;
+		} else if (request->operation == IO_OP_WRITEV) {
+			request->operation = IO_OP_WRITE;
 		}
-		error = io_user_buffer((void *)vectors[i].buffer,
-			vectors[i].length, reading);
-		if (error != 0) {
-			break;
-		}
-		total += vectors[i].length;
-	}
-	if (error != 0) {
-		kmem_free(vectors);
-		return (error);
-	}
-	buffer = total != 0 ? kmem_alloc(total) : NULL;
-	if (total != 0 && buffer == NULL) {
-		kmem_free(vectors);
-		return (-API_ERR_NO_MEMORY);
-	}
-	offset = 0;
-	if (!reading && total != 0) {
-		for (i = 0; i < vector_count; i++) {
-			if (vectors[i].length != 0) {
-				if (copyin((void *)vectors[i].buffer,
-				    (u8 *)buffer + offset,
-				    vectors[i].length) != 0) {
-					kmem_free(buffer);
-					kmem_free(vectors);
-					return (-API_ERR_BAD_ADDR);
-				}
-			}
-			offset += vectors[i].length;
-		}
-	}
-	request->operation = reading ? IO_OP_READ : IO_OP_WRITE;
-	request->buffer = buffer;
-	request->count = total;
-	error = io_request_check(request);
-	if (error != 0) {
-		result = error;
-	} else if (transfer != NULL) {
-		result = transfer(context, request);
+		result = io_user_dispatch(request, &uio, transfer, context);
 	} else {
-		result = request->entity != 0
-				 ? io_entity_request(request->entity, request)
-				 : io_handle_request(request->owner, handle,
-					   request);
+		result = error;
 	}
-	if (result > 0 && (u64)result > total) {
-		result = -API_ERR_IO;
-	}
-	if (reading && result > 0) {
-		offset = 0;
-		for (i = 0; i < vector_count && offset < (u64)result; i++) {
-			copy = vectors[i].length;
-			if (copy > (u64)result - offset) {
-				copy = (u64)result - offset;
-			}
-			if (copy != 0) {
-				user = (void *)vectors[i].buffer;
-				error = io_user_buffer(user, copy, 1);
-				if (error != 0) {
-					result = error;
-					break;
-				}
-				if (copyout((u8 *)buffer + offset, user, copy) != 0) {
-					result = -API_ERR_BAD_ADDR;
-					break;
-				}
-			}
-			offset += copy;
-		}
-	}
-	kmem_free(buffer);
 	kmem_free(vectors);
-	request->buffer = NULL;
 	return (result);
 }
 
@@ -443,13 +401,13 @@ api_io_request_body(struct api_io_request *user_request)
 	io_request_t request;
 	struct api_io_request args;
 	io_control_reply_t reply;
+	struct api_io_info info;
 	struct process *proc;
-	void *buffer, *user;
+	void *user;
 	entity_id_t id;
-	u64 bytes;
 	s64 result;
 	u32 access, required;
-	int error, reading;
+	int error;
 
 	error = io_user_buffer(user_request, sizeof(args), 1);
 	if (error != 0) {
@@ -525,55 +483,26 @@ api_io_request_body(struct api_io_request *user_request)
 		}
 	} else if (args.operation == IO_OP_READV ||
 		   args.operation == IO_OP_WRITEV) {
-		result = io_user_vector(&request, args.handle,
+		result = io_user_vector(&request,
 			(const struct api_io_vector *)args.buffer,
 			args.vector_count, NULL, NULL);
 	} else if (args.operation == IO_OP_SEEK) {
 		result = io_entity_request(id, &request);
-	} else {
-		bytes = args.operation == IO_OP_QUERY
-				? sizeof(struct api_io_info)
-				: args.length;
-		reading = args.operation != IO_OP_WRITE;
-		error = io_user_buffer(user, bytes, reading);
+	} else if (args.operation == IO_OP_QUERY) {
+		error = io_user_buffer(user, sizeof(info), 1);
 		if (error != 0) {
-			goto out;
+			entity_release(id);
+			return (error);
 		}
-		buffer = bytes != 0 ? kmem_alloc(bytes) : NULL;
-		if (bytes != 0 && buffer == NULL) {
-			error = -API_ERR_NO_MEMORY;
-			goto out;
-		}
-		if (bytes != 0 && !reading) {
-			if (copyin(user, buffer, bytes) != 0) {
-				kmem_free(buffer);
-				error = -API_ERR_BAD_ADDR;
-				goto out;
-			}
-		}
-		request.buffer = buffer;
-		request.count = bytes;
+		memset(&info, 0, sizeof(info));
+		request.buffer = &info;
+		request.count = sizeof(info);
 		result = io_entity_request(id, &request);
-		if ((args.operation == IO_OP_READ ||
-			    args.operation == IO_OP_WRITE) &&
-			result > 0 && (u64)result > bytes) {
-			result = -API_ERR_IO;
+		if (result >= 0 && copyout(&info, user, sizeof(info)) != 0) {
+			result = -API_ERR_BAD_ADDR;
 		}
-		if (reading && result >= 0) {
-			bytes = args.operation == IO_OP_QUERY ? bytes
-							      : (u64)result;
-			if (bytes != 0) {
-				error = io_user_buffer(user, bytes, 1);
-				if (error == 0) {
-					if (copyout(buffer, user, bytes) != 0) {
-						result = -API_ERR_BAD_ADDR;
-					}
-				} else {
-					result = error;
-				}
-			}
-		}
-		kmem_free(buffer);
+	} else {
+		result = io_user_transfer_body(&request, user, NULL, NULL);
 	}
 finish:
 	if (id != 0) {
@@ -588,9 +517,6 @@ finish:
 		return (-API_ERR_BAD_ADDR);
 	}
 	return (0);
-out:
-	entity_release(id);
-	return (error);
 }
 
 static int
@@ -646,11 +572,12 @@ io_handle_control(struct process *proc, int handle, u64 command,
 
 int
 io_user_transfer(struct process *proc, int handle, u32 operation,
-	void *user_buffer, u32 count)
+    void *user_buffer, u32 count)
 {
-	io_request_t request;
-	s64 result;
-	int error;
+	io_request_t	request;
+	s64		result;
+	u32		required;
+	int		error;
 
 	error = io_request_init(&request, operation, NULL, count, 0, -1);
 	if (error != 0) {
@@ -661,8 +588,19 @@ io_user_transfer(struct process *proc, int handle, u32 operation,
 	if (error != 0) {
 		return (error);
 	}
-	result = io_user_transfer_body(&request, handle, user_buffer, NULL,
-		NULL);
+	result = entity_handle_pin(proc, handle, &request.entity,
+	    &request.access);
+	if (result == 0) {
+		required = operation == IO_OP_READ ? ENTITY_ACCESS_READ :
+		    ENTITY_ACCESS_WRITE;
+		if ((request.access & required) == 0) {
+			result = -API_ERR_ACCESS;
+		} else {
+			result = io_user_transfer_body(&request, user_buffer,
+			    NULL, NULL);
+		}
+		entity_release(request.entity);
+	}
 	io_request_end(&request);
 	return ((int)result);
 }
@@ -698,8 +636,8 @@ io_user_entity_transfer(entity_id_t id, u32 access, void *user_buffer,
 	}
 	error = entity_pin(id);
 	if (error == 0) {
-		result = io_user_transfer_body(&request, IO_HANDLE_CLOSED,
-			user_buffer, NULL, NULL);
+		result = io_user_transfer_body(&request, user_buffer,
+		    NULL, NULL);
 		entity_release(id);
 	} else {
 		result = error;
@@ -722,7 +660,7 @@ io_user_callback_transfer(io_request_t *request, void *user_buffer,
 	if (error != 0) {
 		return (error);
 	}
-	result = io_user_transfer_body(request, IO_HANDLE_CLOSED, user_buffer,
+	result = io_user_transfer_body(request, user_buffer,
 		transfer, context);
 	io_request_end(request);
 	return (result);
@@ -743,7 +681,7 @@ io_user_callback_vector(io_request_t *request,
 	if (error != 0) {
 		return (error);
 	}
-	result = io_user_vector(request, IO_HANDLE_CLOSED, user_vectors,
+	result = io_user_vector(request, user_vectors,
 		vector_count, transfer, context);
 	io_request_end(request);
 	return (result);

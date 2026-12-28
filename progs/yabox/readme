@@ -8,7 +8,7 @@ program linked against libc/native and uses the native syscall API directly.
 
 Tools:
 - cat - print file data to stdout
-- chmod - set file permission bits using an octal mode
+- chmod - set file permission bits
 - ls - list directory contents
 - mkdir - create directory
 - rmdir - remove directory

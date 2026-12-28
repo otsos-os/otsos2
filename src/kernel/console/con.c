@@ -1868,6 +1868,11 @@ con_native_control(entity_id_t id, u64 command, void *buffer, u64 length,
 		return (0);
 	case CON_CTL_SET_SIZE:
 		spin_lock(&session->lock);
+		if (memcmp(&session->window, buffer,
+		    sizeof(session->window)) == 0) {
+			spin_unlock(&session->lock);
+			return (0);
+		}
 		memcpy(&session->window, buffer, sizeof(session->window));
 		spin_unlock(&session->lock);
 		con_signal_group(session, SIGWINCH);

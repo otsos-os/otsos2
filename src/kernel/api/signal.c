@@ -33,6 +33,7 @@ $define %type registers_t as struct with CPU register state
 
 $define %func signal_send as function with args u32, int
 $define %func signal_deliver as procedure with args struct process *, registers_t *
+$define %func signal_ignored as function with args process_t *, int
 $define %func signal_pending as function with args struct process *
 $define %func signal_default as function with args int
 $define %func signal_fatal_pending as function with args struct process *
@@ -42,6 +43,7 @@ $define %func signal_clear_pending as procedure with args struct process *, int
 
 /* !SPACE!
 
+$space %internal signal_ignored
 $space %export signal_send, signal_deliver, signal_pending, signal_default
 $space %export signal_fatal_pending, signal_clear_pending
 
@@ -52,6 +54,7 @@ $space %export signal_fatal_pending, signal_clear_pending
 #include <kernel/signal.h>
 #include <kernel/api/posix/posix.h>
 #include <kernel/event/event.h>
+
 int
 signal_default(int sig)
 {
@@ -71,29 +74,44 @@ signal_default(int sig)
 	}
 }
 
+static int
+signal_ignored(process_t *proc, int sig)
+{
+	u64	handler;
+
+	if (sig == SIGKILL || sig == SIGSTOP) {
+		return (0);
+	}
+	handler = POSIX_SIG_DFL;
+	if (proc->personality == PERSONALITY_POSIX) {
+		handler = __atomic_load_n(&proc->sigaction[sig - 1].handler,
+		    __ATOMIC_ACQUIRE);
+	}
+	return (handler == POSIX_SIG_IGN || (handler == POSIX_SIG_DFL &&
+	    signal_default(sig) == SIG_DFL_IGNORE));
+}
+
 int
 signal_pending(struct process *proc)
 {
-	u64	pending, handler;
+	u64	pending;
 	int	sig;
 
 	if (!proc) {
 		return (0);
 	}
-	pending = proc->sigpending & ~proc->sigmask;
-	if (proc->personality != PERSONALITY_POSIX) {
-		return (pending != 0);
-	}
-	for (sig = 1; sig <= MAX_POSIX_SIGS; sig++) {
-		if (!(pending & (1ULL << (sig - 1)))) continue;
-		handler = proc->sigaction[sig - 1].handler;
-		if (handler != POSIX_SIG_IGN && (handler != POSIX_SIG_DFL ||
-		    signal_default(sig) != SIG_DFL_IGNORE)) {
+	pending = __atomic_load_n(&proc->sigpending, __ATOMIC_ACQUIRE) &
+	    ~__atomic_load_n(&proc->sigmask, __ATOMIC_ACQUIRE);
+	while (pending != 0) {
+		sig = __builtin_ctzll(pending) + 1;
+		if (!signal_ignored(proc, sig)) {
 			return (1);
 		}
+		pending &= pending - 1;
 	}
 	return (0);
 }
+
 int
 signal_send(u32 pid, int sig)
 {
@@ -112,6 +130,16 @@ signal_send(u32 pid, int sig)
 	owned = event_lock_owned();
 	if (!owned) {
 		event_lock();
+	}
+	if (!(proc->sigmask & (1ULL << (sig - 1))) &&
+	    signal_ignored(proc, sig)) {
+		if (sig == SIGCONT) {
+			thread_wake_sleeping(proc);
+		}
+		if (!owned) {
+			event_unlock();
+		}
+		return (0);
 	}
 	proc->sigpending |= (1ULL << (sig - 1));
 	if (sig == SIGKILL || sig == SIGSTOP ||
