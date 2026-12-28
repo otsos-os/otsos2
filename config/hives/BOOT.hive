@@ -56,6 +56,34 @@ hive BOOT @access(read=user, add=kusr, edit=kusr) {
 			string Dest = "/usr/bin/sh"
 		}
 
+		key ps {
+			string Dest = "/usr/bin/ps"
+		}
+
+		key cpus {
+			string Dest = "/usr/bin/cpus"
+		}
+
+		key time {
+			string Dest = "/usr/bin/time"
+		}
+
+		key mem {
+			string Dest = "/usr/bin/mem"
+		}
+
+		key color {
+			string Dest = "/usr/bin/color"
+		}
+
+		key kusr {
+			string Dest = "/usr/bin/kusr"
+		}
+
+		key drm {
+			string Dest = "/usr/bin/drm"
+		}
+
 		key ls {
 			string Dest = "/usr/bin/ls"
 		}

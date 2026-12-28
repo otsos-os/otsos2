@@ -382,7 +382,9 @@ Monolithic kernel with the following rough layers:
   notifications and delayed restart timers. There is no per-TTY init hive
   or kernel terminal binding. Native and POSIX children inherit explicit
   standard streams through the spawn and descriptor adapters.
-- `progs/yes.c`, `fetch.c`, `shell.c`, `udp_echo.c`, `tcp_echo.c`, `send.c`,
+- `progs/sh/` 
+  See progs/sh/README.md for syntax, editor keys and scripting limits.
+- `progs/yes.c`, `fetch.c`, `udp_echo.c`, `tcp_echo.c`, `send.c`,
   `ssh/main.c`, `posix_hello.c`, `musl_test.c`, `demons/cursord.c` — small test/utility
   binaries and daemons. `dhcpc` is an IPC control client; `dhcpd` owns the
   DHCP lease lifecycle and publishes `system.network.dhcpd`.
@@ -398,7 +400,10 @@ Monolithic kernel with the following rough layers:
 - `progs/musl_test.c` uses real musl headers and is statically linked against
   vendored musl.
 - `progs/yabox/` contains native small utility programs such as `ls`, `cat`,
-  `cp`, `mv`, `rm`, `mkdir`, `unzip`, and `profile`.
+  `cp`, `mv`, `rm`, `mkdir`, `unzip`, and `profile`. Its tools.mk also lists
+  ps, cpus, time, mem, color, kusr and drm. Both the bootpack and utility
+  builds use this list. kusr authenticates in a child process and passes
+  the requested argv directly to the selected executable.
 - `progs/toolchain/` contains native OTSOS toolchain programs such as `as` and
   `ld`.
 - `progs/regedit/` is the registry editor.

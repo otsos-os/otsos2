@@ -18,8 +18,7 @@ FETCH_OBJS = fetch.o
 DCERTS_BIN = dcerts
 DCERTS_OBJS = dcerts.o
 
-SHELL_BIN = sh
-SHELL_OBJS = shell.o
+SHELL_BIN = sh/sh
 
 OVEN_BIN = oven
 OVEN_OBJS = oven.o
@@ -293,12 +292,8 @@ $(LIBMTPROTO): $(LIBCRYPTO) $(LIBARCHIVE) FORCE
 	@echo "  MAKE    LibMTProto"
 	@$(MAKE) -C $(LIBMTPROTO_DIR)
 
-$(SHELL_BIN): $(NATIVE_CRT0) $(SHELL_OBJS) $(NATIVE_SO)
-	@echo "  LLD      $@"
-	@$(LD) $(NATIVE_DYN_LDFLAGS) $(NATIVE_CRT0) $(SHELL_OBJS) \
-	    $(NATIVE_SO) -o $@
-	@echo "  SIZE    $@"
-	@$(SIZE) $@
+$(SHELL_BIN): $(NATIVE_CRT0) $(NATIVE_SO) FORCE
+	@$(MAKE) -C sh
 
 $(OVEN_BIN): $(NATIVE_CRT0) $(OVEN_OBJS) $(NATIVE_LIBC)
 	@echo "  LLD      $@"
@@ -457,10 +452,6 @@ oven.o: oven.c $(NATIVE_HDR)
 	@echo "  CC      $< (native ABI)"
 	@$(CC) $(CFLAGS) -I$(NATIVE_DIR)/include -c $< -o $@
 
-shell.o: shell.c $(NATIVE_HDR)
-	@echo "  CC      $< (native libc)"
-	@$(CC) $(CFLAGS) -fPIE -I$(NATIVE_DIR)/include -c $< -o $@
-
 udp_echo.o: udp_echo.c $(NATIVE_HDR)
 	@echo "  CC      $< (native libc)"
 	@$(CC) $(CFLAGS) -I$(NATIVE_DIR)/include -c $< -o $@
@@ -566,8 +557,9 @@ musl_test.o: musl_test.c
 	    -I$(MUSL_DIR)/obj/include -I$(MUSL_DIR)/include -c $< -o $@
 
 clean:
+	$(MAKE) -C sh clean
 	rm -f $(YES_OBJS) $(YES_BIN) $(FETCH_OBJS) $(FETCH_BIN) \
-	    $(DCERTS_OBJS) $(DCERTS_BIN) $(SHELL_OBJS) $(SHELL_BIN) \
+	    $(DCERTS_OBJS) $(DCERTS_BIN) shell.o \
 	    $(OVEN_OBJS) $(OVEN_BIN) $(CURSORD_OBJS) $(CURSORD_BIN) \
 	    $(POWERD_OBJS) $(POWERD_BIN) $(SRAPI_DEMO_OBJS) \
 	    $(SRAPI_DEMO_BIN) $(TERM_OBJS) $(TERM_BIN) $(SHMTEST_OBJS) \

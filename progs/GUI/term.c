@@ -141,6 +141,7 @@ $space %export main
 #define TERM_FLAG_BOLD		0x01
 #define TERM_FLAG_INVERSE	0x02
 #define TERM_FLAG_UNDERLINE	0x04
+#define TERM_FLAG_FAINT		0x08
 
 #define ESC_STATE_NONE		0
 #define ESC_STATE_ESC		1
@@ -542,7 +543,8 @@ static void
 term_handle_csi(struct terminal_app *app, char final_char)
 {
 	struct term_cell *line;
-	int	p1, p2, i, p;
+	uint32_t rgb;
+	int	p1, p2, i, p, j, value;
 
 	p1 = app->esc_param_count > 0 ? app->esc_params[0] : 0;
 	p2 = app->esc_param_count > 1 ? app->esc_params[1] : 0;
@@ -563,12 +565,15 @@ term_handle_csi(struct terminal_app *app, char final_char)
 				app->cur_flags = 0;
 			} else if (p == 1) {
 				app->cur_flags |= TERM_FLAG_BOLD;
+			} else if (p == 2) {
+				app->cur_flags |= TERM_FLAG_FAINT;
 			} else if (p == 4) {
 				app->cur_flags |= TERM_FLAG_UNDERLINE;
 			} else if (p == 7) {
 				app->cur_flags |= TERM_FLAG_INVERSE;
 			} else if (p == 22) {
-				app->cur_flags &= ~TERM_FLAG_BOLD;
+				app->cur_flags &= ~(TERM_FLAG_BOLD |
+				    TERM_FLAG_FAINT);
 			} else if (p == 24) {
 				app->cur_flags &= ~TERM_FLAG_UNDERLINE;
 			} else if (p == 27) {
@@ -580,6 +585,21 @@ term_handle_csi(struct terminal_app *app, char final_char)
 							      TERM_FLAG_BOLD)
 								     ? 8
 								     : 0)];
+			} else if ((p == 38 || p == 48) &&
+			    i + 4 < app->esc_param_count &&
+			    app->esc_params[i + 1] == 2) {
+				i++;
+				rgb = 0xff;
+				for (j = 0; j < 3; j++) {
+					value = app->esc_params[++i];
+					rgb = (rgb << 8) |
+					    (value > 255 ? 255 : value);
+				}
+				if (p == 38) {
+					app->cur_fg = rgb;
+				} else {
+					app->cur_bg = rgb;
+				}
 			} else if (p == 39) {
 				app->cur_fg = app->default_fg;
 			} else if (p >= 40 && p <= 47) {
@@ -947,6 +967,9 @@ term_draw_cell(struct terminal_app *app, uint32_t r, uint32_t c)
 	if ((cell->flags & TERM_FLAG_INVERSE) != 0) {
 		fg = cell->bg;
 		bg = cell->fg;
+	}
+	if (cell->flags & TERM_FLAG_FAINT) {
+		fg = (fg & bg) + (((fg ^ bg) & 0xfefefefeU) >> 1);
 	}
 
 	rect.x = px;

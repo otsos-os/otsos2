@@ -43,7 +43,7 @@ MUSL_LIBC = $(MUSL_DIR)/lib/libc.a
 MUSL_CRT1 = $(MUSL_DIR)/lib/crt1.o
 YES_BIN = $(PROGS_DIR)/yes
 FETCH_BIN = $(PROGS_DIR)/fetch
-SHELL_BIN = $(PROGS_DIR)/sh
+SHELL_BIN = $(PROGS_DIR)/sh/sh
 OVEN_BIN = $(PROGS_DIR)/oven
 REGEDIT_BIN = $(PROGS_DIR)/regedit/regedit
 INSTALL_BIN = $(PROGS_DIR)/install/install
@@ -109,7 +109,8 @@ X4SPROTD_BIN = $(PROGS_DIR)/demons/x4sprotd/x4sprotd
 X4SPROT_POSIX_SO = $(X4SPROT_DIR)/lib/libx4sprotposix.so
 X4SPROT_TRANSPORT = $(X4SPROT_DIR)/lib/libx4sprottransport.a
 YABOX_DIR = $(PROGS_DIR)/yabox
-YABOX_TOOLS = ls cat chmod touch pwd whoami rm mkdir rmdir cp mv mmod unzip profile lse ecat wavplay
+YABOX_TOOLS = ls cat chmod touch pwd whoami rm mkdir rmdir cp mv mmod unzip \
+	profile lse ecat wavplay ps cpus time mem color kusr drm
 CMSEED_BIN = ../bin/cmseed
 UCMSEED_BIN = ../bin/ucmseed
 BOOT_HIVE = ../config/hives/BOOT.hive
@@ -683,7 +684,7 @@ $(FETCH_BIN): $(LIBC_DEPS)
 .PHONY: $(SHELL_BIN)
 $(SHELL_BIN): $(LIBC_DEPS)
 	@echo "  MAKE    progs/sh"
-	@$(MAKE) -C $(PROGS_DIR) sh LIBC_ENABLED=$(LIBC_ENABLED)
+	@$(MAKE) -C $(PROGS_DIR) sh/sh LIBC_ENABLED=$(LIBC_ENABLED)
 
 .PHONY: $(OVEN_BIN)
 $(OVEN_BIN): $(LIBC_DEPS)
@@ -823,9 +824,9 @@ $(POWERD_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
 	@$(MAKE) -C $(PROGS_DIR) demons/powerd LIBC_ENABLED=$(LIBC_ENABLED)
 
 .PHONY: $(YABOX_BINS)
-$(YABOX_BINS): $(NATIVE_CRT0) $(NATIVE_SO)
+$(YABOX_BINS) &: $(NATIVE_CRT0) $(NATIVE_SO)
 	@echo "  MAKE    progs/yabox"
-	@$(MAKE) -C $(YABOX_DIR) $(notdir $@)
+	@$(MAKE) -C $(YABOX_DIR) $(YABOX_MODULES)
 
 .PHONY: $(POSIX_HELLO_BIN)
 $(POSIX_HELLO_BIN): $(LIBC_DEPS)
@@ -1019,7 +1020,7 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 			yes) src=$(YES_BIN);; \
 			fetch) src=$(FETCH_BIN);; \
 			sh) src=$(SHELL_BIN);; \
-			ls|cat|chmod|touch|pwd|whoami|rm|mkdir|rmdir|cp|mv|mmod|unzip|profile|lse|ecat|wavplay) src=$(YABOX_DIR)/$$m;; \
+			ls|cat|chmod|touch|pwd|whoami|rm|mkdir|rmdir|cp|mv|mmod|unzip|profile|lse|ecat|wavplay|ps|cpus|time|mem|color|kusr|drm) src=$(YABOX_DIR)/$$m;; \
 			oven) src=$(OVEN_BIN);; \
 			regedit) src=$(REGEDIT_BIN);; \
 			install) src=$(INSTALL_BIN);; \
