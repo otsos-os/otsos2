@@ -80,6 +80,7 @@ $define %func thread_state_set as procedure with args thread_t *td,
 $define %func thread_state_get as function with args thread_t *td
 $define %func thread_runq_enqueue as procedure with args thread_t *td
 $define %func thread_runq_remove as procedure with args thread_t *td
+$define %func thread_runq_count as function with args void
 $define %func thread_runq_head as function with args void
 $define %func thread_sleep_enqueue as procedure with args thread_t *td, void
 	*channel, u64 deadline
@@ -124,6 +125,7 @@ $space %export thread_state_set
 $space %export thread_state_get
 $space %export thread_runq_enqueue
 $space %export thread_runq_remove
+$space %export thread_runq_count
 $space %export thread_runq_head
 $space %export thread_sleep_enqueue
 $space %export thread_sleep_dequeue
@@ -305,6 +307,8 @@ void
 thread_runq_enqueue(thread_t *td);
 void
 thread_runq_remove(thread_t *td);
+u32
+thread_runq_count(void);
 thread_t *
 thread_runq_head(void);
 void

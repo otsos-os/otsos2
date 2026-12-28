@@ -132,7 +132,7 @@ $space %export ap_main
 #include <kernel/cm/cm.h>
 #include <kernel/drivers/acpi/acpi.h>
 #include <kernel/drivers/timer.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/gdt.h>
 #include <kernel/interrupts/apic/lapic.h>
 #include <kernel/interrupts/idt.h>
@@ -934,7 +934,8 @@ ap_main(u8 cpu_index)
 
 	timer_cpu_sync();
 	lapic_timer_init_ap();
-	smp_cpu_map[cpu_index].online = 1;
+	scheduler_cpu_online();
+	__atomic_store_n(&smp_cpu_map[cpu_index].online, 1, __ATOMIC_RELEASE);
 	__atomic_store_n(&smp_ap_ready[cpu_index], 1, __ATOMIC_RELEASE);
 	printk("[SMP] with ap  %u %u init succesful ,tss at %p\n",
 	    (u32)cpu_index, (u32)lapic_id, (void *)tss);

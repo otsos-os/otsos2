@@ -32,7 +32,7 @@
 #include <kernel/interrupts/entry.h>
 #include <kernel/interrupts/exception.h>
 #include <kernel/interrupts/irq.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/smp/smp.h>
 #include <kernel/sync/sync.h>
 #include <kernel/trace/trace.h>

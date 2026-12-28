@@ -219,7 +219,7 @@ $space %export posix_times
 #include <kernel/gdt.h>
 #include <kernel/cm/cm.h>
 #include <kernel/process.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/thread.h>
 #include <kernel/signal.h>
 #include <kernel/useraddr.h>

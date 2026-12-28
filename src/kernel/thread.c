@@ -27,6 +27,7 @@ $define %func thread_state_set as procedure with args thread_t *td,
 $define %func thread_state_get as function with args thread_t *td
 $define %func thread_runq_enqueue as procedure with args thread_t *td
 $define %func thread_runq_remove as procedure with args thread_t *td
+$define %func thread_runq_count as function with args void
 $define %func thread_runq_head as function with args void
 $define %func thread_waitq_hash as function with args void *channel
 $define %func thread_waitq_insert as procedure with args thread_t *td, void
@@ -95,6 +96,7 @@ $space %export thread_state_set
 $space %export thread_state_get
 $space %export thread_runq_enqueue
 $space %export thread_runq_remove
+$space %export thread_runq_count
 $space %export thread_runq_head
 $space %internal thread_waitq_hash
 $space %internal thread_waitq_insert
@@ -211,6 +213,7 @@ static spin_t	thread_spin = SPIN_INITIALIZER("thread", LO_THREAD);
 
 static thread_t	*thread_runq_head_ptr;
 static thread_t	*thread_runq_tail_ptr;
+static u32	thread_runq_length;
 static thread_t	*thread_waitq[THREAD_WAITQ_BUCKETS];
 static thread_t	*thread_sleep_head;
 
@@ -276,6 +279,7 @@ thread_runq_enqueue(thread_t *td)
 	}
 	thread_runq_tail_ptr = td;
 	td->rq_queued = 1;
+	thread_runq_length++;
 }
 
 void
@@ -294,6 +298,7 @@ thread_runq_remove(thread_t *td)
 		cur = cur->rq_next;
 	}
 	if (cur == td) {
+		thread_runq_length--;
 		if (prev != NULL) {
 			prev->rq_next = td->rq_next;
 		} else {
@@ -305,6 +310,17 @@ thread_runq_remove(thread_t *td)
 	}
 	td->rq_next = NULL;
 	td->rq_queued = 0;
+}
+
+u32
+thread_runq_count(void)
+{
+	u32 count;
+
+	thread_lock();
+	count = thread_runq_length;
+	thread_unlock();
+	return (count);
 }
 
 thread_t *
@@ -829,6 +845,10 @@ thread_current(void)
 void
 thread_set_current(thread_t *td)
 {
+	if (td != NULL && td != thread_current()) {
+		__atomic_fetch_add(&pcpu_current()->switch_count, 1,
+		    __ATOMIC_RELAXED);
+	}
 	smp_set_current_thread(td);
 	if (td) {
 		td->state = PROC_STATE_RUNNING;

@@ -72,7 +72,7 @@ $space %export userspace_jump
 #include <kernel/api/posix/posix.h>
 #include <kernel/api/api.h>
 #include <kernel/process.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/thread.h>
 #include <mlibc/mlibc.h>
 #include <userland/elf.h>
@@ -333,6 +333,7 @@ userspace_jump(process_t *proc, void (*after_claim)(void))
 	}
 	thread_load_fpu_context(td);
 	pmap_load(proc->cr3);
+	scheduler_user_enter();
 	userspace_enter(proc->entry_point, proc->user_stack, td->context.cs,
 		td->context.ss);
 	printk("[USERSPACE] FATAL: Returned from userspace!\n");

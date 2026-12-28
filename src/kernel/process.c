@@ -149,7 +149,7 @@ $space %export process_send_signal, process_signal_user
 #include <kernel/panic.h>
 #include <kernel/process.h>
 #include <kernel/drivers/fs/vfs/vfs.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/signal.h>
 #include <kernel/thread.h>
 #include <kernel/io/io.h>

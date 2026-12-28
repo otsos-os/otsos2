@@ -1,5 +1,16 @@
 /* !DEFINES!
 
+$define %func sysCpuStats as function with args struct api_cpu_stats *,
+    struct api_cpu_stats_entry *, uint32_t
+$define %func sysCpuUsage as function with args const struct api_cpu_counters *,
+    const struct api_cpu_counters *
+
+$define %type api_cpu_counters as cumulative CPU time and event counts
+$define %type api_cpu_stats_entry as counters for a logical CPU
+$define %type api_cpu_stats as system totals with optional per-CPU output
+
+$define %type api_drm_capture as packed primary plane capture request
+
 $define %func inputRead as function with args struct api_key_event *buf,
 	uint32_t count, uint32_t flags
 $define %func inputPoll as function with args void
@@ -124,6 +135,7 @@ $define %func traceReadAggs as function with args int trace, struct
 $define %func traceMark as function with args uint32_t id, uint64_t a0, uint64_t
 	a1, uint64_t a2, uint64_t a3, uint64_t a4
 $define %func drmCall as function with args uint64_t op, void *arg
+$define %func drmCapture as function with args struct api_drm_capture *
 $define %func drmInfo as function with args struct api_drm_info *info
 $define %func drmGetModes as function with args struct api_drm_modes *modes
 $define %func drmSetMode as function with args uint32_t width, uint32_t height
@@ -278,6 +290,8 @@ $define %func personality as function with args long mode
 
 /* !SPACE!
 
+$space %export sysCpuStats, sysCpuUsage
+
 $space %export inputRead
 $space %export inputPoll
 $space %export inputFlush
@@ -365,6 +379,7 @@ $space %export traceLoad
 $space %export traceReadAggs
 $space %export traceMark
 $space %export drmCall
+$space %export drmCapture
 $space %export drmInfo
 $space %export drmGetModes
 $space %export drmSetMode
@@ -562,6 +577,7 @@ $space %export personality
 #define CALL_SYS_TIME 0x505
 #define CALL_SYS_CPUINFO 0x506
 #define CALL_POWER_STATE 0x507
+#define CALL_SYS_CPUSTATS 0x508
 #define CALL_DRM_CALL 0x600
 #define CALL_EVENT_KQUEUE 0x700
 #define CALL_EVENT_KEVENT 0x701
@@ -619,6 +635,7 @@ $space %export personality
 #define API_OPEN_WRITE 0x0002
 #define API_OPEN_RW (API_OPEN_READ | API_OPEN_WRITE)
 #define API_OPEN_CREATE 0x0040
+#define API_OPEN_EXCL 0x0080
 #define API_OPEN_TRUNC 0x0200
 #define API_OPEN_APPEND 0x0400
 #define API_DATA_DIR_MKDIR 1
@@ -1001,6 +1018,7 @@ struct api_entity_ioctl {
 #define DRM_OP_DRIVER_LIST 16
 #define DRM_OP_GET_MODES 17
 #define DRM_OP_SET_MODE 18
+#define DRM_OP_CAPTURE 19
 
 #define API_DRM_CAP_MODESET 0x00000001U
 #define API_DRM_MODE_CURRENT 0x00000001U
@@ -1116,6 +1134,30 @@ struct api_fs_attr {
 	uint32_t atime_nsec;
 	uint32_t mtime_nsec;
 };
+
+#define API_CPU_STATS_SAMPLED 0x0001U
+
+struct api_cpu_counters {
+	uint64_t user_ns, kernel_ns, idle_ns, irq_ns;
+	uint64_t context_switches, interrupts, syscalls;
+};
+
+struct api_cpu_stats_entry {
+	struct api_cpu_counters counters;
+	uint32_t cpu_index, online;
+};
+
+struct api_cpu_stats {
+	uint32_t size, entry_size;
+	struct api_cpu_stats_entry *entries;
+	uint32_t capacity, entry_count;
+	uint32_t flags, cpu_count, online_count, runnable_threads;
+	uint64_t uptime_ns;
+	struct api_cpu_counters total;
+};
+
+_Static_assert(sizeof(struct api_cpu_stats) == 104, "CPU stats ABI");
+_Static_assert(sizeof(struct api_cpu_stats_entry) == 64, "CPU entry ABI");
 
 #define API_CPUINFO_MAX_CPUS 32
 #define API_CPUINFO_MAX_PIDS 64
@@ -1492,6 +1534,15 @@ struct kevent {
 	int64_t data;
 	uint64_t udata;
 	struct api_input_event input;
+};
+
+/* Copy width * height native pixels, without row padding or cursor. */
+struct api_drm_capture {
+	void *pixels;
+	uint32_t width;
+	uint32_t height;
+	uint32_t bpp;
+	uint32_t generation;
 };
 
 struct api_drm_info {
@@ -1873,6 +1924,14 @@ int
 sysMemInfo(struct api_meminfo *buf);
 int
 sysKmemInfo(struct api_kmeminfo *buf);
+/* Pass NULL, 0 for totals only. Capacity counts entries, not bytes. */
+int
+sysCpuStats(struct api_cpu_stats *stats, struct api_cpu_stats_entry *entries,
+    uint32_t capacity);
+/* Return hundredths of a percent, or -1 with errno on invalid samples. */
+int
+sysCpuUsage(const struct api_cpu_counters *before,
+    const struct api_cpu_counters *after);
 int
 sysCpuInfo(struct api_cpuinfo *buf);
 int
@@ -1904,6 +1963,8 @@ traceMark(uint32_t id, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 
 int
 drmCall(uint64_t op, void *arg);
+int
+drmCapture(struct api_drm_capture *request);
 int
 drmInfo(struct api_drm_info *info);
 int

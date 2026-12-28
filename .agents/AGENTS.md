@@ -38,15 +38,17 @@ Monolithic kernel with the following rough layers:
 3. Memory management (`src/kernel/mm/*`) — bootmem discovery, segmented buddy
    physical allocator (`vm_phys`), page policy (`vm_page`), VM-page-backed UMA,
    kmem size-class/page-run facade, VM object/page/map/pager, page tables (`pmap`).
-4. Process/threading (`src/kernel/process.c`, `thread.c`, `scheduler.c`) —
+4. Process/threading (`src/kernel/process.c`, `thread.c`, `scheduler/scheduler.c`) —
    process table, threads, context switch, round-robin scheduler, signals, futex.
    Runnable threads sit on a single run queue (`thread_runq_*`), sleepers on
    hashed wait channels, and timed sleepers on a sorted deadline list
    (`thread.c`).
-   Scheduler-owned CPU idle accounting stores binary time intervals in `pcpu_t`.
-   `scheduler_cpu_idle()` is the common interruptible CPU wait and preserves
-   caller IRQ flags. IRQ assembly calls `scheduler_interrupt_enter()` before
-   taking the BKL, closing intervals before IRQ work or another thread runs.
+   Scheduler CPU accounting in `src/kernel/scheduler/cpu_account.c` stores cumulative
+   user, kernel, idle and IRQ nanoseconds in `pcpu_t`. SYSCALL, exception and
+   IRQ entry account before the BKL. Trap return uses the selected frame.
+   `scheduler_cpu_idle()` preserves caller IRQ flags around interruptible HLT.
+   Native `sysCpuStats()` returns online totals and optional per-CPU entries.
+   LibDesktop samples totals for DE and Settings with `sysCpuUsage()`.
    `scheduler_time_snapshot()` supplies uptime and summed CPU idle time at one
    validated observation, including open intervals and retained per-CPU totals.
    Software tick clocks use per-CPU `scheduler_account_tick()` sampling instead
@@ -323,7 +325,7 @@ Monolithic kernel with the following rough layers:
 - `crypto/` — SHA-256, HMAC-SHA256, PBKDF2, ChaCha20, RNG, plus `kusr`
   authentication.
 - `interrupts/`, `gdt.c`, `time.c`, `futex.c`, `syscall.c`, `process.c`,
-  `thread.c`, `scheduler.c`, `panic.c`, `useraddr.c`.
+  `thread.c`, `scheduler/scheduler.c`, `panic.c`, `useraddr.c`.
   The interrupt subsystem has a logical IRQ core in `interrupts/irq.c` with
   dynamic vector allocation and PIC, IOAPIC/GSI, and LAPIC-local domains.
   Hardware drivers register through newbus `bus_setup_intr()`; the core owns
@@ -369,6 +371,9 @@ Monolithic kernel with the following rough layers:
   `ssh/main.c`, `posix_hello.c`, `musl_test.c`, `demons/cursord.c` — small test/utility
   binaries and daemons. `dhcpc` is an IPC control client; `dhcpd` owns the
   DHCP lease lifecycle and publishes `system.network.dhcpd`.
+- `progs/sshot/` captures the primary DRM plane through privileged
+  `drmCapture` and saves PNGs in `/usr/share/screenshots/` with LibImage.
+  `API_OPEN_CREATE | API_OPEN_EXCL` reserves a new name through VFS.
 - `progs/oven.c` uses public `native.h` ABI structs and constants, with an
   explicit header dependency in its build rule. Do not copy `api_fs_stat`:
   its inode/link fields, nanoseconds and 256-byte name must fit the buffer
@@ -641,7 +646,7 @@ Rendering uses Sprot, LibG and LibTTF; SWM starts the daemon through autostart.
 - `src/userland/userspace.c:56` — `userspace_init()` — enable Ring 3.
 - `src/userland/userspace.c:139` — `userspace_load_elf()` — create a process.
 - `init/init.c:250` — `_start()` — first userspace process.
-- `src/kernel/scheduler.c` — `scheduler_tick()` — timer-driven preemption.
+- `src/kernel/scheduler/scheduler.c` — `scheduler_tick()` — timer-driven preemption.
 - `src/kernel/trace/trace.c` — `trace_init()` — profiling/tracing core.
 - `src/kernel/drivers/fs/nsfs/vfs.c` — NSFS root mount and VFS adapter.
 - `src/kernel/drivers/video/drm/drm.c` — DRM core.
@@ -850,7 +855,7 @@ changes and dirty Lua/CPython submodules.
   newbus passes instead of direct boot calls.
 - `syscall.c` → `api/*` handlers; for `PERSONALITY_POSIX` it delegates to
   `posix_syscall_handler()`.
-- `process.c`/`thread.c`/`scheduler.c` → each other, `mm/vm/pmap.h`, `interrupts/trap.h`.
+- `process.c`/`thread.c`/`scheduler/scheduler.c` → each other, `mm/vm/pmap.h`, `interrupts/trap.h`.
 - `userspace.c` → `elf.zig`, `pmap`, `vm_page`, `vm_map`, `vm_object`,
   `process`, `thread`, `gdt`.
 - `api` layer → Entity I/O, VFS/devfs, Con/PTY, DRM, process/thread,

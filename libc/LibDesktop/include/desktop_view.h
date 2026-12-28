@@ -1,4 +1,5 @@
 /* !DEFINES!
+$define %type desktop_panel_stats_t as panel sampling state and display text
 $define %type desktop_item_t as desktop program, image, position and input state
 $define %func desktopItemImageLoad as procedure with args item
 $define %func desktopItemIconDraw as procedure with args context, item, rect
@@ -12,6 +13,8 @@ $define %func desktopFindFreeCell as procedure with args items, count, width,
 $define %func desktopViewRect as function with args view, width, x, y, w, h
 $define %func desktopBackgroundDraw as procedure with args context, appearance,
 	image, rect
+$define %func desktopPanelStats as function with args desktop_panel_stats_t *,
+    uint64_t
 $define %func desktopPanelStyle as procedure with args style
 $define %func desktopPanelRect as function with args width, control, rect
 $define %func desktopPanelBackground as procedure with args context, rect
@@ -25,6 +28,7 @@ $space %export desktop_item_t, desktopItemImageLoad, desktopItemIconDraw
 $space %export desktopItemDraw, desktopItemsLayout, desktopCellOccupied
 $space %export desktopFindFreeCell, desktopViewRect, desktopBackgroundDraw
 $space %export desktopPanelStyle, desktopPanelRect, desktopPanelBackground
+$space %export desktop_panel_stats_t, desktopPanelStats
 $space %export desktopPanelLabels, desktopPanelPreview
 */
 
@@ -57,6 +61,14 @@ $space %export desktopPanelLabels, desktopPanelPreview
 
 #include <desktop_appearance.h>
 #include <libg.h>
+#include <native.h>
+
+typedef struct desktop_panel_stats {
+	struct api_cpu_counters previous;
+	uint64_t last_ms;
+	uint32_t online, flags;
+	char text[40];
+} desktop_panel_stats_t;
 
 #define DESKTOP_ICON_W 48
 #define DESKTOP_ICON_H 48
@@ -104,6 +116,8 @@ void
 desktopBackgroundDraw(libg_context_t *ctx,
 		      const desktop_appearance_t *appearance,
 		      const libg_image_t *image, libg_rect_t rect);
+int
+desktopPanelStats(desktop_panel_stats_t *stats, uint64_t now_ms);
 void
 desktopPanelStyle(libg_style_t *style);
 int

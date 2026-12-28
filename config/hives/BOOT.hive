@@ -310,6 +310,9 @@ hive BOOT @access(read=user, add=kusr, edit=kusr) {
 			string Dest = "/usr/bin/send"
 		}
 
+		key sshot {
+			string Dest = "/usr/bin/sshot"
+		}
 		key ssh {
 			string Dest = "/usr/bin/ssh"
 		}

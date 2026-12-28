@@ -113,7 +113,7 @@ $space %internal procfs_identify, procfs_attach
 #include <kernel/drivers/fs/vfs/back/vfs_back.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/process.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/smp/pcpu.h>
 #include <kernel/smp/smp.h>
 #include <kernel/thread.h>

@@ -42,6 +42,9 @@ TCP_ECHO_BIN = tcp_echo
 TCP_ECHO_OBJS = tcp_echo.o
 SEND_BIN = send
 SEND_OBJS = send.o
+SSHOT_BIN = sshot/sshot
+SSHOT_OBJS = sshot/main.o
+
 SSH_BIN = ssh/ssh
 SSH_OBJS = ssh/main.o
 DHCPC_BIN = dhcpc
@@ -153,7 +156,7 @@ ALL_TARGETS = $(YES_BIN) $(FETCH_BIN) $(SHELL_BIN) $(OVEN_BIN) $(CURSORD_BIN) $(
 endif
 
 all: $(ALL_TARGETS) $(X4SPROTD_BIN) $(DCERTS_BIN) $(SETTINGS_BIN) $(ABOUT_BIN) $(DPKG_DEB_BIN) \
-	$(APT_CACHE_BIN) $(APT_BIN) games
+	$(APT_CACHE_BIN) $(APT_BIN) $(SSHOT_BIN) games
 
 .PHONY: games game-libraries
 game-libraries: export CC := $(CC)
@@ -361,6 +364,13 @@ $(SEND_BIN): $(NATIVE_CRT0) $(SEND_OBJS) $(NATIVE_LIBC)
 	@echo "  SIZE    $@"
 	@$(SIZE) $@
 
+$(SSHOT_BIN): $(NATIVE_CRT0) $(SSHOT_OBJS) $(LIBIMAGE) $(LIBARCHIVE) \
+    $(NATIVE_SO)
+	@echo "  LLD      $@"
+	@$(LD) $(NATIVE_DYN_LDFLAGS) $(NATIVE_CRT0) $(SSHOT_OBJS) \
+	    $(LIBIMAGE) $(LIBARCHIVE) $(NATIVE_SO) -o $@
+	@$(SIZE) $@
+
 $(SSH_BIN): $(NATIVE_CRT0) $(SSH_OBJS) $(LIBSSH) $(LIBCRYPTO) \
     $(NATIVE_LIBC)
 	@echo "  LLD      $@"
@@ -463,6 +473,12 @@ send.o: send.c $(NATIVE_HDR)
 	@echo "  CC      $< (native libc)"
 	@$(CC) $(CFLAGS) -I$(NATIVE_DIR)/include -c $< -o $@
 
+sshot/main.o: sshot/main.c Makefile $(NATIVE_HDR) \
+    $(LIBIMAGE_DIR)/include/libimage.h
+	@echo "  CC      $< (LibImage)"
+	@$(CC) $(CFLAGS) -fPIE -I$(NATIVE_DIR)/include \
+	    -I$(LIBIMAGE_DIR)/include -c $< -o $@
+
 ssh/main.o: ssh/main.c $(NATIVE_HDR) $(LIBSSH_DIR)/include/libssh.h \
     $(LIBCRYPTO_DIR)/include/libcrypto.h
 	@echo "  CC      $< (LibSSH)"
@@ -557,6 +573,7 @@ clean:
 	    $(SRAPI_DEMO_BIN) $(TERM_OBJS) $(TERM_BIN) $(SHMTEST_OBJS) \
 	    $(SHMTEST_BIN) $(UDP_ECHO_OBJS) $(UDP_ECHO_BIN) \
 	    $(TCP_ECHO_OBJS) $(TCP_ECHO_BIN) $(SEND_OBJS) $(SEND_BIN) \
+	    $(SSHOT_OBJS) $(SSHOT_BIN) \
 	    $(SSH_OBJS) $(SSH_BIN) $(DHCPC_OBJS) $(DHCPC_BIN) \
 	    $(DHCPD_OBJS) $(DHCPD_BIN) $(POSIX_HELLO_OBJS) \
 	    $(POSIX_HELLO_BIN) $(MUSL_TEST_OBJS) $(MUSL_TEST_BIN)

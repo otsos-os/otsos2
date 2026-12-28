@@ -217,7 +217,8 @@ typedef struct settings_app {
 	uint32_t preview_width, preview_height;
 	char wallpaper_loaded[DESKTOP_PATH_CAP];
 	char background_hex[8], background_status[160];
-	char preview_clock[8], preview_stats[40];
+	desktop_panel_stats_t preview_stats;
+	char preview_clock[8];
 	int background_red, background_green, background_blue;
 	int background_dirty, background_valid, background_can_apply;
 	swm_keymap_entry_t *keymaps;

@@ -78,6 +78,7 @@ SHMTEST_BIN = $(PROGS_DIR)/shmtest
 UDP_ECHO_BIN = $(PROGS_DIR)/udp_echo
 TCP_ECHO_BIN = $(PROGS_DIR)/tcp_echo
 SEND_BIN = $(PROGS_DIR)/send
+SSHOT_BIN = $(PROGS_DIR)/sshot/sshot
 SSH_BIN = $(PROGS_DIR)/ssh/ssh
 DHCPC_BIN = $(PROGS_DIR)/dhcpc
 DHCPD_BIN = $(PROGS_DIR)/demons/dhcpd
@@ -367,6 +368,7 @@ USERSPACE_ASM_O = ../bin/userspace_asm.o
 SYSCALL_ASM_O = ../bin/syscall_asm.o
 USERADDR_O = ../bin/useraddr.o
 SCHEDULER_O = ../bin/scheduler.o
+CPU_ACCOUNT_O = ../bin/cpu_account.o
 TRACE_O = ../bin/trace.o
 TRACE_PMU_O = ../bin/trace_pmu.o
 PMU_O = ../bin/pmu.o
@@ -532,6 +534,7 @@ OBJ_NO_KSYMTAB = $(BOOT_O) $(KERNEL_O) $(STRING_O) $(ITOA_O) $(HARDWARE_O) $(UAR
       $(KOFO_O) $(ENTITY_O) $(ENTITY_HANDLE_O) $(ENTITY_NS_O) $(API_ENTITY_O) $(API_ENTITY_IO_O) $(IO_OBJ) \
       $(CON_PROVIDER_O) $(CON_TERMIOS_O) $(POSIX_IO_ENTITY_O) \
       $(GDT_O) $(GDT_ASM_O) $(PROCESS_O) $(TASKQUEUE_O) $(COPY_O) $(SPAWN_O) $(SESSION_O) $(THREAD_O) $(APC_O) $(CHDIR_O) $(GETCWD_O) $(LISTDIR_O) $(FS_META_O) $(MOUNT_O) $(PROCLIST_O) $(ELF_O) $(USERSPACE_O) $(USERSPACE_ASM_O) $(SYSCALL_ASM_O) $(USERADDR_O) $(SCHEDULER_O) \
+      $(CPU_ACCOUNT_O) \
       $(TRACE_O) $(TRACE_PMU_O) $(PMU_O) \
       $(UNAME_O) $(MEMINFO_O) $(CPUINFO_O) \
       $(ACPI_O) $(ACPI_TABLES_O) $(ACPI_PRT_O) \
@@ -793,6 +796,11 @@ $(SEND_BIN): $(NATIVE_CRT0) $(NATIVE_LIBC)
 	@echo "  MAKE    progs/send"
 	@$(MAKE) -C $(PROGS_DIR) send LIBC_ENABLED=$(LIBC_ENABLED)
 
+.PHONY: $(SSHOT_BIN)
+$(SSHOT_BIN): $(NATIVE_CRT0) $(NATIVE_SO)
+	@echo "  MAKE    progs/sshot"
+	@$(MAKE) -C $(PROGS_DIR) sshot/sshot LIBC_ENABLED=$(LIBC_ENABLED)
+
 .PHONY: $(SSH_BIN)
 $(SSH_BIN): $(NATIVE_CRT0) $(NATIVE_LIBC)
 	@echo "  MAKE    progs/ssh"
@@ -1050,6 +1058,7 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 			udp_echo) src=$(UDP_ECHO_BIN);; \
 			tcp_echo) src=$(TCP_ECHO_BIN);; \
 			send) src=$(SEND_BIN);; \
+			sshot) src=$(SSHOT_BIN);; \
 			ssh) src=$(SSH_BIN);; \
 			dhcpc) src=$(DHCPC_BIN);; \
 			dhcpd) src=$(DHCPD_BIN);; \
@@ -1092,7 +1101,7 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 	@echo "  TAR     $(BIOS_BOOTPACK)"
 	@tar -cf $(BIOS_BOOTPACK) -C $(BIOS_PAYLOAD_DIR) .
 
-$(BIOS_BOOTPACK): $(TERM_BIN)
+$(BIOS_BOOTPACK): $(TERM_BIN) $(SSHOT_BIN)
 $(BIOS_BOOTPACK): games $(GMNG_DIR)/gmng.xml $(GMNG_DIR)/card.xml $(GMNG_ART)
 $(BIOS_BOOTPACK): $(INSTALL_XML)
 $(BIOS_BOOTPACK): $(X4SPROTD_BIN) $(X4SPROT_POSIX_SO)
@@ -1691,14 +1700,31 @@ $(USERADDR_O): kernel/useraddr.c kernel/useraddr.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-$(SCHEDULER_O): kernel/scheduler.c kernel/scheduler.h kernel/process.h kernel/mm/vm/pmap.h kernel/gdt.h kernel/interrupts/trap.h kernel/trace/trace.h kernel/cm/cm.h kernel/smp/smp.h
+$(SCHEDULER_O): kernel/scheduler/scheduler.c kernel/scheduler/scheduler.h \
+    kernel/process.h kernel/mm/vm/pmap.h kernel/gdt.h \
+    kernel/interrupts/trap.h kernel/trace/trace.h kernel/cm/cm.h \
+    kernel/smp/smp.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
+$(CPU_ACCOUNT_O): kernel/scheduler/cpu_account.c kernel/scheduler/scheduler.h \
+    kernel/time.h \
+    kernel/interrupts/irq.h kernel/interrupts/trap.h kernel/sync/sync.h \
+    kernel/smp/smp.h kernel/time/clocksource.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(CPU_ACCOUNT_O) $(SCHEDULER_O) $(GDT_O) $(TLB_O) $(VM_MAP_O) $(UMA_O) \
+    $(THREAD_O) $(SMP_O) $(CRYPTO_RNG_O) $(POSIX_PROC_O) $(PROCESS_O) \
+    $(PROCFS_O) $(CPUINFO_O): kernel/smp/pcpu.h
+$(SYSCALL_O): kernel/syscall.h
+$(USERSPACE_O) $(CPUINFO_O) $(PROCESS_O) $(POSIX_PROC_O) $(CLONE_O) \
+    $(COPY_O) $(SPAWN_O): kernel/scheduler/scheduler.h
 $(SCHEDULER_O): kernel/time.h kernel/sync/sync.h
 $(SCHEDULER_O) $(TIME_O): kernel/time/clocksource.h
 $(SMP_O) $(EVENT_O) $(BIO_O) $(KEYBOARD_O) $(KERNEL_GUI_O) \
-    $(KERNEL_O) $(PROCFS_O) $(HANDLERS_O): kernel/scheduler.h kernel/time.h
+    $(KERNEL_O) $(PROCFS_O) $(HANDLERS_O): kernel/scheduler/scheduler.h \
+    kernel/time.h
 
 $(TRACE_O): kernel/trace/trace.c kernel/trace/trace.h kernel/cm/cm.h kernel/process.h kernel/thread.h kernel/smp/smp.h
 	@echo "  CC      $<"

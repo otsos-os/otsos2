@@ -11,6 +11,8 @@ $define %func desktopFindFreeCell as procedure with args items, count, width,
 $define %func desktopViewRect as function with args view, width, x, y, w, h
 $define %func desktopBackgroundDraw as procedure with args context, appearance,
 	image, rect
+$define %func desktopPanelStats as function with args desktop_panel_stats_t *,
+    uint64_t
 $define %func desktopPanelStyle as procedure with args style
 $define %func desktopPanelRect as function with args width, control, rect
 $define %func desktop_panel_text as procedure with args context, rect, text,
@@ -26,6 +28,7 @@ $space %internal desktop_panel_text
 $space %export desktopItemImageLoad, desktopItemIconDraw, desktopItemDraw
 $space %export desktopItemsLayout, desktopCellOccupied, desktopFindFreeCell
 $space %export desktopViewRect, desktopBackgroundDraw, desktopPanelStyle
+$space %export desktopPanelStats
 $space %export desktopPanelRect, desktopPanelBackground, desktopPanelLabels
 $space %export desktopPanelPreview
 */
@@ -233,6 +236,54 @@ desktopBackgroundDraw(libg_context_t *ctx,
 	libgImageDrawCover(ctx, image, rect);
 }
 
+int
+desktopPanelStats(desktop_panel_stats_t *stats, uint64_t now_ms)
+{
+	struct api_cpu_stats cpu;
+	struct api_meminfo memory;
+	char text[40];
+	uint64_t used, percent;
+	char load[8], ram[8];
+	int usage;
+
+	if (stats->text[0] && now_ms - stats->last_ms < 500) {
+		return (0);
+	}
+	stats->last_ms = now_ms;
+	usage = -1;
+	if (sysCpuStats(&cpu, NULL, 0) == 0 && cpu.online_count) {
+		if (stats->online == cpu.online_count &&
+		    stats->flags == cpu.flags) {
+			usage = sysCpuUsage(&stats->previous, &cpu.total);
+		}
+		stats->previous = cpu.total;
+		stats->online = cpu.online_count;
+		stats->flags = cpu.flags;
+	} else {
+		stats->online = 0;
+	}
+	if (usage >= 0) {
+		snprintf(load, sizeof(load), "%d%%", (usage + 50) / 100);
+	} else {
+		strcpy(load, "--");
+	}
+	if (sysMemInfo(&memory) == 0 && memory.ram_total_kb) {
+		used = memory.ram_total_kb > memory.ram_free_kb ?
+		    memory.ram_total_kb - memory.ram_free_kb : 0;
+		percent = (used * 100 + memory.ram_total_kb / 2) /
+		    memory.ram_total_kb;
+		snprintf(ram, sizeof(ram), "%u%%", (unsigned)percent);
+	} else {
+		strcpy(ram, "--");
+	}
+	snprintf(text, sizeof(text), "CPU %s RAM %s", load, ram);
+	if (strcmp(text, stats->text) == 0) {
+		return (0);
+	}
+	strcpy(stats->text, text);
+	return (1);
+}
+
 void
 desktopPanelStyle(libg_style_t *style)
 {
@@ -253,7 +304,7 @@ desktopPanelRect(uint32_t width, int control, libg_rect_t *rect)
 
 	*rect = (libg_rect_t){0, 4, 0, DESKTOP_PANEL_H - 8};
 	right = (int32_t)width - 54 - 4;
-	stats = right - 60 - 16 >= 132 + 160 ? 132 : 0;
+	stats = right - 60 - 16 >= 184 + 160 ? 184 : 0;
 	switch (control) {
 	case DESKTOP_PANEL_MENU:
 		rect->x = 4;

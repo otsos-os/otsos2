@@ -2,6 +2,7 @@
 
 $define %type api_drm_info as struct with active display mode data
 $define %type api_drm_atomic_req as struct with one KMS property update
+$define %func drmCapture as function with args struct api_drm_capture *
 $define %func drmCall as function with args uint64_t, void *
 $define %func drmGemCreate as function with args size_t, uint32_t *
 
@@ -9,6 +10,7 @@ $define %func drmGemCreate as function with args size_t, uint32_t *
 
 /* !SPACE!
 
+$space %export drmCapture
 $space %export drmCall, drmInfo, drmGemCreate, drmGemClose, drmGemMapInfo
 $space %export drmGemMmap, drmFbCreate, drmFbDestroy, drmGetObjects
 $space %export drmAtomicCommit, drmRapiClear, drmRapiPutPixel
@@ -29,6 +31,12 @@ drmCall(uint64_t op, void *arg)
 {
 	return (__sysret_int(__syscall2(CALL_DRM_CALL, (long)op,
 	    (long)arg)));
+}
+
+int
+drmCapture(struct api_drm_capture *request)
+{
+	return (drmCall(DRM_OP_CAPTURE, request));
 }
 
 int

@@ -33,7 +33,7 @@ $define %type u64 as 64 bit unsigned
 $define %type int as 32 bit signed
 $define %type thread_t as struct with per-thread CPU context and state
 $define %type tss_t as struct with task state segment
-$define %type pcpu_t as per CPU identity, clock ticks, idle accounting and locks
+$define %type pcpu_t as per CPU identity, ticks, CPU accounting and locks
 $define %type pcpu_idmode_t as enum with CPU identity read method
 $define %type pcpu_cpuinfo_t as immutable local CPUID metadata
 
@@ -113,9 +113,10 @@ typedef struct pcpu {
 	u64		ipi_count;
 	u64		switch_count;
 	u64		ticks;
-	u64		idle_sec, idle_frac;
-	u64		idle_started_sec, idle_started_frac;
-	u32		idle_generation, idle_active, idle_interrupted;
+	u64		irq_count, syscall_count;
+	u64		kernel_ns, user_ns, idle_ns, irq_ns, mode_start_ns;
+	u32		account_generation, cpu_mode, interrupted_mode;
+	u32		tick_remainder;
 	u32		cpu_index;
 	u32		lapic_id;
 	u32		critnest;

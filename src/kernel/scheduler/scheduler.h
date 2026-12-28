@@ -28,6 +28,7 @@
 
 $define %type registers_t as struct with CPU register snapshot
 $define %type process_t as struct with process control block
+$define %type scheduler_cpu_sample_t as per-CPU time and event totals
 $define %type scheduler_time_snapshot_t as uptime and summed CPU idle time
 
 $define %func scheduler_init as procedure with args void
@@ -37,7 +38,14 @@ $define %func scheduler_tick as procedure with args registers_t *
 $define %func scheduler_yield as procedure with args registers_t *
 $define %func scheduler_return_frame as function with args registers_t *
 $define %func scheduler_cpu_idle as procedure with args void
-$define %func scheduler_interrupt_enter as procedure with args void
+$define %func scheduler_trap_enter as function with args const registers_t *
+$define %func scheduler_trap_leave as procedure with args const registers_t *,
+    u32
+$define %func scheduler_syscall_enter as procedure with args void
+$define %func scheduler_cpu_online as procedure with args void
+$define %func scheduler_user_enter as procedure with args void
+$define %func scheduler_cpu_snapshot as procedure with args
+    scheduler_time_snapshot_t *, scheduler_cpu_sample_t *
 $define %func scheduler_account_tick as procedure with args u32
 $define %func scheduler_time_snapshot as procedure with args
 	scheduler_time_snapshot_t *
@@ -50,7 +58,10 @@ $space %export scheduler_init, scheduler_assign_process, scheduler_tick
 $space %export scheduler_cm_update, scheduler_yield
 $space %export scheduler_return_frame
 $space %export scheduler_cpu_idle
-$space %export scheduler_interrupt_enter, scheduler_account_tick
+$space %export scheduler_trap_enter, scheduler_trap_leave
+$space %export scheduler_syscall_enter, scheduler_user_enter
+$space %export scheduler_cpu_online
+$space %export scheduler_cpu_snapshot, scheduler_account_tick
 $space %export scheduler_time_snapshot
 
 */
@@ -62,8 +73,15 @@ $space %export scheduler_time_snapshot
 #include <kernel/time.h>
 #include <mlibc/mlibc.h>
 
+typedef struct scheduler_cpu_sample {
+	u64	kernel_ns, user_ns, idle_ns, irq_ns;
+	u64	switches, interrupts, syscalls;
+	u32	online;
+} scheduler_cpu_sample_t;
+
 typedef struct scheduler_time_snapshot {
 	struct bintime	uptime, idle;
+	int		sampled;
 } scheduler_time_snapshot_t;
 
 struct process;
@@ -74,7 +92,13 @@ void	scheduler_tick(registers_t *regs);
 void	scheduler_yield(registers_t *regs);
 registers_t *scheduler_return_frame(registers_t *regs);
 void	scheduler_cpu_idle(void);
-void	scheduler_interrupt_enter(void);
+u32	scheduler_trap_enter(const registers_t *regs);
+void	scheduler_trap_leave(const registers_t *regs, u32 previous);
+void	scheduler_syscall_enter(void);
+void	scheduler_user_enter(void);
+void	scheduler_cpu_online(void);
+void	scheduler_cpu_snapshot(scheduler_time_snapshot_t *time,
+	    scheduler_cpu_sample_t *samples);
 void	scheduler_account_tick(u32 frequency);
 void	scheduler_time_snapshot(scheduler_time_snapshot_t *snapshot);
 

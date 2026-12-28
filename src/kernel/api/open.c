@@ -80,6 +80,9 @@ copy_user_path(const char *path)
 static int
 api_flags_valid(int flags)
 {
+	if ((flags & API_OPEN_EXCL) && !(flags & API_OPEN_CREATE)) {
+		return (0);
+	}
 	if ((flags & API_OPEN_RW) == 0) {
 		return (0);
 	}
@@ -131,9 +134,17 @@ api_data_open(const char *path, int flags)
 		kmem_free(kpath);
 		return (-API_ERR_PERM);
 	}
+	if (flags & API_OPEN_EXCL) {
+		ret = vfs_create(kpath, VREG, NULL, 1);
+		if (ret != 0) {
+			kmem_free(kpath);
+			return (ret);
+		}
+	}
 	ret = vfs_resolve(kpath, &vn);
 	if (ret != 0 || vn == NULL) {
-		if (!(flags & API_OPEN_CREATE) || ret != -API_ERR_NOT_FOUND) {
+		if (!(flags & API_OPEN_CREATE) || (flags & API_OPEN_EXCL) ||
+		    ret != -API_ERR_NOT_FOUND) {
 			kmem_free(kpath);
 			return (ret != 0 ? ret : -API_ERR_NOT_FOUND);
 		}

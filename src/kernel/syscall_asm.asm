@@ -5,6 +5,8 @@
 section .text
 
 extern syscall_handler
+extern scheduler_syscall_enter
+extern scheduler_user_enter
 extern smp_lock
 extern smp_unlock
 
@@ -45,6 +47,7 @@ syscall_entry:
     push r14
     push r15
 
+    call scheduler_syscall_enter
     sti
     call smp_lock
     mov rdi, rsp
@@ -52,6 +55,7 @@ syscall_entry:
     call smp_unlock
 
     cli
+    call scheduler_user_enter
     pop r15
     pop r14
     pop r13

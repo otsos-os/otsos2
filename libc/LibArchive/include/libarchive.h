@@ -4,9 +4,11 @@ $define %type la_zip_entry_cb as callback for extracted zip entry
 $define %type la_zip_options as zip extraction options
 $define %func la_zip_extract as function with args zip path, options
 $define %type la_read_fn as pull callback for compressed input
-$define %type la_write_fn as push callback for decompressed output
+$define %type la_write_fn as push callback for stream output
 $define %type la_inflate as DEFLATE decoder state, caller allocated
 $define %func la_inflate as function with args const void *, size_t, void *, size_t, size_t *
+$define %func la_zlib_deflate as function with args const void *, size_t,
+    la_write_fn, void *
 $define %func la_zlib_inflate as function with args const void *, size_t, void *, size_t, size_t *
 $define %func la_gzip_inflate as function with args const void *, size_t, void *, size_t, size_t *
 $define %func la_inflate_stream as function with args state, window, window size, read, read arg, write, write arg, out
@@ -21,6 +23,7 @@ $define %func la_adler32 as function with args const void *, size_t
 
 $space %export la_zip_entry_cb, la_zip_options, la_zip_extract
 $space %export la_read_fn, la_write_fn, la_inflate_t
+$space %export la_zlib_deflate
 $space %export la_inflate, la_zlib_inflate, la_gzip_inflate, la_inflate_stream
 $space %export la_inflate_strerror
 $space %export la_crc32, la_crc32_update, la_adler32
@@ -110,6 +113,8 @@ typedef struct la_inflate {
 
 int	la_inflate(const void *in, size_t in_len, void *out, size_t out_cap,
 	    size_t *out_len);
+int	la_zlib_deflate(const void *data, size_t size, la_write_fn write,
+	    void *arg);
 int	la_zlib_inflate(const void *in, size_t in_len, void *out,
 	    size_t out_cap, size_t *out_len);
 

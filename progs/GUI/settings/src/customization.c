@@ -163,34 +163,22 @@ static void
 customization_panel(settings_app_t *app)
 {
 	struct api_timeinfo time;
-	struct api_cpuinfo cpu;
-	struct api_meminfo memory;
-	char clock[8], stats[40];
-	uint64_t seconds, used, percent;
+	uint64_t seconds, now;
+	char clock[8];
+	int changed;
 
+	now = 0;
 	snprintf(clock, sizeof(clock), "--:--");
 	if (sysTimeInfo(&time) == 0) {
+		now = time.uptime_sec * 1000 + time.uptime_nsec / 1000000;
 		seconds = time.local_sec % 86400;
 		snprintf(clock, sizeof(clock), "%02llu:%02llu",
 		    (unsigned long long)(seconds / 3600),
 		    (unsigned long long)((seconds / 60) % 60));
 	}
-	snprintf(stats, sizeof(stats), "CPU -- RAM --");
-	if (sysCpuInfo(&cpu) == 0 && sysMemInfo(&memory) == 0 &&
-	    memory.ram_total_kb != 0) {
-		used = memory.ram_total_kb -
-		    (memory.ram_free_kb > memory.ram_total_kb
-			? memory.ram_total_kb : memory.ram_free_kb);
-		percent = (used * 100 + memory.ram_total_kb / 2) /
-		    memory.ram_total_kb;
-		snprintf(stats, sizeof(stats), "CPU %u RAM %llu%%",
-		    cpu.cpu_count,
-		    (unsigned long long)percent);
-	}
-	if (strcmp(clock, app->preview_clock) != 0 ||
-	    strcmp(stats, app->preview_stats) != 0) {
-		memcpy(app->preview_clock, clock, sizeof(clock));
-		memcpy(app->preview_stats, stats, sizeof(stats));
+	changed = desktopPanelStats(&app->preview_stats, now);
+	if (changed || strcmp(clock, app->preview_clock) != 0) {
+		strcpy(app->preview_clock, clock);
 		customization_invalidate(app);
 	}
 }
@@ -249,7 +237,7 @@ customization_paint(libg_elem_t *elem, libg_context_t *ctx, void *userdata)
 	rect = desktopViewRect(view, width, 0,
 	    (int32_t)height - DESKTOP_PANEL_H, (int32_t)width, DESKTOP_PANEL_H);
 	desktopPanelPreview(ctx, rect, width, app->preview_clock,
-	    app->preview_stats);
+	    app->preview_stats.text);
 	if (clipped) {
 		libgSetClip(ctx, saved);
 	} else {

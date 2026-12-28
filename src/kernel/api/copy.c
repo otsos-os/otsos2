@@ -47,7 +47,7 @@ $space %export api_proc_copy
 #include <kernel/api/api.h>
 #include <kernel/api/session.h>
 #include <kernel/process.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/thread.h>
 #include <mm/vm/vm_map.h>
 #include <mm/kmem.h>

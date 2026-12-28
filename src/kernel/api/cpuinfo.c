@@ -25,6 +25,8 @@
  */
 #include <kernel/api/api.h>
 #include <kernel/process.h>
+#include <kernel/scheduler/scheduler.h>
+#include <kernel/smp/pcpu.h>
 #include <kernel/smp/smp.h>
 #include <kernel/thread.h>
 #include <kernel/useraddr.h>
@@ -67,7 +69,7 @@ api_cpuinfo(struct api_cpuinfo *user)
 		entry->cpu_index = (u32)cpu;
 		entry->lapic_id = smp_cpu->lapic_id;
 		entry->present = (cpu == 0) ? 1 : smp_cpu->present;
-		entry->online = (cpu == 0 || smp_ap_started((u8)cpu));
+		entry->online = entry->present && smp_cpu->online;
 		entry->pid = proc ? proc->pid : 0;
 		entry->tid = td ? td->tid : 0;
 		entry->state = td ? (u32)td->state : 0;
@@ -106,4 +108,85 @@ api_cpuinfo(struct api_cpuinfo *user)
 	error = copyout(buf, user, sizeof(*buf));
 	kmem_free(buf);
 	return (error == 0 ? 0 : -API_ERR_BAD_ADDR);
+}
+
+static void
+cpu_stats_add(struct api_cpu_counters *sum,
+    const struct api_cpu_counters *cpu)
+{
+	sum->user_ns += cpu->user_ns;
+	sum->kernel_ns += cpu->kernel_ns;
+	sum->idle_ns += cpu->idle_ns;
+	sum->irq_ns += cpu->irq_ns;
+	sum->context_switches += cpu->context_switches;
+	sum->interrupts += cpu->interrupts;
+	sum->syscalls += cpu->syscalls;
+}
+
+int
+api_cpu_stats(struct api_cpu_stats *user)
+{
+	scheduler_cpu_sample_t samples[PCPU_MAX_CPUS];
+	struct api_cpu_stats stats;
+	struct api_cpu_stats_entry entry;
+	scheduler_time_snapshot_t time;
+	struct api_cpu_stats_entry *entries;
+	scheduler_cpu_sample_t *sample;
+	u32 capacity, i;
+
+	if (copyin(user, &stats, sizeof(stats)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	if (stats.size != sizeof(stats) || stats.entry_size != sizeof(entry) ||
+	    (stats.capacity && !stats.entries)) {
+		return (-API_ERR_BAD_VALUE);
+	}
+	entries = stats.entries;
+	capacity = stats.capacity;
+	memset(&stats, 0, sizeof(stats));
+	stats.size = sizeof(stats);
+	stats.entry_size = sizeof(entry);
+	stats.entries = entries;
+	stats.capacity = capacity;
+	stats.cpu_count = smp_cpu_count();
+	if (!stats.cpu_count || stats.cpu_count > PCPU_MAX_CPUS) {
+		return (-API_ERR_RETRY);
+	}
+	stats.entry_count = capacity < stats.cpu_count ? capacity :
+	    stats.cpu_count;
+	if (stats.entry_count && !is_user_address(entries,
+	    stats.entry_count * sizeof(entry))) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	stats.runnable_threads = thread_runq_count();
+	scheduler_cpu_snapshot(&time, samples);
+	stats.uptime_ns = time.uptime.sec * NSEC_PER_SEC +
+	    bintime_frac_to_nsec(time.uptime.frac);
+	if (time.sampled) {
+		stats.flags |= API_CPU_STATS_SAMPLED;
+	}
+	for (i = 0; i < stats.cpu_count; i++) {
+		sample = &samples[i];
+		entry.cpu_index = i;
+		entry.online = sample->online;
+		entry.counters.user_ns = sample->user_ns;
+		entry.counters.kernel_ns = sample->kernel_ns;
+		entry.counters.idle_ns = sample->idle_ns;
+		entry.counters.irq_ns = sample->irq_ns;
+		entry.counters.context_switches = sample->switches;
+		entry.counters.interrupts = sample->interrupts;
+		entry.counters.syscalls = sample->syscalls;
+		if (entry.online) {
+			stats.online_count++;
+			cpu_stats_add(&stats.total, &entry.counters);
+		}
+		if (i < stats.entry_count &&
+		    copyout(&entry, &entries[i], sizeof(entry)) != 0) {
+			return (-API_ERR_BAD_ADDR);
+		}
+	}
+	if (copyout(&stats, user, sizeof(stats)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	return (0);
 }

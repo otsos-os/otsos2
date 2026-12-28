@@ -35,7 +35,22 @@ irq_vector_stub_%1:
 extern smp_lock
 extern smp_unlock
 extern scheduler_return_frame
-extern scheduler_interrupt_enter
+extern scheduler_trap_enter
+extern scheduler_trap_leave
+
+; R12 is saved in the frame and preserved by C across PREPARE_RETURN_STACK.
+%macro ACCOUNT_ENTER 0
+    mov rdi, rsp
+    call scheduler_trap_enter
+    mov r12d, eax
+%endmacro
+
+%macro ACCOUNT_LEAVE 0
+    cli
+    mov rdi, rsp
+    mov esi, r12d
+    call scheduler_trap_leave
+%endmacro
 extern tlb_ipi_vector
 extern tlb_ipi
 
@@ -124,6 +139,7 @@ isr_common:
     test qword [rsp + SAVED_CS], 3
     jz .unlocked_exception
 .locked_exception:
+    ACCOUNT_ENTER
     call smp_lock
 
     mov rdi, rsp
@@ -131,6 +147,7 @@ isr_common:
 
     PREPARE_RETURN_STACK
     call smp_unlock
+    ACCOUNT_LEAVE
 
     RETURN_TO_INTERRUPTED
 
@@ -143,10 +160,10 @@ isr_common:
 irq_common:
     SWAPGS_IF_USER_ENTRY
     PUSH_SAVED_REGS
+    ACCOUNT_ENTER
     mov eax, [rel tlb_ipi_vector]
     cmp [rsp + SAVED_INT_NO], rax
     je .tlb_interrupt
-    call scheduler_interrupt_enter
     call smp_lock
 
     mov rdi, rsp
@@ -154,12 +171,13 @@ irq_common:
 
     PREPARE_RETURN_STACK
     call smp_unlock
+    ACCOUNT_LEAVE
 
     RETURN_TO_INTERRUPTED
 
 .tlb_interrupt:
     call tlb_ipi
-    call scheduler_interrupt_enter
+    ACCOUNT_LEAVE
     RETURN_TO_INTERRUPTED
 
 ; Exceptions 0-31

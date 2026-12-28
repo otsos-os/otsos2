@@ -10,7 +10,8 @@ CFLAGS ?= $(TARGET_CFLAGS) -ffreestanding -fPIE -fno-stack-protector \
 	-Iinclude -I$(NATIVE_DIR)/include -I$(ROOT)/libc/LibCrypto/include
 
 LIB = lib/libarchive.a
-SRC = src/inflate.c src/zip.c src/ar.c src/tar.c src/gzip_stream.c src/xz.c
+SRC = src/inflate.c src/zip.c src/ar.c src/tar.c src/gzip_stream.c \
+    src/xz.c src/deflate.c
 OBJ = $(SRC:src/%.c=build/%.o)
 HDR = include/libarchive.h include/archive_stream.h \
 	$(wildcard $(NATIVE_DIR)/include/*.h) \

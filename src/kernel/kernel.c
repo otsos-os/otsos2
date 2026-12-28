@@ -100,7 +100,7 @@ $space %export kmain
 #include <kernel/drivers/timer.h>
 #include <drm/rapi/kernel_ui.h>
 #include <kernel/time.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/drivers/video/drm/drm.h>
 #include <kernel/drivers/watchdog/watchdog.h>
 #include <kernel/net/net.h>

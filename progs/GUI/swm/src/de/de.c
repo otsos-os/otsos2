@@ -34,8 +34,6 @@ $define %func de_menu_metrics as procedure with args struct de *desktop, int
 $define %func de_menu_layout as function with args struct de *desktop
 $define %func de_format_clock as procedure with args struct de *desktop, const
 	struct api_timeinfo *timeinfo
-$define %func de_format_stats as procedure with args struct de *desktop,
-	uint64_t now_ms
 $define %func de_send_input as function with args struct de *desktop, const
 	sprot_event_t *event
 $define %func de_resize as procedure with args struct de *desktop, uint32_t
@@ -73,7 +71,6 @@ $space %internal de_menu_label
 $space %internal de_menu_metrics
 $space %internal de_menu_layout
 $space %internal de_format_clock
-$space %internal de_format_stats
 $space %internal de_send_input
 $space %internal de_resize
 $space %internal de_handle_event
@@ -150,19 +147,19 @@ static size_t de_child_count, de_child_capacity;
 static volatile int de_child_events;
 
 struct de {
+	desktop_panel_stats_t stats;
 	sprot_connection_t *connection;
 	sprot_surface_t *panel, *menu;
 	libg_context_t *panel_ui, *menu_ui;
 	de_desktop_t *desk;
 	de_tasks_t *tasks;
-	uint64_t last_clock_minute, last_stats_ms, last_frame_ms,
-		next_config_ms;
+	uint64_t last_clock_minute, last_frame_ms, next_config_ms;
 	uint32_t width, height, panel_buttons, menu_buttons;
 	int32_t panel_mouse_x, panel_mouse_y, menu_mouse_x, menu_mouse_y;
 	int menu_open, panel_dirty, menu_dirty, menu_activate;
 	int menu_height, menu_rows, menu_scroll, menu_hover;
 	int panel_hover, panel_full;
-	char clock_text[8], stats_text[40];
+	char clock_text[8];
 };
 
 enum de_panel_control {
@@ -570,41 +567,6 @@ de_format_clock(struct de *desktop, const struct api_timeinfo *timeinfo)
 	de_panel_touch(desktop, DE_PANEL_CLOCK);
 }
 
-static void
-de_format_stats(struct de *desktop, uint64_t now_ms)
-{
-	struct api_cpuinfo cpu;
-	struct api_meminfo memory;
-	char text[40];
-	uint64_t used, percent;
-
-	if (desktop->last_stats_ms != 0 &&
-		now_ms - desktop->last_stats_ms < 500) {
-		return;
-	}
-	desktop->last_stats_ms = now_ms;
-	memset(&cpu, 0, sizeof(cpu));
-	memset(&memory, 0, sizeof(memory));
-	if (sysCpuInfo(&cpu) != 0 || sysMemInfo(&memory) != 0 ||
-		memory.ram_total_kb == 0) {
-		(void)snprintf(text, sizeof(text), "CPU -- RAM --");
-	} else {
-		used = memory.ram_total_kb -
-		       (memory.ram_free_kb > memory.ram_total_kb
-				       ? memory.ram_total_kb
-				       : memory.ram_free_kb);
-		percent = (used * 100 + memory.ram_total_kb / 2) /
-			  memory.ram_total_kb;
-		(void)snprintf(text, sizeof(text), "CPU %u RAM %llu%%",
-			cpu.cpu_count, (unsigned long long)percent);
-	}
-	if (strcmp(text, desktop->stats_text) == 0) {
-		return;
-	}
-	memcpy(desktop->stats_text, text, sizeof(text));
-	de_panel_touch(desktop, DE_PANEL_STATS);
-}
-
 static int
 de_send_input(struct de *desktop, const sprot_event_t *event)
 {
@@ -807,7 +769,7 @@ de_draw_panel(struct de *desktop)
 	libgSetClip(desktop->panel_ui, libgInvalidRect(desktop->panel_ui));
 	desktopPanelLabels(desktop->panel_ui,
 		(libg_rect_t){0, 0, (int32_t)desktop->width, DE_TASKBAR_H},
-		desktop->width, desktop->clock_text, desktop->stats_text);
+		desktop->width, desktop->clock_text, desktop->stats.text);
 	libgClearClip(desktop->panel_ui);
 	if (libgPresent(desktop->panel_ui) != LIBG_OK) {
 		desktop->panel_full = desktop->panel_dirty = 1;
@@ -922,7 +884,9 @@ static void
 de_poll(struct de *desktop, const struct api_timeinfo *timeinfo, uint64_t now)
 {
 	de_format_clock(desktop, timeinfo);
-	de_format_stats(desktop, now);
+	if (desktopPanelStats(&desktop->stats, now)) {
+		de_panel_touch(desktop, DE_PANEL_STATS);
+	}
 	de_tasks_poll(desktop->tasks, now);
 	if (now >= desktop->next_config_ms) {
 		if (de_desktop_refresh(desktop->desk) > 0) {

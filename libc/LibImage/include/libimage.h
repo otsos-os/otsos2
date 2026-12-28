@@ -7,6 +7,7 @@ $define %func li_load_memory as function with args const void *, size_t, li_imag
 $define %func li_load_file as function with args const char *, li_image **
 $define %func li_free as procedure with args li_image *
 $define %func li_strerror as function with args int
+$define %func li_png_write as function with args int, const li_image_t *
 $define %func li_png_load as function with args const void *, size_t, li_image **
 $define %func li_jpeg_load as function with args const void *, size_t, li_image **
 
@@ -16,7 +17,7 @@ $define %func li_jpeg_load as function with args const void *, size_t, li_image 
 
 $space %export li_image_t
 $space %export li_probe, li_load_memory, li_load_file, li_free, li_strerror
-$space %export li_png_load
+$space %export li_png_load, li_png_write
 $space %export li_jpeg_load
 
 */
@@ -86,6 +87,7 @@ int	li_load_memory(const void *data, size_t len, li_image_t **out);
 int	li_load_file(const char *path, li_image_t **out);
 void	li_free(li_image_t *img);
 const char *li_strerror(int err);
+int	li_png_write(int handle, const li_image_t *img);
 int	li_png_load(const void *data, size_t len, li_image_t **out);
 int	li_jpeg_load(const void *data, size_t len, li_image_t **out);
 

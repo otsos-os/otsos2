@@ -72,6 +72,8 @@ static u64
 drm_argument_size(u64 operation)
 {
 	switch (operation) {
+	case DRM_OP_CAPTURE:
+		return (sizeof(struct api_drm_capture));
 	case DRM_OP_INFO:
 		return (sizeof(struct api_drm_info));
 	case DRM_OP_GEM_CREATE:
@@ -116,6 +118,58 @@ drm_argument_write(u64 operation)
 		operation == DRM_OP_GET_OBJECTS ||
 		operation == DRM_OP_DRIVER_LIST ||
 		operation == DRM_OP_GET_MODES);
+}
+
+static int
+drm_op_capture(const struct api_drm_capture *input)
+{
+	struct api_drm_capture arg;
+	drm_framebuffer_t *fb;
+	drm_gem_buffer_t *gem;
+	drm_plane_t *plane;
+	u64 first, row, pitch, size;
+	u32 y;
+	int result;
+
+	if (copyin(input, &arg, sizeof(arg)) != 0) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	plane = drm_plane_get_primary();
+	if (plane == NULL || plane->fb == NULL || plane->crtc == NULL) {
+		return (-API_ERR_NODEV);
+	}
+	fb = plane->fb;
+	if (arg.generation != drm_mode_generation() ||
+	    arg.width != fb->width || arg.height != fb->height ||
+	    arg.bpp != fb->bpp) {
+		return (-API_ERR_BUSY);
+	}
+	first = plane->props[DRM_PROP_PLANE_SRC_Y];
+	if (drm_framebuffer_check_region(fb, 0, first, arg.width,
+	    arg.height) != DRM_OK) {
+		return (-API_ERR_INVAL);
+	}
+	row = (u64)arg.width * (arg.bpp / 8);
+	size = row * arg.height;
+	pitch = fb->pitch;
+	gem = fb->gem;
+	if (!is_user_address(arg.pixels, size)) {
+		return (-API_ERR_BAD_ADDR);
+	}
+	/* A page fault during copyout can outlive the plane binding. */
+	if (drm_gem_ref(gem) != DRM_OK) {
+		return (-API_ERR_BUSY);
+	}
+	result = 0;
+	for (y = 0; y < arg.height; y++) {
+		if (copyout(gem->data + (first + y) * pitch,
+		    (u8 *)arg.pixels + y * row, row) != 0) {
+			result = -API_ERR_BAD_ADDR;
+			break;
+		}
+	}
+	drm_gem_unref(gem);
+	return (result);
 }
 
 static int
@@ -513,7 +567,8 @@ api_drm_call(u64 operation, void *argument)
 	process = process_current();
 	privileged = proc_has_privilege(process);
 	if ((operation == DRM_OP_GEM_MAP || operation == DRM_OP_DRIVER_SWITCH ||
-		    operation == DRM_OP_SET_MODE) &&
+		    operation == DRM_OP_SET_MODE ||
+		    operation == DRM_OP_CAPTURE) &&
 		!privileged) {
 		return (-API_ERR_PERM);
 	}
@@ -538,6 +593,8 @@ api_drm_call(u64 operation, void *argument)
 		return (-API_ERR_BAD_ADDR);
 	}
 	switch (operation) {
+	case DRM_OP_CAPTURE:
+		return (drm_op_capture(argument));
 	case DRM_OP_INFO:
 		return (drm_op_info(argument));
 	case DRM_OP_GEM_CREATE:

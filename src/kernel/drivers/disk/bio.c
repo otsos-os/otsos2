@@ -74,7 +74,7 @@ $space %export bio_status_name, bio_error, bio_stats, bio_dump
 #include <kernel/drivers/timer.h>
 #include <kernel/event/event.h>
 #include <kernel/sync/sync.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/thread.h>
 #include <kernel/time.h>
 #include <mlibc/mlibc.h>

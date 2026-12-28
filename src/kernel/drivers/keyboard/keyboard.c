@@ -132,7 +132,7 @@ $space %internal keyboard_core_attach
 #include <kernel/drivers/keyboard/keyboard.h>
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/drivers/timer.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/event/event.h>
 #include <kernel/process.h>
 #include <mlibc/stdio.h>

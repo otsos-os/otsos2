@@ -193,7 +193,7 @@ $space %export event_spin
 #include <kernel/api/signal.h>
 #include <kernel/smp/smp.h>
 #include <kernel/sync/sync.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/panic.h>
 #include <kernel/trace/trace.h>
 #include <mm/kmem.h>

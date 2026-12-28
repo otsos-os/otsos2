@@ -85,7 +85,7 @@ $space %export api_proc_spawn
 #include <kernel/drivers/fs/vfs/vfs.h>
 #include <kernel/drivers/fs/posix/devfs.h>
 #include <kernel/process.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/thread.h>
 #include <kernel/useraddr.h>
 #include <mlibc/stdio.h>

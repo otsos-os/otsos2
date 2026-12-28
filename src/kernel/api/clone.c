@@ -50,7 +50,7 @@ $space %export api_proc_clone
 #include <kernel/api/session.h>
 #include <kernel/api/posix/posix.h>
 #include <kernel/process.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <kernel/thread.h>
 #include <mlibc/stdio.h>
 #include <mm/vm/vm_map.h>

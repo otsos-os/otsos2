@@ -136,7 +136,7 @@ $space %export kernel_gui_runtime_start
 #include <kernel/io/io.h>
 #include <kernel/kshell/kshell.h>
 #include <kernel/process.h>
-#include <kernel/scheduler.h>
+#include <kernel/scheduler/scheduler.h>
 #include <drm/rapi/rapi.h>
 #include <kernel/sync/sync.h>
 #include <mlibc/mlibc.h>

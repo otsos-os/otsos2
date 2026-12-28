@@ -1,5 +1,11 @@
 /* !DEFINES!
 
+$define %type api_cpu_counters as cumulative CPU time and event counts
+$define %type api_cpu_stats_entry as counters for a logical CPU
+$define %type api_cpu_stats as system totals with optional per-CPU output
+
+$define %type api_drm_capture as packed primary plane capture request
+
 $define %type pipe_t as generic io_stream_t byte stream
 
 $define %func api_data_read as function with args int handle, void *buf, u32
@@ -7,6 +13,7 @@ $define %func api_data_read as function with args int handle, void *buf, u32
 $define %func api_info as function with args struct api_sysinfo *buf
 $define %func api_meminfo as function with args struct api_meminfo *buf
 $define %func api_kmeminfo as function with args struct api_kmeminfo *buf
+$define %func api_cpu_stats as function with args struct api_cpu_stats *
 $define %func api_cpuinfo as function with args struct api_cpuinfo *buf
 $define %func api_info_fill as procedure with args struct api_sysinfo *buf
 $define %func api_data_write as function with args int handle, const void *buf,
@@ -202,7 +209,7 @@ $space %export api_data_read
 $space %export api_info
 $space %export api_meminfo
 $space %export api_kmeminfo
-$space %export api_cpuinfo
+$space %export api_cpuinfo, api_cpu_stats
 $space %export api_info_fill
 $space %export api_data_write
 $space %export api_data_open
@@ -381,6 +388,7 @@ struct api_ipc_call;
 #define API_OPEN_WRITE 0x0002
 #define API_OPEN_RW (API_OPEN_READ | API_OPEN_WRITE)
 #define API_OPEN_CREATE 0x0040
+#define API_OPEN_EXCL 0x0080
 #define API_OPEN_TRUNC 0x0200
 #define API_OPEN_APPEND 0x0400
 
@@ -684,6 +692,30 @@ struct api_reg_hive {
 	char name[32];
 };
 
+#define API_CPU_STATS_SAMPLED 0x0001U
+
+struct api_cpu_counters {
+	u64 user_ns, kernel_ns, idle_ns, irq_ns;
+	u64 context_switches, interrupts, syscalls;
+};
+
+struct api_cpu_stats_entry {
+	struct api_cpu_counters counters;
+	u32 cpu_index, online;
+};
+
+struct api_cpu_stats {
+	u32 size, entry_size;
+	struct api_cpu_stats_entry *entries;
+	u32 capacity, entry_count;
+	u32 flags, cpu_count, online_count, runnable_threads;
+	u64 uptime_ns;
+	struct api_cpu_counters total;
+};
+
+_Static_assert(sizeof(struct api_cpu_stats) == 104, "CPU stats ABI");
+_Static_assert(sizeof(struct api_cpu_stats_entry) == 64, "CPU entry ABI");
+
 #define API_CPUINFO_MAX_CPUS 32
 #define API_CPUINFO_MAX_PIDS 64
 struct api_cpu_entry {
@@ -754,7 +786,7 @@ _Static_assert(offsetof(struct api_proc_spawn_args, standard_io) == 40,
  *   - ATOMIC_COMMIT modeset (CRTC, connector, or plane binding changes):
  *     requires kusr / DRM master.
  *   - DRIVER_LIST: available to all processes.
- *   - DRIVER_SWITCH: kusr only.
+ *   - DRIVER_SWITCH, CAPTURE: kusr only.
  *
  * Plane property IDs for atomic requests are exported below and mirror
  * <kernel/drivers/video/drm/kms/property.h>.
@@ -788,6 +820,7 @@ _Static_assert(offsetof(struct api_proc_spawn_args, standard_io) == 40,
 #define DRM_OP_DRIVER_LIST 16
 #define DRM_OP_GET_MODES 17 /* enumerate supported display modes  */
 #define DRM_OP_SET_MODE 18  /* program a new display mode (kusr)  */
+#define DRM_OP_CAPTURE 19
 
 #define DRM_PROP_PLANE_FB_ID 1
 #define DRM_PROP_PLANE_CRTC_ID 2
@@ -803,6 +836,15 @@ _Static_assert(offsetof(struct api_proc_spawn_args, standard_io) == 40,
 #define DRM_PROP_PLANE_DIRTY_Y 12
 #define DRM_PROP_PLANE_DIRTY_W 13
 #define DRM_PROP_PLANE_DIRTY_H 14
+
+/* Copy width * height native pixels, without row padding or cursor. */
+struct api_drm_capture {
+	void *pixels;
+	u32 width;
+	u32 height;
+	u32 bpp;
+	u32 generation;
+};
 
 struct api_drm_info {
 	u32 available; /* 1 if DRM is ready                     */
@@ -1214,6 +1256,8 @@ int
 api_meminfo(struct api_meminfo *buf);
 int
 api_kmeminfo(struct api_kmeminfo *buf);
+int
+api_cpu_stats(struct api_cpu_stats *user);
 int
 api_cpuinfo(struct api_cpuinfo *buf);
 void
