@@ -11,6 +11,9 @@ $define %func mtp_send_ping as function with args client
 $define %func mtp_resend_request as function with args client, message id, error
 $define %func mtp_send_get_password as function with args client
 $define %func mtp_send_check_password as function with args client
+$define %func api_verify_login as function with args client
+$define %func api_confirm_login as function with args client, object
+$define %func api_save_login as function with args client, user id, action
 
 */
 
@@ -20,6 +23,7 @@ $space %internal api_send, api_parse_peer, api_parse_cache, api_parse_messages
 $space %internal api_parse_dialogs, api_decode_collection, api_flood_seconds
 $space %internal api_take_authorization, api_cache_find, api_cache_kind
 $space %internal api_row_failed
+$space %internal api_verify_login, api_confirm_login, api_save_login
 $space %internal api_cache_avatar, api_live_message, api_live_object
 $space %internal api_update_read
 $space %internal api_update_delete, api_promote_dialog
@@ -952,6 +956,69 @@ mtp_send_check_password(mtp_client_t *c)
 
 
 static int
+api_verify_login(mtp_client_t *c)
+{
+	mtp_writer_t w;
+	uint8_t body[8];
+
+	mtp_writer_init(&w, body, sizeof(body));
+	mtp_write_u32(&w, MTP_FN_users_getFullUser);
+	mtp_write_u32(&w, MTP_ID_inputUserSelf);
+	return (mtp_api_send(c, body, w.len, MTP_REQ_VERIFY_LOGIN, 0));
+}
+
+static int
+api_save_login(mtp_client_t *c, int64_t id, const char *what)
+{
+	if (id <= 0) {
+		return (mtp_fail(c, MTP_ERR_PROTO, "authorization supplied no "
+		    "user id"));
+	}
+	c->self_id = id;
+	c->verify_login = 0;
+	c->authorized = 1;
+	c->password_needed = 0;
+	mtp_srp_reset(c);
+	mtp_logf(MTP_LOG_INFO, "%s: authorized as user %lld", what,
+	    (long long)c->self_id);
+	if (mtp_store_save(c) != MTP_OK) {
+		return (mtp_fail(c, MTP_ERR_STORE, "signed in but cannot save the "
+		    "record to %s", c->auth_path));
+	}
+	return (MTP_OK);
+}
+
+static int
+api_confirm_login(mtp_client_t *c, const mtp_object_t *o)
+{
+	mtp_object_t user;
+	mtp_reader_t r;
+	int64_t id;
+	uint32_t count;
+
+	if (!c->verify_login) {
+		return (MTP_OK);
+	}
+	if (o->ctor->id != MTP_ID_users_userFull ||
+	    mtp_object_at(o, "full_user", &r) != 0 ||
+	    mtp_object_parse(&r, &user) != 0 ||
+	    user.ctor->id != MTP_ID_userFull ||
+	    mtp_object_vector(o, "users", &r, &count) != 0) {
+		return (mtp_fail(c, MTP_ERR_PROTO, "Invalid self profile"));
+	}
+	id = mtp_object_i64(&user, "id", 0);
+	while (count != 0 && mtp_object_parse(&r, &user) == 0) {
+		if (user.ctor->id == MTP_ID_user &&
+		    mtp_object_has(&user, "self") &&
+		    mtp_object_i64(&user, "id", 0) == id) {
+			return (api_save_login(c, id, "Login confirmed"));
+		}
+		count--;
+	}
+	return (mtp_fail(c, MTP_ERR_PROTO, "Cannot confirm the current user"));
+}
+
+static int
 api_take_authorization(mtp_client_t *c, const mtp_object_t *o, const char *what)
 {
 	mtp_reader_t	user_r;
@@ -971,35 +1038,31 @@ api_take_authorization(mtp_client_t *c, const mtp_object_t *o, const char *what)
 		return (mtp_fail(c, MTP_ERR_PROTO, "auth.authorization carries %s "
 		    "where a user was expected", user.ctor->name));
 	}
-	c->self_id = mtp_object_i64(&user, "id", 0);
-	if (c->self_id == 0) {
-		return (mtp_fail(c, MTP_ERR_PROTO, "authorization supplied no "
-		    "user id"));
-	}
-	c->authorized = 1;
-	c->password_needed = 0;
-	/* The proof and A are spent; nothing in the SRP state is wanted now. */
-	mtp_srp_reset(c);
-	mtp_logf(MTP_LOG_INFO, "%s: authorized as user %lld", what,
-	    (long long)c->self_id);
-	if (mtp_store_save(c) != MTP_OK) {
-		return (mtp_fail(c, MTP_ERR_STORE, "signed in but cannot save the "
-		    "record to %s", c->auth_path));
-	}
-	return (MTP_OK);
+	return (api_save_login(c, mtp_object_i64(&user, "id", 0), what));
 }
 
 int
 mtp_send_ping(mtp_client_t *c)
 {
-	uint8_t	body[12];
 	mtp_writer_t	w;
+	uint8_t		body[16];
+	int64_t		ping_id;
+	int		ret;
 
-	c->ping_id = mtp_next_msg_id(c);
+	ping_id = mtp_next_msg_id(c);
 	mtp_writer_init(&w, body, sizeof(body));
-	mtp_write_u32(&w, MTP_FN_ping);
-	mtp_write_i64(&w, c->ping_id);
-	return (api_send(c, body, w.len, 0, MTP_REQ_PING, 0));
+	mtp_write_u32(&w, c->media_owner == NULL ?
+	    MTP_FN_ping_delay_disconnect : MTP_FN_ping);
+	mtp_write_i64(&w, ping_id);
+	if (c->media_owner == NULL) {
+		mtp_write_i32(&w, 60);
+	}
+	/* Both ping methods consume a content sequence number. */
+	ret = api_send(c, body, w.len, 1, MTP_REQ_PING, 0);
+	if (ret == MTP_OK) {
+		c->ping_id = ping_id;
+	}
+	return (ret);
 }
 
 
@@ -1072,9 +1135,30 @@ mtp_dispatch_error(mtp_client_t *c, mtp_pending_t *p, int32_t code,
 	if (wait > 0) {
 		c->flood_until = mtp_now_ms() + (uint64_t)wait * 1000u;
 		c->flood_kind = p->kind;
+		if (p->kind == MTP_REQ_VERIFY_LOGIN) {
+			return (mtp_fail(c, MTP_ERR_FLOOD,
+			    "Login check rate limited. Reconnect after %d s", wait));
+		}
 		return (mtp_soft_fail(c, MTP_ERR_FLOOD, "%s is rate limited for "
 		    "%d s (%s)", mtp_log_req_name(p->kind), wait,
 		    message != NULL && message[0] != '\0' ? message : "420"));
+	}
+	if (p->kind == MTP_REQ_VERIFY_LOGIN) {
+		if (!c->verify_login) {
+			return (MTP_OK);
+		}
+		if (code != 401 || message == NULL ||
+		    (strcmp(message, "AUTH_KEY_UNREGISTERED") != 0 &&
+		    strcmp(message, "SESSION_PASSWORD_NEEDED") != 0)) {
+			return (mtp_fail(c, MTP_ERR_RPC,
+			    "Cannot confirm login (RPC %d)", (int)code));
+		}
+		c->verify_login = 0;
+		if (mtp_send_get_password(c) != MTP_OK) {
+			return (c->last_error);
+		}
+		return (mtp_soft_fail(c, MTP_ERR_AUTH,
+		    "Login interrupted. Please enter your cloud password again"));
 	}
 	if (message != NULL && strncmp(message, "PHONE_MIGRATE_", 14) == 0 &&
 	    code == 303) {
@@ -1660,8 +1744,10 @@ mtp_dispatch_result(mtp_client_t *c, mtp_pending_t *p, mtp_reader_t *r)
 	case MTP_REQ_INIT:
 		c->init_done = 1;
 		mtp_set_state(c, MTP_STATE_READY, "initConnection accepted");
-		c->next_ping = mtp_now_ms() + MTP_PING_INTERVAL_MS;
-		return (MTP_OK);
+		c->next_ping = mtp_now_ms();
+		return (c->verify_login ? api_verify_login(c) : MTP_OK);
+	case MTP_REQ_VERIFY_LOGIN:
+		return (api_confirm_login(c, &o));
 	case MTP_REQ_SEND_CODE:
 		if (o.ctor->id != MTP_ID_auth_sentCode) {
 			return (mtp_fail(c, MTP_ERR_PROTO, "sendCode returned %s, "

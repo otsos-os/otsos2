@@ -337,10 +337,13 @@ rpc_handle_result_object(mtp_client_t *c, mtp_pending_t *p, int64_t request_id,
 		mtp_logf(MTP_LOG_ERROR, "unparsed result: id=0x%08x, %u bytes from "
 		    "offset %u", (unsigned int)head, (unsigned int)avail,
 		    (unsigned int)result_pos);
-		mtp_log_hex(MTP_LOG_ERROR, "unparsed result", r->buf + result_pos,
-		    avail < 64 ? avail : 64);
+		if (p->kind != MTP_REQ_VERIFY_LOGIN) {
+			mtp_log_hex(MTP_LOG_ERROR, "unparsed result",
+			    r->buf + result_pos, avail < 64 ? avail : 64);
+		}
 		mtp_features_error(c, p, "Cannot decode the server response");
-		ret = p->kind == MTP_REQ_INIT ?
+		ret = (p->kind == MTP_REQ_INIT ||
+		    p->kind == MTP_REQ_VERIFY_LOGIN) ?
 		    mtp_fail(c, MTP_ERR_PROTO, "%s reply does not parse: %s",
 		    mtp_log_req_name(p->kind), why) :
 		    mtp_soft_fail(c, MTP_ERR_PROTO, "%s reply does not parse: %s",
@@ -529,15 +532,11 @@ rpc_handle_body(mtp_client_t *c, int64_t msg_id, int32_t seqno,
 		ping_id = mtp_object_i64(&o, "ping_id", 0);
 		p = ping_msg_id != 0 ? mtp_pending_find(c, ping_msg_id) : NULL;
 
-		if (p == NULL) {
-			mtp_logf(MTP_LOG_DEBUG, "pong: ping_id=%lld answers "
-			    "msg_id=%lld, which is not pending",
-			    (long long)ping_id, (long long)ping_msg_id);
+		if (p == NULL || p->kind != MTP_REQ_PING ||
+		    ping_id != c->ping_id) {
 			return (MTP_OK);
 		}
-		mtp_logf(MTP_LOG_DEBUG, "pong: keepalive acknowledged, "
-		    "ping_id=%lld%s", (long long)ping_id,
-		    ping_id == c->ping_id ? "" : " (an earlier ping)");
+		mtp_logf(MTP_LOG_DEBUG, "pong: keepalive acknowledged");
 		mtp_pending_clear(c, ping_msg_id);
 		return (MTP_OK);
 	}

@@ -34,7 +34,7 @@ $define %type int as 32 bit signed
 $define %type net_endpoint_t as native network endpoint state
 $define %type net_endpoint_addr_t as endpoint IPv4 address tuple
 $define %type net_iface_t as struct with logical network interface state
-$define %type net_endpoint_tcp_txseg_t as one in-flight TCP transmit segment
+$define %type net_endpoint_tcp_txseg_t as one queued TCP transmit segment
 
 $define %func net_endpoint_seq_after as function with args u32, u32
 $define %func net_endpoint_seq_after_eq as function with args u32, u32
@@ -47,8 +47,9 @@ $define %func net_endpoint_tcp_window_raw as function with args net_endpoint_t *
 $define %func net_endpoint_tcp_peer_window as function with args net_endpoint_t *
 $define %func net_endpoint_tcp_send as function with args net_endpoint_t *, u16, const u8 *, u16
 $define %func net_endpoint_tcp_send_ack as function with args net_endpoint_t *
+$define %func net_endpoint_tcp_sent_end as function with args net_endpoint_t *
 $define %func net_endpoint_tcp_send_pending as function with args net_endpoint_t *
-$define %func net_endpoint_tcp_flush as function with args net_endpoint_t *
+$define %func net_endpoint_tcp_flush as function with args net_endpoint_t *, int
 $define %func net_endpoint_tcp_flight as function with args net_endpoint_t *
 $define %func net_endpoint_tcp_send_limit as function with args net_endpoint_t *
 $define %func net_endpoint_tcp_queue as function with args net_endpoint_t *, const u8 *, u16, u16, int
@@ -97,6 +98,7 @@ $space %internal net_endpoint_tcp_window, net_endpoint_tcp_window_raw
 $space %internal net_endpoint_tcp_peer_window, net_endpoint_tcp_send
 $space %internal net_endpoint_tcp_send_ack, net_endpoint_tcp_send_pending
 $space %internal net_endpoint_tcp_flush, net_endpoint_tcp_flight
+$space %internal net_endpoint_tcp_sent_end
 $space %internal net_endpoint_tcp_send_limit, net_endpoint_tcp_queue
 $space %internal net_endpoint_tcp_dequeue_acked, net_endpoint_tcp_rtt_sample
 $space %internal net_endpoint_tcp_cwnd_grow, net_endpoint_tcp_cwnd_loss
@@ -454,6 +456,19 @@ net_endpoint_tcp_send(net_endpoint_t *ep, u16 flags,
 	return (ret);
 }
 
+/* snd_nxt reserves queued bytes. Only the head can be on the wire. */
+static u32
+net_endpoint_tcp_sent_end(net_endpoint_t *ep)
+{
+	net_endpoint_tcp_txseg_t *seg;
+
+	if (ep->txseg_count == 0) {
+		return (ep->tcp_snd_nxt);
+	}
+	seg = &ep->tcp_txseg[ep->txseg_head];
+	return (seg->seq + seg->sent_bytes);
+}
+
 static int
 net_endpoint_tcp_send_ack(net_endpoint_t *ep)
 {
@@ -464,7 +479,7 @@ net_endpoint_tcp_send_ack(net_endpoint_t *ep)
 		return (-1);
 	}
 	seq = ep->tcp_tx_seq;
-	ep->tcp_tx_seq = ep->tcp_snd_nxt;
+	ep->tcp_tx_seq = net_endpoint_tcp_sent_end(ep);
 	ret = net_endpoint_tcp_send(ep, TCP_FLAG_ACK, NULL, 0);
 	ep->tcp_tx_seq = seq;
 	return (ret);
@@ -529,46 +544,40 @@ net_endpoint_tcp_send_limit(net_endpoint_t *ep)
 
 
 static int
-net_endpoint_tcp_flush(net_endpoint_t *ep)
+net_endpoint_tcp_flush(net_endpoint_t *ep, int retransmit)
 {
 	net_endpoint_tcp_txseg_t	*seg;
-	u32				flight;
-	u32				limit;
-	u32				pewnd;
+	u32				len, limit;
 	int				ret;
 
-	if (!ep || ep->proto != NET_ENDPOINT_PROTO_TCP ||
-	    !ep->tcp_txseg) {
+	if (!ep || ep->proto != NET_ENDPOINT_PROTO_TCP || !ep->tcp_txseg) {
 		return (-1);
 	}
-
-	while (ep->txseg_count != 0) {
-		seg = &ep->tcp_txseg[ep->txseg_head];
-		if (seg->in_flight) {
-			break;
-		}
-
-		flight = net_endpoint_tcp_flight(ep);
-		limit = net_endpoint_tcp_send_limit(ep);
-		pewnd = net_endpoint_tcp_peer_window(ep);
-
-		if (flight >= limit && !(pewnd == 0 && flight == 0)) {
-			break;
-		}
-
-		ep->tcp_tx_seq = seg->seq;
-		ret = net_endpoint_tcp_send(ep, seg->flags,
-		    seg->len ? seg->data : NULL, seg->len);
-		if (ret != 0 && ret != NET_TX_PENDING) {
-			break;
-		}
-		seg->in_flight = 1;
-		seg->sent = net_endpoint_tcp_now_ms();
-		ep->tcp_last_tx = timer_is_initialized() ?
-		    timer_get_ticks() : 1;
-		ep->tcp_last_rto_arm = seg->sent;
-		ep->tcp_rtseq_pending = 1;
+	if (ep->txseg_count == 0) {
+		return (0);
 	}
+
+	seg = &ep->tcp_txseg[ep->txseg_head];
+	if (seg->sent_bytes && !retransmit) {
+		return (0);
+	}
+	limit = net_endpoint_tcp_send_limit(ep);
+	if (limit == 0) {
+		limit = 1;
+	}
+	len = seg->len < limit ? seg->len : limit;
+	ep->tcp_tx_seq = seg->seq;
+	ret = net_endpoint_tcp_send(ep, seg->flags, seg->data, (u16)len);
+	if (ret != 0 && ret != NET_TX_PENDING) {
+		return (-1);
+	}
+	if (len > seg->sent_bytes) {
+		seg->sent_bytes = len;
+	}
+	seg->sent = net_endpoint_tcp_now_ms();
+	ep->tcp_last_tx = timer_is_initialized() ? timer_get_ticks() : 1;
+	ep->tcp_last_rto_arm = seg->sent;
+	ep->tcp_rtseq_pending = !retransmit;
 	return (0);
 }
 
@@ -617,11 +626,19 @@ net_endpoint_tcp_dequeue_acked(net_endpoint_t *ep, u32 ack)
 	while (ep->txseg_count != 0) {
 		slot = ep->txseg_head;
 		seg = &ep->tcp_txseg[slot];
-		if (!seg->in_flight) {
+		if (!seg->sent_bytes) {
 			break;
 		}
 		seg_end = seg->seq + seg->len + (seg->fin ? 1 : 0);
 		if (!net_endpoint_seq_after_eq(ack, seg_end)) {
+			u32 consumed;
+
+			consumed = ack - seg->seq;
+			seg->seq = ack;
+			seg->len -= consumed;
+			seg->sent_bytes -= consumed;
+			memmove(seg->data, seg->data + consumed, seg->len);
+			released += consumed;
 			break;
 		}
 		released += seg->len + (seg->fin ? 1 : 0);
@@ -718,15 +735,15 @@ net_endpoint_tcp_cwnd_loss(net_endpoint_t *ep)
 static void
 net_endpoint_tcp_ack_tx(net_endpoint_t *ep, u32 ack)
 {
+	u64	now_ms;
 	u32	acked;
-	u32	now_ms;
 	u16	txflags;
 
 	if (!ep || ep->proto != NET_ENDPOINT_PROTO_TCP) {
 		return;
 	}
 
-	if (net_endpoint_seq_after(ack, ep->tcp_snd_nxt)) {
+	if (net_endpoint_seq_after(ack, net_endpoint_tcp_sent_end(ep))) {
 		return;
 	}
 	if (!net_endpoint_seq_after(ack, ep->tcp_snd_una)) {
@@ -737,9 +754,11 @@ net_endpoint_tcp_ack_tx(net_endpoint_t *ep, u32 ack)
 	acked = ack - ep->tcp_snd_una;
 	txflags = ep->tcp_tx_flags;
 	ep->tcp_snd_una = ack;
+	ep->tcp_retries = 0;
 	(void)net_endpoint_tcp_dequeue_acked(ep, ack);
 
 	net_endpoint_tcp_rtt_sample(ep, now_ms);
+	ep->tcp_last_rto_arm = ep->txseg_count != 0 ? now_ms : 0;
 	net_endpoint_tcp_cwnd_grow(ep, acked);
 
 
@@ -749,7 +768,7 @@ net_endpoint_tcp_ack_tx(net_endpoint_t *ep, u32 ack)
 		ep->tcp_recover = 0;
 	}
 
-	if (ep->tcp_close_pending) {
+	if (ep->tcp_close_pending && ep->txseg_count == 0) {
 		net_endpoint_tcp_begin_close(ep);
 		return;
 	}
@@ -772,7 +791,7 @@ net_endpoint_tcp_ack_tx(net_endpoint_t *ep, u32 ack)
 		}
 	}
 
-	net_endpoint_tcp_flush(ep);
+	net_endpoint_tcp_flush(ep, 0);
 	proc_wakeup((void *)ep);
 	net_endpoint_notify_readiness(ep, EVENT_WRITE | EVENT_ALWAYS | EVENT_READ_HUP);
 }
@@ -1447,7 +1466,7 @@ net_endpoint_tcp_send_user(net_endpoint_t *ep, const u8 *data,
 	}
 
 	if (sent != 0) {
-		(void)net_endpoint_tcp_flush(ep);
+		(void)net_endpoint_tcp_flush(ep, 0);
 		return ((int)sent);
 	}
 
@@ -1769,7 +1788,7 @@ net_endpoint_tcp_input(net_iface_t *iface, u32 src_ip, u32 dst_ip,
 				net_endpoint_notify_readiness(ep, EVENT_ALL);
 			}
 		} else if (flags & TCP_FLAG_SYN) {
-			(void)net_endpoint_tcp_flush(ep);
+			(void)net_endpoint_tcp_flush(ep, 0);
 		}
 		return (1);
 	}
@@ -1783,10 +1802,7 @@ net_endpoint_tcp_input(net_iface_t *iface, u32 src_ip, u32 dst_ip,
 			if (ep->tcp_dupacks ==
 			    NET_ENDPOINT_TCP_DUPACK_THRESH) {
 				net_endpoint_tcp_cwnd_loss(ep);
-				ep->tcp_txseg[ep->txseg_head].in_flight = 0;
-				ep->tcp_tx_seq =
-				    ep->tcp_txseg[ep->txseg_head].seq;
-				(void)net_endpoint_tcp_flush(ep);
+				(void)net_endpoint_tcp_flush(ep, 1);
 			}
 		} else if (ack != ep->tcp_snd_una) {
 			ep->tcp_dupacks = 0;
@@ -1859,7 +1875,6 @@ void
 net_endpoint_tcp_tick(void)
 {
 	net_endpoint_t			*ep;
-	net_endpoint_tcp_txseg_t	*seg;
 	u64				now_ms;
 	u64				ticks_now;
 	u32				rto_ms;
@@ -1922,10 +1937,7 @@ net_endpoint_tcp_tick(void)
 		if (ep->tcp_tx_flags != 0) {
 			(void)net_endpoint_tcp_send_pending(ep);
 		} else if (ep->txseg_count != 0) {
-			seg = &ep->tcp_txseg[ep->txseg_head];
-			seg->in_flight = 0;
-			ep->tcp_tx_seq = seg->seq;
-			(void)net_endpoint_tcp_flush(ep);
+			(void)net_endpoint_tcp_flush(ep, 1);
 		}
 	}
 }

@@ -238,7 +238,7 @@ static int
 client_expire(mtp_client_t *c)
 {
 	uint64_t	now;
-	int		i;
+	int		i, ret;
 
 	now = mtp_now_ms();
 	if ((c->state == MTP_STATE_CONNECT || c->state == MTP_STATE_HANDSHAKE) &&
@@ -247,7 +247,7 @@ client_expire(mtp_client_t *c)
 		    "connection setup timed out in state %s",
 		    mtpStateName(c->state)));
 	}
-		for (i = 0; i < MTP_MAX_PENDING; i++) {
+	for (i = 0; i < MTP_MAX_PENDING; i++) {
 		mtp_pending_t *pending;
 		int64_t id;
 
@@ -255,7 +255,9 @@ client_expire(mtp_client_t *c)
 		if (!pending->in_use || now < pending->deadline) {
 			continue;
 		}
-		if (pending->kind == MTP_REQ_INIT || pending->kind == MTP_REQ_PING) {
+		if (pending->kind == MTP_REQ_INIT ||
+		    pending->kind == MTP_REQ_VERIFY_LOGIN ||
+		    pending->kind == MTP_REQ_PING) {
 			return (mtp_fail(c, MTP_ERR_TIMEOUT,
 			    "%s timed out", mtp_log_req_name(pending->kind)));
 		}
@@ -267,10 +269,15 @@ client_expire(mtp_client_t *c)
 	}
 
 	if (c->state == MTP_STATE_READY && now >= c->next_ping &&
-	    c->out_len == 0) {
-		mtp_logf(MTP_LOG_DEBUG, "keepalive: ping due");
-		if (mtp_send_ping(c) != MTP_OK) {
-			return (c->last_error);
+	    !mtp_pending_active(c, MTP_REQ_PING)) {
+		/* Queue behind earlier frames without blocking receive. */
+		ret = mtp_send_ping(c);
+		if (ret == MTP_ERR_BUSY) {
+			c->next_ping = now + 250;
+			return (MTP_OK);
+		}
+		if (ret != MTP_OK) {
+			return (ret);
 		}
 		c->next_ping = now + MTP_PING_INTERVAL_MS;
 	}
@@ -398,8 +405,9 @@ mtpStep(mtp_client_t *c)
 	if (c->state == MTP_STATE_FAILED) {
 		return (c->last_error);
 	}
-	if (client_expire(c) != MTP_OK) {
-		return (c->last_error);
+	ret = client_expire(c);
+	if (ret != MTP_OK) {
+		return (ret);
 	}
 	if (c->state == MTP_STATE_CONNECT) {
 		ret = mtp_transport_check_connect(c);
@@ -428,6 +436,16 @@ mtpStep(mtp_client_t *c)
 		return (c->last_error);
 	}
 	if (c->sock >= 0 && mtp_transport_recv(c) < 0) {
+		if (c->last_error == MTP_ERR_NET && c->auth_key_valid &&
+		    c->password_needed && !c->authorized && !c->verify_login &&
+		    mtp_pending_active(c, MTP_REQ_CHECK_PASSWORD)) {
+			/* The reply may have been lost after a successful login. */
+			mtp_logf(MTP_LOG_INFO, "checkPassword: reply lost, "
+			    "reconnecting to verify login without resending");
+			c->verify_login = 1;
+			mtp_srp_reset(c);
+			return (mtpReconnect(c));
+		}
 		return (c->last_error);
 	}
 	while ((ret = mtp_transport_take_frame(c, &frame, &frame_len)) > 0) {
@@ -561,8 +579,9 @@ mtpTimeout(mtp_client_t *c)
 		}
 	}
 
-	if (c->state == MTP_STATE_READY && c->out_len == 0 && (deadline == 0 ||
-	    c->next_ping < deadline)) {
+	if (c->state == MTP_STATE_READY &&
+	    !mtp_pending_active(c, MTP_REQ_PING) &&
+	    (deadline == 0 || c->next_ping < deadline)) {
 		deadline = c->next_ping;
 	}
 	if (deadline == 0) {
@@ -673,6 +692,7 @@ mtpResetCode(mtp_client_t *c)
 	    "login restarts at the phone step");
 	c->code_hash[0] = '\0';
 	mtp_srp_reset(c);
+	c->verify_login = 0;
 	c->password_needed = 0;
 }
 
@@ -681,6 +701,9 @@ mtpReconnect(mtp_client_t *c)
 {
 	if (c == NULL) {
 		return (MTP_ERR_INVAL);
+	}
+	if (c->verify_login && mtp_flood_left(c) != 0) {
+		return (MTP_ERR_FLOOD);
 	}
 	mtp_logf(MTP_LOG_INFO, "reconnect: from %s (last_error=%d), auth key %s",
 	    mtpStateName(c->state), c->last_error,
@@ -815,8 +838,7 @@ mtpCheckPassword(mtp_client_t *c, const char *password)
 		return (mtp_soft_fail(c, MTP_ERR_BUSY, "still deriving the proof "
 		    "for the previous attempt"));
 	}
-	mtp_logf(MTP_LOG_INFO, "checkPassword: password_len=%u, starting the SRP "
-	    "derivation", (unsigned int)strlen(password));
+	mtp_logf(MTP_LOG_INFO, "checkPassword: starting the SRP derivation");
 	ret = mtp_srp_begin(c, password);
 	if (ret != MTP_OK) {
 		return (ret);

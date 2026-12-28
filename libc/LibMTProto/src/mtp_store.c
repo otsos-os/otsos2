@@ -253,6 +253,7 @@ mtp_store_forget(mtp_client_t *c)
 	c->code_hash[0] = '\0';
 	mtp_srp_reset(c);
 	c->password_needed = 0;
+	c->verify_login = 0;
 	if (c->auth_path[0] == '\0') {
 		return;
 	}

@@ -121,6 +121,7 @@ $space %internal mtp_client
 #define MTP_REQ_PHOTO_FILE	30
 #define MTP_REQ_UPLOAD_PART	31
 #define MTP_REQ_SEND_MEDIA	32
+#define MTP_REQ_VERIFY_LOGIN	33
 #define MTP_SRP_MAX_SALT	128
 #define MTP_MAX_DIFFERENCE_CHAIN	16
 
@@ -311,6 +312,7 @@ struct mtp_client {
 	char		code_hash[128];
 	mtp_srp_t	srp;
 	int		password_needed;
+	int		verify_login;
 
 
 	uint64_t	flood_until;

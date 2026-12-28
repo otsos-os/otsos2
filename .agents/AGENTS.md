@@ -253,6 +253,9 @@ Monolithic kernel with the following rough layers:
   MVP; virtio-net supports modern PCI and legacy/transitional PCI I/O
   transports. The timer IRQ schedules network RX polling on the kernel
   taskqueue worker after the network subsystem has initialized.
+  TCP reserves sequence space on enqueue. Only the head segment's
+  sent_bytes prefix is outstanding. ACKs must stay within that prefix,
+  and forward progress resets the retransmission retry count.
 - `console/` — Con Entity stream sessions, PTYs, and retained termios line
   discipline. These streams do not render. Con sessions use archetype 22
   and the native `/Entity/Interface/Con` namespace, with Factory, Log, and
@@ -504,6 +507,15 @@ Monolithic kernel with the following rough layers:
   debugging higher-level SSH packet authentication failures.
 - Keep new primitives freestanding and native-ABI friendly.  Do not add POSIX
   file/socket dependencies here.
+
+- LibMTProto embeds LibCrypto big integers by value. Keep its object files
+  dependent on `libcrypto.h` and relink tclient after an ABI change.
+  If the connection drops while waiting for auth.checkPassword, verify
+  login on the same auth key using inputUserSelf. Never replay the proof
+  across reconnects or infer authorization from the connection state.
+  Keep one content-related ping outstanding at a time. The main session
+  uses ping_delay_disconnect with a 60-second delay and media uses ping.
+  Match both message and ping IDs before retiring the request.
 
 ### Native SSH library (`libc/LibSSH`)
 

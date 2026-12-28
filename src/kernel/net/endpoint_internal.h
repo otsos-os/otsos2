@@ -36,7 +36,7 @@ $define %type net_endpoint_t as native endpoint state and readiness subscription
 $define %type net_endpoint_rx_t as queued UDP datagram
 $define %type net_endpoint_tcp_ooo_seg_t as held out-of-order TCP segment
 $define %type net_endpoint_tcp_ooo_t as TCP reassembly holding area
-$define %type net_endpoint_tcp_txseg_t as one in-flight TCP transmit segment
+$define %type net_endpoint_tcp_txseg_t as one queued TCP transmit segment
 $define %type net_endpoint_addr_t as endpoint IPv4 address tuple
 $define %type net_iface_t as struct with logical network interface state
 $define %type struct timespec as seconds + nanoseconds
@@ -167,7 +167,7 @@ typedef struct {
 	u16	len;
 	u16	flags;
 	u64	sent;
-	int	in_flight;
+	u32	sent_bytes;	/* Unacknowledged prefix on the wire. */
 	int	fin;
 } net_endpoint_tcp_txseg_t;
 

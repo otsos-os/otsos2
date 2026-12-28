@@ -19,6 +19,8 @@ SRC = src/mtp_log.c src/mtp_write.c src/mtp_read.c src/mtp_transport.c \
 	src/mtp_schema_extra.c src/mtp_features.c src/mtp_upload.c
 OBJ = $(SRC:src/%.c=build/%.o)
 HDR = include/mtproto.h src/mtp_internal.h src/mtp_schema.h src/mtp_schema_extra.h
+# mtp_internal.h embeds lc_bn and lc_bn_prime_ctx by value.
+HDR += $(CRYPTO_DIR)/include/libcrypto.h
 
 .PHONY: all clean schema-extra
 
@@ -34,7 +36,7 @@ $(LIB): $(OBJ)
 	@rm -f $@
 	@$(AR) rcs $@ $(OBJ)
 
-build/%.o: src/%.c $(HDR)
+build/%.o: src/%.c $(HDR) Makefile
 	@mkdir -p $(dir $@)
 	@echo "  CC       $<"
 	@$(CC) $(CFLAGS) -c $< -o $@

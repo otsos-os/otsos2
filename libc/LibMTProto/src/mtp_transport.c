@@ -506,6 +506,10 @@ mtp_transport_recv(mtp_client_t *c)
 		msg.data = c->in_buf + c->in_len;
 		msg.length = (uint32_t)(c->in_cap - c->in_len);
 		n = netRecv(c->sock, &msg);
+		/* Dispatch bytes read before EOF before closing the socket. */
+		if (n == 0 && got) {
+			break;
+		}
 		if (n < 0) {
 			if (errno != EAGAIN) {
 				return (mtp_fail(c, MTP_ERR_NET,
