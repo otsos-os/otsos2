@@ -158,7 +158,16 @@ and does not change arguments passed to programs.
 Up and Down browse the last 128 lines of the session. Lines beginning with
 a space are not saved in history. Ctrl-R searches using the entered text;
 pressing it again finds an older match. Right at the end of the line accepts
-the suggestion. Tab completes program names and paths at the end of the line.
+the suggestion. Tab completes program names, paths, user-defined functions,
+and built-in functions at the cursor. It also completes function names in
+expressions, including nested calls. Multiple matches extend the common
+prefix and display the available names without duplicates. A built-in
+completed as a statement receives an opening parenthesis; user functions
+can also use command syntax. Existing parentheses and later text are kept.
+Only functions already defined in the session are offered; completion
+never executes the input. For example, after defining `inspect`, typing
+`insp` and pressing Tab completes its name. Inside `print(ton)`, placing
+the cursor after `ton` and pressing Tab completes `tonumber`.
 Home, End, Delete, Ctrl-A/E/B/F, Ctrl-W/U/K, and Ctrl-L are available while
 editing. Ctrl-C cancels the entire input; Ctrl-D on an empty line closes the
 session. Incomplete blocks receive a `...` continuation prompt.

@@ -7,6 +7,8 @@ $define %func glob as function with args const char *pattern
 $define %func split as function with args const char *s, const char *sep
 $define %func join as function with args Node *items, const char *sep
 $define %func external as function with args Node *args, int capture
+$define %type builtin_id as registered builtin function index
+$define %func builtin_name as function with args size_t index
 $define %func builtin as function with args const char *name, Node *args
 
 */
@@ -19,7 +21,7 @@ $space %export glob
 $space %internal split
 $space %internal join
 $space %internal external
-$space %export builtin
+$space %export builtin, builtin_name
 
 */
 
@@ -52,6 +54,57 @@ $space %export builtin
  */
 
 #include "sh.h"
+
+enum builtin_id {
+	BUILTIN_PRINT,
+	BUILTIN_CWD,
+	BUILTIN_INPUT,
+	BUILTIN_RUN,
+	BUILTIN_CAPTURE,
+	BUILTIN_MAP,
+	BUILTIN_FILTER,
+	BUILTIN_GLOB,
+	BUILTIN_EXISTS,
+	BUILTIN_SOURCE,
+	BUILTIN_READ,
+	BUILTIN_WRITE,
+	BUILTIN_APPEND,
+	BUILTIN_TOSTRING,
+	BUILTIN_TONUMBER,
+	BUILTIN_GETENV,
+	BUILTIN_EXPORT,
+	BUILTIN_SPLIT,
+	BUILTIN_JOIN,
+	BUILTIN_COUNT
+};
+
+static const char *const builtin_names[BUILTIN_COUNT] = {
+	[BUILTIN_PRINT] = "print",
+	[BUILTIN_CWD] = "cwd",
+	[BUILTIN_INPUT] = "input",
+	[BUILTIN_RUN] = "run",
+	[BUILTIN_CAPTURE] = "capture",
+	[BUILTIN_MAP] = "map",
+	[BUILTIN_FILTER] = "filter",
+	[BUILTIN_GLOB] = "glob",
+	[BUILTIN_EXISTS] = "exists",
+	[BUILTIN_SOURCE] = "source",
+	[BUILTIN_READ] = "read",
+	[BUILTIN_WRITE] = "write",
+	[BUILTIN_APPEND] = "append",
+	[BUILTIN_TOSTRING] = "tostring",
+	[BUILTIN_TONUMBER] = "tonumber",
+	[BUILTIN_GETENV] = "getenv",
+	[BUILTIN_EXPORT] = "export",
+	[BUILTIN_SPLIT] = "split",
+	[BUILTIN_JOIN] = "join",
+};
+
+const char *
+builtin_name(size_t index)
+{
+	return (index < BUILTIN_COUNT ? builtin_names[index] : NULL);
+}
 
 Node *
 read_text(int handle)
@@ -225,30 +278,35 @@ builtin(const char *name, Node *args)
 	const char *s, *t;
 	Node *a, *b, *result;
 	long n, value;
-	int fd;
+	int fd, id;
 
+	for (id = 0; id < BUILTIN_COUNT; id++) {
+		if (SAME(name, builtin_names[id])) {
+			break;
+		}
+	}
 	n = args->num;
 	a = n ? args->a->a : NULL;
 	b = n > 1 ? args->a->next->a : NULL;
 	s = text(a);
 	t = text(b);
-	if (SAME(name, "print")) {
+	if (id == BUILTIN_PRINT) {
 		result = join(args, "\t");
 		sh.status = puts(result->text) < 0 || fflush(stdout) < 0;
 		return (boolean(!sh.status));
 	}
-	if (SAME(name, "cwd") && !n) {
+	if ((id == BUILTIN_CWD) && !n) {
 		return (fsGetcwd(cwd, sizeof(cwd)) < 0 ?
 		    fail("cwd unavailable") : string(cwd));
 	}
-	if (SAME(name, "input") && !n) {
+	if ((id == BUILTIN_INPUT) && !n) {
 		return (read_text(ioGetStandard(IO_STANDARD_INPUT)));
 	}
-	if (n && (SAME(name, "run") || SAME(name, "capture"))) {
-		return (external(args, SAME(name, "capture")));
+	if (n && ((id == BUILTIN_RUN) || (id == BUILTIN_CAPTURE))) {
+		return (external(args, (id == BUILTIN_CAPTURE)));
 	}
 	if (n == 2 && a->kind == LIST && b->kind == FUNCTION &&
-	    (SAME(name, "map") || SAME(name, "filter"))) {
+	    ((id == BUILTIN_MAP) || (id == BUILTIN_FILTER))) {
 		Node *it, *params, *v;
 
 		result = list();
@@ -259,7 +317,7 @@ builtin(const char *name, Node *args)
 			if (!v || sh.error || sh.exiting) {
 				return (NULL);
 			}
-			if (SAME(name, "map")) {
+			if (id == BUILTIN_MAP) {
 				append(result, v);
 			} else if (truth(v)) {
 				append(result, it->a);
@@ -267,16 +325,16 @@ builtin(const char *name, Node *args)
 		}
 		return (result);
 	}
-	if (n == 1 && SAME(name, "glob")) {
+	if (n == 1 && (id == BUILTIN_GLOB)) {
 		return (glob(s));
 	}
-	if (n == 1 && SAME(name, "exists")) {
+	if (n == 1 && (id == BUILTIN_EXISTS)) {
 		return (boolean(!fsStat(s, &st, 0)));
 	}
-	if (n == 1 && SAME(name, "source")) {
+	if (n == 1 && (id == BUILTIN_SOURCE)) {
 		return (source_file(s));
 	}
-	if (n == 1 && SAME(name, "read")) {
+	if (n == 1 && (id == BUILTIN_READ)) {
 		fd = dataOpen(s, API_OPEN_READ);
 		if (fd < 0) {
 			return (fail("cannot open file"));
@@ -285,9 +343,9 @@ builtin(const char *name, Node *args)
 		dataClose(fd);
 		return (result);
 	}
-	if (n == 2 && (SAME(name, "write") || SAME(name, "append"))) {
+	if (n == 2 && ((id == BUILTIN_WRITE) || (id == BUILTIN_APPEND))) {
 		fd = dataOpen(s, API_OPEN_CREATE | API_OPEN_WRITE |
-		    (SAME(name, "write") ? API_OPEN_TRUNC : API_OPEN_APPEND));
+		    ((id == BUILTIN_WRITE) ? API_OPEN_TRUNC : API_OPEN_APPEND));
 		if (fd < 0) {
 			return (fail("cannot open output"));
 		}
@@ -297,23 +355,23 @@ builtin(const char *name, Node *args)
 		}
 		return (boolean(1));
 	}
-	if (n == 1 && SAME(name, "tostring")) {
+	if (n == 1 && (id == BUILTIN_TOSTRING)) {
 		return (string(s));
 	}
-	if (n == 1 && SAME(name, "tonumber")) {
+	if (n == 1 && (id == BUILTIN_TONUMBER)) {
 		return (decimal(s, &end, &value) && !*end ? number(value) :
 		    node(NIL, NULL, 0));
 	}
-	if (n == 1 && SAME(name, "getenv")) {
+	if (n == 1 && (id == BUILTIN_GETENV)) {
 		return (environment_get(s));
 	}
-	if (n == 2 && SAME(name, "export")) {
+	if (n == 2 && (id == BUILTIN_EXPORT)) {
 		return (environment_set(s, b));
 	}
-	if (n == 2 && SAME(name, "split")) {
+	if (n == 2 && (id == BUILTIN_SPLIT)) {
 		return (split(s, t));
 	}
-	if (n == 2 && SAME(name, "join") && a->kind == LIST) {
+	if (n == 2 && (id == BUILTIN_JOIN) && a->kind == LIST) {
 		return (join(a, t));
 	}
 	return (fail("unknown function or invalid arguments"));

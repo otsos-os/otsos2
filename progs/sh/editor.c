@@ -8,7 +8,14 @@ $define %func suggest as function with args const char *s
 $define %func draw as procedure with args int input, const char *prompt,
 	const char *s, size_t pos, const char *hint
 $define %func printable as function with args const char *s
-$define %func complete as procedure with args char *s, size_t cap
+$define %type candidate_kind as completion suffix category
+$define %type candidate as owned name and suffix category
+$define %type completion as collected unique editor candidates
+$define %func candidate_add as procedure with args struct completion *,
+	const char *, int
+$define %func function_candidate as procedure with args const char *, void *
+$define %func complete as procedure with args char *s, size_t cap,
+	size_t *cursor
 $define %func edit_line as function with args char *s, size_t cap, int
 	more
 
@@ -23,7 +30,7 @@ $space %internal remember
 $space %internal suggest
 $space %internal draw
 $space %internal printable
-$space %internal complete
+$space %internal candidate_add, function_candidate, complete
 $space %export edit_line
 
 */
@@ -196,93 +203,199 @@ printable(const char *s)
 	return (1);
 }
 
+enum candidate_kind {
+	CANDIDATE_FILE, CANDIDATE_DIRECTORY, CANDIDATE_FUNCTION,
+	CANDIDATE_BUILTIN
+};
+
+struct candidate {
+	char *name;
+	int kind;
+};
+
+struct completion {
+	struct candidate *items;
+	const char *base;
+	size_t count, capacity, len;
+	int failed;
+};
+
 static void
-complete(char *s, size_t cap)
+candidate_add(struct completion *c, const char *name, int kind)
+{
+	struct candidate *items;
+	char *copy;
+	size_t i, capacity;
+
+	if (c->failed || strncmp(name, c->base, c->len) ||
+	    !printable(name) || strlen(name) >= PATHLEN) {
+		return;
+	}
+	for (i = 0; i < c->count; i++) {
+		if (SAME(c->items[i].name, name)) {
+			return;
+		}
+	}
+	if (c->count == c->capacity) {
+		capacity = c->capacity ? c->capacity * 2 : 32;
+		if (capacity > SIZE_MAX / sizeof(*items)) {
+			c->failed = 1;
+			return;
+		}
+		items = realloc(c->items, capacity * sizeof(*items));
+		if (!items) {
+			c->failed = 1;
+			return;
+		}
+		c->items = items;
+		c->capacity = capacity;
+	}
+	copy = strdup(name);
+	if (!copy) {
+		c->failed = 1;
+		return;
+	}
+	c->items[c->count].name = copy;
+	c->items[c->count++].kind = kind;
+}
+
+static void
+function_candidate(const char *name, void *context)
+{
+	candidate_add(context, name, CANDIDATE_FUNCTION);
+}
+
+static void
+complete(char *s, size_t cap, size_t *cursor)
 {
 	struct api_dirent batch[32];
+	struct completion c;
 	char dir[PATHLEN], prefix[PATHLEN], extra[2 * PATHLEN + 2];
 	const char *word, *path, *base, *name;
-	size_t n, len, i, used;
-	int offset, got, j, matches, folder, command;
+	size_t n, len, i, j, used, total, end;
+	int offset, got, k, context, functions, saved_errno;
 
-	word = s + strlen(s);
-	while (word > s && !strchr(" \t;<|>&", word[-1])) {
+	saved_errno = errno;
+	c = (struct completion){0};
+	total = strlen(s);
+	end = *cursor;
+	if (end > total) {
+		goto done;
+	}
+	word = s + end;
+	while (word > s &&
+	    !strchr(" \t;|&<>(){}[]=,+*%~#'\"", word[-1])) {
 		word--;
 	}
-	base = strrchr(word, '/');
-	i = word - s;
-	while (i && s[i - 1] == ' ') {
-		i--;
+	context = completion_context(s, word - s, end);
+	if (context == COMPLETE_NONE) {
+		goto done;
 	}
-	command = !base && (!i || strchr(";|&", s[i - 1]));
-	path = command ? getenv("PATH") : NULL;
-	if (command && !path) {
+	/* Complete only a token ending at the cursor, preserving later text. */
+	if (s[end] && !strchr(" \t;|&<>(){}[]=,+*%~#", s[end])) {
+		goto done;
+	}
+	len = end - (size_t)(word - s);
+	if (len >= sizeof(prefix)) {
+		goto done;
+	}
+	memcpy(prefix, word, len);
+	prefix[len] = 0;
+	base = strrchr(prefix, '/');
+	functions = !base && (context == COMPLETE_COMMAND ||
+	    context == COMPLETE_EXPRESSION);
+	base = base ? base + 1 : prefix;
+	n = base - prefix;
+	memcpy(dir, prefix, n);
+	dir[n] = 0;
+	c.base = base;
+	c.len = strlen(base);
+	if (functions) {
+		visit_functions(function_candidate, &c);
+		if (context == COMPLETE_COMMAND) {
+			candidate_add(&c, "cd", CANDIDATE_FILE);
+			candidate_add(&c, "exit", CANDIDATE_FILE);
+		}
+		for (i = 0; (name = builtin_name(i)); i++) {
+			candidate_add(&c, name, CANDIDATE_BUILTIN);
+		}
+	}
+	path = context == COMPLETE_COMMAND && !n ? getenv("PATH") : NULL;
+	if (context == COMPLETE_COMMAND && !n && !path) {
 		path = "/usr/bin";
 	}
-	base = base ? base + 1 : word;
-	n = base - word;
-	if (n >= PATHLEN || strlen(base) >= PATHLEN) {
-		return;
-	}
-	memcpy(dir, word, n);
-	dir[n] = 0;
-	len = strlen(base);
-	matches = folder = 0;
-	while (!command || next_path(&path, dir)) {
-		offset = 0;
-		while ((got = fsListdirAt(dir, offset, batch, 32)) > 0) {
-			for (j = 0; j < got; j++) {
-				name = batch[j].name;
-				if (strncmp(name, base, len) ||
-				    (*name == '.' && *base != '.') ||
-				    !printable(name) ||
-				    strlen(name) >= PATHLEN) {
-					continue;
+	if (context != COMPLETE_EXPRESSION) {
+		while (!functions || next_path(&path, dir)) {
+			offset = 0;
+			while ((got = fsListdirAt(dir, offset,
+			    batch, 32)) > 0) {
+				for (k = 0; k < got; k++) {
+					name = batch[k].name;
+					if (*name == '.' && *base != '.') {
+						continue;
+					}
+					candidate_add(&c, name, batch[k].type ==
+					    API_FS_TYPE_DIR ?
+				    CANDIDATE_DIRECTORY :
+					    CANDIDATE_FILE);
 				}
-				if (!matches++) {
-					strcpy(prefix, name);
-					folder = batch[j].type ==
-					    API_FS_TYPE_DIR;
-					continue;
-				}
-				if (matches == 2) {
-					printf("\r\n%s", prefix);
-				}
-				printf("  %s", name);
-				i = len;
-				while (prefix[i] && prefix[i] == name[i]) {
-					i++;
-				}
-				while (i && (prefix[i] & 0xc0) == 0x80) {
-					i--;
-				}
-				prefix[i] = 0;
+				offset += got;
 			}
-			offset += got;
-		}
-		if (!command) {
-			break;
+			if (!functions) {
+				break;
+			}
 		}
 	}
-	if (!matches) {
-		return;
+	if (!c.count || c.failed) {
+		goto done;
+	}
+	strcpy(prefix, c.items[0].name);
+	for (i = 1; i < c.count; i++) {
+		j = c.len;
+		while (prefix[j] && prefix[j] == c.items[i].name[j]) {
+			j++;
+		}
+		while (j && (prefix[j] & 0xc0) == 0x80) {
+			j--;
+		}
+		prefix[j] = 0;
 	}
 	used = 0;
-	for (i = len; prefix[i]; i++) {
+	for (i = c.len; prefix[i]; i++) {
 		if (strchr(" $;|&<>()*?\\'\"", prefix[i])) {
 			extra[used++] = '\\';
 		}
 		extra[used++] = prefix[i];
 	}
-	if (matches == 1) {
-		extra[used++] = folder ? '/' : ' ';
+	if (c.count == 1) {
+		if (c.items[0].kind == CANDIDATE_DIRECTORY) {
+			extra[used++] = '/';
+		} else if (context == COMPLETE_COMMAND) {
+			if (c.items[0].kind == CANDIDATE_BUILTIN) {
+				if (s[end] != '(') {
+					extra[used++] = '(';
+				}
+			} else if (!s[end]) {
+				extra[used++] = ' ';
+			}
+		}
 	} else {
-		printf("\r\n");
+		for (i = 0; i < c.count; i++) {
+			printf(i ? "  %s" : "\r\n%s", c.items[i].name);
+		}
+		fputs("\r\n", stdout);
 	}
-	extra[used] = 0;
-	if (strlen(s) + used < cap) {
-		strcat(s, extra);
+	if (total + used < cap) {
+		memmove(s + end + used, s + end, total - end + 1);
+		memcpy(s + end, extra, used);
+		*cursor += used;
 	}
+ done:
+	for (i = 0; i < c.count; i++) {
+		free(c.items[i].name);
+	}
+	free(c.items);
+	errno = saved_errno;
 }
 
 int
@@ -392,9 +505,8 @@ edit_line(char *s, size_t cap, int more)
 		} else if (ev.key == 0x4c || ch == 4) {
 			end = right(s, pos);
 			memmove(s + pos, s + end, len - end + 1);
-		} else if (ch == 9 && pos == len) {
-			complete(s, cap);
-			pos = strlen(s);
+		} else if (ch == 9) {
+			complete(s, cap, &pos);
 		} else if (ch >= 32 && (ch < 127 || ch >= 160)) {
 			n = encode(ch, bytes);
 			if (len + n < cap) {

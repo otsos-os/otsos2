@@ -11,6 +11,12 @@ $define %func boolean as function with args int value
 $define %func list as function with args void
 $define %func append as procedure with args Node *items, Node *value
 $define %func builtin as function with args const char *name, Node *args
+$define %func builtin_name as function with args size_t index
+$define %func visit_functions as procedure with args
+	void (*visit)(const char *, void *), void *context
+$define %type completion_context as editor candidate source
+$define %func completion_context as function with args const char *s,
+	size_t start, size_t end
 $define %func glob as function with args const char *pattern
 $define %func text as function with args Node *value
 $define %func fail as function with args const char *message
@@ -53,7 +59,7 @@ $space %export number
 $space %export boolean
 $space %export list
 $space %export append
-$space %export builtin
+$space %export builtin, builtin_name, visit_functions, completion_context
 $space %export glob
 $space %export text
 $space %export fail
@@ -122,6 +128,10 @@ $space %export sh
 #define DEPTH 128
 #define SAME(a, b) (strcmp((a), (b)) == 0)
 
+enum completion_context {
+	COMPLETE_PATH, COMPLETE_COMMAND, COMPLETE_EXPRESSION, COMPLETE_NONE
+};
+
 enum kind {
 	NIL, STRING, NUMBER, BOOLEAN, LIST, ITEM, VAR, CALL, INDEX,
 	UNARY, BINARY, WORD, COMMAND, PIPELINE, CAPTURE, CHAIN,
@@ -154,6 +164,9 @@ Node *boolean(int value);
 Node *list(void);
 void append(Node *items, Node *value);
 Node *builtin(const char *name, Node *args);
+const char *builtin_name(size_t index);
+void visit_functions(void (*visit)(const char *, void *), void *context);
+int completion_context(const char *s, size_t start, size_t end);
 Node *glob(const char *pattern);
 const char *text(Node *value);
 Node *fail(const char *message);

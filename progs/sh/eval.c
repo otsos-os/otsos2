@@ -18,6 +18,8 @@ $define %func bind_value as procedure with args const char *name, Node
 	*value, int local
 $define %func lookup as function with args const char *name
 $define %func function_defined as function with args const char *name
+$define %func visit_functions as procedure with args
+	void (*visit)(const char *, void *), void *context
 $define %func enter as procedure with args Node *outer
 $define %func leave as procedure with args void
 $define %func invoke as function with args const char *name, Node *args
@@ -48,7 +50,7 @@ $space %export truth
 $space %internal find
 $space %export bind_value
 $space %export lookup
-$space %export function_defined
+$space %export function_defined, visit_functions
 $space %internal enter
 $space %internal leave
 $space %export invoke
@@ -294,6 +296,21 @@ function_defined(const char *name)
 
 	v = find(name, 0);
 	return (v && v->a && v->a->kind == FUNCTION);
+}
+
+void
+visit_functions(void (*visit)(const char *, void *), void *context)
+{
+	Node *scope, *v;
+
+	for (scope = sh.scope; scope; scope = scope->b) {
+		for (v = scope->a; v; v = v->next) {
+			if (v->a && v->a->kind == FUNCTION &&
+			    find(v->text, 0) == v) {
+				visit(v->text, context);
+			}
+		}
+	}
 }
 
 void

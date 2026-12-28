@@ -8,13 +8,15 @@ $define %func substitution as procedure with args struct syntax *
 $define %func quoted_color as procedure with args struct syntax *, int
 $define %func command_color as function with args const char *, size_t, int
 $define %func highlight as procedure with args const char *, size_t, size_t
+$define %func completion_context as function with args const char *,
+	size_t, size_t
 
 */
 
 /* !SPACE!
 
 $space %internal emit, scan, substitution, quoted_color, command_color
-$space %export highlight
+$space %export highlight, completion_context
 
 */
 
@@ -55,8 +57,8 @@ enum shade {
 
 struct syntax {
 	const char *s;
-	size_t pos, begin, end;
-	int color, depth;
+	size_t pos, begin, end, target;
+	int color, depth, paint, context;
 };
 
 /* These colors belong only to editor output. They never enter argv. */
@@ -74,7 +76,7 @@ emit(struct syntax *h, size_t end, int color)
 
 	first = h->pos > h->begin ? h->pos : h->begin;
 	last = end < h->end ? end : h->end;
-	if (first < last) {
+	if (h->paint && first < last) {
 		if (h->color != color) {
 			fputs(palette[color], stdout);
 			h->color = color;
@@ -113,15 +115,19 @@ substitution(struct syntax *h)
 static void
 quoted_color(struct syntax *h, int expand)
 {
-	size_t end;
+	size_t start, end;
 	char quote;
 
+	start = h->pos;
 	quote = h->s[h->pos];
 	emit(h, h->pos + 1, QUOTED);
 	while (h->s[h->pos] && h->pos < h->end) {
 		end = h->pos;
 		if (h->s[end] == quote) {
 			emit(h, end + 1, QUOTED);
+			if (h->target >= start && h->target < h->pos) {
+				h->context = COMPLETE_NONE;
+			}
 			return;
 		}
 		if (expand && quote == '"' && h->s[end] == '$') {
@@ -150,6 +156,9 @@ quoted_color(struct syntax *h, int expand)
 		    (quote != '"' || (h->s[end] != '\\' &&
 		    (!expand || h->s[end] != '$'))));
 		emit(h, end, QUOTED);
+	}
+	if (h->target >= start && h->target <= h->pos) {
+		h->context = COMPLETE_NONE;
 	}
 }
 
@@ -218,6 +227,9 @@ scan(struct syntax *h, char close, int expression)
 			while (h->s[end] && h->s[end] != '\n') {
 				end++;
 			}
+			if (h->target >= start && h->target <= end) {
+				h->context = COMPLETE_NONE;
+			}
 			emit(h, end, COMMENT);
 			continue;
 		}
@@ -257,6 +269,12 @@ scan(struct syntax *h, char close, int expression)
 			/* Advance even for unrecognized punctuation. */
 			if (end == start) {
 				end++;
+			}
+			if (h->target >= start && h->target < end) {
+				h->context = redirect ? COMPLETE_PATH :
+				    expression ? (declaration ? COMPLETE_NONE :
+				    COMPLETE_EXPRESSION) : command ?
+				    COMPLETE_COMMAND : COMPLETE_PATH;
 			}
 			len = end - start;
 			if (len >= sizeof(token)) {
@@ -320,6 +338,12 @@ scan(struct syntax *h, char close, int expression)
 		}
 		redirect = 0;
 	}
+	if (h->context < 0 && h->pos == h->target) {
+		h->context = redirect ? COMPLETE_PATH :
+		    expression ? (declaration ? COMPLETE_NONE :
+		    COMPLETE_EXPRESSION) : command ?
+		    COMPLETE_COMMAND : COMPLETE_PATH;
+	}
 	h->depth--;
 }
 
@@ -330,8 +354,21 @@ highlight(const char *s, size_t start, size_t end)
 	int saved_errno;
 
 	saved_errno = errno;
-	h = (struct syntax){ .s = s, .begin = start, .end = end, .color = -1 };
+	h = (struct syntax){ .s = s, .begin = start, .end = end,
+	    .color = -1, .paint = 1 };
 	scan(&h, 0, 0);
 	fputs("\033[39m", stdout);
 	errno = saved_errno;
+}
+
+/* Share lexical context with colors, without parsing or running input. */
+int
+completion_context(const char *s, size_t start, size_t end)
+{
+	struct syntax h;
+
+	h = (struct syntax){ .s = s, .end = end, .target = start,
+	    .context = -1 };
+	scan(&h, 0, 0);
+	return (h.context < 0 ? COMPLETE_NONE : h.context);
 }
