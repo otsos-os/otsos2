@@ -26,6 +26,8 @@
 
 /* !DEFINES!
 
+$define %type api_audio_mixer_t as hardware mixer id, Q15 gains and mute
+$define %type api_audio_buffer_t as capacity, available and free ring bytes
 $define %type api_audio_info_t as public endpoint descriptor
 $define %type api_audio_format_t as public format descriptor
 $define %type api_audio_position_t as public cursor snapshot
@@ -36,6 +38,8 @@ $const AUDIO_MAX_ENDPOINTS as endpoints the api layer publishes
 
 $define %func api_audio_init as procedure with args void
 $define %func api_audio_publish as function with args const char *, uint, uint, void *
+$define %func api_audio_port_busy as function with args void *
+$define %func api_audio_unpublish_port as procedure with args void *
 $define %func api_audio_endpoint_count as function with args void
 
 */
@@ -44,6 +48,7 @@ $define %func api_audio_endpoint_count as function with args void
 
 $space %export api_audio_init, api_audio_publish
 $space %export api_audio_unpublish_port, api_audio_endpoint_count
+$space %export api_audio_port_busy
 
 */
 
@@ -64,6 +69,9 @@ struct pc_port;
 #define	AUDIO_IOCTL_GET_VOLUME	0x4106
 #define	AUDIO_IOCTL_SET_VOLUME	0x4107
 #define	AUDIO_IOCTL_OPEN_STREAM	0x4108
+#define AUDIO_IOCTL_GET_MIXER	0x4109
+#define AUDIO_IOCTL_SET_MIXER	0x410a
+#define AUDIO_IOCTL_GET_BUFFER	0x410b
 #define	AUDIO_VOLUME_ZERO	0x00000000U
 #define	AUDIO_VOLUME_UNITY	0x00008000U
 #define	AUDIO_VOLUME_MAX	0x00028000U
@@ -93,9 +101,23 @@ typedef struct api_audio_position {
 	u64		write_offset;
 } api_audio_position_t;
 
+typedef struct api_audio_mixer {
+	u32 id;
+	u32 left;
+	u32 right;
+	u32 flags;
+} api_audio_mixer_t;
+
+typedef struct api_audio_buffer {
+	u64 capacity;
+	u64 available;
+	u64 free;
+} api_audio_buffer_t;
+
 void		api_audio_init(void);
 int		api_audio_publish(const char *name, u32 flow, u32 pin_id,
 		    void *port);
+int		api_audio_port_busy(void *port);
 void		api_audio_unpublish_port(void *port);
 u32		api_audio_endpoint_count(void);
 

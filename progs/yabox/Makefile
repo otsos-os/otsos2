@@ -39,7 +39,9 @@ $(NATIVE_LIB) $(NATIVE_SO) $(NATIVE_CRT0):
 $(LIBARCHIVE):
 	$(MAKE) -C $(LIBARCHIVE_DIR)
 
-$(LIBAUDIO):
+$(LIBAUDIO): $(wildcard $(LIBAUDIO_DIR)/src/*.c \
+	$(LIBAUDIO_DIR)/src/*.h $(LIBAUDIO_DIR)/include/*.h) \
+	$(LIBAUDIO_DIR)/Makefile
 	$(MAKE) -C $(LIBAUDIO_DIR)
 
 $(TOOLS): %: build/%.o $(COMMON) $(NATIVE_SO) $(NATIVE_CRT0)

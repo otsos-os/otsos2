@@ -37,6 +37,8 @@ $define %func audioOpen as function with args const char *
 $define %func audioClose as procedure with args audio_t
 $define %func audioGetInfo as function with args audio_t, audio_info_t *
 $define %func audioSetFormat as function with args audio_t, const audio_format_t *
+$define %func audioGetState as function with args audio_t, uint32_t *
+$define %func audioGetBufferInfo as function with args audio_t, audio_buffer_info_t *
 $define %func audioGetPosition as function with args audio_t, audio_position_t *
 $define %func audioSetState as function with args audio_t, uint32_t
 $define %func audioStart as function with args audio_t
@@ -49,6 +51,7 @@ $define %func audioPause as function with args audio_t
 
 $space %export audioOpen, audioClose, audioGetInfo, audioSetFormat
 $space %export audioGetPosition, audioSetState
+$space %export audioGetState, audioGetBufferInfo
 $space %export audioStart, audioStop, audioPause
 
 */
@@ -149,4 +152,22 @@ int
 audioPause(audio_t h)
 {
 	return (audioSetState(h, AUDIO_STATE_PAUSE));
+}
+
+int
+audioGetState(audio_t h, uint32_t *state)
+{
+	if (state == NULL) {
+		return (-1);
+	}
+	return (entityIoctl(h, AUDIO_IOCTL_GET_STATE, state));
+}
+
+int
+audioGetBufferInfo(audio_t h, audio_buffer_info_t *buffer)
+{
+	if (buffer == NULL) {
+		return (-1);
+	}
+	return (entityIoctl(h, AUDIO_IOCTL_GET_BUFFER, buffer));
 }

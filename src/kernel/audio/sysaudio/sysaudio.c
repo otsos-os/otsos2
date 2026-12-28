@@ -35,12 +35,14 @@ $define %type uint as 32 bit unsigned
 $define %func sysaudio_init as procedure with args void
 $define %func sysaudio_publish_device as function with args ks_device_t *, pc_port_t *
 $define %func sysaudio_publish_endpoint as function with args sysaudio_device_t *, uint, uint
+$define %func sysaudio_unpublish_port as procedure with args pc_port_t *
 $define %func sysaudio_count as function with args void
 */
 
 /* !SPACE!
 
 $space %export sysaudio_init, sysaudio_publish_device
+$space %export sysaudio_unpublish_port
 $space %export sysaudio_publish_endpoint, sysaudio_count
 
 */
@@ -68,7 +70,15 @@ sysaudio_publish_device(ks_device_t *ksdev, pc_port_t *port)
 	    sysaudio_device_count >= SYSAUDIO_MAX_DEVICES) {
 		return (-1);
 	}
-	dev = &sysaudio_devices[sysaudio_device_count];
+	for (i = 0; i < SYSAUDIO_MAX_DEVICES; i++) {
+		if (sysaudio_devices[i].ksdev == NULL) {
+			break;
+		}
+	}
+	if (i == SYSAUDIO_MAX_DEVICES) {
+		return (-1);
+	}
+	dev = &sysaudio_devices[i];
 	dev->ksdev = ksdev;
 	dev->port = port;
 	dev->endpoint_count = 0;
@@ -80,8 +90,12 @@ sysaudio_publish_device(ks_device_t *ksdev, pc_port_t *port)
 		drivers_log("[AUDIO]   pin %u flow=%u\n",
 		    ksdev->pins[i]->pin_id,
 		    ksdev->pins[i]->flow);
-		sysaudio_publish_endpoint(dev, ksdev->pins[i]->pin_id,
-		    ksdev->pins[i]->flow);
+		if (sysaudio_publish_endpoint(dev, ksdev->pins[i]->pin_id,
+		    ksdev->pins[i]->flow) != 0) {
+			api_audio_unpublish_port(port);
+			memset(dev, 0, sizeof(*dev));
+			return (-1);
+		}
 	}
 	sysaudio_device_count++;
 	return (0);
@@ -110,10 +124,31 @@ sysaudio_publish_endpoint(sysaudio_device_t *dev, u32 pin_id, u32 flow)
 	snprintf(ep->name, sizeof(ep->name), "%s-pin%u",
 	    dev->ksdev->obj.name[0] != '\0' ? dev->ksdev->obj.name : "hda",
 	    pin_id);
+	if (api_audio_publish(ep->name, flow, pin_id, dev->port) != 0) {
+		memset(ep, 0, sizeof(*ep));
+		return (-1);
+	}
 	dev->endpoint_count++;
-
-	api_audio_publish(ep->name, flow, pin_id, dev->port);
 	return (0);
+}
+
+void
+sysaudio_unpublish_port(pc_port_t *port)
+{
+	u32 i;
+
+	if (port == NULL || api_audio_port_busy(port)) {
+		return;
+	}
+	api_audio_unpublish_port(port);
+	for (i = 0; i < SYSAUDIO_MAX_DEVICES; i++) {
+		if (sysaudio_devices[i].ksdev != NULL &&
+		    sysaudio_devices[i].port == port) {
+			memset(&sysaudio_devices[i], 0,
+			    sizeof(sysaudio_devices[i]));
+			sysaudio_device_count--;
+		}
+	}
 }
 
 u32

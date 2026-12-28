@@ -26,6 +26,12 @@
 
 /* !DEFINES!
 
+$define %type audio_mixer_control_t as shared hardware mixer control
+$define %type audio_buffer_info_t as ring capacity and readable/writable bytes
+$define %func audioGetMixer as function with args audio_t, audio_mixer_control_t *
+$define %func audioSetMixer as function with args audio_t, const audio_mixer_control_t *
+$define %func audioGetBufferInfo as function with args audio_t, audio_buffer_info_t *
+$define %func audioGetState as function with args audio_t, uint32_t *
 $define %type audio_t as userspace handle to one opened endpoint
 $define %type audio_info_t as endpoint descriptor (mirrors api_audio_info_t)
 $define %type audio_format_t as canonical format (mirrors api_audio_format_t)
@@ -63,6 +69,7 @@ $define %func audioFormatFromS16 as function with args void *, const void *, uin
 /* !SPACE!
 
 $space %export audioEnumerate, audioOpen, audioClose
+$space %export audioGetMixer, audioSetMixer, audioGetBufferInfo, audioGetState
 $space %export audioGetInfo, audioSetFormat, audioGetPosition
 $space %export audioSetState, audioWrite, audioRead
 $space %export audioStart, audioStop, audioPause
@@ -131,6 +138,29 @@ typedef struct audio_endpoint {
 	char		name[AUDIO_NAME_MAX];
 } audio_endpoint_t;
 
+/* Mixer controls affect the shared device. Setting them requires privilege. */
+#define AUDIO_MIXER_MASTER	1U
+#define AUDIO_MIXER_PCM		2U
+#define AUDIO_MIXER_LINE		3U
+#define AUDIO_MIXER_MIC		4U
+#define AUDIO_MIXER_RECORD	5U
+#define AUDIO_MIXER_MIC_BOOST	6U
+#define AUDIO_MIXER_HEADPHONE	7U
+#define AUDIO_MIXER_MUTE		1U
+
+typedef struct audio_mixer_control {
+	uint32_t id;
+	uint32_t left;
+	uint32_t right;
+	uint32_t flags;
+} audio_mixer_control_t;
+
+typedef struct audio_buffer_info {
+	uint64_t capacity;
+	uint64_t available;
+	uint64_t free;
+} audio_buffer_info_t;
+
 typedef struct audio_pcm {
 	uint32_t	container;
 	uint32_t	channels;
@@ -143,6 +173,10 @@ typedef struct audio_pcm {
 int	audioEnumerate(audio_endpoint_t *endpoints, uint32_t max_endpoints);
 audio_t	audioOpen(const char *name);
 void	audioClose(audio_t h);
+int	audioGetMixer(audio_t h, audio_mixer_control_t *control);
+int	audioSetMixer(audio_t h, const audio_mixer_control_t *control);
+int	audioGetBufferInfo(audio_t h, audio_buffer_info_t *buffer);
+int	audioGetState(audio_t h, uint32_t *state);
 int	audioGetInfo(audio_t h, audio_info_t *info);
 int	audioSetFormat(audio_t h, const audio_format_t *format);
 int	audioGetPosition(audio_t h, audio_position_t *position);

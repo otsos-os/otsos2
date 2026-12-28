@@ -571,6 +571,7 @@ hda_miniport_set_state(const pc_miniport_t *mp, mp_stream_t *handle,
 {
 	hda_softc_t	*sc;
 	hda_stream_t	*stream;
+	int		error;
 
 	if (mp == NULL || handle == NULL) {
 		return (PC_FAILURE_NOT_SUPPORTED);
@@ -581,19 +582,28 @@ hda_miniport_set_state(const pc_miniport_t *mp, mp_stream_t *handle,
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
 	if (state == KS_STATE_RUN) {
-		if (hda_stream_setup(sc, stream) != 0) {
+		if (stream->state == KS_STATE_RUN) {
+			return (0);
+		}
+		if (stream->state != KS_STATE_PAUSE &&
+		    hda_stream_setup(sc, stream) != 0) {
 			return (PC_FAILURE_NO_RESOURCE);
 		}
 		if (stream->direction == 0) {
 			hda_codec_route_render(stream,
 			    hda_stream_tag(sc, stream), &stream->format);
 		}
-		return (hda_run_stream(sc, stream, 1));
+		error = hda_run_stream(sc, stream, 1);
 	} else if (state == KS_STATE_STOP ||
 	    state == KS_STATE_PAUSE) {
-		return (hda_run_stream(sc, stream, 0));
+		error = hda_run_stream(sc, stream, 0);
+	} else {
+		return (PC_FAILURE_NOT_SUPPORTED);
 	}
-	return (0);
+	if (error == 0) {
+		stream->state = state;
+	}
+	return (error);
 }
 
 static int

@@ -2,9 +2,14 @@ TOML_GET = sh ../tools/toml_get.sh
 
 CONFIG_AUDIO_HDA := $(shell $(TOML_GET) config.toml audio.hda enabled true)
 
-ifeq ($(CONFIG_AUDIO_HDA),true)
+CONFIG_AUDIO_AC97 := $(shell $(TOML_GET) config.toml audio.ac97 enabled true)
 
-AUDIO_DEFINES = -DCONFIG_AUDIO_HDA=1
+AUDIO_DEFINES =
+AUDIO_OBJ =
+
+ifneq ($(filter true,$(CONFIG_AUDIO_HDA) $(CONFIG_AUDIO_AC97)),)
+
+AUDIO_DEFINES += -DCONFIG_AUDIO=1
 
 AUDIO_OBJ = ../bin/audio_kstypes.o \
 	../bin/audio_ksobj.o \
@@ -13,13 +18,9 @@ AUDIO_OBJ = ../bin/audio_kstypes.o \
 	../bin/audio_mixcore.o \
 	../bin/audio_pcminiport.o \
 	../bin/audio_pcport.o \
-	../bin/audio_hdabus.o \
-	../bin/audio_hdawidget.o \
-	../bin/audio_hdacodec.o \
 	../bin/audio_sysaudio.o \
 	../bin/api_audio.o \
-	../bin/audio_core.o \
-	../bin/audio_hda.o
+	../bin/audio_core.o
 
 ../bin/audio_kstypes.o: kernel/audio/ks/kstypes.c kernel/audio/ks/kstypes.h
 	@echo "  CC      $<"
@@ -77,9 +78,32 @@ AUDIO_OBJ = ../bin/audio_kstypes.o \
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-else
-
-AUDIO_DEFINES =
-AUDIO_OBJ =
-
 endif
+
+ifeq ($(CONFIG_AUDIO_HDA),true)
+AUDIO_DEFINES += -DCONFIG_AUDIO_HDA=1
+AUDIO_OBJ += ../bin/audio_hdabus.o ../bin/audio_hdawidget.o \
+	../bin/audio_hdacodec.o ../bin/audio_hda.o
+endif
+
+ifeq ($(CONFIG_AUDIO_AC97),true)
+AUDIO_DEFINES += -DCONFIG_AUDIO_AC97=1
+AUDIO_OBJ += ../bin/audio_ac97.o ../bin/audio_ac97_codec.o \
+	../bin/audio_ac97_stream.o
+
+AC97_DIR = kernel/drivers/audio/ac97
+
+../bin/audio_ac97.o: $(AC97_DIR)/ac97.c $(AC97_DIR)/ac97.h $(AC97_DIR)/ac97_reg.h kernel/audio/portcls/pcminiport.h kernel/audio/portcls/pcport.h kernel/audio/api/api_audio.h kernel/audio/sysaudio/sysaudio.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+../bin/audio_ac97_codec.o: $(AC97_DIR)/ac97_codec.c $(AC97_DIR)/ac97.h $(AC97_DIR)/ac97_reg.h kernel/audio/portcls/pcminiport.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+../bin/audio_ac97_stream.o: $(AC97_DIR)/ac97_stream.c $(AC97_DIR)/ac97.h $(AC97_DIR)/ac97_reg.h kernel/audio/portcls/pcminiport.h kernel/audio/portcls/pcport.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+endif
+
+$(AUDIO_OBJ): kernel/audio/portcls/pcminiport.h kernel/audio/portcls/pcport.h

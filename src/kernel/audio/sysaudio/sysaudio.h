@@ -37,12 +37,14 @@ $const SYSAUDIO_MAX_ENDPOINTS as endpoints one device may publish
 $define %func sysaudio_init as procedure with args void
 $define %func sysaudio_publish_device as function with args ks_device_t *, pc_port_t *
 $define %func sysaudio_publish_endpoint as function with args sysaudio_device_t *, uint, uint
+$define %func sysaudio_unpublish_port as procedure with args pc_port_t *
 $define %func sysaudio_count as function with args void
 */
 
 /* !SPACE!
 
 $space %export sysaudio_init, sysaudio_publish_device
+$space %export sysaudio_unpublish_port
 $space %export sysaudio_publish_endpoint, sysaudio_count
 
 */
@@ -77,6 +79,7 @@ void		sysaudio_init(void);
 int		sysaudio_publish_device(ks_device_t *ksdev, pc_port_t *port);
 int		sysaudio_publish_endpoint(sysaudio_device_t *dev,
 		    u32 pin_id, u32 flow);
+void		sysaudio_unpublish_port(pc_port_t *port);
 u32		sysaudio_count(void);
 
 #endif

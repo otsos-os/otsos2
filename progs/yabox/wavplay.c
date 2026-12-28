@@ -29,6 +29,7 @@
 $define %type audio_t as userspace handle to one opened endpoint
 $define %type audio_pcm_t as decoded PCM header for one WAV stream
 $define %type audio_endpoint_t as one enumerable audio endpoint
+$define %type audio_buffer_info_t as hardware ring capacity and queued bytes
 $define %type size_t as native object size
 
 $define %func wavplay_file as function with args const char *, const char *, uint
@@ -59,7 +60,9 @@ wavplay_file(const char *path, const char *epname, uint32_t vol_percent)
 	uint8_t		*pcm;
 	audio_pcm_t	pcm_hdr;
 	audio_format_t	fmt;
+	audio_buffer_info_t buffer;
 	char			epbuf[AUDIO_NAME_MAX];
+	size_t		prefill;
 	audio_t		h;
 	FILE		*fp;
 	long		len;
@@ -165,6 +168,24 @@ wavplay_file(const char *path, const char *epname, uint32_t vol_percent)
 	fprintf(stderr, "wavplay: %s %uHz %uc %ubit -> %s vol=%u%%\n", path,
 	    fmt.rate, fmt.channels, fmt.valid_bits, epname, vol_percent);
 
+	if (audioGetBufferInfo(h, &buffer) != 0) {
+		code = errno;
+		ybx_error("wavplay", "audioGetBufferInfo", code);
+		audioClose(h);
+		free(data);
+		return (1);
+	}
+	prefill = (size_t)pcm_hdr.data_length;
+	if (buffer.free < prefill) {
+		prefill = (size_t)buffer.free;
+	}
+	if (audioWrite(h, pcm, prefill) < 0) {
+		code = errno;
+		ybx_error("wavplay", path, code);
+		audioClose(h);
+		free(data);
+		return (1);
+	}
 	if (audioStart(h) != 0) {
 		code = errno;
 		ybx_error("wavplay", "audioStart", code);
@@ -173,13 +194,17 @@ wavplay_file(const char *path, const char *epname, uint32_t vol_percent)
 		return (1);
 	}
 
-	ret = audioWrite(h, pcm, (size_t)pcm_hdr.data_length);
+	ret = audioWrite(h, pcm + prefill,
+	    (size_t)pcm_hdr.data_length - prefill);
+	code = ret < 0 ? errno : 0;
 
-	audioStop(h);
+	if (audioStop(h) != 0 && ret >= 0) {
+		ret = -1;
+		code = errno;
+	}
 	audioClose(h);
 	free(data);
 	if (ret < 0) {
-		code = errno;
 		ybx_error("wavplay", path, code);
 		return (1);
 	}

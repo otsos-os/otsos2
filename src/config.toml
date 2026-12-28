@@ -17,6 +17,9 @@ enabled = true
 [audio.hda]
 enabled = true
 
+[audio.ac97]
+enabled = true
+
 [kshell]
 enabled = true
 

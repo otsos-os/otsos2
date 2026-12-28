@@ -26,6 +26,7 @@
 
 /* !DEFINES!
 
+$define %type pc_mixer_control_t as hardware control id, Q15 gains and mute
 $define %type pc_miniport_t as hardware ops the port-class drives
 $define %type pc_stream_handle_t as opaque miniport stream instance
 $define %type ks_format_t as canonical sample format descriptor
@@ -62,6 +63,23 @@ typedef struct pc_miniport pc_miniport_t;
 struct mp_stream;
 typedef struct mp_stream mp_stream_t;
 
+/* Hardware mixer gains are Q15 linear; MIC_BOOST uses boolean L/R. */
+#define PC_MIXER_MASTER		1U
+#define PC_MIXER_PCM		2U
+#define PC_MIXER_LINE		3U
+#define PC_MIXER_MIC		4U
+#define PC_MIXER_RECORD		5U
+#define PC_MIXER_MIC_BOOST	6U
+#define PC_MIXER_HEADPHONE	7U
+#define PC_MIXER_MUTE		1U
+
+typedef struct pc_mixer_control {
+	u32 id;
+	u32 left;
+	u32 right;
+	u32 flags;
+} pc_mixer_control_t;
+
 #define	PC_FAILURE_INVALID_FORMAT	(-1)
 #define	PC_FAILURE_INVALID_STATE	(-2)
 #define	PC_FAILURE_NO_RESOURCE		(-3)
@@ -71,6 +89,7 @@ typedef struct mp_stream mp_stream_t;
 #define	PC_STREAM_CAPTURE	0x00000002
 #define	PC_CAP_HW_AMP		0x00000001
 #define	PC_CAP_SOFTVOL		0x00000002
+#define	PC_CAP_POSITION_ABSOLUTE	0x00000004
 #define	PC_VOLUME_ZERO		0x00000000U
 #define	PC_VOLUME_UNITY		0x00008000U
 #define	PC_VOLUME_MAX		0x00028000U
@@ -98,8 +117,14 @@ struct pc_miniport {
 	int	(*set_volume)(const pc_miniport_t *mp, mp_stream_t *stream,
 		    u32 volume);
 	u32	(*get_volume)(const pc_miniport_t *mp, mp_stream_t *stream);
+	int	(*mixer_get)(const pc_miniport_t *mp,
+		    pc_mixer_control_t *control);
+	int	(*mixer_set)(const pc_miniport_t *mp,
+		    const pc_mixer_control_t *control);
 
 	u32	capabilities;
+	/* Margin between software accesses and the live DMA cursor. */
+	u32	buffer_guard_bytes;
 	void	*device_ctx;
 };
 

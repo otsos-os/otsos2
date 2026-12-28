@@ -41,11 +41,13 @@ $define %func pc_port_close_stream as function with args pc_port_t *, pc_stream_
 $define %func pc_port_process as procedure with args pc_port_t *
 $define %func pc_port_start as function with args pc_port_t *, pc_stream_t *
 $define %func pc_port_stop as function with args pc_port_t *, pc_stream_t *
+$define %func pc_port_pause as function with args pc_port_t *, pc_stream_t *
 $define %func pc_port_abort as function with args pc_port_t *, pc_stream_t *
 $define %func pc_port_set_master_volume as function with args pc_port_t *, uint
 $define %func pc_port_get_master_volume as function with args const pc_port_t *
 $define %func pc_stream_set_volume as function with args pc_stream_t *, uint
 $define %func pc_stream_get_volume as function with args const pc_stream_t *
+$define %func pc_stream_read as function with args pc_stream_t *, u8 *, u64
 */
 
 /* !SPACE!
@@ -53,9 +55,10 @@ $define %func pc_stream_get_volume as function with args const pc_stream_t *
 $space %export pc_port_create, pc_port_destroy
 $space %export pc_port_open_stream, pc_port_close_stream
 $space %export pc_port_process, pc_port_start, pc_port_stop
-$space %export pc_port_abort
+$space %export pc_port_abort, pc_port_pause
 $space %export pc_port_set_master_volume, pc_port_get_master_volume
 $space %export pc_stream_set_volume, pc_stream_get_volume
+$space %export pc_stream_read
 
 */
 
@@ -85,6 +88,7 @@ struct pc_stream {
 	u32			started;
 	u32			drain_stop;
 	u32			release_pending;
+	int			error;
 	u64			last_position;
 	u64			position;
 	u32			volume;		/* Q15 linear per-stream gain */
@@ -108,13 +112,15 @@ int		pc_port_close_stream(pc_port_t *port, pc_stream_t *stream);
 void		pc_port_process(pc_port_t *port);
 int		pc_port_start(pc_port_t *port, pc_stream_t *stream);
 int		pc_port_stop(pc_port_t *port, pc_stream_t *stream);
+int		pc_port_pause(pc_port_t *port, pc_stream_t *stream);
 int		pc_port_abort(pc_port_t *port, pc_stream_t *stream);
 int		pc_port_set_master_volume(pc_port_t *port, u32 volume);
 u32		pc_port_get_master_volume(const pc_port_t *port);
 int		pc_stream_set_volume(pc_stream_t *stream, u32 volume);
 u32		pc_stream_get_volume(const pc_stream_t *stream);
 u64		pc_stream_write(pc_stream_t *stream, const u8 *src, u64 count);
-u64		pc_stream_read(pc_stream_t *stream, u8 *dst, u64 count);
+/* Returns bytes read, or PC_FAILURE_INVALID_FORMAT for unaligned counts. */
+s64		pc_stream_read(pc_stream_t *stream, u8 *dst, u64 count);
 u64		pc_stream_bytes_free(pc_stream_t *stream);
 u64		pc_stream_bytes_available(pc_stream_t *stream);
 

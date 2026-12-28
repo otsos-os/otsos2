@@ -32,6 +32,8 @@ $define %type uint32_t as 32 bit unsigned
 $const AUDIO_VOLUME_* as Q15 linear volume anchors
 $const AUDIO_PERCENT_* as percent-to-volume scale limits
 
+$define %func audioGetMixer as function with args audio_t, audio_mixer_control_t *
+$define %func audioSetMixer as function with args audio_t, const audio_mixer_control_t *
 $define %func audioSetVolume as function with args audio_t, uint32_t
 $define %func audioGetVolume as function with args audio_t, uint32_t *
 $define %func audioPercentToVolume as function with args uint32_t
@@ -42,6 +44,7 @@ $define %func audioVolumeToPercent as function with args uint32_t
 /* !SPACE!
 
 $space %export audioSetVolume, audioGetVolume
+$space %export audioGetMixer, audioSetMixer
 $space %export audioPercentToVolume, audioVolumeToPercent
 
 */
@@ -122,4 +125,25 @@ audioGetVolume(audio_t h, uint32_t *volume)
 		return (-1);
 	}
 	return (entityIoctl(h, AUDIO_IOCTL_GET_VOLUME, volume));
+}
+
+int
+audioGetMixer(audio_t h, audio_mixer_control_t *control)
+{
+	if (control == NULL) {
+		return (-1);
+	}
+	return (entityIoctl(h, AUDIO_IOCTL_GET_MIXER, control));
+}
+
+int
+audioSetMixer(audio_t h, const audio_mixer_control_t *control)
+{
+	audio_mixer_control_t request;
+
+	if (control == NULL) {
+		return (-1);
+	}
+	request = *control;
+	return (entityIoctl(h, AUDIO_IOCTL_SET_MIXER, &request));
 }

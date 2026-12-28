@@ -114,6 +114,7 @@ typedef struct hda_stream {
 	u32		amp_offset;
 	u32		amp_mute_cap;
 	u32		volume;
+	ks_state_t	state;
 } hda_stream_t;
 
 typedef struct hda_softc {

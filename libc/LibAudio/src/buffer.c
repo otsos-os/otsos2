@@ -27,7 +27,8 @@
 /* !DEFINES!
 
 $define %type audio_t as userspace handle to one opened endpoint
-$define %type audio_position_t as cursor snapshot
+$define %type audio_info_t as endpoint format and state descriptor
+$define %type audio_buffer_info_t as ring capacity and available/free bytes
 $define %type uint32_t as 32 bit unsigned
 $define %type uint64_t as 64 bit unsigned
 $define %type size_t as object size
@@ -51,6 +52,8 @@ $space %internal audioPacedWait
 
 #include <libaudio.h>
 #include <native.h>
+#include <errno.h>
+#include <limits.h>
 #include <string.h>
 #include "private.h"
 
@@ -69,11 +72,12 @@ audioPacedWait(uint32_t ms)
 	memset(&ch, 0, sizeof(ch));
 	ch.ident = 1;
 	ch.filter = EVFILT_TIMER;
-	ch.flags = EV_ADD | EV_ENABLE;
+	ch.flags = EV_ADD | EV_ENABLE | EV_ONESHOT;
 	if (ms == 0) {
 		ms = 1;
 	}
-	ch.data = (int64_t)ms * 1000000LL;
+	/* EVFILT_TIMER uses milliseconds unless NOTE_* selects another unit. */
+	ch.data = (int64_t)ms;
 	ret = eventWait(kq, &ch, 1, &ev, 1, (int64_t)ms + 1);
 	eventClose(kq);
 	return (ret < 0 ? -1 : 0);
@@ -82,23 +86,45 @@ audioPacedWait(uint32_t ms)
 int
 audioWrite(audio_t h, const void *buf, size_t count)
 {
+	audio_buffer_info_t buffer;
 	const uint8_t	*src;
-	size_t		done;
+	size_t		done, amount;
 	ssize_t		n;
 
 	if (h < 0 || (buf == NULL && count != 0)) {
+		errno = EINVAL;
+		return (-1);
+	}
+	if (count > INT_MAX) {
+		errno = EOVERFLOW;
 		return (-1);
 	}
 	src = (const uint8_t *)buf;
 	done = 0;
 	while (done < count) {
-		n = entityWrite(h, src + done, count - done);
+		if (audioGetBufferInfo(h, &buffer) != 0) {
+			return (-1);
+		}
+		amount = count - done;
+		if (buffer.free < amount) {
+			amount = (size_t)buffer.free;
+		}
+		if (amount == 0) {
+			if (audioPacedWait(0) != 0) {
+				return (-1);
+			}
+			continue;
+		}
+		/* Copy only samples that can enter the hardware ring now. */
+		n = entityWrite(h, src + done, amount);
 		if (n > 0) {
 			done += (size_t)n;
 			continue;
 		}
 		if (n == 0) {
-			audioPacedWait(0);
+			if (audioPacedWait(0) != 0) {
+				return (-1);
+			}
 			continue;
 		}
 		return (-1);
@@ -109,23 +135,58 @@ audioWrite(audio_t h, const void *buf, size_t count)
 int
 audioRead(audio_t h, void *buf, size_t count)
 {
+	audio_info_t info;
+	audio_buffer_info_t buffer;
 	uint8_t	*dst;
-	size_t	done;
+	size_t	done, amount;
 	ssize_t	n;
+	uint32_t width;
 
 	if (h < 0 || (buf == NULL && count != 0)) {
+		errno = EINVAL;
+		return (-1);
+	}
+	if (count > INT_MAX) {
+		errno = EOVERFLOW;
+		return (-1);
+	}
+	if (count == 0) {
+		return (0);
+	}
+	if (audioGetInfo(h, &info) != 0) {
+		return (-1);
+	}
+	width = audioContainerBytes(info.container);
+	if (width == 0 || count % width != 0) {
+		errno = EINVAL;
 		return (-1);
 	}
 	dst = (uint8_t *)buf;
 	done = 0;
 	while (done < count) {
-		n = entityRead(h, dst + done, count - done);
+		if (audioGetBufferInfo(h, &buffer) != 0) {
+			return (-1);
+		}
+		amount = count - done;
+		if (buffer.available < amount) {
+			amount = (size_t)buffer.available;
+		}
+		amount -= amount % width;
+		if (amount == 0) {
+			if (audioPacedWait(0) != 0) {
+				return (-1);
+			}
+			continue;
+		}
+		n = entityRead(h, dst + done, amount);
 		if (n > 0) {
 			done += (size_t)n;
 			continue;
 		}
 		if (n == 0) {
-			audioPacedWait(0);
+			if (audioPacedWait(0) != 0) {
+				return (-1);
+			}
 			continue;
 		}
 		return (-1);
@@ -137,27 +198,22 @@ audioRead(audio_t h, void *buf, size_t count)
 int
 audioBytesFree(audio_t h)
 {
-	audio_position_t	pos;
+	audio_buffer_info_t buffer;
 
-	if (audioGetPosition(h, &pos) != 0) {
+	if (audioGetBufferInfo(h, &buffer) != 0) {
 		return (0);
 	}
-	if (pos.write_offset >= pos.play_offset) {
-		return ((int)(pos.write_offset - pos.play_offset));
-	}
-	return (0);
+	return (buffer.free > 0x7fffffffU ? 0x7fffffff : (int)buffer.free);
 }
 
 int
 audioBytesAvailable(audio_t h)
 {
-	audio_position_t	pos;
+	audio_buffer_info_t buffer;
 
-	if (audioGetPosition(h, &pos) != 0) {
+	if (audioGetBufferInfo(h, &buffer) != 0) {
 		return (0);
 	}
-	if (pos.play_offset >= pos.write_offset) {
-		return ((int)(pos.play_offset - pos.write_offset));
-	}
-	return (0);
+	return (buffer.available > 0x7fffffffU ? 0x7fffffff :
+	    (int)buffer.available);
 }

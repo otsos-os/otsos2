@@ -38,7 +38,7 @@ $define %func audioFormatFromS16 as function with args void *, const void *, uin
 $define %func audioWavParse as function with args const uint8_t *, uint32_t, audio_pcm_t *
 $define %func load_u16le as function with args const uint8_t *
 $define %func load_u32le as function with args const uint8_t *
-$define %func container_bytes as function with args uint32_t
+$define %func audioContainerBytes as function with args uint32_t
 $define %func read_sample_s16 as function with args const uint8_t *, uint32_t
 $define %func write_sample_s16 as procedure with args uint8_t *, int16_t
 $define %func write_sample as procedure with args uint8_t *, int16_t, uint32_t
@@ -48,13 +48,14 @@ $define %func write_sample as procedure with args uint8_t *, int16_t, uint32_t
 /* !SPACE!
 
 $space %export audioFormatToS16, audioFormatFromS16, audioWavParse
-$space %internal load_u16le, load_u32le, container_bytes
+$space %internal load_u16le, load_u32le, audioContainerBytes
 $space %internal read_sample_s16, write_sample_s16, write_sample
 
 */
 
 #include <libaudio.h>
 #include <stdint.h>
+#include "private.h"
 
 static uint16_t
 load_u16le(const uint8_t *src)
@@ -69,8 +70,8 @@ load_u32le(const uint8_t *src)
 	    ((uint32_t)src[2] << 16) | ((uint32_t)src[3] << 24));
 }
 
-static uint32_t
-container_bytes(uint32_t container)
+uint32_t
+audioContainerBytes(uint32_t container)
 {
 	switch (container) {
 	case AUDIO_FMT_S8:
@@ -194,7 +195,7 @@ audioFormatToS16(void *dst, const void *src, uint32_t frames,
 	if (dst == NULL || src == NULL || frames == 0 || channels == 0) {
 		return (0);
 	}
-	bytes = container_bytes(container);
+	bytes = audioContainerBytes(container);
 	if (bytes == 0) {
 		return (0);
 	}
@@ -223,7 +224,7 @@ audioFormatFromS16(void *dst, const void *src, uint32_t frames,
 	if (dst == NULL || src == NULL || frames == 0 || channels == 0) {
 		return (0);
 	}
-	bytes = container_bytes(container);
+	bytes = audioContainerBytes(container);
 	if (bytes == 0) {
 		return (0);
 	}
