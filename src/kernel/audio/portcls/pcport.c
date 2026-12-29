@@ -39,6 +39,10 @@ $define %func pc_port_process as procedure with args pc_port_t *
 $define %func pc_port_start as function with args pc_port_t *, pc_stream_t *
 $define %func pc_port_stop as function with args pc_port_t *, pc_stream_t *
 $define %func pc_port_pause as function with args pc_port_t *, pc_stream_t *
+$define %func pc_port_abort_locked as function with args pc_port_t *,
+	pc_stream_t *
+$define %func pc_port_state_locked as function with args pc_port_t *,
+	pc_stream_t *, ks_state_t
 $define %func pc_port_abort as function with args pc_port_t *, pc_stream_t *
 $define %func pc_port_process as procedure with args pc_port_t *
 $define %func pc_port_mix_render as procedure with args pc_port_t *, pc_stream_t *, u64
@@ -61,6 +65,7 @@ $space %export pc_port_set_master_volume, pc_port_get_master_volume
 $space %export pc_stream_set_volume, pc_stream_get_volume
 $space %export pc_stream_read
 $space %internal pc_port_mix_render, pc_stream_apply_volume
+$space %internal pc_port_abort_locked, pc_port_state_locked
 $space %internal pc_stream_capture_pass
 
 */
@@ -193,6 +198,19 @@ pc_port_open_stream(pc_port_t *port, const ks_format_t *fmt, u32 flags)
 }
 
 static int
+pc_port_state_locked(pc_port_t *port, pc_stream_t *stream, ks_state_t state)
+{
+	int error;
+
+	stream->in_callback = 1;
+	spin_unlock(&port->lock);
+	error = port->mp.set_state(&port->mp, stream->handle, state);
+	spin_lock(&port->lock);
+	stream->in_callback = 0;
+	return (error);
+}
+
+static int
 pc_port_abort_locked(pc_port_t *port, pc_stream_t *stream)
 {
 	u32	i;
@@ -201,9 +219,11 @@ pc_port_abort_locked(pc_port_t *port, pc_stream_t *stream)
 	    stream->handle == NULL) {
 		return (-1);
 	}
+	if (stream->in_callback) {
+		return (-1);
+	}
 	if (stream->active || stream->state != KS_STATE_STOP) {
-		if (port->mp.set_state(&port->mp, stream->handle,
-		    KS_STATE_STOP) != 0) {
+		if (pc_port_state_locked(port, stream, KS_STATE_STOP) != 0) {
 			return (-1);
 		}
 	}
@@ -258,14 +278,21 @@ pc_port_close_stream(pc_port_t *port, pc_stream_t *stream)
 	if (i == PC_MAX_STREAMS || stream->handle == NULL) {
 		return (-1);
 	}
-	/* Callers hold the BKL; the IRQ never touches port stream slots. */
-	(void)pc_port_abort(port, stream);
-	/* Destroy releases DMA (LO_DMA), outside the port's LO_AUDIO lock. */
+	spin_lock(&port->lock);
+	if (stream->in_callback) {
+		spin_unlock(&port->lock);
+		return (-1);
+	}
+	(void)pc_port_abort_locked(port, stream);
+	stream->in_callback = 1;
+	spin_unlock(&port->lock);
 	ret = port->mp.destroy_stream(&port->mp, stream->handle);
+	spin_lock(&port->lock);
+	stream->in_callback = 0;
 	if (ret != 0) {
+		spin_unlock(&port->lock);
 		return (ret);
 	}
-	spin_lock(&port->lock);
 	port->enable_mask &= ~(1u << i);
 	memset(stream, 0, sizeof(*stream));
 	port->stream_count--;
@@ -284,6 +311,10 @@ pc_port_start(pc_port_t *port, pc_stream_t *stream)
 		return (-1);
 	}
 	spin_lock(&port->lock);
+	if (stream->in_callback) {
+		spin_unlock(&port->lock);
+		return (-1);
+	}
 	if (stream->active && !stream->drain_stop) {
 		spin_unlock(&port->lock);
 		return (0);
@@ -299,7 +330,7 @@ pc_port_start(pc_port_t *port, pc_stream_t *stream)
 	    port->mp.buffer_guard_bytes < stream->ring.length) {
 		stream->ring.write_cursor = port->mp.buffer_guard_bytes;
 	}
-	if (port->mp.set_state(&port->mp, stream->handle, next) != 0) {
+	if (pc_port_state_locked(port, stream, next) != 0) {
 		spin_unlock(&port->lock);
 		return (-1);
 	}
@@ -332,6 +363,10 @@ pc_port_stop(pc_port_t *port, pc_stream_t *stream)
 		return (-1);
 	}
 	spin_lock(&port->lock);
+	if (stream->in_callback) {
+		spin_unlock(&port->lock);
+		return (-1);
+	}
 	if ((stream->flags & PC_STREAM_RENDER) && stream->active &&
 	    ks_ring_bytes_available(&stream->ring) != 0) {
 		stream->drain_stop = 1;
@@ -354,7 +389,11 @@ pc_port_pause(pc_port_t *port, pc_stream_t *stream)
 		return (-1);
 	}
 	spin_lock(&port->lock);
-	error = port->mp.set_state(&port->mp, stream->handle, KS_STATE_PAUSE);
+	if (stream->in_callback) {
+		spin_unlock(&port->lock);
+		return (-1);
+	}
+	error = pc_port_state_locked(port, stream, KS_STATE_PAUSE);
 	spin_unlock(&port->lock);
 	if (error != 0) {
 		return (error);
@@ -376,6 +415,7 @@ pc_port_process(pc_port_t *port)
 	u64		delta;
 	u32		i;
 	u32		nclose;
+	int		error;
 
 	if (port == NULL) {
 		return;
@@ -384,11 +424,16 @@ pc_port_process(pc_port_t *port)
 	spin_lock(&port->lock);
 	for (i = 0; i < PC_MAX_STREAMS; i++) {
 		stream = &port->streams[i];
-		if (stream->handle == NULL || !stream->active) {
+		if (stream->handle == NULL || !stream->active ||
+		    stream->in_callback) {
 			continue;
 		}
-		if (port->mp.position(&port->mp, stream->handle,
-		    &pos) != 0) {
+		stream->in_callback = 1;
+		spin_unlock(&port->lock);
+		error = port->mp.position(&port->mp, stream->handle, &pos);
+		spin_lock(&port->lock);
+		stream->in_callback = 0;
+		if (error != 0) {
 			stream->error = 1;
 			(void)pc_port_abort_locked(port, stream);
 			if (stream->release_pending) {

@@ -27,58 +27,20 @@
 
 /* !DEFINES!
 
-$const AC97_* as Intel ICH bus-master and primary AC-link codec registers
-$const AC97_BDL_COUNT as descriptors in a bounded cyclic DMA list
-$const AC97_PERIOD_BYTES as bytes in one descriptor
-$const AC97_BUFFER_BYTES as bytes in one complete DMA ring
+$const AC97_* as AC-link codec registers
 $const AC97_POLL_LIMIT as upper bound when the clock or device stops
 
 */
 
 /* !SPACE!
 
-$space %export AC97_* register definitions and stream geometry
+$space %export AC97_* register definitions
 
 */
 
 #ifndef KERNEL_DRIVERS_AUDIO_AC97_REG_H
 #define KERNEL_DRIVERS_AUDIO_AC97_REG_H
 
-/* Intel ICH native bus-master registers, not a generic PCI audio layout. */
-#define AC97_NAM_SIZE		0x100
-#define AC97_NABM_SIZE		0x40
-#define AC97_PCM_IN		0x00
-#define AC97_PCM_OUT		0x10
-#define AC97_MIC_IN		0x20
-#define AC97_BDBAR		0x00
-#define AC97_CIV		0x04
-#define AC97_LVI		0x05
-#define AC97_SR			0x06
-#define AC97_PICB		0x08
-#define AC97_CR			0x0b
-#define AC97_GLOB_CNT		0x2c
-#define AC97_GLOB_STA		0x30
-#define AC97_CAS		0x34
-#define AC97_CR_RUN		0x01
-#define AC97_CR_RESET		0x02
-#define AC97_CR_LVBIE		0x04
-#define AC97_CR_FEIE		0x08
-#define AC97_CR_IOCE		0x10
-#define AC97_SR_DCH		0x01
-#define AC97_SR_CELV		0x02
-#define AC97_SR_LVBCI		0x04
-#define AC97_SR_BCIS		0x08
-#define AC97_SR_FIFOE		0x10
-#define AC97_SR_ACK		0x1c
-#define AC97_GC_COLD		0x00000002U
-#define AC97_GC_WARM		0x00000004U
-#define AC97_GC_SHUTOFF		0x00000008U
-#define AC97_GC_CHANNELS	0x00300000U
-#define AC97_GC_PCM20		0x00400000U
-#define AC97_GS_READY		0x00000100U
-#define AC97_GS_READ_ERROR	0x00008000U
-#define AC97_BD_IOC		0x8000
-#define AC97_BD_BUP		0x4000
 #define AC97_CODEC_RESET	0x00
 #define AC97_MASTER		0x02
 #define AC97_HEADPHONE		0x04
@@ -106,9 +68,6 @@ $space %export AC97_* register definitions and stream geometry
 #define AC97_SOURCE_MIC		0
 #define AC97_SOURCE_LINE	4
 #define AC97_SOURCE_MIX		5
-#define AC97_BDL_COUNT		32U
-#define AC97_PERIOD_BYTES	2048U
-#define AC97_BUFFER_BYTES	(AC97_BDL_COUNT * AC97_PERIOD_BYTES)
 #define AC97_POLL_LIMIT		4000000U
 
 #endif

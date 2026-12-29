@@ -88,20 +88,24 @@ endif
 
 ifeq ($(CONFIG_AUDIO_AC97),true)
 AUDIO_DEFINES += -DCONFIG_AUDIO_AC97=1
-AUDIO_OBJ += ../bin/audio_ac97.o ../bin/audio_ac97_codec.o \
-	../bin/audio_ac97_stream.o
+AUDIO_OBJ += ../bin/audio_ich.o ../bin/audio_ac97_codec.o \
+	../bin/audio_ich_stream.o
 
 AC97_DIR = kernel/drivers/audio/ac97
+AC97_HEADERS = $(AC97_DIR)/ac97.h $(AC97_DIR)/ac97_reg.h
+ICH_DIR = $(AC97_DIR)/intel-ich
+ICH_HEADERS = $(ICH_DIR)/ich.h $(ICH_DIR)/ich_reg.h $(AC97_HEADERS)
 
-../bin/audio_ac97.o: $(AC97_DIR)/ac97.c $(AC97_DIR)/ac97.h $(AC97_DIR)/ac97_reg.h kernel/audio/portcls/pcminiport.h kernel/audio/portcls/pcport.h kernel/audio/api/api_audio.h kernel/audio/sysaudio/sysaudio.h
+../bin/audio_ich.o: $(ICH_DIR)/ich.c $(ICH_HEADERS) \
+    kernel/audio/sysaudio/sysaudio.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-../bin/audio_ac97_codec.o: $(AC97_DIR)/ac97_codec.c $(AC97_DIR)/ac97.h $(AC97_DIR)/ac97_reg.h kernel/audio/portcls/pcminiport.h
+../bin/audio_ac97_codec.o: $(AC97_DIR)/ac97_codec.c $(AC97_HEADERS)
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
-../bin/audio_ac97_stream.o: $(AC97_DIR)/ac97_stream.c $(AC97_DIR)/ac97.h $(AC97_DIR)/ac97_reg.h kernel/audio/portcls/pcminiport.h kernel/audio/portcls/pcport.h
+../bin/audio_ich_stream.o: $(ICH_DIR)/ich_stream.c $(ICH_HEADERS)
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
 endif

@@ -35,6 +35,7 @@ $define %type uint as 32 bit unsigned
 $define %func sysaudio_init as procedure with args void
 $define %func sysaudio_publish_device as function with args ks_device_t *, pc_port_t *
 $define %func sysaudio_publish_endpoint as function with args sysaudio_device_t *, uint, uint
+$define %func sysaudio_port_busy as function with args pc_port_t *
 $define %func sysaudio_unpublish_port as procedure with args pc_port_t *
 $define %func sysaudio_count as function with args void
 */
@@ -42,7 +43,7 @@ $define %func sysaudio_count as function with args void
 /* !SPACE!
 
 $space %export sysaudio_init, sysaudio_publish_device
-$space %export sysaudio_unpublish_port
+$space %export sysaudio_port_busy, sysaudio_unpublish_port
 $space %export sysaudio_publish_endpoint, sysaudio_count
 
 */
@@ -132,12 +133,18 @@ sysaudio_publish_endpoint(sysaudio_device_t *dev, u32 pin_id, u32 flow)
 	return (0);
 }
 
+int
+sysaudio_port_busy(pc_port_t *port)
+{
+	return (api_audio_port_busy(port));
+}
+
 void
 sysaudio_unpublish_port(pc_port_t *port)
 {
 	u32 i;
 
-	if (port == NULL || api_audio_port_busy(port)) {
+	if (port == NULL || sysaudio_port_busy(port)) {
 		return;
 	}
 	api_audio_unpublish_port(port);

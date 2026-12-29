@@ -27,59 +27,65 @@
 
 /* !DEFINES!
 
-$define %func ac97_engine_stop as function with args ac97_softc_t *sc, u32
+$define %func ich_engine_stop as function with args ich_softc_t *sc, u32
 	base
-$define %func ac97_engine_init as function with args ac97_softc_t *sc, u32
+$define %func ich_engine_init as function with args ich_softc_t *sc, u32
 	base
-$define %func ac97_engine_reset as function with args ac97_softc_t *sc, u32
+$define %func ich_engine_reset as function with args ich_softc_t *sc, u32
 	base
-$define %func ac97_engine_reset_registers as function with args
-	ac97_softc_t *sc, u32 base
-$define %func ac97_stream_lookup as function with args const pc_miniport_t
+$define %func ich_engine_reset_registers as function with args
+	ich_softc_t *sc, u32 base
+$define %func ich_stream_lookup as function with args const pc_miniport_t
 	*mp, mp_stream_t *handle
-$define %func ac97_probe_format as function with args const pc_miniport_t *mp,
+$define %func ich_probe_format as function with args const pc_miniport_t *mp,
 	const ks_format_t *fmt
-$define %func ac97_create_stream as function with args const pc_miniport_t
+$define %func ich_create_stream as function with args const pc_miniport_t
 	*mp, const ks_format_t *fmt, u32 flags, mp_stream_t **handle
-$define %func ac97_destroy_stream as function with args const pc_miniport_t
+$define %func ich_destroy_stream as function with args const pc_miniport_t
 	*mp, mp_stream_t *handle
-$define %func ac97_set_state as function with args const pc_miniport_t *mp,
+$define %func ich_set_state as function with args const pc_miniport_t *mp,
 	mp_stream_t *handle, ks_state_t state
-$define %func ac97_position as function with args const pc_miniport_t *mp,
+$define %func ich_position as function with args const pc_miniport_t *mp,
 	mp_stream_t *handle, ks_position_t *pos
-$define %func ac97_get_buffer as function with args const pc_miniport_t *mp,
+$define %func ich_get_buffer as function with args const pc_miniport_t *mp,
 	mp_stream_t *handle, u8 **virt, u64 *length
-$define %func ac97_map_buffer as function with args const pc_miniport_t *mp,
+$define %func ich_map_buffer as function with args const pc_miniport_t *mp,
 	mp_stream_t *handle, dma_seg_t *segments, u32 maxsegments,
 	u32 *nsegments
-$define %func ac97_miniport as function with args void
+$define %func ich_mixer_get as function with args const pc_miniport_t *,
+	pc_mixer_control_t *
+$define %func ich_mixer_set as function with args const pc_miniport_t *,
+	const pc_mixer_control_t *
+$define %func ich_miniport as function with args void
 
 */
 
 /* !SPACE!
 
-$space %internal ac97_stream_lookup
-$space %internal ac97_probe_format
-$space %internal ac97_create_stream
-$space %internal ac97_destroy_stream
-$space %internal ac97_set_state
-$space %internal ac97_position
-$space %internal ac97_get_buffer
-$space %internal ac97_map_buffer
-$space %internal ac97_engine_reset_registers
-$space %export ac97_engine_stop
-$space %export ac97_engine_init
-$space %export ac97_engine_reset
-$space %export ac97_miniport
+$space %internal ich_stream_lookup
+$space %internal ich_probe_format
+$space %internal ich_create_stream
+$space %internal ich_destroy_stream
+$space %internal ich_set_state
+$space %internal ich_position
+$space %internal ich_get_buffer
+$space %internal ich_map_buffer
+$space %internal ich_engine_reset_registers
+$space %export ich_engine_stop
+$space %export ich_engine_init
+$space %export ich_engine_reset
+$space %internal ich_mixer_get
+$space %internal ich_mixer_set
+$space %export ich_miniport
 
 */
 
-#include <kernel/drivers/audio/ac97/ac97.h>
+#include <kernel/drivers/audio/ac97/intel-ich/ich.h>
 
-_Static_assert(sizeof(ac97_bd_t) == 8, "ICH descriptor ABI size");
+_Static_assert(sizeof(ich_bd_t) == 8, "ICH descriptor ABI size");
 
 int
-ac97_engine_stop(ac97_softc_t *sc, u32 base)
+ich_engine_stop(ich_softc_t *sc, u32 base)
 {
 	u64 start;
 	u32 i;
@@ -88,14 +94,14 @@ ac97_engine_stop(ac97_softc_t *sc, u32 base)
 	if (sc->failed) {
 		return (0);
 	}
-	ac97_write8(&sc->nabm, base + AC97_CR, 0);
+	ich_write8(&sc->nabm, base + ICH_CR, 0);
 	start = ac97_now_us();
 	for (i = 0; i < AC97_POLL_LIMIT; i++) {
-		status = ac97_read16(&sc->nabm, base + AC97_SR);
+		status = ich_read16(&sc->nabm, base + ICH_SR);
 		if (status == 0xffff) {
 			break;
 		}
-		if ((status & AC97_SR_DCH) != 0) {
+		if ((status & ICH_SR_DCH) != 0) {
 			return (0);
 		}
 		if (ac97_now_us() - start >= 10000) {
@@ -106,34 +112,34 @@ ac97_engine_stop(ac97_softc_t *sc, u32 base)
 	drivers_log("[AC97] %s engine 0x%02x stop timeout: "
 	    "CR=0x%02x SR=0x%04x elapsed=%llu us\n",
 	    device_get_nameunit(sc->dev), base,
-	    ac97_read8(&sc->nabm, base + AC97_CR), status,
+	    ich_read8(&sc->nabm, base + ICH_CR), status,
 	    (unsigned long long)(ac97_now_us() - start));
 	return (-1);
 }
 
 /* Caller has excluded DMA through a PCI fence or acknowledged DCH. */
 static int
-ac97_engine_reset_registers(ac97_softc_t *sc, u32 base)
+ich_engine_reset_registers(ich_softc_t *sc, u32 base)
 {
 	u64 start;
 	u32 i;
 	u8 control;
 
 	/* ICH requires RPBM clear before RR is asserted. */
-	ac97_write8(&sc->nabm, base + AC97_CR, 0);
-	control = ac97_read8(&sc->nabm, base + AC97_CR);
-	if (control == 0xff || (control & AC97_CR_RUN) != 0) {
+	ich_write8(&sc->nabm, base + ICH_CR, 0);
+	control = ich_read8(&sc->nabm, base + ICH_CR);
+	if (control == 0xff || (control & ICH_CR_RUN) != 0) {
 		drivers_log("[AC97] %s engine 0x%02x cannot enter reset: "
 		    "CR=0x%02x\n", device_get_nameunit(sc->dev), base,
 		    control);
 		return (-1);
 	}
-	ac97_write8(&sc->nabm, base + AC97_CR, AC97_CR_RESET);
+	ich_write8(&sc->nabm, base + ICH_CR, ICH_CR_RESET);
 	start = ac97_now_us();
 	for (i = 0; i < AC97_POLL_LIMIT; i++) {
-		control = ac97_read8(&sc->nabm, base + AC97_CR);
-		if ((control & (AC97_CR_RESET | AC97_CR_RUN)) == 0) {
-			ac97_write16(&sc->nabm, base + AC97_SR, AC97_SR_ACK);
+		control = ich_read8(&sc->nabm, base + ICH_CR);
+		if ((control & (ICH_CR_RESET | ICH_CR_RUN)) == 0) {
+			ich_write16(&sc->nabm, base + ICH_SR, ICH_SR_ACK);
 			return (0);
 		}
 		if (ac97_now_us() - start >= 10000) {
@@ -148,7 +154,7 @@ ac97_engine_reset_registers(ac97_softc_t *sc, u32 base)
 }
 
 int
-ac97_engine_init(ac97_softc_t *sc, u32 base)
+ich_engine_init(ich_softc_t *sc, u32 base)
 {
 	u16 command;
 
@@ -162,29 +168,29 @@ ac97_engine_init(ac97_softc_t *sc, u32 base)
 	    (command & PCI_COMMAND_BUS_MASTER) != 0) {
 		return (-1);
 	}
-	return (ac97_engine_reset_registers(sc, base));
+	return (ich_engine_reset_registers(sc, base));
 }
 
 int
-ac97_engine_reset(ac97_softc_t *sc, u32 base)
+ich_engine_reset(ich_softc_t *sc, u32 base)
 {
-	if (ac97_engine_stop(sc, base) != 0) {
+	if (ich_engine_stop(sc, base) != 0) {
 		return (-1);
 	}
-	return (ac97_engine_reset_registers(sc, base));
+	return (ich_engine_reset_registers(sc, base));
 }
 
-static ac97_stream_t *
-ac97_stream_lookup(const pc_miniport_t *mp, mp_stream_t *handle)
+static ich_stream_t *
+ich_stream_lookup(const pc_miniport_t *mp, mp_stream_t *handle)
 {
-	ac97_endpoint_t *ep;
-	ac97_stream_t *stream;
+	ich_endpoint_t *ep;
+	ich_stream_t *stream;
 
 	if (mp == NULL || mp->device_ctx == NULL || handle == NULL) {
 		return (NULL);
 	}
 	ep = mp->device_ctx;
-	stream = (ac97_stream_t *)handle;
+	stream = (ich_stream_t *)handle;
 	if ((stream != &ep->sc->streams[0] &&
 	    stream != &ep->sc->streams[1]) || stream->owner != ep) {
 		return (NULL);
@@ -193,9 +199,9 @@ ac97_stream_lookup(const pc_miniport_t *mp, mp_stream_t *handle)
 }
 
 static int
-ac97_probe_format(const pc_miniport_t *mp, const ks_format_t *fmt)
+ich_probe_format(const pc_miniport_t *mp, const ks_format_t *fmt)
 {
-	ac97_endpoint_t *ep;
+	ich_endpoint_t *ep;
 
 	if (mp == NULL || mp->device_ctx == NULL || fmt == NULL ||
 	    !ks_format_validate(fmt) ||
@@ -209,7 +215,7 @@ ac97_probe_format(const pc_miniport_t *mp, const ks_format_t *fmt)
 	if (ep->sc->failed || ep->sc->stopping) {
 		return (PC_FAILURE_NO_RESOURCE);
 	}
-	if ((ep->sc->extended & AC97_EXT_VRA) == 0 &&
+	if ((ep->sc->codec.extended & AC97_EXT_VRA) == 0 &&
 	    fmt->rate != 48000) {
 		return (PC_FAILURE_INVALID_FORMAT);
 	}
@@ -217,16 +223,16 @@ ac97_probe_format(const pc_miniport_t *mp, const ks_format_t *fmt)
 }
 
 static int
-ac97_create_stream(const pc_miniport_t *mp, const ks_format_t *fmt,
+ich_create_stream(const pc_miniport_t *mp, const ks_format_t *fmt,
     u32 flags, mp_stream_t **handle)
 {
-	ac97_endpoint_t *ep;
-	ac97_softc_t *sc;
-	ac97_stream_t *stream;
-	ac97_bd_t *bd;
+	ich_endpoint_t *ep;
+	ich_softc_t *sc;
+	ich_stream_t *stream, *peer;
+	ich_bd_t *bd;
 	u32 i, base;
 
-	if (handle == NULL || ac97_probe_format(mp, fmt) != 0) {
+	if (handle == NULL || ich_probe_format(mp, fmt) != 0) {
 		return (PC_FAILURE_INVALID_FORMAT);
 	}
 	*handle = NULL;
@@ -236,37 +242,38 @@ ac97_create_stream(const pc_miniport_t *mp, const ks_format_t *fmt,
 	    PC_STREAM_CAPTURE)) {
 		return (PC_FAILURE_NOT_SUPPORTED);
 	}
-	base = ep->flow == KS_DATAFLOW_OUT ? AC97_PCM_OUT : AC97_PCM_IN;
+	base = ep->flow == KS_DATAFLOW_OUT ? ICH_PCM_OUT : ICH_PCM_IN;
 	stream = &sc->streams[ep->flow == KS_DATAFLOW_OUT ? 1 : 0];
 	if (stream->owner != NULL) {
 		return (PC_FAILURE_NO_RESOURCE);
 	}
-	if (ac97_engine_reset(sc, base) != 0) {
-		ac97_fence(sc);
+	if (ich_engine_reset(sc, base) != 0) {
+		ich_fence(sc);
 		return (PC_FAILURE_NO_RESOURCE);
 	}
-	if (ac97_codec_rate(sc, base, fmt->rate) != 0 ||
+	peer = &sc->streams[ep->flow == KS_DATAFLOW_OUT ? 0 : 1];
+	if (ac97_codec_rate(&sc->codec, ep->flow, fmt->rate,
+	    peer->owner != NULL ? peer->rate : 0) != 0 ||
 	    (ep->flow == KS_DATAFLOW_IN &&
-	    ac97_codec_write(sc, AC97_REC_SELECT,
-	    ep->source | (ep->source << 8)) != 0)) {
+	    ac97_codec_select_input(&sc->codec, ep->source) != 0)) {
 		return (PC_FAILURE_INVALID_FORMAT);
 	}
-	if (dma_mem_alloc(sc->tag, AC97_BUFFER_BYTES, 0,
+	if (dma_mem_alloc(sc->tag, ICH_BUFFER_BYTES, 0,
 	    &stream->buffer) != 0 ||
-	    dma_mem_alloc(sc->tag, AC97_BDL_COUNT * sizeof(*bd), 0,
+	    dma_mem_alloc(sc->tag, ICH_BDL_COUNT * sizeof(*bd), 0,
 	    &stream->bdl) != 0) {
 		dma_mem_free(&stream->bdl);
 		dma_mem_free(&stream->buffer);
 		return (PC_FAILURE_NO_RESOURCE);
 	}
-	memset(stream->buffer.virt, 0, AC97_BUFFER_BYTES);
+	memset(stream->buffer.virt, 0, ICH_BUFFER_BYTES);
 	bd = stream->bdl.virt;
-	for (i = 0; i < AC97_BDL_COUNT; i++) {
+	for (i = 0; i < ICH_BDL_COUNT; i++) {
 		bd[i].address = (u32)(stream->buffer.phys +
-		    i * AC97_PERIOD_BYTES);
-		bd[i].samples = AC97_PERIOD_BYTES / sizeof(s16);
+		    i * ICH_PERIOD_BYTES);
+		bd[i].samples = ICH_PERIOD_BYTES / sizeof(s16);
 		/* BUP clear: use silence when the list is exhausted. */
-		bd[i].flags = AC97_BD_IOC;
+		bd[i].flags = ICH_BD_IOC;
 	}
 	stream->base = base;
 	stream->rate = fmt->rate;
@@ -277,21 +284,21 @@ ac97_create_stream(const pc_miniport_t *mp, const ks_format_t *fmt,
 }
 
 static int
-ac97_destroy_stream(const pc_miniport_t *mp, mp_stream_t *handle)
+ich_destroy_stream(const pc_miniport_t *mp, mp_stream_t *handle)
 {
-	ac97_stream_t *stream;
-	ac97_softc_t *sc;
+	ich_stream_t *stream;
+	ich_softc_t *sc;
 
-	stream = ac97_stream_lookup(mp, handle);
+	stream = ich_stream_lookup(mp, handle);
 	if (stream == NULL) {
 		return (PC_FAILURE_INVALID_STATE);
 	}
 	sc = stream->owner->sc;
-	if (ac97_engine_stop(sc, stream->base) != 0) {
-		ac97_fence(sc);
+	if (ich_engine_stop(sc, stream->base) != 0) {
+		ich_fence(sc);
 	}
 	if (!sc->failed) {
-		ac97_write32(&sc->nabm, stream->base + AC97_BDBAR, 0);
+		ich_write32(&sc->nabm, stream->base + ICH_BDBAR, 0);
 	}
 	dma_mem_free(&stream->bdl);
 	dma_mem_free(&stream->buffer);
@@ -300,14 +307,14 @@ ac97_destroy_stream(const pc_miniport_t *mp, mp_stream_t *handle)
 }
 
 static int
-ac97_set_state(const pc_miniport_t *mp, mp_stream_t *handle,
+ich_set_state(const pc_miniport_t *mp, mp_stream_t *handle,
     ks_state_t state)
 {
-	ac97_stream_t *stream;
-	ac97_softc_t *sc;
+	ich_stream_t *stream;
+	ich_softc_t *sc;
 	u8 control;
 
-	stream = ac97_stream_lookup(mp, handle);
+	stream = ich_stream_lookup(mp, handle);
 	if (stream == NULL || !ks_state_valid(state)) {
 		return (PC_FAILURE_INVALID_STATE);
 	}
@@ -320,8 +327,8 @@ ac97_set_state(const pc_miniport_t *mp, mp_stream_t *handle,
 			return (0);
 		}
 		if (stream->state != KS_STATE_PAUSE || !stream->prepared) {
-			if (ac97_engine_reset(sc, stream->base) != 0) {
-				ac97_fence(sc);
+			if (ich_engine_reset(sc, stream->base) != 0) {
+				ich_fence(sc);
 				return (PC_FAILURE_NO_RESOURCE);
 			}
 			stream->completed = 0;
@@ -329,40 +336,40 @@ ac97_set_state(const pc_miniport_t *mp, mp_stream_t *handle,
 			stream->last_civ = 0;
 			stream->prepared = 1;
 			__atomic_thread_fence(__ATOMIC_RELEASE);
-			ac97_write32(&sc->nabm, stream->base + AC97_BDBAR,
+			ich_write32(&sc->nabm, stream->base + ICH_BDBAR,
 			    (u32)stream->bdl.phys);
-			ac97_write8(&sc->nabm, stream->base + AC97_LVI,
-			    AC97_BDL_COUNT - 1);
+			ich_write8(&sc->nabm, stream->base + ICH_LVI,
+			    ICH_BDL_COUNT - 1);
 		}
-		control = AC97_CR_RUN;
+		control = ICH_CR_RUN;
 		if (sc->intr_cookie != NULL) {
-			control |= AC97_CR_IOCE | AC97_CR_FEIE | AC97_CR_LVBIE;
+			control |= ICH_CR_IOCE | ICH_CR_FEIE | ICH_CR_LVBIE;
 		}
-		ac97_write8(&sc->nabm, stream->base + AC97_CR, control);
-		if (ac97_read8(&sc->nabm, stream->base + AC97_CR) !=
+		ich_write8(&sc->nabm, stream->base + ICH_CR, control);
+		if (ich_read8(&sc->nabm, stream->base + ICH_CR) !=
 		    control) {
-			ac97_fence(sc);
+			ich_fence(sc);
 			return (PC_FAILURE_NO_RESOURCE);
 		}
-	} else if (ac97_engine_stop(sc, stream->base) != 0) {
-		ac97_fence(sc);
+	} else if (ich_engine_stop(sc, stream->base) != 0) {
+		ich_fence(sc);
 	}
 	stream->state = state;
 	return (0);
 }
 
 static int
-ac97_position(const pc_miniport_t *mp, mp_stream_t *handle,
+ich_position(const pc_miniport_t *mp, mp_stream_t *handle,
     ks_position_t *pos)
 {
-	ac97_stream_t *stream;
-	ac97_softc_t *sc;
+	ich_stream_t *stream;
+	ich_softc_t *sc;
 	u64 current;
 	u32 i;
 	u16 remaining, status;
 	u8 civ, after;
 
-	stream = ac97_stream_lookup(mp, handle);
+	stream = ich_stream_lookup(mp, handle);
 	if (stream == NULL || pos == NULL) {
 		return (PC_FAILURE_INVALID_STATE);
 	}
@@ -374,12 +381,12 @@ ac97_position(const pc_miniport_t *mp, mp_stream_t *handle,
 	    stream->state == KS_STATE_PAUSE)) {
 		/* CIV and PICB must describe the same descriptor. */
 		for (i = 0; i < 16; i++) {
-			civ = ac97_read8(&sc->nabm, stream->base + AC97_CIV);
-			remaining = ac97_read16(&sc->nabm,
-			    stream->base + AC97_PICB);
-			after = ac97_read8(&sc->nabm, stream->base + AC97_CIV);
-			if (civ == after && civ < AC97_BDL_COUNT &&
-			    remaining <= AC97_PERIOD_BYTES / 2) {
+			civ = ich_read8(&sc->nabm, stream->base + ICH_CIV);
+			remaining = ich_read16(&sc->nabm,
+			    stream->base + ICH_PICB);
+			after = ich_read8(&sc->nabm, stream->base + ICH_CIV);
+			if (civ == after && civ < ICH_BDL_COUNT &&
+			    remaining <= ICH_PERIOD_BYTES / 2) {
 				break;
 			}
 		}
@@ -387,21 +394,21 @@ ac97_position(const pc_miniport_t *mp, mp_stream_t *handle,
 			return (PC_FAILURE_NO_RESOURCE);
 		}
 		/* Zero PICB is also the gap before fetching a new descriptor. */
-		status = ac97_read16(&sc->nabm, stream->base + AC97_SR);
+		status = ich_read16(&sc->nabm, stream->base + ICH_SR);
 		if (status == 0xffff) {
 			return (PC_FAILURE_NO_RESOURCE);
 		}
 		if (remaining == 0 && (status &
-		    (AC97_SR_DCH | AC97_SR_CELV)) !=
-		    (AC97_SR_DCH | AC97_SR_CELV)) {
+		    (ICH_SR_DCH | ICH_SR_CELV)) !=
+		    (ICH_SR_DCH | ICH_SR_CELV)) {
 			pos->play_offset = stream->position & ~3ULL;
 			pos->write_offset = pos->play_offset;
 			return (0);
 		}
 		stream->completed += ((civ - stream->last_civ) & 31U) *
-		    AC97_PERIOD_BYTES;
+		    ICH_PERIOD_BYTES;
 		stream->last_civ = civ;
-		current = stream->completed + AC97_PERIOD_BYTES -
+		current = stream->completed + ICH_PERIOD_BYTES -
 		    (u32)remaining * 2;
 		if (current > stream->position) {
 			stream->position = current;
@@ -414,52 +421,76 @@ ac97_position(const pc_miniport_t *mp, mp_stream_t *handle,
 }
 
 static int
-ac97_get_buffer(const pc_miniport_t *mp, mp_stream_t *handle,
+ich_get_buffer(const pc_miniport_t *mp, mp_stream_t *handle,
     u8 **virt, u64 *length)
 {
-	ac97_stream_t *stream;
+	ich_stream_t *stream;
 
-	stream = ac97_stream_lookup(mp, handle);
+	stream = ich_stream_lookup(mp, handle);
 	if (stream == NULL || virt == NULL || length == NULL) {
 		return (PC_FAILURE_INVALID_STATE);
 	}
 	*virt = stream->buffer.virt;
-	*length = AC97_BUFFER_BYTES;
+	*length = ICH_BUFFER_BYTES;
 	return (0);
 }
 
 static int
-ac97_map_buffer(const pc_miniport_t *mp, mp_stream_t *handle,
+ich_map_buffer(const pc_miniport_t *mp, mp_stream_t *handle,
     dma_seg_t *segments, u32 maxsegments, u32 *nsegments)
 {
-	ac97_stream_t *stream;
+	ich_stream_t *stream;
 
-	stream = ac97_stream_lookup(mp, handle);
+	stream = ich_stream_lookup(mp, handle);
 	if (stream == NULL || segments == NULL || maxsegments == 0 ||
 	    nsegments == NULL) {
 		return (PC_FAILURE_INVALID_STATE);
 	}
 	segments[0].phys = stream->buffer.phys;
-	segments[0].len = AC97_BUFFER_BYTES;
+	segments[0].len = ICH_BUFFER_BYTES;
 	*nsegments = 1;
 	return (0);
 }
 
+static int
+ich_mixer_get(const pc_miniport_t *mp, pc_mixer_control_t *control)
+{
+	ich_endpoint_t *ep;
+
+	ep = mp->device_ctx;
+	if (ep == NULL || ep->sc->failed || ep->sc->stopping) {
+		return (PC_FAILURE_NO_RESOURCE);
+	}
+	return (ac97_mixer_get(&ep->sc->codec, control));
+}
+
+static int
+ich_mixer_set(const pc_miniport_t *mp, const pc_mixer_control_t *control)
+{
+	ich_endpoint_t *ep;
+
+	ep = mp->device_ctx;
+	if (ep == NULL || ep->sc->failed || ep->sc->stopping) {
+		return (PC_FAILURE_NO_RESOURCE);
+	}
+	return (ac97_mixer_set(&ep->sc->codec, control));
+}
+
 const pc_miniport_t *
-ac97_miniport(void)
+ich_miniport(void)
 {
 	static const pc_miniport_t miniport = {
-		.probe_format = ac97_probe_format,
-		.create_stream = ac97_create_stream,
-		.destroy_stream = ac97_destroy_stream,
-		.set_state = ac97_set_state,
-		.position = ac97_position,
-		.map_buffer = ac97_map_buffer,
-		.get_buffer = ac97_get_buffer,
-		.mixer_get = ac97_mixer_get,
-		.mixer_set = ac97_mixer_set,
+		.probe_format = ich_probe_format,
+		.create_stream = ich_create_stream,
+		.destroy_stream = ich_destroy_stream,
+		.set_state = ich_set_state,
+		.position = ich_position,
+		.map_buffer = ich_map_buffer,
+		.get_buffer = ich_get_buffer,
+		.mixer_get = ich_mixer_get,
+		.mixer_set = ich_mixer_set,
 		.capabilities = PC_CAP_SOFTVOL | PC_CAP_POSITION_ABSOLUTE,
-		.buffer_guard_bytes = AC97_PERIOD_BYTES,
+		.buffer_guard_bytes = ICH_PERIOD_BYTES,
 	};
 
 	return (&miniport);

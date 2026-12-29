@@ -87,6 +87,7 @@ struct pc_stream {
 	u32			active;
 	u32			started;
 	u32			drain_stop;
+	u32			in_callback;
 	u32			release_pending;
 	int			error;
 	u64			last_position;
