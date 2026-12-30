@@ -298,8 +298,18 @@ procKill(uint32_t pid, int sig)
 int
 procList(struct api_proc_info *buf, uint32_t max_entries)
 {
-	return (__sysret_int(
-	    __syscall2(CALL_PROC_LIST, (long)buf, (long)max_entries)));
+	struct sysctl_io io;
+
+	if (!buf || !max_entries) {
+		errno = EINVAL;
+		return (-1);
+	}
+	io = (struct sysctl_io){"kern.proc.all", buf,
+	    max_entries * sizeof(*buf), SYSCTL_TABLE, SYSCTL_PREFIX};
+	if (sysctlReadv(&io, 1) < 0) {
+		return (-1);
+	}
+	return ((int)(io.length / sizeof(*buf)));
 }
 
 int

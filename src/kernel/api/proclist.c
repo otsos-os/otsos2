@@ -27,37 +27,44 @@
 #include <kernel/api/api.h>
 #include <kernel/process.h>
 #include <kernel/thread.h>
-#include <kernel/useraddr.h>
+#include <kernel/sysctl/sysctl.h>
 #include <mlibc/mlibc.h>
 
-int
-api_proc_list(struct api_proc_info *buf, u32 max_entries)
+struct process_list {
+	struct api_proc_info rows[MAX_PROCESSES];
+	u32 count;
+};
+
+static int
+sample_processes(void *data)
 {
-	struct api_proc_info info;
+	struct process_list *list;
+	struct api_proc_info *info;
 	process_t *proc;
 	thread_t *td;
-	u32 count;
 	int i;
 
-	if (buf == NULL || max_entries == 0) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	count = 0;
-	for (i = 0; i < MAX_PROCESSES && count < max_entries; i++) {
+	list = data;
+	for (i = 0; i < MAX_PROCESSES; i++) {
 		proc = &process_table[i];
 		td = proc->main_thread;
 		if (proc->pid == 0 || td == NULL || td->proc != proc) {
 			continue;
 		}
-		memset(&info, 0, sizeof(info));
-		info.pid = proc->pid;
-		info.ppid = proc->ppid;
-		info.state = (u32)thread_state_get(td);
-		memcpy(info.name, proc->name, sizeof(info.name) - 1);
-		if (copyout(&info, &buf[count], sizeof(info)) != 0) {
-			return (-API_ERR_BAD_ADDR);
-		}
-		count++;
+		info = &list->rows[list->count++];
+		info->pid = proc->pid;
+		info->ppid = proc->ppid;
+		info->state = (u32)thread_state_get(td);
+		memcpy(info->name, proc->name, sizeof(info->name) - 1);
 	}
-	return ((int)count);
+	return (0);
 }
+
+static const struct ctl_field process_fields[] = {
+	CTL_TABLE(process_list, rows, count, "kern.proc.all", "process",
+	    "Processes with a main thread"),
+	CTL_FIELD(process_list, count, "kern.proc.count", SYSCTL_U32, 0,
+	    "Number of processes with a main thread"),
+};
+CTL_SOURCE(process_source, process_list, process_fields,
+    sample_processes, NULL);

@@ -97,7 +97,7 @@ fw_bind(device_t dev, const fw_provider_t *prov, const fw_desc_t *desc)
 	    (fw_bound_desc.caps & FW_CAP_SMBIOS) ? "yes" : "no",
 	    (fw_bound_desc.caps & FW_CAP_EFI_SYSTAB) ? "yes" : "no");
 
-	return (fw_entity_attach(dev));
+	return (0);
 }
 
 

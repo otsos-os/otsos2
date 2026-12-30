@@ -47,7 +47,8 @@ Monolithic kernel with the following rough layers:
    user, kernel, idle and IRQ nanoseconds in `pcpu_t`. SYSCALL, exception and
    IRQ entry account before the BKL. Trap return uses the selected frame.
    `scheduler_cpu_idle()` preserves caller IRQ flags around interruptible HLT.
-   Native `sysCpuStats()` returns online totals and optional per-CPU entries.
+   Native `sysCpuStats()` reads online totals and optional per-CPU entries
+   in one sysctl vector.
    LibDesktop samples totals for DE and Settings with `sysCpuUsage()`.
    `scheduler_time_snapshot()` supplies uptime and summed CPU idle time at one
    validated observation, including open intervals and retained per-CPU totals.
@@ -174,6 +175,8 @@ Monolithic kernel with the following rough layers:
   and offset zero. An offset at the end of the message stalls QEMU usb-net.
   Arm RX before publishing the network interface. Drain pending transfers
   before restarting negotiation and drain the poll hook before detach.
+- `sysctl/` provides FreeBSD-style named values and tables via `CALL_SYSCTL`.
+  Built-in sources use `CTL_SOURCE`. Firmware metadata lives in `hw.firmware.*`.
 - `drivers/firmware/` — the platform firmware driver. (uefi/bios abstraction)
 - Firmware descriptors store physical table addresses. MM's `pmap_direct_map()`
   returns bounded views through the shared kernel direct map without changing
@@ -400,9 +403,9 @@ Monolithic kernel with the following rough layers:
 - `progs/musl_test.c` uses real musl headers and is statically linked against
   vendored musl.
 - `progs/yabox/` contains native small utility programs such as `ls`, `cat`,
-  `cp`, `mv`, `rm`, `mkdir`, `unzip`, and `profile`. Its tools.mk also lists
-  ps, cpus, time, mem, color, kusr and drm. Both the bootpack and utility
-  builds use this list. kusr authenticates in a child process and passes
+  `cp`, `mv`, `rm`, `mkdir`, `unzip`, and `profile`. The utility and bootpack
+  Makefiles also list ps, cpus, sysctl, time, mem, color, kusr and drm.
+  kusr authenticates in a child process and passes
   the requested argv directly to the selected executable.
 - `progs/toolchain/` contains native OTSOS toolchain programs such as `as` and
   `ld`.

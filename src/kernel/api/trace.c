@@ -12,10 +12,9 @@ $define %func api_trace_copy_name as procedure with args char *, u32, char *
 $define %func api_trace_alloc_handle as function with args void
 $define %func api_trace_get_handle as function with args int
 $define %func api_trace_program_from_user as procedure with args spec, user
-$define %func api_trace_fill_stats as procedure with args api stats
+$define %func sample_trace as function with args void *
 $define %func api_trace_fill_provider as procedure with args api provider, info
 $define %func api_trace_fill_probe as procedure with args api probe, info
-$define %func api_trace_info_stats as function with args api stats *
 $define %func api_trace_info_providers as function with args api providers *
 $define %func api_trace_info_probes as function with args api probes *
 $define %func api_trace_info_pmu as function with args api pmu *
@@ -35,9 +34,9 @@ $define %func api_trace_cleanup_process as procedure with args process_t *
 $space %internal api_trace_user_range, api_trace_copy_name
 $space %internal api_trace_alloc_handle, api_trace_get_handle
 $space %internal api_trace_program_from_user
-$space %internal api_trace_fill_stats, api_trace_fill_provider
+$space %internal sample_trace, api_trace_fill_provider
 $space %internal api_trace_fill_probe
-$space %internal api_trace_info_stats, api_trace_info_providers
+$space %internal api_trace_info_providers
 $space %internal api_trace_info_probes, api_trace_info_pmu
 $space %internal api_trace_info_aggs
 $space %export api_trace_open, api_trace_close, api_trace_read
@@ -73,6 +72,7 @@ $space %export api_trace_cleanup_process
  */
 
 #include <kernel/api/api.h>
+#include <kernel/sysctl/sysctl.h>
 #include <kernel/process.h>
 #include <kernel/trace/trace.h>
 #include <kernel/useraddr.h>
@@ -217,28 +217,49 @@ api_trace_program_from_user(trace_program_spec_t *dst,
 	}
 }
 
-static void
-api_trace_fill_stats(struct api_trace_stats *out)
+static int
+sample_trace(void *data)
 {
-	trace_stats_t	stats;
-	u32		i;
-
-	memset(out, 0, sizeof(*out));
-	trace_get_stats(&stats);
-	out->records_written = stats.records_written;
-	out->records_lost = stats.records_lost;
-	out->action_hits = stats.action_hits;
-	out->aggregation_updates = stats.aggregation_updates;
-	out->provider_count = stats.provider_count;
-	out->probe_count = stats.probe_count;
-	out->session_count = stats.session_count;
-	out->ring_records = stats.ring_records;
-	out->enabled = stats.enabled;
-	out->initialized = stats.initialized;
-	for (i = 0; i < API_TRACE_MAX_PROBES; i++) {
-		out->probe_hits[i] = stats.probe_hits[i];
-	}
+	trace_get_stats(data);
+	return (0);
 }
+
+static const struct ctl_field trace_fields[] = {
+	CTL_FIELD(trace_stats, records_written,
+	    "debug.trace.written", SYSCTL_U64, 0,
+	    "Trace records written"),
+	CTL_FIELD(trace_stats, records_lost,
+	    "debug.trace.lost", SYSCTL_U64, 0,
+	    "Trace records lost"),
+	CTL_FIELD(trace_stats, action_hits,
+	    "debug.trace.actions", SYSCTL_U64, 0,
+	    "Trace actions executed"),
+	CTL_FIELD(trace_stats, aggregation_updates,
+	    "debug.trace.updates", SYSCTL_U64, 0,
+	    "Aggregation updates"),
+	CTL_FIELD(trace_stats, provider_count,
+	    "debug.trace.providers", SYSCTL_U32, 0,
+	    "Registered providers"),
+	CTL_FIELD(trace_stats, probe_count,
+	    "debug.trace.probes", SYSCTL_U32, 0,
+	    "Registered probes"),
+	CTL_FIELD(trace_stats, session_count,
+	    "debug.trace.sessions", SYSCTL_U32, 0,
+	    "Trace sessions"),
+	CTL_FIELD(trace_stats, ring_records,
+	    "debug.trace.ring_records", SYSCTL_U32, 0,
+	    "Trace ring capacity in records"),
+	CTL_FIELD(trace_stats, enabled,
+	    "debug.trace.enabled", SYSCTL_U32, 0,
+	    "Trace enabled"),
+	CTL_FIELD(trace_stats, initialized,
+	    "debug.trace.initialized", SYSCTL_U32, 0,
+	    "Trace initialized"),
+	CTL_TABLE(trace_stats, probe_hits, probe_count, "debug.trace.hits",
+	    "u64", "Hit counts by probe index"),
+};
+CTL_SOURCE(trace_source, trace_stats, trace_fields,
+    sample_trace, NULL);
 
 static void
 api_trace_fill_provider(struct api_trace_provider *out,
@@ -278,21 +299,6 @@ api_trace_fill_probe(struct api_trace_probe *out,
 		out->args[i].type = info->args[i].type;
 		out->args[i].flags = info->args[i].flags;
 	}
-}
-
-static int
-api_trace_info_stats(struct api_trace_stats *uarg)
-{
-	struct api_trace_stats	out;
-
-	if (!api_trace_user_range(uarg, sizeof(*uarg), 1)) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	api_trace_fill_stats(&out);
-	if (copyout(&out, uarg, sizeof(out)) != 0) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	return (0);
 }
 
 static int
@@ -648,8 +654,6 @@ int
 api_trace_info(u32 op, void *arg)
 {
 	switch (op) {
-	case API_TRACE_INFO_STATS:
-		return (api_trace_info_stats((struct api_trace_stats *)arg));
 	case API_TRACE_INFO_PROVIDERS:
 		return (api_trace_info_providers(
 		    (struct api_trace_providers *)arg));

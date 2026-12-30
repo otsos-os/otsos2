@@ -17,7 +17,7 @@ $define %type struct settings_app as fields appearance, preview_items,
 	dns_count, note, network_status, network_details, ping_status,
 	dns_effective, ping_target, dns_server, dhcp_operation, screen_status,
 	screen_details, screen_modes, width, height, font_path, font_size,
-	next_status, next_ping, layout_width, network_handle, dhcp_pid, page,
+	next_status, next_ping, layout_width, dhcp_pid, page,
 	automatic_resize, can_modeset, dns_automatic, dns_selected,
 	dns_can_remove, network_idle, ping_idle, dns_dirty, dns_valid,
 	screen_dirty, font_dirty
@@ -257,7 +257,7 @@ typedef struct settings_app {
 	char font_size[16];
 	uint64_t next_status, next_ping;
 	uint32_t layout_width;
-	int network_handle, dhcp_pid;
+	int dhcp_pid;
 	int page, automatic_resize, can_modeset, dns_automatic;
 	int dns_selected, dns_can_remove, network_idle, ping_idle;
 	int dns_dirty, dns_valid, screen_dirty, font_dirty;

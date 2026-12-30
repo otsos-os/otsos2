@@ -110,7 +110,7 @@ X4SPROT_POSIX_SO = $(X4SPROT_DIR)/lib/libx4sprotposix.so
 X4SPROT_TRANSPORT = $(X4SPROT_DIR)/lib/libx4sprottransport.a
 YABOX_DIR = $(PROGS_DIR)/yabox
 YABOX_TOOLS = ls cat chmod touch pwd whoami rm mkdir rmdir cp mv mmod unzip \
-	profile lse ecat wavplay ps cpus time mem color kusr drm
+	profile lse ecat wavplay ps cpus sysctl time mem color kusr drm
 CMSEED_BIN = ../bin/cmseed
 UCMSEED_BIN = ../bin/ucmseed
 BOOT_HIVE = ../config/hives/BOOT.hive
@@ -346,6 +346,7 @@ IO_OBJ = $(IO_CORE_O) $(IO_STREAM_O) $(IO_PIPE_O) $(IO_PROVIDERS_O) \
 CON_PROVIDER_O = ../bin/con_provider.o
 CON_TERMIOS_O = ../bin/con_termios.o
 POSIX_IO_ENTITY_O = ../bin/posix_io_entity.o
+CTL_OBJ = ../bin/ctl_catalog.o ../bin/ctl_value.o ../bin/api_sysctl.o
 UNAME_O = ../bin/uname.o
 MEMINFO_O = ../bin/meminfo.o
 CPUINFO_O = ../bin/cpuinfo.o
@@ -538,7 +539,7 @@ OBJ_NO_KSYMTAB = $(BOOT_O) $(KERNEL_O) $(STRING_O) $(ITOA_O) $(HARDWARE_O) $(UAR
       $(GDT_O) $(GDT_ASM_O) $(PROCESS_O) $(TASKQUEUE_O) $(COPY_O) $(SPAWN_O) $(SESSION_O) $(THREAD_O) $(APC_O) $(CHDIR_O) $(GETCWD_O) $(LISTDIR_O) $(FS_META_O) $(MOUNT_O) $(PROCLIST_O) $(ELF_O) $(USERSPACE_O) $(USERSPACE_ASM_O) $(SYSCALL_ASM_O) $(USERADDR_O) $(SCHEDULER_O) \
       $(CPU_ACCOUNT_O) \
       $(TRACE_O) $(TRACE_PMU_O) $(PMU_O) \
-      $(UNAME_O) $(MEMINFO_O) $(CPUINFO_O) \
+      $(UNAME_O) $(MEMINFO_O) $(CPUINFO_O) $(CTL_OBJ) \
       $(ACPI_O) $(ACPI_TABLES_O) $(ACPI_PRT_O) \
       $(FW_HANDOFF_O) $(FW_SMBIOS_O) $(FW_RSDP_O) $(FW_CORE_O) $(FW_API_O) \
       $(FW_UEFI_O) $(FW_BIOS_O) $(FW_BIOS_LEGACY_O) \
@@ -1020,7 +1021,7 @@ $(BIOS_BOOTPACK): Makefile config.toml $(CMSEED_BIN) $(UCMSEED_BIN) $(KERNEL_BIN
 			yes) src=$(YES_BIN);; \
 			fetch) src=$(FETCH_BIN);; \
 			sh) src=$(SHELL_BIN);; \
-			ls|cat|chmod|touch|pwd|whoami|rm|mkdir|rmdir|cp|mv|mmod|unzip|profile|lse|ecat|wavplay|ps|cpus|time|mem|color|kusr|drm) src=$(YABOX_DIR)/$$m;; \
+			ls|cat|chmod|touch|pwd|whoami|rm|mkdir|rmdir|cp|mv|mmod|unzip|profile|lse|ecat|wavplay|ps|cpus|sysctl|time|mem|color|kusr|drm) src=$(YABOX_DIR)/$$m;; \
 			oven) src=$(OVEN_BIN);; \
 			regedit) src=$(REGEDIT_BIN);; \
 			install) src=$(INSTALL_BIN);; \
@@ -1185,7 +1186,7 @@ $(UEFI_ESP_IMAGE): $(UEFI_BOOTX64) $(BIOS_BOOTPACK) | $(UEFI_BUILD_DIR)
 	@mcopy -i $@ $(UEFI_BOOTX64) ::/EFI/BOOT/BOOTX64.EFI
 	@mcopy -i $@ $(BIOS_BOOTPACK) ::/boot/bootpack.tar
 
-$(KERNEL_BIN): $(OBJ)
+$(KERNEL_BIN): $(OBJ) linker.ld
 	@echo "  LLD      $@"
 	@$(LD) $(LDFLAGS) $(OBJ) -o $@
 
@@ -1618,6 +1619,18 @@ $(PIPE_O): kernel/api/pipe.c
 $(DATA_DIR_O): kernel/api/data_dir.c kernel/api/api.h kernel/drivers/fs/vfs/vfs.h kernel/other/restrict.h kernel/useraddr.h
 	@echo "  CC      $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
+
+../bin/ctl_%.o: kernel/sysctl/%.c
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+../bin/api_sysctl.o: kernel/api/sysctl.c kernel/api/api.h kernel/useraddr.h
+	@echo "  CC      $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(CTL_OBJ) $(UNAME_O) $(MEMINFO_O) $(CPUINFO_O) $(FW_API_O) $(KERNEL_O) \
+    $(NEWBUS_DEVICE_O) $(ENTITY_NS_O) $(API_NET_O) $(API_TRACE_O) $(DRM_API_O) $(PROCLIST_O): \
+    kernel/sysctl/sysctl.h kernel/api/sysctl_abi.h
 
 $(UNAME_O): kernel/api/info.c kernel/api/api.h kernel/cm/cm.h
 	@echo "  CC      $<"

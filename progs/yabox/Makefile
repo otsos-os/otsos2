@@ -20,7 +20,7 @@ LDFLAGS ?= -m elf_x86_64 -pie --oformat=elf64-x86-64 \
 	-nostdlib -dynamic-linker /usr/lib/drld --export-dynamic
 
 TOOLS = ls cat chmod touch pwd whoami rm mkdir rmdir cp mv mmod profile lse ecat \
-	ps cpus time mem color kusr drm
+	ps cpus sysctl time mem color kusr drm
 ARCHIVE_TOOLS = unzip
 AUDIO_TOOLS = wavplay
 COMMON = build/common.o
@@ -59,6 +59,8 @@ $(AUDIO_TOOLS): %: build/%.o $(COMMON) $(LIBAUDIO) $(NATIVE_SO) $(NATIVE_CRT0)
 	    $(NATIVE_SO) -o $@
 
 build/ps.o build/cpus.o: state.h
+build/sysctl.o: $(ROOT)/src/kernel/api/sysctl_abi.h \
+    $(NATIVE_DIR)/include/native.h
 
 build/%.o: %.c yabox.h
 	@mkdir -p build

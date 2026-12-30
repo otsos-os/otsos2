@@ -425,22 +425,8 @@ syscall_handler(registers_t *regs)
 	case CALL_PROC_KILL:
 		regs->rax = process_signal_user((u32)arg1, (int)arg2);
 		break;
-	case CALL_PROC_LIST:
-
-		regs->rax = (u64)api_proc_list((struct api_proc_info *)arg1,
-			(u32)arg2);
-		break;
 	case CALL_KUSR_AUTH:
 		regs->rax = (u64)api_kusr_auth((const char *)arg1);
-		break;
-	case CALL_SYS_INFO:
-		regs->rax = (u64)api_info((struct api_sysinfo *)arg1);
-		break;
-	case CALL_SYS_MEMINFO:
-		regs->rax = (u64)api_meminfo((struct api_meminfo *)arg1);
-		break;
-	case CALL_SYS_KMEMINFO:
-		regs->rax = (u64)api_kmeminfo((struct api_kmeminfo *)arg1);
 		break;
 	case CALL_DRM_CALL:
 		regs->rax = (u64)api_drm_call(arg1, (void *)arg2);
@@ -668,6 +654,9 @@ syscall_handler(registers_t *regs)
 	case CALL_FUTEX_OBSERVE:
 		regs->rax = (u64)api_futex_observe(arg1);
 		break;
+	case CALL_SYSCTL:
+		regs->rax = (u64)api_sysctl(arg1, (void *)arg2, arg3);
+		break;
 	case CALL_SYS_RANDOM:
 		regs->rax = (u64)api_sys_random((u8 *)arg1, (u32)arg2);
 		break;
@@ -676,12 +665,6 @@ syscall_handler(registers_t *regs)
 		break;
 	case CALL_SYS_TIME:
 		regs->rax = (u64)api_time();
-		break;
-	case CALL_SYS_CPUSTATS:
-		regs->rax = (u64)api_cpu_stats((struct api_cpu_stats *)arg1);
-		break;
-	case CALL_SYS_CPUINFO:
-		regs->rax = (u64)api_cpuinfo((struct api_cpuinfo *)arg1);
 		break;
 	case CALL_POWER_STATE:
 		regs->rax = (u64)api_power_state((u32)arg1);

@@ -2,6 +2,7 @@
 
 $define %type api_drm_info as struct with active display mode data
 $define %type api_drm_atomic_req as struct with one KMS property update
+$define %func drmInfo as function with args struct api_drm_info *
 $define %func drmCapture as function with args struct api_drm_capture *
 $define %func drmCall as function with args uint64_t, void *
 $define %func drmGemCreate as function with args size_t, uint32_t *
@@ -40,9 +41,35 @@ drmCapture(struct api_drm_capture *request)
 }
 
 int
-drmInfo(struct api_drm_info *info)
+drmInfo(struct api_drm_info *buf)
 {
-	return (drmCall(DRM_OP_INFO, info));
+	struct sysctl_io io[8];
+
+	if (!buf) {
+		errno = EFAULT;
+		return (-1);
+	}
+	memset(buf, 0, sizeof(*buf));
+	io[0] = SYSCTL_ITEM("hw.display.available",
+	    buf->available, SYSCTL_U32);
+	io[1] = SYSCTL_ITEM("hw.display.width",
+	    buf->width, SYSCTL_U32);
+	io[2] = SYSCTL_ITEM("hw.display.height",
+	    buf->height, SYSCTL_U32);
+	io[3] = SYSCTL_ITEM("hw.display.pitch",
+	    buf->pitch, SYSCTL_U32);
+	io[4] = SYSCTL_ITEM("hw.display.bpp",
+	    buf->bpp, SYSCTL_U32);
+	io[5] = SYSCTL_ITEM("hw.display.generation",
+	    buf->generation, SYSCTL_U32);
+	io[6] = SYSCTL_ITEM("hw.display.capabilities",
+	    buf->capabilities, SYSCTL_U32);
+	io[7] = SYSCTL_ITEM("hw.display.driver",
+	    buf->driver_name, SYSCTL_STRING);
+	if (sysctlReadv(io, 8) < 0) {
+		return (-1);
+	}
+	return (0);
 }
 
 /*

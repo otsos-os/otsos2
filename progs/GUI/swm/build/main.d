@@ -10,6 +10,7 @@ build/main.o: src/main.c include/swm/swm.h \
   ../../../libc/native/include/../../../src/kernel/api/io_abi.h \
   ../../../libc/native/include/con.h \
   ../../../libc/native/include/../../../src/kernel/api/con_abi.h \
+  ../../../libc/native/include/../../../src/kernel/api/sysctl_abi.h \
   ../../../libc/native/include/errno.h \
   ../../../libc/native/include/stdio.h \
   ../../../libc/native/include/stdarg.h \
@@ -33,6 +34,7 @@ src/window/window.h:
 ../../../libc/native/include/../../../src/kernel/api/io_abi.h:
 ../../../libc/native/include/con.h:
 ../../../libc/native/include/../../../src/kernel/api/con_abi.h:
+../../../libc/native/include/../../../src/kernel/api/sysctl_abi.h:
 ../../../libc/native/include/errno.h:
 ../../../libc/native/include/stdio.h:
 ../../../libc/native/include/stdarg.h:

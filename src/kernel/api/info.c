@@ -26,31 +26,53 @@
 
 #include <kernel/api/api.h>
 #include <kernel/cm/cm.h>
-#include <kernel/useraddr.h>
+#include <kernel/sysctl/sysctl.h>
 #include <mlibc/mlibc.h>
 
-void api_info_fill(struct api_sysinfo *buf) {
-  memset(buf, 0, sizeof(struct api_sysinfo));
-  cm_get_string_default(0, "SYSTEM", "Os", "SysName",
-    buf->sysname, sizeof(buf->sysname), "otsos2");
-  cm_get_string_default(0, "SYSTEM", "Os", "NodeName",
-    buf->nodename, sizeof(buf->nodename), "localhost");
-  cm_get_string_default(0, "SYSTEM", "Os", "Release",
-    buf->release, sizeof(buf->release), "0.0.0");
-  cm_get_string_default(0, "SYSTEM", "Os", "Version",
-    buf->version, sizeof(buf->version), "unknown");
-  cm_get_string_default(0, "SYSTEM", "Os", "Machine",
-    buf->machine, sizeof(buf->machine), "x86_64");
-  cm_get_string_default(0, "SYSTEM", "Os", "DomainName",
-    buf->domainname, sizeof(buf->domainname), "localdomain");
-}
-
-int
-api_info(struct api_sysinfo *buf)
+void
+api_info_fill(struct api_sysinfo *buf)
 {
-	struct api_sysinfo info;
-
-	api_info_fill(&info);
-	return (copyout(&info, buf, sizeof(info)) == 0 ?
-	    0 : -API_ERR_BAD_ADDR);
+	memset(buf, 0, sizeof(struct api_sysinfo));
+	cm_get_string_default(0, "SYSTEM", "Os", "SysName",
+	    buf->sysname, sizeof(buf->sysname), "otsos2");
+	cm_get_string_default(0, "SYSTEM", "Os", "NodeName",
+	    buf->nodename, sizeof(buf->nodename), "localhost");
+	cm_get_string_default(0, "SYSTEM", "Os", "Release",
+	    buf->release, sizeof(buf->release), "0.0.0");
+	cm_get_string_default(0, "SYSTEM", "Os", "Version",
+	    buf->version, sizeof(buf->version), "unknown");
+	cm_get_string_default(0, "SYSTEM", "Os", "Machine",
+	    buf->machine, sizeof(buf->machine), "x86_64");
+	cm_get_string_default(0, "SYSTEM", "Os", "DomainName",
+	    buf->domainname, sizeof(buf->domainname), "localdomain");
 }
+
+static int
+identity_sample(void *data)
+{
+	api_info_fill(data);
+	return (0);
+}
+
+static const struct ctl_field identity_fields[] = {
+	CTL_FIELD(api_sysinfo, sysname,
+	    "kern.ostype", SYSCTL_STRING, 0,
+	    "Operating system"),
+	CTL_FIELD(api_sysinfo, release,
+	    "kern.osrelease", SYSCTL_STRING, 0,
+	    "Release"),
+	CTL_FIELD(api_sysinfo, version,
+	    "kern.version", SYSCTL_STRING, 0,
+	    "Build identifier"),
+	CTL_FIELD(api_sysinfo, machine,
+	    "hw.machine", SYSCTL_STRING, 0,
+	    "Machine architecture"),
+	CTL_FIELD(api_sysinfo, nodename,
+	    "kern.hostname", SYSCTL_STRING, 0,
+	    "Host name from SYSTEM.Os.NodeName"),
+	CTL_FIELD(api_sysinfo, domainname,
+	    "kern.domainname", SYSCTL_STRING, 0,
+	    "Domain name from SYSTEM.Os.DomainName"),
+};
+CTL_SOURCE(identity_source, api_sysinfo, identity_fields,
+    identity_sample, NULL);

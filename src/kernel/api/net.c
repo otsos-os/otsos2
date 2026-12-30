@@ -20,7 +20,7 @@ $define %func api_net_from_user_addr as function with args const struct
 	api_net_addr *, net_endpoint_addr_t *
 $define %func api_net_to_user_addr as function with args struct api_net_addr *,
 	const net_endpoint_addr_t *
-$define %func api_net_iface_to_user as function with args struct api_net_iface *
+$define %func sample_interfaces as function with args void *
 $define %func api_net_state_value as function with args u32
 $define %func api_net_state_to_user as function with args struct api_net_state
 	*, net_endpoint_t *
@@ -54,7 +54,7 @@ $space %internal api_net_get_endpoint
 $space %internal api_net_install_endpoint
 $space %internal api_net_from_user_addr
 $space %internal api_net_to_user_addr
-$space %internal api_net_iface_to_user
+$space %internal sample_interfaces
 $space %internal api_net_state_value
 $space %internal api_net_state_to_user
 $space %internal api_net_ctl_privileged
@@ -100,6 +100,8 @@ $space %export api_net_ctl
 #include <kernel/entity/entity.h>
 #include <kernel/io/io.h>
 #include <kernel/net/endpoint.h>
+#include <kernel/net/net.h>
+#include <kernel/sysctl/sysctl.h>
 #include <kernel/process.h>
 #include <kernel/useraddr.h>
 #include <mlibc/mlibc.h>
@@ -235,74 +237,70 @@ api_net_to_user_addr(struct api_net_addr *uaddr,
 	return (0);
 }
 
-static int
-api_net_iface_to_user(struct api_net_iface *uiface)
-{
-	struct api_net_iface tmp;
-	net_iface_t *iface, *fallback;
-	netdev_t *ndev;
-	int i, count;
+struct interfaces {
+	struct api_net_iface rows[NET_MAX_IFACES];
+	u32 count, preferred;
+};
 
-	if (!uiface || !is_user_address(uiface, sizeof(*uiface)) ||
-	    !user_range_fault_in(uiface, sizeof(*uiface), 1)) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	if (copyin(uiface, &tmp, sizeof(tmp)) != 0) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	if (tmp.ifindex > 0x7FFFFFFFu) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	iface = NULL;
-	if (tmp.ifindex != 0) {
-		iface = net_iface_get((int)tmp.ifindex - 1);
+static int
+sample_interfaces(void *data)
+{
+	struct interfaces *list;
+	struct api_net_iface *row;
+	net_iface_t *iface;
+	netdev_t *ndev;
+	u32 fallback;
+	int i;
+
+	list = data;
+	fallback = 0;
+	for (i = 0; i < net_iface_count(); i++) {
+		iface = net_iface_get(i);
 		if (!iface) {
-			return (-API_ERR_NO_DEVICE);
+			continue;
 		}
-	} else {
-		fallback = NULL;
-		count = net_iface_count();
-		for (i = 0; i < count; i++) {
-			iface = net_iface_get(i);
-			if (iface != NULL &&
-			    (iface->flags & NET_IFF_LOOPBACK) == 0 &&
-			    fallback == NULL) {
-				fallback = iface;
-			}
-			if (iface && (iface->flags & NET_IFF_UP) &&
-			    !(iface->flags & NET_IFF_LOOPBACK)) {
-				break;
-			}
-			iface = NULL;
+		if (list->count == NET_MAX_IFACES) {
+			return (-API_ERR_RETRY);
 		}
-		if (!iface) {
-			iface = fallback;
+		row = &list->rows[list->count++];
+		ndev = iface->ndev;
+		row->ifindex = iface->index + 1;
+		row->flags = iface->flags;
+		row->ip = iface->ip_addr;
+		row->netmask = iface->netmask;
+		row->gateway = iface->gw_addr;
+		strncpy(row->name, iface->name, sizeof(row->name) - 1);
+		if (ndev) {
+			row->mtu = ndev->mtu;
+			memcpy(row->mac, ndev->mac, sizeof(row->mac));
+			strncpy(row->device, ndev->name,
+			    sizeof(row->device) - 1);
 		}
-		if (!iface && count > 0) {
-			iface = net_iface_get(0);
+		if (iface->flags & NET_IFF_LOOPBACK) {
+			continue;
 		}
-		if (!iface) {
-			return (-API_ERR_NO_DEVICE);
+		if (!fallback) {
+			fallback = row->ifindex;
+		}
+		if (!list->preferred && (iface->flags & NET_IFF_UP)) {
+			list->preferred = row->ifindex;
 		}
 	}
-	ndev = iface->ndev;
-	memset(&tmp, 0, sizeof(tmp));
-	tmp.ifindex = (u32)iface->index + 1;
-	tmp.flags = (u32)iface->flags;
-	tmp.ip = iface->ip_addr;
-	tmp.netmask = iface->netmask;
-	tmp.gateway = iface->gw_addr;
-	tmp.mtu = ndev ? ndev->mtu : 0;
-	if (ndev) {
-		memcpy(tmp.mac, ndev->mac, sizeof(tmp.mac));
-		memcpy(tmp.device, ndev->name, sizeof(tmp.device) - 1);
-	}
-	memcpy(tmp.name, iface->name, sizeof(tmp.name) - 1);
-	if (copyout(&tmp, uiface, sizeof(tmp)) != 0) {
-		return (-API_ERR_BAD_ADDR);
+	if (!list->preferred) {
+		list->preferred = fallback ? fallback : list->rows[0].ifindex;
 	}
 	return (0);
 }
+
+static const struct ctl_field net_fields[] = {
+	CTL_TABLE(interfaces, rows, count, "net.if.list", "interface",
+	    "Network interfaces and IPv4 configuration"),
+	CTL_FIELD(interfaces, preferred, "net.if.preferred", SYSCTL_U32, 0,
+	    "Preferred interface index, zero if absent"),
+	CTL_FIELD(interfaces, count, "net.if.count", SYSCTL_U32, 0,
+	    "Registered interfaces"),
+};
+CTL_SOURCE(net_source, interfaces, net_fields, sample_interfaces, NULL);
 
 /*
  * NET_ENDPOINT_STATE_* is the net layer's own enumeration; this is the only
@@ -629,8 +627,6 @@ api_net_ctl_body(int handle, int op, void *arg)
 		}
 		return (
 		    api_net_to_user_addr((struct api_net_addr *)arg, &addr));
-	case API_NET_CTL_GET_IFACE:
-		return (api_net_iface_to_user((struct api_net_iface *)arg));
 	case API_NET_CTL_GET_STATE:
 		return (api_net_state_to_user((struct api_net_state *)arg, ep));
 	default:

@@ -5,6 +5,7 @@ build/src/core/value.o: src/core/value.c \
   ../../libc/native/include/../../../src/kernel/api/io_abi.h \
   ../../libc/native/include/con.h \
   ../../libc/native/include/../../../src/kernel/api/con_abi.h \
+  ../../libc/native/include/../../../src/kernel/api/sysctl_abi.h \
   include/regedit/regedit.h ../../libc/native/include/string.h
 ../../libc/native/include/errno.h:
 ../../libc/native/include/native.h:
@@ -14,5 +15,6 @@ build/src/core/value.o: src/core/value.c \
 ../../libc/native/include/../../../src/kernel/api/io_abi.h:
 ../../libc/native/include/con.h:
 ../../libc/native/include/../../../src/kernel/api/con_abi.h:
+../../libc/native/include/../../../src/kernel/api/sysctl_abi.h:
 include/regedit/regedit.h:
 ../../libc/native/include/string.h:

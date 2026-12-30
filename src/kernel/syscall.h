@@ -81,11 +81,8 @@ $space %export syscall_is_initialized
 #define CALL_PROC_EXIT 0x403
 #define CALL_PROC_WAIT 0x404
 #define CALL_PROC_KILL 0x405
-#define CALL_PROC_LIST 0x406
 #define CALL_KUSR_AUTH 0x407
-#define CALL_SYS_INFO 0x500
-#define CALL_SYS_MEMINFO 0x501
-#define CALL_SYS_KMEMINFO 0x502
+#define CALL_SYSCTL 0x509
 #define CALL_DRM_CALL 0x600
 
 #define CALL_EVENT_KQUEUE 0x700
@@ -171,9 +168,7 @@ $space %export syscall_is_initialized
 #define CALL_SYS_RANDOM 0x503
 #define CALL_SYS_TIMEINFO 0x504
 #define CALL_SYS_TIME 0x505
-#define CALL_SYS_CPUINFO 0x506
 #define CALL_POWER_STATE 0x507
-#define CALL_SYS_CPUSTATS 0x508
 
 #define CALL_PERSONALITY 0xFFFF
 

@@ -4,6 +4,7 @@ build/src/core/hive.o: src/core/hive.c ../../libc/native/include/errno.h \
   ../../libc/native/include/../../../src/kernel/api/io_abi.h \
   ../../libc/native/include/con.h \
   ../../libc/native/include/../../../src/kernel/api/con_abi.h \
+  ../../libc/native/include/../../../src/kernel/api/sysctl_abi.h \
   include/regedit/regedit.h ../../libc/native/include/string.h
 ../../libc/native/include/errno.h:
 ../../libc/native/include/native.h:
@@ -13,5 +14,6 @@ build/src/core/hive.o: src/core/hive.c ../../libc/native/include/errno.h \
 ../../libc/native/include/../../../src/kernel/api/io_abi.h:
 ../../libc/native/include/con.h:
 ../../libc/native/include/../../../src/kernel/api/con_abi.h:
+../../libc/native/include/../../../src/kernel/api/sysctl_abi.h:
 include/regedit/regedit.h:
 ../../libc/native/include/string.h:

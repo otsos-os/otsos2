@@ -26,85 +26,27 @@
 
 /* !DEFINES!
 
-$define %type fwioc_info_t as firmware summary returned to userspace
-
-$define %func inst_fw_path as function with args char *, unsigned long
 $define %func inst_fw_origin as function with args void
 
 */
 
 /* !SPACE!
 
-$space %internal inst_fw_path
 $space %export inst_fw_origin
 
 */
 
 #include <native.h>
-#include <stdio.h>
-#include <string.h>
-
 #include <kernel/api/firmware_abi.h>
-
 #include "inst.h"
-
-#define	INST_FW_ROOT		"/Entity/Interface/Driver"
-#define	INST_FW_MAX_UNITS	32
-#define	INST_FW_MAX_IFACES	16
-
-static int
-inst_fw_path(char *out, unsigned long size)
-{
-	struct api_entity_entry	units[INST_FW_MAX_UNITS];
-	struct api_entity_entry	ifaces[INST_FW_MAX_IFACES];
-	char			dir[192];
-	int			nunits, nifaces;
-	int			i, j;
-
-	nunits = entityList(INST_FW_ROOT, units, INST_FW_MAX_UNITS);
-	if (nunits <= 0) {
-		return (-1);
-	}
-	for (i = 0; i < nunits && i < INST_FW_MAX_UNITS; i++) {
-		snprintf(dir, sizeof(dir), "%s/%s", INST_FW_ROOT,
-		    units[i].name);
-		nifaces = entityList(dir, ifaces, INST_FW_MAX_IFACES);
-		if (nifaces <= 0) {
-			continue;
-		}
-		for (j = 0; j < nifaces && j < INST_FW_MAX_IFACES; j++) {
-			if (strcmp(ifaces[j].name, FWIOC_IFACE_NAME) != 0) {
-				continue;
-			}
-			snprintf(out, size, "%s/%s", dir, ifaces[j].name);
-			return (0);
-		}
-	}
-	return (-1);
-}
-
 
 unsigned int
 inst_fw_origin(void)
 {
-	fwioc_info_t	info;
-	char		path[256];
-	int		handle;
-	int		ret;
+	uint32_t origin;
 
-	if (inst_fw_path(path, sizeof(path)) != 0) {
-		return (FWIOC_ORIGIN_UNKNOWN);
+	if (sysctlGetU32("hw.firmware.origin", &origin) < 0) {
+		return (API_FW_ORIGIN_UNKNOWN);
 	}
-
-	handle = entityOpen(path, ENTITY_ACCESS_READ | ENTITY_ACCESS_WRITE);
-	if (handle < 0) {
-		return (FWIOC_ORIGIN_UNKNOWN);
-	}
-	memset(&info, 0, sizeof(info));
-	ret = entityIoctl(handle, FWIOC_GETINFO, &info);
-	entityClose(handle);
-	if (ret != 0) {
-		return (FWIOC_ORIGIN_UNKNOWN);
-	}
-	return (info.origin);
+	return (origin);
 }

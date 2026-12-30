@@ -217,7 +217,6 @@ $space %export posix_times
 #include <kernel/api/posix/io_entity.h>
 #include <kernel/api/errno.h>
 #include <kernel/gdt.h>
-#include <kernel/cm/cm.h>
 #include <kernel/process.h>
 #include <kernel/scheduler/scheduler.h>
 #include <kernel/thread.h>
@@ -1871,8 +1870,10 @@ s64
 posix_uname(u64 buf_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 	registers_t *regs)
 {
-	posix_utsname_t value;
-	posix_utsname_t	*buf;
+	struct api_sysinfo value;
+
+	_Static_assert(sizeof(value) == sizeof(posix_utsname_t),
+	    "uname layout");
 
 	(void)a2;
 	(void)a3;
@@ -1881,22 +1882,7 @@ posix_uname(u64 buf_u, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6,
 	(void)a6;
 	(void)regs;
 
-	buf = &value;
-	memset(buf, 0, sizeof(posix_utsname_t));
-
-	cm_get_string_default(0, "SYSTEM", "Os", "SysName", buf->sysname,
-		sizeof(buf->sysname), "otsos2");
-	cm_get_string_default(0, "SYSTEM", "Os", "NodeName", buf->nodename,
-		sizeof(buf->nodename), "localhost");
-	cm_get_string_default(0, "SYSTEM", "Os", "Release", buf->release,
-		sizeof(buf->release), "0.0.0");
-	cm_get_string_default(0, "SYSTEM", "Os", "Version", buf->version,
-		sizeof(buf->version), "unknown");
-	cm_get_string_default(0, "SYSTEM", "Os", "Machine", buf->machine,
-		sizeof(buf->machine), "x86_64");
-	cm_get_string_default(0, "SYSTEM", "Os", "DomainName", buf->domainname,
-		sizeof(buf->domainname), "localdomain");
-
+	api_info_fill(&value);
 	return (copyout(&value, (void *)buf_u, sizeof(value)) == 0 ?
 	    0 : -POSIX_EFAULT);
 }

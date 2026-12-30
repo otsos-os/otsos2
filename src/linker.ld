@@ -30,6 +30,10 @@ SECTIONS
     .rodata : AT(ADDR(.rodata) - KERNEL_VMA) {
         *(.rodata)
         *(.rodata.*)
+        . = ALIGN(8);
+        __ctl_start = .;
+        KEEP(*(.ctl.sources))
+        __ctl_end = .;
     }
     .user_fixup : AT(ADDR(.user_fixup) - KERNEL_VMA) {
         . = ALIGN(8);

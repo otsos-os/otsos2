@@ -26,6 +26,7 @@
  */
 
 #include <kernel/api/api.h>
+#include <kernel/sysctl/sysctl.h>
 #include <kernel/api/errno.h>
 #include <kernel/drivers/video/drm/auth.h>
 #include <kernel/drivers/video/drm/drm.h>
@@ -74,8 +75,6 @@ drm_argument_size(u64 operation)
 	switch (operation) {
 	case DRM_OP_CAPTURE:
 		return (sizeof(struct api_drm_capture));
-	case DRM_OP_INFO:
-		return (sizeof(struct api_drm_info));
 	case DRM_OP_GEM_CREATE:
 		return (sizeof(struct api_drm_gem_create));
 	case DRM_OP_GEM_MAP:
@@ -113,7 +112,7 @@ drm_argument_size(u64 operation)
 static int
 drm_argument_write(u64 operation)
 {
-	return (operation == DRM_OP_INFO || operation == DRM_OP_GEM_CREATE ||
+	return (operation == DRM_OP_GEM_CREATE ||
 		operation == DRM_OP_GEM_MAP || operation == DRM_OP_FB_CREATE ||
 		operation == DRM_OP_GET_OBJECTS ||
 		operation == DRM_OP_DRIVER_LIST ||
@@ -173,7 +172,7 @@ drm_op_capture(const struct api_drm_capture *input)
 }
 
 static int
-drm_op_info(struct api_drm_info *out)
+display_sample(void *data)
 {
 	struct api_drm_info info;
 	const char *name;
@@ -197,11 +196,38 @@ drm_op_info(struct api_drm_info *out)
 			}
 		}
 	}
-	if (copyout(&info, out, sizeof(info)) != 0) {
-		return (-API_ERR_BAD_ADDR);
-	}
+	memcpy(data, &info, sizeof(info));
 	return (0);
 }
+
+static const struct ctl_field display_fields[] = {
+	CTL_FIELD(api_drm_info, available,
+	    "hw.display.available", SYSCTL_U32, 0,
+	    "Display ready"),
+	CTL_FIELD(api_drm_info, width,
+	    "hw.display.width", SYSCTL_U32, 0,
+	    "Active width in pixels"),
+	CTL_FIELD(api_drm_info, height,
+	    "hw.display.height", SYSCTL_U32, 0,
+	    "Active height in pixels"),
+	CTL_FIELD(api_drm_info, pitch,
+	    "hw.display.pitch", SYSCTL_U32, 0,
+	    "Bytes per scanline"),
+	CTL_FIELD(api_drm_info, bpp,
+	    "hw.display.bpp", SYSCTL_U32, 0,
+	    "Bits per pixel"),
+	CTL_FIELD(api_drm_info, generation,
+	    "hw.display.generation", SYSCTL_U32, 0,
+	    "Mode generation"),
+	CTL_FIELD(api_drm_info, capabilities,
+	    "hw.display.capabilities", SYSCTL_U32, 0,
+	    "Mode setting capabilities"),
+	CTL_FIELD(api_drm_info, driver_name,
+	    "hw.display.driver", SYSCTL_STRING, 0,
+	    "Selected display driver"),
+};
+CTL_SOURCE(display_source, api_drm_info, display_fields,
+    display_sample, NULL);
 
 static int
 drm_op_gem_create(struct api_drm_gem_create *out)
@@ -561,7 +587,7 @@ api_drm_call(u64 operation, void *argument)
 	u64 size;
 	int privileged;
 
-	if (!drm_is_ready() && operation != DRM_OP_INFO) {
+	if (!drm_is_ready()) {
 		return (-API_ERR_NODEV);
 	}
 	process = process_current();
@@ -595,8 +621,6 @@ api_drm_call(u64 operation, void *argument)
 	switch (operation) {
 	case DRM_OP_CAPTURE:
 		return (drm_op_capture(argument));
-	case DRM_OP_INFO:
-		return (drm_op_info(argument));
 	case DRM_OP_GEM_CREATE:
 		return (drm_op_gem_create(argument));
 	case DRM_OP_GEM_MAP:

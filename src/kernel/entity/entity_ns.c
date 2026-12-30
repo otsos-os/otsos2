@@ -39,6 +39,8 @@ $define %func entity_ns_canonical as function with args const char *, char *, u3
 $define %func entity_ns_find_name as function with args const char *
 $define %func entity_ns_find_entity as function with args entity_id
 $define %func entity_ns_free_slot as procedure with args u32
+$define %type ns_usage as Entity namespace occupancy
+$define %func sample_namespace as function with args void *
 $define %func entity_ns_init as procedure with args void
 $define %func entity_ns_is_path as function with args const char *
 $define %func entity_ns_name_copy as function with args entity_id, char *, u32
@@ -58,7 +60,7 @@ $space %internal entity_ns_find_name, entity_ns_find_entity
 $space %internal entity_ns_free_slot
 $space %export entity_ns_init
 $space %export entity_ns_is_path, entity_ns_name_copy
-$space %internal entity_ns_spin
+$space %internal entity_ns_spin, sample_namespace
 $space %export entity_ns_bind, entity_ns_unbind, entity_ns_unbind_id
 $space %export entity_ns_unbind_all_id
 $space %export entity_ns_lookup, entity_ns_list
@@ -70,6 +72,7 @@ $space %export entity_ns_lookup, entity_ns_list
 #include <kernel/entity/entity.h>
 #include <kernel/smp/smp.h>
 #include <kernel/sync/sync.h>
+#include <kernel/sysctl/sysctl.h>
 #include <mlibc/mlibc.h>
 
 #define	ENTITY_NS_NONE		0xFFFFFFFFU
@@ -80,9 +83,38 @@ static u64	entity_ns_entity[ENTITY_MAX_NS_NODES];
 static char	entity_ns_names[ENTITY_MAX_NS_NODES][ENTITY_PATH_MAX];
 static u32	entity_ns_free_next[ENTITY_MAX_NS_NODES];
 static u32	entity_ns_free_head;
+static u32	entity_ns_count;
 
 static spin_t	entity_ns_spin =
     SPIN_INITIALIZER("entity_ns", LO_ENTITY_NS);
+
+struct ns_usage {
+	u32 used, limit;
+};
+
+static int
+sample_namespace(void *data)
+{
+	struct ns_usage *usage;
+
+	usage = data;
+	spin_lock(&entity_ns_spin);
+	usage->used = entity_ns_count;
+	spin_unlock(&entity_ns_spin);
+	usage->limit = ENTITY_MAX_NS_NODES;
+	return (0);
+}
+
+static const struct ctl_field namespace_fields[] = {
+	CTL_FIELD(ns_usage, used,
+	    "kern.entity.names.used", SYSCTL_U32, 0,
+	    "Bound names"),
+	CTL_FIELD(ns_usage, limit,
+	    "kern.entity.names.limit", SYSCTL_U32, 0,
+	    "Namespace capacity"),
+};
+CTL_SOURCE(namespace_source, ns_usage, namespace_fields,
+    sample_namespace, NULL);
 
 static int
 entity_ns_component_valid(const char *comp, int len)
@@ -184,6 +216,7 @@ static void
 entity_ns_free_slot(u32 slot)
 {
 	entity_ns_used[slot] = 0;
+	entity_ns_count--;
 	entity_ns_entity[slot] = 0;
 	memset(entity_ns_names[slot], 0, sizeof(entity_ns_names[slot]));
 	entity_ns_free_next[slot] = entity_ns_free_head;
@@ -200,6 +233,7 @@ entity_ns_init(void)
 	memset(entity_ns_names, 0, sizeof(entity_ns_names));
 	memset(entity_ns_free_next, 0, sizeof(entity_ns_free_next));
 	entity_ns_free_head = 0;
+	entity_ns_count = 0;
 	for (i = 0; i < ENTITY_MAX_NS_NODES - 1; i++) {
 		entity_ns_free_next[i] = i + 1;
 	}
@@ -270,6 +304,7 @@ entity_ns_bind(const char *path, entity_id_t id)
 	entity_ns_free_head = entity_ns_free_next[slot];
 	entity_ns_free_next[slot] = ENTITY_NS_NONE;
 	entity_ns_used[slot] = 1;
+	entity_ns_count++;
 	entity_ns_entity[slot] = id;
 	memset(entity_ns_names[slot], 0, sizeof(entity_ns_names[slot]));
 	memcpy(entity_ns_names[slot], canon, strlen(canon) + 1);

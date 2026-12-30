@@ -588,21 +588,10 @@ dhcp_read_config(dhcp_config_t *cfg)
 static int
 dhcp_get_iface(struct api_net_iface *iface)
 {
-	int	fd;
-
-	memset(iface, 0, sizeof(*iface));
-	fd = netOpen(API_NET_PROTO_UDP, API_NET_MODE_DGRAM,
-	    API_NET_OPEN_NONBLOCK);
-	if (fd < 0) {
-		printf("dhcpd: netOpen failed: %d\n", errno);
+	if (netInterface(0, iface) < 0) {
+		printf("dhcpd: interface lookup failed: %d\n", errno);
 		return (-1);
 	}
-	if (netCtl(fd, API_NET_CTL_GET_IFACE, iface) != 0) {
-		printf("dhcpd: netCtl(GET_IFACE) failed: %d\n", errno);
-		dataClose(fd);
-		return (-1);
-	}
-	dataClose(fd);
 	return (0);
 }
 

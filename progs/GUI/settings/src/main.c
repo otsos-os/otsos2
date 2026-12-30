@@ -341,7 +341,6 @@ main(int argc, char **argv, char **envp)
 		fprintf(stderr, "settings: out of memory\n");
 		return (1);
 	}
-	app->network_handle = -1;
 	netPingInit(&app->ping);
 	app->dns_selected = -1;
 	app->network_idle = 1;
@@ -371,9 +370,6 @@ main(int argc, char **argv, char **envp)
 		fprintf(stderr, "settings: window error %d\n", result);
 	}
 	netPingClose(&app->ping);
-	if (app->network_handle >= 0) {
-		(void)dataClose(app->network_handle);
-	}
 	settingsFileClose(app);
 	libgWindowClose(app->window);
 	settingsEditorsFree(app);

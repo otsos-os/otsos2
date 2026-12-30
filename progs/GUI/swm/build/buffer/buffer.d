@@ -6,6 +6,7 @@ build/buffer/buffer.o: src/buffer/buffer.c src/buffer/buffer.h \
   ../../../libc/native/include/../../../src/kernel/api/io_abi.h \
   ../../../libc/native/include/con.h \
   ../../../libc/native/include/../../../src/kernel/api/con_abi.h \
+  ../../../libc/native/include/../../../src/kernel/api/sysctl_abi.h \
   ../../../libc/native/include/stdlib.h \
   ../../../libc/native/include/string.h
 src/buffer/buffer.h:
@@ -16,5 +17,6 @@ src/buffer/buffer.h:
 ../../../libc/native/include/../../../src/kernel/api/io_abi.h:
 ../../../libc/native/include/con.h:
 ../../../libc/native/include/../../../src/kernel/api/con_abi.h:
+../../../libc/native/include/../../../src/kernel/api/sysctl_abi.h:
 ../../../libc/native/include/stdlib.h:
 ../../../libc/native/include/string.h:

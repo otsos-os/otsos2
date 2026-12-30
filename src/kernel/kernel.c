@@ -123,6 +123,7 @@ $space %export kmain
 #include <kernel/kshell/kshell.h>
 #include <kernel/other/kusr.h>
 #include <kernel/syscall.h>
+#include <kernel/sysctl/sysctl.h>
 #include <kernel/smp/smp.h>
 #include <kernel/sync/sync.h>
 #include <kernel/trace/trace.h>
@@ -694,6 +695,7 @@ kmain(u64 magic, u64 addr, u64 boot_option, u64 boot_flags)
 	vm_page_startup();
 	uma_init();
 	kmem_init();
+	ctl_init();
 	vm_map_module_init();
 	vm_object_init();
 	dma_init();

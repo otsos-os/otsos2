@@ -27,6 +27,7 @@ Tools:
 - rm - remove file
 - cp - copy file
 - unzip - extract stored zip archives
+- sysctl - list (-a), describe (-d), print in hex (-x) or set system values
 - profile - run a program under the native trace profiler
 - pwd - print current directory
 - whoami - print current process permission class

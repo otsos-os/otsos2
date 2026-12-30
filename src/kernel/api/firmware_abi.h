@@ -26,56 +26,27 @@
 
 /* !DEFINES!
 
-$define %type fwioc_u32 as ABI stable 32 bit unsigned
-$define %type fwioc_u64 as ABI stable 64 bit unsigned
-$define %type fwioc_info_t as firmware summary returned to userspace
-$define %type fwioc_smbios_t as SMBIOS location returned to userspace
+$define %type api_fw_origin as boot firmware family
 
 */
 
 /* !SPACE!
 
-$space %export fwioc_info_t, fwioc_smbios_t
+$space %export api_fw_origin
 
 */
 
-#ifndef _KERNEL_API_FIRMWARE_ABI_H_
-#define _KERNEL_API_FIRMWARE_ABI_H_
+#ifndef API_FIRMWARE_ABI_H
+#define API_FIRMWARE_ABI_H
 
-typedef unsigned int		fwioc_u32;
-typedef unsigned long long	fwioc_u64;
+enum api_fw_origin {
+	API_FW_ORIGIN_UNKNOWN,
+	API_FW_ORIGIN_BIOS,
+	API_FW_ORIGIN_UEFI
+};
 
-#define	FWIOC_IFACE_NAME	"firmware"
-#define	FWIOC_GETINFO		0x4601u
-#define	FWIOC_SMBIOS_GET	0x4602u
-#define	FWIOC_ORIGIN_UNKNOWN	0u
-#define	FWIOC_ORIGIN_BIOS	1u
-#define	FWIOC_ORIGIN_UEFI	2u
-#define	FWIOC_CAP_ACPI		0x0001u
-#define	FWIOC_CAP_SMBIOS	0x0002u
-#define	FWIOC_CAP_EFI_SYSTAB	0x0004u
-#define	FWIOC_VENDOR_MAX	64
-
-typedef struct fwioc_info {
-	fwioc_u32	origin;
-	fwioc_u32	caps;
-	fwioc_u64	acpi_rsdp;
-	fwioc_u64	efi_system_table;
-	fwioc_u32	efi_revision;
-	fwioc_u32	smbios_major;
-	fwioc_u32	smbios_minor;
-	fwioc_u32	reserved;
-	char		vendor[FWIOC_VENDOR_MAX];
-} fwioc_info_t;
-
-
-typedef struct fwioc_smbios {
-	fwioc_u64	entry;
-	fwioc_u64	table;
-	fwioc_u32	table_length;
-	fwioc_u32	structures;
-	fwioc_u32	major;
-	fwioc_u32	minor;
-} fwioc_smbios_t;
+#define API_FW_CAP_ACPI 1u
+#define API_FW_CAP_SMBIOS 2u
+#define API_FW_CAP_EFI_SYSTAB 4u
 
 #endif

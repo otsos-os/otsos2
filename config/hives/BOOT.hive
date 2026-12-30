@@ -60,6 +60,10 @@ hive BOOT @access(read=user, add=kusr, edit=kusr) {
 			string Dest = "/usr/bin/ps"
 		}
 
+		key sysctl {
+			string Dest = "/usr/bin/sysctl"
+		}
+
 		key cpus {
 			string Dest = "/usr/bin/cpus"
 		}

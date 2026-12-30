@@ -41,7 +41,6 @@ $define %func fw_smbios_read_string as function with args const fw_smbios_t *,
 $define %func fw_bind as function with args device_t, provider, desc
 $define %func fw_desc as function with args void
 $define %func fw_origin_name as function with args fw_origin_t
-$define %func fw_entity_attach as function with args device_t
 $define %func fw_rsdp_checksum_ok as function with args const void *
 
 */
@@ -50,7 +49,7 @@ $define %func fw_rsdp_checksum_ok as function with args const void *
 
 $space %export fw_handoff, fw_smbios_parse, fw_rsdp_checksum_ok
 $space %export fw_smbios_record, fw_smbios_read_string
-$space %export fw_bind, fw_desc, fw_origin_name, fw_entity_attach
+$space %export fw_bind, fw_desc, fw_origin_name
 
 */
 
@@ -128,6 +127,5 @@ int			fw_bind(device_t dev, const fw_provider_t *prov,
 			    const fw_desc_t *desc);
 const fw_desc_t		*fw_desc(void);
 const char		*fw_origin_name(fw_origin_t origin);
-int			fw_entity_attach(device_t dev);
 
 #endif

@@ -29,31 +29,28 @@
 #include <kernel/smp/pcpu.h>
 #include <kernel/smp/smp.h>
 #include <kernel/thread.h>
-#include <kernel/useraddr.h>
+#include <kernel/sysctl/sysctl.h>
 #include <mlibc/mlibc.h>
-#include <mm/kmem.h>
 
-int
-api_cpuinfo(struct api_cpuinfo *user)
+_Static_assert(PCPU_MAX_CPUS <= API_CPUINFO_MAX_CPUS,
+    "placement buffer must cover all CPUs");
+
+struct placement_view {
+	u32 entry_count;
+	struct api_cpu_entry entries[PCPU_MAX_CPUS];
+};
+
+static int
+sample_placement(void *data)
 {
-	struct api_cpuinfo *buf;
-	int cpu, cpus, reported_cpus, i, error;
+	struct placement_view *buf;
+	int cpu, cpus, i;
 
-	buf = kmem_calloc(1, sizeof(*buf));
-	if (buf == NULL) {
-		return (-API_ERR_NO_MEMORY);
+	buf = data;
+	cpus = smp_cpu_count();
+	if (cpus <= 0 || cpus > PCPU_MAX_CPUS) {
+		return (-API_ERR_RETRY);
 	}
-
-	reported_cpus = smp_cpu_count();
-	if (reported_cpus <= 0) {
-		reported_cpus = 1;
-	}
-	cpus = reported_cpus;
-	if (cpus > API_CPUINFO_MAX_CPUS) {
-		cpus = API_CPUINFO_MAX_CPUS;
-	}
-
-	buf->cpu_count = (u32)reported_cpus;
 	buf->entry_count = (u32)cpus;
 
 	for (cpu = 0; cpu < cpus; cpu++) {
@@ -105,10 +102,16 @@ api_cpuinfo(struct api_cpuinfo *user)
 			proc->pid;
 	}
 
-	error = copyout(buf, user, sizeof(*buf));
-	kmem_free(buf);
-	return (error == 0 ? 0 : -API_ERR_BAD_ADDR);
+	return (0);
 }
+
+static const struct ctl_field placement_fields[] = {
+	CTL_TABLE(placement_view, entries, entry_count,
+	    "kern.sched.placement", "cpu_placement",
+	    "Current thread and process placement per CPU"),
+};
+CTL_SOURCE(placement_source, placement_view, placement_fields,
+    sample_placement, NULL);
 
 static void
 cpu_stats_add(struct api_cpu_counters *sum,
@@ -123,70 +126,95 @@ cpu_stats_add(struct api_cpu_counters *sum,
 	sum->syscalls += cpu->syscalls;
 }
 
-int
-api_cpu_stats(struct api_cpu_stats *user)
+struct cpu_accounting {
+	struct api_cpu_stats_entry entries[PCPU_MAX_CPUS];
+	struct api_cpu_counters total;
+	u64 uptime_ns;
+	u32 flags, cpu_count, online_count, runnable_threads;
+};
+
+static int
+sample_accounting(void *data)
 {
 	scheduler_cpu_sample_t samples[PCPU_MAX_CPUS];
-	struct api_cpu_stats stats;
-	struct api_cpu_stats_entry entry;
 	scheduler_time_snapshot_t time;
-	struct api_cpu_stats_entry *entries;
+	struct api_cpu_stats_entry *entry;
+	struct cpu_accounting *stats;
 	scheduler_cpu_sample_t *sample;
-	u32 capacity, i;
+	u32 i;
 
-	if (copyin(user, &stats, sizeof(stats)) != 0) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	if (stats.size != sizeof(stats) || stats.entry_size != sizeof(entry) ||
-	    (stats.capacity && !stats.entries)) {
-		return (-API_ERR_BAD_VALUE);
-	}
-	entries = stats.entries;
-	capacity = stats.capacity;
-	memset(&stats, 0, sizeof(stats));
-	stats.size = sizeof(stats);
-	stats.entry_size = sizeof(entry);
-	stats.entries = entries;
-	stats.capacity = capacity;
-	stats.cpu_count = smp_cpu_count();
-	if (!stats.cpu_count || stats.cpu_count > PCPU_MAX_CPUS) {
+	stats = data;
+	stats->cpu_count = smp_cpu_count();
+	if (!stats->cpu_count || stats->cpu_count > PCPU_MAX_CPUS) {
 		return (-API_ERR_RETRY);
 	}
-	stats.entry_count = capacity < stats.cpu_count ? capacity :
-	    stats.cpu_count;
-	if (stats.entry_count && !is_user_address(entries,
-	    stats.entry_count * sizeof(entry))) {
-		return (-API_ERR_BAD_ADDR);
-	}
-	stats.runnable_threads = thread_runq_count();
+	stats->runnable_threads = thread_runq_count();
 	scheduler_cpu_snapshot(&time, samples);
-	stats.uptime_ns = time.uptime.sec * NSEC_PER_SEC +
+	stats->uptime_ns = time.uptime.sec * NSEC_PER_SEC +
 	    bintime_frac_to_nsec(time.uptime.frac);
 	if (time.sampled) {
-		stats.flags |= API_CPU_STATS_SAMPLED;
+		stats->flags |= API_CPU_STATS_SAMPLED;
 	}
-	for (i = 0; i < stats.cpu_count; i++) {
+	for (i = 0; i < stats->cpu_count; i++) {
 		sample = &samples[i];
-		entry.cpu_index = i;
-		entry.online = sample->online;
-		entry.counters.user_ns = sample->user_ns;
-		entry.counters.kernel_ns = sample->kernel_ns;
-		entry.counters.idle_ns = sample->idle_ns;
-		entry.counters.irq_ns = sample->irq_ns;
-		entry.counters.context_switches = sample->switches;
-		entry.counters.interrupts = sample->interrupts;
-		entry.counters.syscalls = sample->syscalls;
-		if (entry.online) {
-			stats.online_count++;
-			cpu_stats_add(&stats.total, &entry.counters);
+		entry = &stats->entries[i];
+		entry->cpu_index = i;
+		entry->online = sample->online;
+		entry->counters.user_ns = sample->user_ns;
+		entry->counters.kernel_ns = sample->kernel_ns;
+		entry->counters.idle_ns = sample->idle_ns;
+		entry->counters.irq_ns = sample->irq_ns;
+		entry->counters.context_switches = sample->switches;
+		entry->counters.interrupts = sample->interrupts;
+		entry->counters.syscalls = sample->syscalls;
+		if (entry->online) {
+			stats->online_count++;
+			cpu_stats_add(&stats->total, &entry->counters);
 		}
-		if (i < stats.entry_count &&
-		    copyout(&entry, &entries[i], sizeof(entry)) != 0) {
-			return (-API_ERR_BAD_ADDR);
-		}
-	}
-	if (copyout(&stats, user, sizeof(stats)) != 0) {
-		return (-API_ERR_BAD_ADDR);
 	}
 	return (0);
 }
+
+static const struct ctl_field accounting_fields[] = {
+	CTL_FIELD(cpu_accounting, flags,
+	    "kern.sched.accounting.flags", SYSCTL_U32, 0,
+	    "Accounting flags (bit 0 means tick sampling)"),
+	CTL_FIELD(cpu_accounting, cpu_count,
+	    "hw.ncpu", SYSCTL_U32, 0,
+	    "Detected logical processors"),
+	CTL_FIELD(cpu_accounting, online_count,
+	    "hw.ncpuonline", SYSCTL_U32, 0,
+	    "Online logical processors"),
+	CTL_FIELD(cpu_accounting, runnable_threads,
+	    "kern.sched.runq.length", SYSCTL_U32, 0,
+	    "Threads waiting for a processor"),
+	CTL_FIELD(cpu_accounting, uptime_ns,
+	    "kern.uptime_ns", SYSCTL_U64, 0,
+	    "Monotonic time since boot in ns"),
+	CTL_FIELD(cpu_accounting, total.user_ns,
+	    "kern.sched.time.user_ns", SYSCTL_U64, 0,
+	    "Online CPU time in user mode in ns"),
+	CTL_FIELD(cpu_accounting, total.kernel_ns,
+	    "kern.sched.time.kernel_ns", SYSCTL_U64, 0,
+	    "Online CPU time in kernel mode in ns"),
+	CTL_FIELD(cpu_accounting, total.idle_ns,
+	    "kern.sched.time.idle_ns", SYSCTL_U64, 0,
+	    "Online CPU idle time in ns"),
+	CTL_FIELD(cpu_accounting, total.irq_ns,
+	    "kern.sched.time.irq_ns", SYSCTL_U64, 0,
+	    "Online CPU interrupt time in ns"),
+	CTL_FIELD(cpu_accounting, total.context_switches,
+	    "kern.sched.events.switches", SYSCTL_U64, 0,
+	    "Thread switches on online CPUs"),
+	CTL_FIELD(cpu_accounting, total.interrupts,
+	    "kern.sched.events.interrupts", SYSCTL_U64, 0,
+	    "Hardware interrupts on online CPUs"),
+	CTL_FIELD(cpu_accounting, total.syscalls,
+	    "kern.sched.events.syscall_entries", SYSCTL_U64, 0,
+	    "Native and POSIX syscall entries on online CPUs"),
+	CTL_TABLE(cpu_accounting, entries, cpu_count,
+	    "kern.sched.percpu", "cpu_accounting",
+	    "CPU time and events by logical processor"),
+};
+CTL_SOURCE(accounting_source, cpu_accounting, accounting_fields,
+    sample_accounting, NULL);

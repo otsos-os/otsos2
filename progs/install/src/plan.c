@@ -153,10 +153,10 @@ inst_boot_default(inst_ctx_t *ctx)
 	have_uefi = inst_module_by_role(&ctx->plan, INST_ROLE_UEFI) != NULL;
 
 	switch (inst_fw_origin()) {
-	case FWIOC_ORIGIN_BIOS:
+	case API_FW_ORIGIN_BIOS:
 		ctx->want_bios = have_bios;
 		break;
-	case FWIOC_ORIGIN_UEFI:
+	case API_FW_ORIGIN_UEFI:
 		ctx->want_uefi = have_uefi;
 		break;
 	default:

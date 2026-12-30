@@ -2,7 +2,6 @@
 
 $define %type api_cpu_counters as cumulative CPU time and event counts
 $define %type api_cpu_stats_entry as counters for a logical CPU
-$define %type api_cpu_stats as system totals with optional per-CPU output
 
 $define %type api_drm_capture as packed primary plane capture request
 
@@ -10,11 +9,7 @@ $define %type pipe_t as generic io_stream_t byte stream
 
 $define %func api_data_read as function with args int handle, void *buf, u32
 	count
-$define %func api_info as function with args struct api_sysinfo *buf
-$define %func api_meminfo as function with args struct api_meminfo *buf
-$define %func api_kmeminfo as function with args struct api_kmeminfo *buf
-$define %func api_cpu_stats as function with args struct api_cpu_stats *
-$define %func api_cpuinfo as function with args struct api_cpuinfo *buf
+$define %func api_sysctl as function with args u64, void *, u64
 $define %func api_info_fill as procedure with args struct api_sysinfo *buf
 $define %func api_data_write as function with args int handle, const void *buf,
 	u32 count
@@ -64,8 +59,6 @@ $define %func api_fs_linkgo as function with args const char *path, char *buf,
 $define %func api_fs_mnt as function with args const char *source, const char
 	*target, const char *fstype, u64 flags, const void *data
 $define %func api_fs_umnt as function with args const char *target, u64 flags
-$define %func api_proc_list as function with args struct api_proc_info *buf, u32
-	max_entries
 $define %func api_entity_read as function with args int handle, void *buf, u32
 	count
 $define %func api_entity_write as function with args int handle, const void
@@ -206,10 +199,7 @@ $define %func api_trace_entity_release as procedure with args entity_id_t entity
 /* !SPACE!
 
 $space %export api_data_read
-$space %export api_info
-$space %export api_meminfo
-$space %export api_kmeminfo
-$space %export api_cpuinfo, api_cpu_stats
+$space %export api_sysctl
 $space %export api_info_fill
 $space %export api_data_write
 $space %export api_data_open
@@ -245,7 +235,6 @@ $space %export api_fs_linknew
 $space %export api_fs_linkgo
 $space %export api_fs_mnt
 $space %export api_fs_umnt
-$space %export api_proc_list
 $space %export api_entity_read
 $space %export api_entity_write
 $space %export api_entity_seek
@@ -370,6 +359,7 @@ $space %export api_trace_entity_release
 
 #include <kernel/interrupts/trap.h>
 #include <kernel/api/errno.h>
+#include <kernel/api/sysctl_abi.h>
 #include <kernel/api/input_abi.h>
 #include <kernel/api/session.h>
 #include <kernel/entity/entity.h>
@@ -522,29 +512,6 @@ struct api_sysinfo {
 	char domainname[65];
 };
 
-struct api_meminfo {
-	u64 ram_total_kb;
-	u64 ram_free_kb;
-	u64 pages_total;
-	u64 pages_free;
-	u64 pages_active;
-	u64 pages_inactive;
-	u64 pages_cache;
-	u64 pages_wired;
-	u64 user_heap_base;
-	u64 user_heap_size_kb;
-	u64 mmap_base;
-	u64 mmap_limit;
-};
-
-struct api_kmeminfo {
-	u64 kmem_heap_total_kb;
-	u64 kmem_heap_used_kb;
-	u64 kmem_heap_free_kb;
-	u64 bootmem_free_kb;
-	u64 kmem_heap_addr;
-};
-
 #define API_NET_ADDR_IP4 1
 #define API_NET_PROTO_UDP 1
 #define API_NET_PROTO_TCP 2
@@ -559,7 +526,6 @@ struct api_kmeminfo {
 #define API_NET_CTL_PRIV_BASE 0x8000
 #define API_NET_CTL_GET_LOCAL (API_NET_CTL_COMMON_BASE + 1)
 #define API_NET_CTL_GET_PEER (API_NET_CTL_COMMON_BASE + 2)
-#define API_NET_CTL_GET_IFACE (API_NET_CTL_COMMON_BASE + 3)
 #define API_NET_CTL_GET_STATE (API_NET_CTL_COMMON_BASE + 4)
 
 /*
@@ -593,19 +559,6 @@ struct api_net_state {
 	u32 error;
 	u32 readable;
 	u32 writable;
-};
-
-struct api_net_iface {
-	u32 ifindex;
-	u32 flags;
-	u32 ip;
-	u32 netmask;
-	u32 gateway;
-	u32 mtu;
-	u8 mac[6];
-	u8 pad[2];
-	char name[16];
-	char device[16];
 };
 
 struct api_net_msg {
@@ -694,47 +647,7 @@ struct api_reg_hive {
 
 #define API_CPU_STATS_SAMPLED 0x0001U
 
-struct api_cpu_counters {
-	u64 user_ns, kernel_ns, idle_ns, irq_ns;
-	u64 context_switches, interrupts, syscalls;
-};
-
-struct api_cpu_stats_entry {
-	struct api_cpu_counters counters;
-	u32 cpu_index, online;
-};
-
-struct api_cpu_stats {
-	u32 size, entry_size;
-	struct api_cpu_stats_entry *entries;
-	u32 capacity, entry_count;
-	u32 flags, cpu_count, online_count, runnable_threads;
-	u64 uptime_ns;
-	struct api_cpu_counters total;
-};
-
-_Static_assert(sizeof(struct api_cpu_stats) == 104, "CPU stats ABI");
 _Static_assert(sizeof(struct api_cpu_stats_entry) == 64, "CPU entry ABI");
-
-#define API_CPUINFO_MAX_CPUS 32
-#define API_CPUINFO_MAX_PIDS 64
-struct api_cpu_entry {
-	u32 cpu_index;
-	u32 lapic_id;
-	u32 present;
-	u32 online;
-	u32 pid;
-	u32 tid;
-	u32 state;
-	u32 pid_count;
-	u32 pids[API_CPUINFO_MAX_PIDS];
-	char proc_name[32];
-};
-struct api_cpuinfo {
-	u32 cpu_count;
-	u32 entry_count;
-	struct api_cpu_entry entries[API_CPUINFO_MAX_CPUS];
-};
 
 struct api_dirent {
 	char name[API_FS_NAME_MAX];
@@ -742,12 +655,6 @@ struct api_dirent {
 	u8 pad[3];
 };
 
-struct api_proc_info {
-	u32 pid;
-	u32 ppid;
-	char name[32];
-	u32 state;
-};
 #define API_PROC_SPAWN_ABI_POSIX 0
 #define API_PROC_SPAWN_ABI_NATIVE 1
 #define API_PROC_SPAWN_SET_STDIO 0x00000002
@@ -793,7 +700,6 @@ _Static_assert(offsetof(struct api_proc_spawn_args, standard_io) == 40,
  */
 
 /* Queries — everyone */
-#define DRM_OP_INFO 1 /* query active mode + driver         */
 
 /* GEM buffer management — everyone */
 #define DRM_OP_GEM_CREATE 2 /* allocate buffer, get handle        */
@@ -1078,7 +984,6 @@ struct api_timeinfo {
 #define API_TRACE_OP_LOAD 3
 #define API_TRACE_OP_CLEAR 4
 
-#define API_TRACE_INFO_STATS 1
 #define API_TRACE_INFO_PROVIDERS 2
 #define API_TRACE_INFO_PROBES 3
 #define API_TRACE_INFO_PMU 4
@@ -1209,20 +1114,6 @@ struct api_trace_aggs {
 	u32 reserved;
 };
 
-struct api_trace_stats {
-	u64 records_written;
-	u64 records_lost;
-	u64 probe_hits[API_TRACE_MAX_PROBES];
-	u64 action_hits;
-	u64 aggregation_updates;
-	u32 provider_count;
-	u32 probe_count;
-	u32 session_count;
-	u32 ring_records;
-	u32 enabled;
-	u32 initialized;
-};
-
 struct api_trace_session_stats {
 	u64 records_written;
 	u64 records_read;
@@ -1251,15 +1142,7 @@ struct api_trace_pmu {
 int
 api_data_read(int handle, void *buf, u32 count);
 int
-api_info(struct api_sysinfo *buf);
-int
-api_meminfo(struct api_meminfo *buf);
-int
-api_kmeminfo(struct api_kmeminfo *buf);
-int
-api_cpu_stats(struct api_cpu_stats *user);
-int
-api_cpuinfo(struct api_cpuinfo *buf);
+api_sysctl(u64 op, void *user, u64 arg);
 void
 api_info_fill(struct api_sysinfo *buf);
 int
@@ -1340,8 +1223,6 @@ api_fs_mnt(const char *source, const char *target, const char *fstype,
 	u64 flags, const void *data);
 int
 api_fs_umnt(const char *target, u64 flags);
-int
-api_proc_list(struct api_proc_info *buf, u32 max_entries);
 int
 api_entity_read(int handle, void *buf, u32 count);
 int

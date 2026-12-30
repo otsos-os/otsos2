@@ -8,6 +8,7 @@ $define %func netAccept as function with args int, struct api_net_addr *,
 	uint32_t
 $define %func netSend as function with args int, const struct api_net_msg *
 $define %func netRecv as function with args int, struct api_net_msg *
+$define %func netInterface as function with args uint32_t, api_net_iface *
 $define %func netCtl as function with args int, int, void *
 $define %func netIpv4Parse as function with args const char *, uint32_t *
 $define %func netIpv4Format as procedure with args uint32_t, char *, size_t
@@ -30,7 +31,7 @@ $space %export netListen
 $space %export netAccept
 $space %export netSend
 $space %export netRecv
-$space %export netCtl
+$space %export netInterface, netCtl
 $space %export netIpv4Parse
 $space %export netIpv4Format
 $space %export netDnsServers
@@ -123,6 +124,58 @@ netRecv(int handle, struct api_net_msg *msg)
 {
 	return ((ssize_t)__sysret(
 	    __syscall2(CALL_NET_RECV, (long)handle, (long)msg)));
+}
+
+int
+netInterface(uint32_t index, struct api_net_iface *out)
+{
+	struct sysctl_io io[2];
+	struct api_net_iface *rows;
+	struct sysctl_info info;
+	size_t i, bytes;
+	uint32_t preferred;
+	int error;
+
+	if (!out) {
+		errno = EFAULT;
+		return (-1);
+	}
+	if (sysctlInfo("net.if.list", &info) < 0) {
+		return (-1);
+	}
+	if (info.stride != sizeof(*rows)) {
+		errno = EIO;
+		return (-1);
+	}
+	bytes = info.limit * sizeof(*rows);
+	rows = malloc(bytes);
+	if (!rows) {
+		errno = ENOMEM;
+		return (-1);
+	}
+	io[0] = (struct sysctl_io){"net.if.list", rows, bytes, SYSCTL_TABLE, 0};
+	io[1] = SYSCTL_ITEM("net.if.preferred", preferred, SYSCTL_U32);
+	error = ENODEV;
+	if (sysctlReadv(io, 2) < 0) {
+		error = errno;
+	} else {
+		if (!index) {
+			index = preferred;
+		}
+		for (i = 0; i < io[0].length / sizeof(*rows); i++) {
+			if (rows[i].ifindex == index) {
+				*out = rows[i];
+				error = 0;
+				break;
+			}
+		}
+	}
+	free(rows);
+	if (error) {
+		errno = error;
+		return (-1);
+	}
+	return (0);
 }
 
 int

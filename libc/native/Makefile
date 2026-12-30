@@ -21,12 +21,12 @@ SRC = src/con.c src/con_key.c src/ctype.c src/data.c src/drm.c \
       src/mem.c src/net.c src/proc.c \
 	  src/power.c src/reg.c src/shm.c src/start.c src/stdio.c src/stdlib.c \
 	  src/string.c \
-      src/sys.c \
+      src/sys.c src/sysctl.c \
       src/syscall.c src/trace.c
 OBJ = $(SRC:src/%.c=obj/%.o)
 PICOBJ = $(SRC:src/%.c=obj-pic/%.o)
 COMMON_HDR = $(wildcard include/*.h) ../../src/kernel/api/io_abi.h \
-             ../../src/kernel/api/con_abi.h
+             ../../src/kernel/api/con_abi.h ../../src/kernel/api/sysctl_abi.h
 
 all: $(CRT0) $(LIB) $(SHARED)
 

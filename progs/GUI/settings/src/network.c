@@ -219,16 +219,7 @@ settings_network_status(settings_app_t *app)
 	char address[16], gateway[16], mask[16];
 	int result;
 
-	if (app->network_handle < 0) {
-		app->network_handle =
-		    netOpen(API_NET_PROTO_UDP, API_NET_MODE_DGRAM,
-			    API_NET_OPEN_NONBLOCK);
-	}
-	memset(&app->iface, 0, sizeof(app->iface));
-	result = app->network_handle < 0
-		     ? -1
-		     : netCtl(app->network_handle, API_NET_CTL_GET_IFACE,
-			      &app->iface);
+	result = netInterface(0, &app->iface);
 	if (result != 0 || (app->iface.flags & API_NET_IF_LOOPBACK) != 0) {
 		snprintf(app->network_status, sizeof(app->network_status),
 			 "Not connected");

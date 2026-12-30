@@ -114,6 +114,22 @@ $define %func futexWake as function with args uint64_t uaddr, uint32_t
 	max_waiters
 $define %func futexObserve as function with args uint64_t uaddr
 $define %func kusrAuth as function with args const char *password
+$define %func sysctlReadv as function with args struct sysctl_io *io, size_t
+    count
+$define %func sysctlGet as function with args const char *name, void *data,
+    size_t *length
+$define %func sysctlGetString as function with args const char *name, char
+    *data, size_t *length
+$define %func sysctlGetU32 as function with args const char *name, uint32_t
+    *value
+$define %func sysctlGetU64 as function with args const char *name, uint64_t
+    *value
+$define %func sysctlSet as function with args const char *name, const void
+    *data, size_t length
+$define %func sysctlInfo as function with args const char *name, struct
+    sysctl_info *info
+$define %func sysctlList as function with args const char *after, struct
+    sysctl_info *info
 $define %func sysInfo as function with args struct api_sysinfo *buf
 $define %func sysMemInfo as function with args struct api_meminfo *buf
 $define %func sysKmemInfo as function with args struct api_kmeminfo *buf
@@ -183,6 +199,7 @@ $define %func netAccept as function with args int handle, struct api_net_addr
 $define %func netSend as function with args int handle, const struct api_net_msg
 	*msg
 $define %func netRecv as function with args int handle, struct api_net_msg *msg
+$define %func netInterface as function with args uint32_t, api_net_iface *
 $define %func netCtl as function with args int handle, int op, void *arg
 $define %func netIpv4Parse as function with args const char *text, uint32_t
 	*address
@@ -362,6 +379,14 @@ $space %export futexWait
 $space %export futexWake
 $space %export futexObserve
 $space %export kusrAuth
+$space %export sysctlReadv
+$space %export sysctlGet
+$space %export sysctlGetString
+$space %export sysctlGetU32
+$space %export sysctlGetU64
+$space %export sysctlSet
+$space %export sysctlInfo
+$space %export sysctlList
 $space %export sysInfo
 $space %export sysMemInfo
 $space %export sysKmemInfo
@@ -409,7 +434,7 @@ $space %export netListen
 $space %export netAccept
 $space %export netSend
 $space %export netRecv
-$space %export netCtl
+$space %export netInterface, netCtl
 $space %export netIpv4Parse
 $space %export netIpv4Format
 $space %export netDnsServers
@@ -509,6 +534,7 @@ $space %export personality
 #include <stdint.h>
 #include <io.h>
 #include <con.h>
+#include "../../../src/kernel/api/sysctl_abi.h"
 
 #define CALL_INPUT_READ 0x120
 #define CALL_INPUT_POLL 0x121
@@ -544,7 +570,6 @@ $space %export personality
 #define CALL_PROC_EXIT 0x403
 #define CALL_PROC_WAIT 0x404
 #define CALL_PROC_KILL 0x405
-#define CALL_PROC_LIST 0x406
 #define CALL_KUSR_AUTH 0x407
 #define CALL_PROC_GETPID 0x408
 #define CALL_PROC_GETPPID 0x409
@@ -569,15 +594,11 @@ $space %export personality
 #define CALL_APC_RETURN 0x420
 #define CALL_APC_ALERT 0x421
 #define CALL_APC_QUEUE 0x422
-#define CALL_SYS_INFO 0x500
-#define CALL_SYS_MEMINFO 0x501
-#define CALL_SYS_KMEMINFO 0x502
+#define CALL_SYSCTL 0x509
 #define CALL_SYS_RANDOM 0x503
 #define CALL_SYS_TIMEINFO 0x504
 #define CALL_SYS_TIME 0x505
-#define CALL_SYS_CPUINFO 0x506
 #define CALL_POWER_STATE 0x507
-#define CALL_SYS_CPUSTATS 0x508
 #define CALL_DRM_CALL 0x600
 #define CALL_EVENT_KQUEUE 0x700
 #define CALL_EVENT_KEVENT 0x701
@@ -686,7 +707,6 @@ $space %export personality
 #define API_NET_CTL_PRIV_BASE 0x8000
 #define API_NET_CTL_GET_LOCAL (API_NET_CTL_COMMON_BASE + 1)
 #define API_NET_CTL_GET_PEER (API_NET_CTL_COMMON_BASE + 2)
-#define API_NET_CTL_GET_IFACE (API_NET_CTL_COMMON_BASE + 3)
 #define API_NET_CTL_GET_STATE (API_NET_CTL_COMMON_BASE + 4)
 
 /* Connection progress reported by API_NET_CTL_GET_STATE. */
@@ -919,7 +939,6 @@ struct api_entity_ioctl {
 #define API_TRACE_OP_LOAD 3
 #define API_TRACE_OP_CLEAR 4
 
-#define API_TRACE_INFO_STATS 1
 #define API_TRACE_INFO_PROVIDERS 2
 #define API_TRACE_INFO_PROBES 3
 #define API_TRACE_INFO_PMU 4
@@ -1000,7 +1019,6 @@ struct api_entity_ioctl {
 #define API_POWER_STATE_SHUTDOWN 1
 #define API_POWER_STATE_REBOOT 2
 
-#define DRM_OP_INFO 1
 #define DRM_OP_GEM_CREATE 2
 #define DRM_OP_GEM_CLOSE 3
 #define DRM_OP_GEM_MAP 4
@@ -1137,16 +1155,6 @@ struct api_fs_attr {
 
 #define API_CPU_STATS_SAMPLED 0x0001U
 
-struct api_cpu_counters {
-	uint64_t user_ns, kernel_ns, idle_ns, irq_ns;
-	uint64_t context_switches, interrupts, syscalls;
-};
-
-struct api_cpu_stats_entry {
-	struct api_cpu_counters counters;
-	uint32_t cpu_index, online;
-};
-
 struct api_cpu_stats {
 	uint32_t size, entry_size;
 	struct api_cpu_stats_entry *entries;
@@ -1159,33 +1167,11 @@ struct api_cpu_stats {
 _Static_assert(sizeof(struct api_cpu_stats) == 104, "CPU stats ABI");
 _Static_assert(sizeof(struct api_cpu_stats_entry) == 64, "CPU entry ABI");
 
-#define API_CPUINFO_MAX_CPUS 32
-#define API_CPUINFO_MAX_PIDS 64
-
-struct api_cpu_entry {
-	uint32_t cpu_index;
-	uint32_t lapic_id;
-	uint32_t present;
-	uint32_t online;
-	uint32_t pid;
-	uint32_t tid;
-	uint32_t state;
-	uint32_t pid_count;
-	uint32_t pids[API_CPUINFO_MAX_PIDS];
-	char proc_name[32];
-};
 
 struct api_cpuinfo {
 	uint32_t cpu_count;
 	uint32_t entry_count;
 	struct api_cpu_entry entries[API_CPUINFO_MAX_CPUS];
-};
-
-struct api_proc_info {
-	uint32_t pid;
-	uint32_t ppid;
-	char name[32];
-	uint32_t state;
 };
 
 #define API_PROC_SPAWN_ABI_POSIX 0
@@ -1338,20 +1324,6 @@ struct api_trace_aggs {
 	uint32_t reserved;
 };
 
-struct api_trace_stats {
-	uint64_t records_written;
-	uint64_t records_lost;
-	uint64_t probe_hits[API_TRACE_MAX_PROBES];
-	uint64_t action_hits;
-	uint64_t aggregation_updates;
-	uint32_t provider_count;
-	uint32_t probe_count;
-	uint32_t session_count;
-	uint32_t ring_records;
-	uint32_t enabled;
-	uint32_t initialized;
-};
-
 struct api_trace_session_stats {
 	uint64_t records_written;
 	uint64_t records_read;
@@ -1382,19 +1354,6 @@ struct api_net_addr {
 	uint32_t port;
 	uint32_t ip;
 	uint32_t ifindex;
-};
-
-struct api_net_iface {
-	uint32_t ifindex;
-	uint32_t flags;
-	uint32_t ip;
-	uint32_t netmask;
-	uint32_t gateway;
-	uint32_t mtu;
-	uint8_t mac[6];
-	uint8_t pad[2];
-	char name[16];
-	char device[16];
 };
 
 struct api_net_msg {
@@ -1918,6 +1877,28 @@ futexObserve(uint64_t uaddr);
 int
 kusrAuth(const char *password);
 
+/* A vector samples each provider once. Reads report byte lengths.
+ * NULL data queries size. List uses an exclusive cursor starting at "".
+ */
+#define SYSCTL_ITEM(path, target, kind) \
+	((struct sysctl_io){path, &(target), sizeof(target), kind, 0})
+
+int
+sysctlReadv(struct sysctl_io *io, size_t count);
+int
+sysctlGet(const char *name, void *data, size_t *length);
+int
+sysctlGetString(const char *name, char *data, size_t *length);
+int
+sysctlGetU32(const char *name, uint32_t *value);
+int
+sysctlGetU64(const char *name, uint64_t *value);
+int
+sysctlSet(const char *name, const void *data, size_t length);
+int
+sysctlInfo(const char *name, struct sysctl_info *info);
+int
+sysctlList(const char *after, struct sysctl_info *info);
 int
 sysInfo(struct api_sysinfo *buf);
 int
@@ -2033,6 +2014,8 @@ ssize_t
 netSend(int handle, const struct api_net_msg *msg);
 ssize_t
 netRecv(int handle, struct api_net_msg *msg);
+int
+netInterface(uint32_t index, struct api_net_iface *out);
 int
 netCtl(int handle, int op, void *arg);
 int

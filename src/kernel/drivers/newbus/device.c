@@ -26,6 +26,8 @@
 /* !DEFINES!
 
 $define %type device_t as pointer to newbus device
+$define %type bus_view as one Newbus enumeration
+$define %func sample_bus as function with args void *
 $define %type driver_t as newbus driver descriptor
 $define %type devclass_t as newbus device class descriptor
 $define %type newbus_driver_entry_t as registered linker module wrapper
@@ -49,6 +51,7 @@ $define %func device_set_dma_tag as procedure with args device_t, dma_tag_t
 
 /* !SPACE!
 
+$space %internal sample_bus
 $space %internal newbus_alloc_device, newbus_assign_unit
 $space %internal newbus_run_identify, newbus_probe_device
 $space %internal newbus_attach_device, newbus_configure_one_pass
@@ -65,6 +68,7 @@ $space %export bus_get_dma_tag, device_set_dma_tag
 
 #include <kernel/drivers/newbus/newbus.h>
 #include <kernel/smp/smp.h>
+#include <kernel/sysctl/sysctl.h>
 #include <mlibc/stdio.h>
 #include <mlibc/mlibc.h>
 
@@ -81,6 +85,53 @@ static int		newbus_generation;
 static int		newbus_configured_pass = -1;
 static int		newbus_configure_busy;
 static int		newbus_reprobe_pending;
+
+struct bus_view {
+	struct api_bus_device rows[NEWBUS_MAX_DEVICES];
+	u32 count, drivers;
+};
+
+static int
+sample_bus(void *data)
+{
+	struct api_bus_device *row;
+	struct bus_view *view;
+	device_t dev;
+	int i;
+
+	view = data;
+	smp_lock();
+	view->drivers = newbus_driver_count;
+	for (i = 0; i < newbus_device_count; i++) {
+		dev = newbus_devices[i];
+		if (!dev) {
+			continue;
+		}
+		row = &view->rows[view->count++];
+		row->id = dev->index + 1;
+		row->parent = dev->parent ? dev->parent->index + 1 : 0;
+		row->state = dev->state;
+		row->resources = dev->resource_count;
+		row->failed = dev->failed_module_count;
+		strncpy(row->name, dev->nameunit, sizeof(row->name) - 1);
+		if (dev->driver && dev->driver->name) {
+			strncpy(row->driver, dev->driver->name,
+			    sizeof(row->driver) - 1);
+		}
+	}
+	smp_unlock();
+	return (0);
+}
+
+static const struct ctl_field bus_fields[] = {
+	CTL_TABLE(bus_view, rows, count, "hw.bus.devices", "bus_device",
+	    "Newbus topology including unbound devices"),
+	CTL_FIELD(bus_view, drivers, "hw.bus.drivers", SYSCTL_U32, 0,
+	    "Registered drivers"),
+	CTL_FIELD(bus_view, count, "hw.bus.count", SYSCTL_U32, 0,
+	    "Device count including unbound devices"),
+};
+CTL_SOURCE(bus_source, bus_view, bus_fields, sample_bus, NULL);
 
 static device_t
 newbus_alloc_device(const char *name, int unit)
